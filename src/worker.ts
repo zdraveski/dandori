@@ -278,8 +278,8 @@ const WSL_PATH = /^[\\/]{2}wsl(?:\$|\.localhost)[\\/]/i
 /** The home folder the agent-report inbox is under (`<home>/.dandori/<id>/inbox.md`; null is the user's) and how often it is read. Tests point `home` at a temp folder, never the real one. */
 export const reportInbox: { home: string | null; ms: number } = { home: null, ms: 5000 }
 
-/** How often the agent CLI's request folder is read while its setting is on (cli.ts). */
-export const cliTiming = { ms: 150, retryMs: 5000 }
+/** How often the agent CLI's request folder is read while its setting is on (cli.ts); `fastMs` for `fastForMs` after a served request, as a command often sends more. */
+export const cliTiming = { ms: 150, retryMs: 5000, fastMs: 25, fastForMs: 2000 }
 
 /** The wait timer's longest step; tests shorten it to see a capped timer re-arm. */
 export const waitTiming = { maxMs: WAIT_TIMER_MAX_MS }
@@ -823,6 +823,17 @@ export default function activate(orca: OrcaWorkerApi): void {
   const byIdOrRef = (todos: readonly Todo[], key: string, moved?: RefState['moved']): Todo | undefined =>
     todos.find((t) => t.id === key) ?? findByRef(todos, key, { moved })
 
+  /** `byIdOrRef` (without moved addresses) for many keys, reading the list once. */
+  const namedIn = (todos: readonly Todo[], keys: readonly string[]): { key: string; todo: Todo | undefined }[] => {
+    const ids = new Map<string, Todo>()
+    const refs = new Map<string, Todo>()
+    for (const t of todos) {
+      if (!ids.has(t.id)) ids.set(t.id, t)
+      if (t.ref && !refs.has(t.ref)) refs.set(t.ref, t)
+    }
+    return keys.map((key) => ({ key, todo: ids.get(key) ?? refs.get(key.trim().toUpperCase()) }))
+  }
+
   /** The id of the to-do `key` (an id or address) names, or invalid_params naming `key`. */
   const idIn = (todos: readonly Todo[], key: string): string => {
     const todo = byIdOrRef(todos, key)
@@ -937,7 +948,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const known = (seen ?? {}) as Record<string, unknown[]>
     const now = at ?? Date.now()
     return change((todos) => {
-      const named = ids.map((key) => ({ key, todo: byIdOrRef(todos, key) }))
+      const named = namedIn(todos, ids)
       const stale = named.filter((n) => n.todo && Object.hasOwn(known, n.key) && !known[n.key].includes(n.todo.updatedAt))
       const kept = new Set(stale.map((n) => n.todo!.id))
       const found = named.flatMap((n) => (n.todo && !kept.has(n.todo.id) ? [n.todo.id] : []))
@@ -2979,6 +2990,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   let cliDir: string | null = null
   let cliFailing = ''
   let cliStopped = false
+  /** Until then the folder is read every `cliTiming.fastMs`. */
+  let cliFastUntil = 0
   // Start, stop and each pass run one after another.
   let cliWork: Promise<void> = Promise.resolve()
   const cliDo = (step: () => Promise<void>): Promise<void> =>
@@ -2999,6 +3012,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     // Asked again only when there is something to do, so a missed change never leaves an off channel answering.
     if (found.requests.length && (await cliOn())) {
       await serveRequests(cliDir, found.requests, async (name, data) => forCli.get(name)!(data))
+      cliFastUntil = Date.now() + cliTiming.fastForMs
     }
     if (found.leftovers.length) await sweep(cliDir, found.leftovers, Date.now())
   }
@@ -3009,12 +3023,13 @@ export default function activate(orca: OrcaWorkerApi): void {
         cliTimer = undefined
         armCli()
       })
-    }, cliTiming.ms)
+    }, Date.now() < cliFastUntil ? cliTiming.fastMs : cliTiming.ms)
   }
   const disarmCli = (): void => {
     clearTimeout(cliTimer)
     cliTimer = undefined
     cliDir = null
+    cliFastUntil = 0
   }
   /** The install id the pointer was written with in this run, so stopping takes it back and a run that wrote none reads no file. */
   let pointed: string | null = null

@@ -6,7 +6,9 @@ import {
   isWaiting,
   matchesScope,
   matchesStatus,
+  childrenOf,
   parentOf,
+  todoById,
   priorityCounts,
   sessionKey,
   STATUS_NAME,
@@ -174,10 +176,10 @@ const familyOf = (all: readonly Todo[], todo: Todo): Family => ({ parent: parent
 
 /** Whether `id` can become a sub-issue of `parentId`: one level deep, never itself. */
 export function canNest(todos: readonly Todo[], id: string, parentId: string): boolean {
-  const child = todos.find((t) => t.id === id)
-  const parent = todos.find((t) => t.id === parentId)
+  const child = todoById(todos, id)
+  const parent = todoById(todos, parentId)
   if (!child || !parent || id === parentId) return false
-  return parent.parentId === null && child.parentId !== parentId && !todos.some((t) => t.parentId === id)
+  return parent.parentId === null && child.parentId !== parentId && childrenOf(todos, id).length === 0
 }
 
 const labelsHtml = (todo: Todo, colors: Colors): string =>
@@ -731,13 +733,23 @@ export function listGroups(todos: readonly Todo[], current: Filter, query: strin
   const shown = visibleTodos(placed(todos, leaving), current, query, priority)
   if (current === 'waiting') return waitGroups(shown).map((g) => ({ key: `wait-${g.kind}`, items: g.items.map((t) => ({ t, child: false })) }))
   const shownIds = new Set(shown.map((t) => t.id))
+  // One pass, in shown order.
+  const kids = new Map<string, Todo[]>()
+  if (nested) {
+    for (const t of shown) {
+      if (t.parentId === null) continue
+      const siblings = kids.get(t.parentId)
+      if (siblings) siblings.push(t)
+      else kids.set(t.parentId, [t])
+    }
+  }
   // Nested: each top row brings its shown sub-issues along, and the group counts them all.
   return (['review', 'doing', 'ready', 'backlog', 'done'] as const)
     .map((status) => ({
       key: status,
       items: shown
         .filter((t) => t.status === status && !(nested && t.parentId !== null && shownIds.has(t.parentId)))
-        .flatMap((t) => [{ t, child: false }, ...(nested ? shown.filter((c) => c.parentId === t.id).map((c) => ({ t: c, child: true })) : [])])
+        .flatMap((t) => [{ t, child: false }, ...(kids.get(t.id) ?? []).map((c) => ({ t: c, child: true }))])
     }))
     .filter((g) => g.items.length > 0)
 }
@@ -757,6 +769,10 @@ export function capLimit(groups: readonly ListGroup[], limits: ReadonlyMap<strin
   }
   return null
 }
+
+/** The button under a list group or board column that draws the next `PAGE_ROWS`; `name` is read out with it. */
+const moreHtml = (key: string, hidden: number, name: string): string =>
+  `<button class="sec-more group-more" type="button" data-action="more-rows" data-value="${esc(key)}">Show more, ${hidden} hidden<span class="sr-only"> in ${esc(name)}</span></button>`
 
 /** Grouped by status once there is more than one; each group is a drop zone. `nested`: shown sub-issues sit under their shown parent instead of in their own group; `all`: every to-do, for parents out of scope. */
 export function listHtml(
@@ -807,10 +823,7 @@ export function listHtml(
     const end = cutAt(items, limits.get(key) ?? PAGE_ROWS)
     return {
       rows: items.slice(0, end).map((i) => row(i.t, i.child)).join(''),
-      more:
-        end < items.length
-          ? `<button class="sec-more group-more" type="button" data-action="more-rows" data-value="${esc(key)}">Show more, ${items.length - end} hidden<span class="sr-only"> in ${esc(name)}</span></button>`
-          : ''
+      more: end < items.length ? moreHtml(key, items.length - end, name) : ''
     }
   }
   // The Waiting tab groups by what each wait holds on, flat; a status drop makes no sense there, so no drop zones.
@@ -855,6 +868,12 @@ function cardHtml(todo: Todo, colors: Colors, showProject: boolean, leaving: str
 </article>`
 }
 
+/** The board's columns with every card, drawn or not, in order, empty ones too: `key` is `col-` and the status. */
+export function boardGroups(todos: readonly Todo[], query: string, priority: PriorityFilter, leaving: Leaving = new Map()): ListGroup[] {
+  const shown = visibleTodos(placed(todos, leaving), 'all', query, priority)
+  return STATUSES.map((status) => ({ key: `col-${status}`, items: shown.filter((t) => t.status === status).map((t) => ({ t, child: false })) }))
+}
+
 export function boardHtml(
   todos: readonly Todo[],
   query: string,
@@ -864,19 +883,20 @@ export function boardHtml(
   leaving: Leaving = new Map(),
   projectColors: Colors = {},
   all: readonly Todo[] = todos,
-  now: number = Date.now()
+  now: number = Date.now(),
+  limits: ReadonlyMap<string, number> = new Map()
 ): string {
-  const shown = visibleTodos(placed(todos, leaving), 'all', query, priority)
   const byId = new Map(todos.map((t) => [t.id, t]))
-  return STATUSES.map((status) => {
-    const items = shown.filter((t) => t.status === status)
-    const cards = items.map((t) => {
+  return boardGroups(todos, query, priority, leaving).map(({ key, items }) => {
+    const status = key.slice('col-'.length) as Todo['status']
+    const end = cutAt(items, limits.get(key) ?? PAGE_ROWS)
+    const cards = items.slice(0, end).map(({ t }) => {
       const real = byId.get(t.id) ?? t
       return cardHtml(real, colors, showProject, leaveClass(leaving, t.id, real !== t), projectColors, familyOf(all, real), now)
     })
     return `<section class="column" aria-labelledby="column-${esc(status)}">
   <h2 class="column-head" id="column-${esc(status)}" data-color="${esc(STATUS_COLOR[status])}" aria-label="${esc(STATUS_NAME[status])}, ${countName(items.length)}"><span class="dot"></span>${esc(STATUS_NAME[status])}<span class="n">${items.length}</span></h2>
-  <div class="column-items" data-drop-status="${esc(status)}">${cards.join('') || '<p class="column-empty">Drop here</p>'}</div>
+  <div class="column-items" data-drop-status="${esc(status)}">${cards.join('') || '<p class="column-empty">Drop here</p>'}</div>${end < items.length ? moreHtml(key, items.length - end, STATUS_NAME[status]) : ''}
 </section>`
   }).join('')
 }

@@ -482,6 +482,21 @@ export function updateTodo(
 ): { todos: Todo[]; todo: Todo } | null {
   const old = todos.find((t) => t.id === id)
   if (!old) return null
+  const todo = patched(old, patch, now, by, {
+    project: (name) => canonicalProject(todos.filter((t) => t.id !== id), name),
+    top: (status) => edgeOrder(todos, status, 'first', id)
+  })
+  return { todos: todos.map((t) => (t.id === id ? todo : t)), todo }
+}
+
+/** `old` with `patch`: the rule of `updateTodo`, which asks the list only for a project's spelling and a column's top. */
+function patched(
+  old: Todo,
+  patch: TodoPatch,
+  now: number,
+  by: ChangeBy,
+  list: { project: (name: string) => string; top: (status: Status) => number }
+): Todo {
   const { wait, doneBy, codeFolder, due, repeat, ...rest } = patch
   const todo: Todo = { ...old, ...rest }
   if (due) todo.due = due
@@ -492,9 +507,9 @@ export function updateTodo(
   else if (wait === null) delete todo.wait
   if (codeFolder) todo.codeFolder = codeFolder
   else if (codeFolder === null) delete todo.codeFolder
-  if (patch.project) todo.project = canonicalProject(todos.filter((t) => t.id !== id), patch.project)
+  if (patch.project) todo.project = list.project(patch.project)
   if (patch.status && patch.status !== old.status) {
-    todo.order = edgeOrder(todos, patch.status, 'first', id)
+    todo.order = list.top(patch.status)
     todo.doneAt = patch.status === 'done' ? now : null
     if (patch.status === 'done' && doneBy) todo.doneBy = doneBy
     else delete todo.doneBy
@@ -503,7 +518,7 @@ export function updateTodo(
   }
   const keys = Object.keys(patch) as (keyof TodoPatch)[]
   if (keys.some((k) => JSON.stringify(todo[k]) !== JSON.stringify(old[k]))) todo.updatedAt = now
-  return { todos: todos.map((t) => (t.id === id ? todo : t)), todo }
+  return todo
 }
 
 /** What a bulk edit can set on every to-do it names; null clears. */
@@ -527,17 +542,50 @@ export function bulkChanges(todo: Todo, change: BulkChange): boolean {
  * delete does; a patch is the user's own change to each, as `updateTodo` makes it. `found`: the ids that named a to-do, once each.
  */
 export function bulkTodos(todos: readonly Todo[], ids: readonly string[], change: BulkChange, now: number): { todos: Todo[]; found: string[] } {
-  const here = new Set(todos.map((t) => t.id))
-  const found = [...new Set(ids)].filter((id) => here.has(id))
+  const at = new Map<string, number>()
+  for (const [i, t] of todos.entries()) {
+    const id = t.id
+    if (!at.has(id)) at.set(id, i)
+  }
+  const found = [...new Set(ids)].filter((id) => at.has(id))
   if ('delete' in change) {
     const gone = new Set(found)
     const kept = todos.filter((t) => !gone.has(t.id)).map((t) => (t.parentId && gone.has(t.parentId) ? { ...t, parentId: null } : t))
     return { todos: kept, found }
   }
+  // What `updateTodo` would ask the whole list for each time, kept up to date instead: the column's lowest order, and the
+  // first two to-dos in the named project (a to-do takes the spelling of the first one that is not itself).
+  const { status, project } = change.patch
+  const next = [...todos]
+  let lowest = Infinity
+  if (status) for (const t of next) if (t.status === status) lowest = Math.min(lowest, t.order)
+  const name = project?.toLowerCase()
+  let first = Infinity
+  let second = Infinity
+  const inProject = (i: number): void => {
+    if (i === first || i === second) return
+    if (i < first) [first, second] = [i, first]
+    else if (i < second) second = i
+  }
+  if (name) for (const [i, t] of next.entries()) if (second === Infinity && t.project?.toLowerCase() === name) inProject(i)
+  const changed = new Map<string, Todo>()
   // Last first: a new status puts each at the top of its column, so they end up in the order given.
-  let next = [...todos]
-  for (const id of [...found].reverse()) next = updateTodo(next, id, change.patch, now, { answer: true })?.todos ?? next
-  return { todos: next, found }
+  for (const id of [...found].reverse()) {
+    const i = at.get(id)!
+    const old = next[i]
+    const todo = patched(old, change.patch, now, { answer: true }, {
+      project: (given) => {
+        const other = first === i ? second : first
+        return other === Infinity ? given : next[other].project!
+      },
+      top: () => (lowest === Infinity ? 0 : lowest - 1)
+    })
+    next[i] = todo
+    changed.set(id, todo)
+    if (status && old.status !== status) lowest = todo.order
+    if (name) inProject(i)
+  }
+  return { todos: next.map((t) => changed.get(t.id) ?? t), found }
 }
 
 /** Every checklist box outside fenced code, unticked. */
@@ -1095,13 +1143,36 @@ export function todoChecklist(todo: Todo): { done: number; total: number } {
   return { done: a.done + b.done, total: a.total + b.total }
 }
 
+type Families = { byId: Map<string, Todo>; children: Map<string, Todo[]> }
+
+/** Built once per list, as every card asks. A list is never changed in place (a change makes a new one), so it stays true. */
+const families = new WeakMap<readonly Todo[], Families>()
+
+function familiesOf(todos: readonly Todo[]): Families {
+  let found = families.get(todos)
+  if (found) return found
+  found = { byId: new Map(), children: new Map() }
+  for (const t of todos) {
+    if (!found.byId.has(t.id)) found.byId.set(t.id, t)
+    const parent = t.parentId
+    if (parent === null) continue
+    const siblings = found.children.get(parent)
+    if (siblings) siblings.push(t)
+    else found.children.set(parent, [t])
+  }
+  for (const siblings of found.children.values()) siblings.sort((a, b) => a.createdAt - b.createdAt)
+  families.set(todos, found)
+  return found
+}
+
+export const todoById = (todos: readonly Todo[], id: string): Todo | undefined => familiesOf(todos).byId.get(id)
+
 /** A to-do's sub-issues, oldest first. */
-export const childrenOf = (todos: readonly Todo[], id: string): Todo[] =>
-  todos.filter((t) => t.parentId === id).sort((a, b) => a.createdAt - b.createdAt)
+export const childrenOf = (todos: readonly Todo[], id: string): Todo[] => [...(familiesOf(todos).children.get(id) ?? [])]
 
 /** The to-do `todo` is a sub-issue of, if it still exists. */
 export const parentOf = (todos: readonly Todo[], todo: Todo): Todo | null =>
-  todo.parentId ? (todos.find((t) => t.id === todo.parentId) ?? null) : null
+  todo.parentId ? (familiesOf(todos).byId.get(todo.parentId) ?? null) : null
 
 /** Why `childId` cannot be a sub-issue of `parentId` (one level, never itself), or null when it can. */
 export function parentProblem(todos: readonly Todo[], childId: string, parentId: string): string | null {

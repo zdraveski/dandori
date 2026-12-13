@@ -218,6 +218,23 @@ test('next: a ready child first, else first backlog child by step number', async
   assert.equal(writes(list).length, 0)
 })
 
+test('next reads the list once, and asks for the parent only when the list does not have its ref', async () => {
+  const list = build()
+  assert.equal((await dandori(['next', 'ar-26'], list)).code, 0)
+  assert.deepEqual(list.calls.map(([n]) => n), ['todos.list'])
+  // A moved ref is in no list entry: todos.get still finds it.
+  const get = list.request
+  const moved = { ...list, request: (name, data) => get(name, name === 'todos.get' && data.ref === 'OLD-1' ? { ref: 'AR-26' } : data) }
+  list.calls.length = 0
+  const { code, out } = await dandori(['next', 'OLD-1'], moved)
+  assert.equal(code, 0)
+  assert.match(out, /AR-24/)
+  assert.deepEqual(list.calls.map(([n]) => n), ['todos.list', 'todos.get'])
+  const unknown = await dandori(['next', 'ZZ-9'], list)
+  assert.equal(unknown.code, 1)
+  assert.match(unknown.err, /no task ZZ-9/)
+})
+
 test('next resumes a doing child before handing out a new step', async () => {
   const list = build() // AR-24 is doing, AR-14 is the first backlog step
   const { code, out } = await dandori(['next', 'AR-26'], list)

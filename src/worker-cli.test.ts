@@ -19,6 +19,8 @@ afterEach(async () => {
   workerModule.reportInbox.home = null
   workerModule.cliTiming.ms = 150
   workerModule.cliTiming.retryMs = 5000
+  workerModule.cliTiming.fastMs = 25
+  workerModule.cliTiming.fastForMs = 2000
   cliFiles.rename = rename
   if (dir) await rm(dir, { recursive: true, force: true })
   dir = undefined
@@ -325,4 +327,23 @@ test('a channel that could not be set up is tried again', async () => {
   await rm(`${dir}/.dandori`)
   await ready()
   assert.equal((await ask('todos.add', { text: 'Fix login' })).ok, true)
+})
+
+test('after a served request the channel looks again sooner for a while, then goes back', async () => {
+  await mount()
+  await ready()
+  const answered = async (name: string): Promise<boolean> => (await files()).includes(`${name}.res.json`)
+  workerModule.cliTiming.ms = 700
+  workerModule.cliTiming.fastMs = 10
+  workerModule.cliTiming.fastForMs = 600
+  const first = await put(request('todos.add', { text: 'One' }))
+  assert.ok(await until(() => answered(first)))
+  const next = await put(request('todos.add', { text: 'Two' }))
+  assert.ok(await until(() => answered(next), 400), 'answered well inside the slow 700 ms')
+  // Past the window, the pass already armed fast runs once more and arms a slow one.
+  await sleep(800)
+  const late = await put(request('todos.add', { text: 'Three' }))
+  await sleep(200)
+  assert.equal(await answered(late), false, 'back to the slow pace')
+  assert.ok(await until(() => answered(late)))
 })

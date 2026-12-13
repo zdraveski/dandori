@@ -73,6 +73,7 @@ import { continueList, lineBox, lineEndOffset } from './markdown'
 import {
   agentItems,
   agentName,
+  boardGroups,
   boardHtml,
   detailsAgentHtml,
   detailsDatesHtml,
@@ -191,6 +192,7 @@ import { bulkItems, bulkPatchOf, bulkText, leftText, pickBarHtml, rangeOf } from
 import { viewSettings } from './view-settings'
 import { startSections } from './sections'
 import { startClock } from './clock'
+import { readEach, together } from './startup'
 import { startLiveTools } from './livetools'
 import { enteredRows, freedIds, waitingIds } from './motion'
 import { barShot, calm, dotStates, exitGhost, growBar, measure, play, popChangedDots, slidePill, stop, tokens, type KeyOf, type PlayOptions, type Shot } from './flip'
@@ -788,23 +790,24 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     }
   }
 
-  /** Rows shown per list group past the first PAGE_ROWS; kept while the panel is open, never saved. */
+  /** Rows shown per list group or board column (`col-` keys) past the first PAGE_ROWS; kept while the panel is open, never saved. */
   const limits = new Map<string, number>()
   /** The to-do whose row was drawn when its details opened, so Back still draws it. */
   let backRow: string | null = null
-  const groupsNow = (all: readonly Todo[] = scoped()) => listGroups(all, listFilter(), query, priority, leaving, ui.subs === 'parent')
-  /** Whether the list holds `todo` behind a "Show more" (it may not be loaded yet). */
-  const capped = (todo: Todo): boolean =>
-    layoutNow() !== 'board' && capLimit(groupsNow(findTodo(todo.id) ? scoped() : [...scoped(), todo]), limits, todo.id) !== null
-  /** Raises its group's limit so the list draws `id`; true when the next render has to. */
+  const groupsNow = (all: readonly Todo[] = scoped()) =>
+    layoutNow() === 'board' ? boardGroups(all, query, priority, leaving) : listGroups(all, listFilter(), query, priority, leaving, ui.subs === 'parent')
+  /** Whether the list or board holds `todo` behind a "Show more" (it may not be loaded yet). */
+  const capped = (todo: Todo): boolean => capLimit(groupsNow(findTodo(todo.id) ? scoped() : [...scoped(), todo]), limits, todo.id) !== null
+  /** Raises its group's limit so the list or board draws `id`; true when the next render has to. */
   function uncap(id: string): boolean {
-    const more = layoutNow() === 'board' ? null : capLimit(groupsNow(), limits, id)
+    const more = capLimit(groupsNow(), limits, id)
     if (more) limits.set(more.key, more.limit)
     return more !== null
   }
-  /** Every row of the list group a zone draws, hidden ones too, for a move; null outside the list. */
+  /** Every row or card of the list group or board column a zone draws, hidden ones too, for a move; null outside both. */
   function groupSlots(zone: HTMLElement, status: string): { id: string; child: boolean; leaving: boolean }[] | null {
-    const group = zone.closest('#list') ? groupsNow().find((g) => g.key === status) : undefined
+    const name = zone.closest('#board') ? `col-${status}` : zone.closest('#list') ? status : null
+    const group = name === null ? undefined : groupsNow().find((g) => g.key === name)
     return group ? group.items.map((i) => ({ id: i.t.id, child: i.child, leaving: leaving.has(i.t.id) })) : null
   }
 
@@ -885,7 +888,12 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     paint(addNote, added)
     addNote.hidden = added === ''
     board.hidden = !asBoard
-    if (asBoard) paintHeld(board, (l) => boardHtml(inScope, query, priority, colors, showProject, l, marks, todos))
+    if (asBoard) {
+      // A focused card an edit or a sync pushed past its column's limit stays drawn.
+      const focusedCard = document.activeElement?.closest<HTMLElement>('#board [data-drag-id]:not(.is-leaving)')?.dataset.dragId
+      if (focusedCard) uncap(focusedCard)
+      paintHeld(board, (l) => boardHtml(inScope, query, priority, colors, showProject, l, marks, todos, Date.now(), limits))
+    }
     if (listView && tabs && list && foot) {
       // The panel swaps the list for the details; the board tab's details are a drawer over it.
       listView.hidden = mode === 'panel' ? !detailsView.hidden : asBoard
@@ -2501,6 +2509,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   /** One read at a time, in order: a list in parts takes several, and an older one must not land last. */
   let loading: Promise<void> = Promise.resolve()
+  /** Settles once the preferences are read (`start`): a draw before that would show the default layout and colours. */
+  let prefsIn: Promise<unknown> = Promise.resolve()
   function loadTodos(): Promise<void> {
     loading = loading.then(readTodos, readTodos)
     return loading
@@ -2515,6 +2525,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       orca.storage.get(CONFLICTS_KEY),
       orca.storage.get(REFS_KEY)
     ])
+    await prefsIn
     todos = deletion.hide(parseTodos(stored))
     projects = parseProjects(records)
     statuses = parseFolderStatuses(status)
@@ -3095,14 +3106,16 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       }
       case 'more-rows': {
         const key = value ?? ''
-        const rows = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#list [data-drag-id]')]
+        const region = key.startsWith('col-') ? '#board' : '#list'
+        const rows = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>(`${region} [data-drag-id]`)]
         const before = new Set(rows().map((r) => r.dataset.dragId))
         const inGroup = new Set(groupsNow().find((g) => g.key === key)?.items.map((i) => i.t.id))
         limits.set(key, (limits.get(key) ?? PAGE_ROWS) + PAGE_ROWS)
         render()
         // On to the first row that appeared: the button moved down, or is gone.
         const first = rows().find((r) => inGroup.has(r.dataset.dragId ?? '') && !before.has(r.dataset.dragId))
-        first?.querySelector<HTMLElement>('.title')?.focus()
+        // A card takes the focus itself; a row's title does.
+        ;(first?.querySelector<HTMLElement>('.title') ?? first)?.focus()
         break
       }
       case 'show-added':
@@ -4287,14 +4300,38 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     )
   }
 
-  async function start(): Promise<void> {
-    ui = parseUi(await orca.storage.get(UI_KEY))
+  let prefsLost = false
+
+  /** What the first draw reads besides the to-dos (the layout, tag colours and settings), all at once. */
+  async function readPrefs(): Promise<void> {
+    const { values, error } = await readEach([
+      orca.storage.get(UI_KEY),
+      orca.storage.get(TAG_COLORS_KEY),
+      orca.settings.get(NOTES_SETTING),
+      orca.settings.get(NOTIFICATIONS_SETTING),
+      orca.settings.get(REPORTS_SETTING),
+      orca.settings.get(CLI_SETTING)
+    ])
+    const [stored, tags, notes, notify, reports, cli] = values
+    ui = parseUi(stored)
+    colors = parseTagColors(tags)
+    notesEnabled = notes !== false
+    notifyEnabled = notify !== false
+    reportsEnabled = reports === true
+    cliEnabled = cli === true
     loadFollow()
-    colors = parseTagColors(await orca.storage.get(TAG_COLORS_KEY))
-    notesEnabled = (await orca.settings.get(NOTES_SETTING)) !== false
-    notifyEnabled = (await orca.settings.get(NOTIFICATIONS_SETTING)) !== false
-    reportsEnabled = (await orca.settings.get(REPORTS_SETTING)) === true
-    cliEnabled = (await orca.settings.get(CLI_SETTING)) === true
+    if (error !== undefined) {
+      prefsLost = true
+      throw error
+    }
+  }
+
+  async function start(): Promise<void> {
+    // The to-dos load meanwhile; no draw of them comes before the preferences (readTodos waits for `prefsIn`).
+    const started = together(readPrefs, (ready) => {
+      prefsIn = ready
+      return loadTodos()
+    })
     void orca.plugin.request('cli.info').then(
       (result) => {
         const { command } = fieldsOf(result)
@@ -4303,7 +4340,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       },
       () => undefined
     )
-    await loadTodos()
+    await started
     if (mode === 'panel') watchAgents()
     loadOffers()
     void loadDefaultFolder()
@@ -4311,5 +4348,5 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (mode === 'panel' && fieldsOf(await orca.plugin.request('guide.firstRun').catch(() => null)).show === true) openPage('guide')
   }
 
-  start().catch((error: unknown) => showFailure(error, 'Could not load the to-dos.'))
+  start().catch((error: unknown) => showFailure(error, prefsLost ? 'Could not load the settings.' : 'Could not load the to-dos.'))
 }

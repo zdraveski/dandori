@@ -4,6 +4,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Changed
+
+- Faster: the panel opens sooner, agent commands answer quicker, and large lists and bulk edits are snappier.
+- A board column draws 100 cards, with **Show more** for the rest, so a large board opens and responds much faster.
+
 ## [0.7.2] - 2026-12-13
 
 ### Changed

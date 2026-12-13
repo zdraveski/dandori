@@ -704,3 +704,20 @@ test('a stored colour map with an Object property name loads and reads safely', 
   assert.equal(tagColor('__proto__', colors), 'red')
   assert.equal(typeof tagColor('valueOf', colors), 'string')
 })
+
+test('sub-issue lookups read each to-do once per list, however many are asked', () => {
+  let reads = 0
+  const make = (id: string, parentId: string | null, createdAt: number): Todo =>
+    ({ id, createdAt, status: 'ready', get parentId() { return reads++, parentId } }) as Todo
+  const todos = [make('p', null, 1), make('q', null, 2), make('b', 'p', 5), make('a', 'p', 3), make('c', 'q', 4), make('orphan', 'gone', 6)]
+  for (let i = 0; i < 50; i++) for (const t of todos) childrenOf(todos, t.id), parentOf(todos, t)
+  assert.ok(reads <= 700, `read ${reads} times`)
+  assert.deepEqual(childrenOf(todos, 'p').map((t) => t.id), ['a', 'b'])
+  assert.deepEqual(childrenOf(todos, 'gone').map((t) => t.id), ['orphan'])
+  assert.deepEqual(childrenOf(todos, 'a'), [])
+  assert.equal(parentOf(todos, todos[2]), todos[0])
+  assert.equal(parentOf(todos, todos[5]), null)
+  // The caller gets its own list.
+  childrenOf(todos, 'p').pop()
+  assert.equal(childrenOf(todos, 'p').length, 2)
+})

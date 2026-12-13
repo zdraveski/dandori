@@ -2,7 +2,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
-import { bulkChanges, bulkTodos, type Todo } from './model'
+import { bulkChanges, bulkTodos, updateTodo, type BulkPatch, type Todo } from './model'
 import * as workerModule from './worker'
 import { pendingDelete } from './ui/pending-delete'
 
@@ -290,4 +290,43 @@ test('a delete right after the panel’s own edit deletes; one after someone els
   pending.commit()
   assert.deepEqual(((await sent) as { skipped?: unknown[] }).skipped, [theirs.id])
   assert.deepEqual((await all()).map((t) => t.id), [theirs.id])
+})
+
+test('bulk rule: the one pass gives what updateTodo gives one at a time, on a mixed list', () => {
+  const before = [
+    todo('a', { order: 3, project: 'web', status: 'review', notes: 'Needs you: a key' }),
+    todo('b', { order: -2, status: 'doing' }),
+    todo('c', { order: 1, project: 'WEB', repeat: '1w', due: '2027-01-05' }),
+    todo('d', { order: 2, parentId: 'a', priority: 'high' }),
+    todo('e', { order: 5, status: 'done', doneAt: 7, doneBy: 'me' }),
+    todo('f', { order: 4, project: 'Web', parentId: 'a' }),
+    todo('g', { status: 'backlog', order: 0, project: 'Other' })
+  ]
+  const changes: BulkPatch[] = [
+    { status: 'doing' },
+    { status: 'done' },
+    { status: 'review', priority: 'low' },
+    { project: 'wEb' },
+    { project: 'New', status: 'ready' },
+    { project: null, due: null },
+    { due: '2027-02-02', priority: null }
+  ]
+  const picks = [['a'], ['c', 'a', 'e'], ['g', 'f', 'd', 'c', 'b', 'a'], ['a', 'a', 'gone', 'b'], ['e', 'g'], ['f', 'c']]
+  for (const patch of changes) {
+    for (const ids of picks) {
+      let old = before
+      for (const id of [...new Set(ids)].reverse()) old = updateTodo(old, id, patch, 100, { answer: true })?.todos ?? old
+      assert.deepEqual(bulkTodos(before, ids, { patch }, 100).todos, old, JSON.stringify({ patch, ids }))
+    }
+  }
+})
+
+test('bulk rule: a large change reads the list a fixed number of times, not once per to-do named', () => {
+  let reads = 0
+  const many = Array.from({ length: 300 }, (_, i) => {
+    const plain = todo(`t${i}`, { order: i })
+    return Object.defineProperty(plain, 'id', { enumerable: true, get: () => (reads++, `t${i}`) })
+  })
+  bulkTodos(many, Array.from({ length: 300 }, (_, i) => `t${i}`), { patch: { status: 'done', project: 'Web' } }, 100)
+  assert.ok(reads < 300 * 10, `read ${reads} times`)
 })

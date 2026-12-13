@@ -362,8 +362,9 @@ export async function run(argv, { request, env = {}, out, err }) {
       }
       case 'next': {
         const [ref] = exactly(args, 1, 'next PARENT')
-        const parent = await resolve(ref)
         const list = await all()
+        // Only a ref the list does not have (moved, or wrong) needs a second request.
+        const parent = list.find((t) => t.ref && t.ref === ref.trim().toUpperCase()) ?? (await resolve(ref))
         const kids = childrenOf(list, parent.id)
         // A leaf (a step, or a mistyped ref) must not read as a finished build.
         if (!kids.length) throw new UsageError(`${parent.ref} has no steps`)
