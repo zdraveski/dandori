@@ -1,5 +1,5 @@
 // Pure HTML builders for the Notes pane; notes.ts wires the events (`data-note-action`).
-import type { Note } from '../notes'
+import { SPLIT_MAX, SPLIT_MIN, type Note } from '../notes'
 import { esc, renderMarkdown } from './markdown'
 import { ago, COPY } from './view'
 
@@ -12,6 +12,26 @@ const TRASH = icon('<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5
 
 const iconButton = (action: string, label: string, svg: string): string =>
   `<button class="notes-btn" type="button" data-note-action="${action}" title="${label}" aria-label="${label}">${svg}</button>`
+
+/**
+ * The pane at rest. Empty (loaded, with no notes, none being written and no deleted one waiting on Undo), it takes its
+ * natural height, one line under the header, so it has no split to drag; collapsed or turned off, it has no divider either.
+ * Until the notes load, and while Undo can bring the last one back, it keeps its split, so it does not jump.
+ */
+export function notesFold(at: { enabled: boolean; collapsed: boolean; count: number; editing: boolean; undoPending: boolean; loaded: boolean }): {
+  collapsed: boolean
+  empty: boolean
+  dividerHidden: boolean
+} {
+  const empty = at.loaded && !at.count && !at.editing && !at.undoPending
+  return { collapsed: at.collapsed, empty, dividerHidden: !at.enabled || at.collapsed || empty }
+}
+
+/** The divider's value for a screen reader: the notes' share of the panel's height, in percent. */
+export const splitAria = (split: number): Record<string, string> => {
+  const percent = (n: number): string => String(Math.round(n * 100))
+  return { 'aria-valuemin': percent(SPLIT_MIN), 'aria-valuemax': percent(SPLIT_MAX), 'aria-valuenow': percent(split), 'aria-valuetext': `Notes ${percent(split)}%` }
+}
 
 export const notesToggleTitle = (collapsed: boolean): string => (collapsed ? 'Show notes' : 'Hide notes')
 

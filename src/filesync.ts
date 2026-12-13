@@ -33,6 +33,16 @@ export async function ensureFile(path: string, text: string): Promise<void> {
   if ((await readText(path)) === null) await writeAtomic(path, text)
 }
 
+/** Saves `text` at `path`, or at `-2`, `-3`, … beside it when a file there holds other text; returns where it is. */
+export async function saveBeside(path: string, text: string): Promise<string> {
+  for (let n = 1; ; n++) {
+    const candidate = n === 1 ? path : path.replace(/\.md$/, `-${n}.md`)
+    const held = await readText(candidate)
+    if (held === null) await writeAtomic(candidate, text)
+    if (held === null || held === text) return candidate
+  }
+}
+
 export const removeFile = (path: string): Promise<void> => rm(path, { force: true })
 
 /** `path`'s mtime and `mtime:size` stamp, or null when it does not exist: a different stamp is a change. */

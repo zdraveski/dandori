@@ -3,7 +3,7 @@ import { isListFile, parseList } from './listfile'
 import { isSkippedFile, parseTodoFile, TODO_DIR } from './todofile'
 
 /**
- * A folder Kanso offers. `path` is repo-relative, `files` counts its `.md`. `todos`, `kanso` (with an id and ref, or a
+ * A folder Dandori offers. `path` is repo-relative, `files` counts its `.md`. `todos`, `kanso` (with an id and ref, or a
  * list item with an address), `convert` (read but not a to-do) and `lists` (list files, whose items count as to-dos)
  * describe only the files actually read. `sampled` is present only when fewer than `files` were read: then the counts
  * cover `sampled` files and the rest are unchecked, so the UI should show the file count instead of claiming
@@ -89,7 +89,7 @@ const strip = ({ path, files, todos, kanso, convert, lists, sampled }: FolderSug
   ...(sampled === undefined ? {} : { sampled })
 })
 
-/** Folders worth offering (holding to-dos, named like to-dos, or `.kanso/todos`), best first: Kanso files, then mostly to-dos (front matter first), then `.kanso/todos`, then the rest; the current folder always stays. */
+/** Folders worth offering (holding to-dos, named like to-dos, or `.kanso/todos`), best first: Dandori files, then mostly to-dos (front matter first), then `.kanso/todos`, then the rest; the current folder always stays. */
 export function rankFolders(dirs: readonly DirSample[], current: string | null): FolderSuggestion[] {
   const counted = dirs.map(count)
   const candidates = counted.filter((d) => d.todos > 0 || (d.named && d.files > 0) || d.path === TODO_DIR)

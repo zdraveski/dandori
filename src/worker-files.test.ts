@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import type { Todo } from './model'
 import type { ProjectInfo } from './projects'
-import type { Conflict, RefreshSummary } from './todofile'
+import { type RefreshSummary, textHash, Conflict } from './todofile'
 import * as workerModule from './worker'
 
 /** The folder's files once the debounced writes match `want`, or as they are after 5 s. */
@@ -28,6 +28,7 @@ async function until(done: () => Promise<boolean> | boolean, why: string): Promi
 }
 
 let worker: TestWorker | undefined
+
 let dir: string | undefined
 afterEach(async () => {
   await worker?.deactivate()
@@ -36,8 +37,10 @@ afterEach(async () => {
 })
 
 const invalid = (e: unknown): boolean => e instanceof Error && 'code' in e && e.code === 'invalid_params'
+
 const conflicts = (): Record<string, Conflict> =>
   (worker!.host.data().storage['folders.conflicts'] as Record<string, Conflict> | undefined) ?? {}
+
 const listing = (path: string, project = 'web') => ({
   workspaces: [{ id: 'wt1', kind: 'worktree', name: 'main', project, projectId: 'p1', path, branch: 'main', hostId: 'local' }],
   truncated: false
@@ -61,7 +64,8 @@ test('every to-do gets a per-project ref; old ones are migrated oldest first; to
   assert.equal('file' in ((await worker.request('todos.get', { ref: 'WEB-1' })) as object), false)
   const moved = (await worker.request('todos.update', { id: 'a', project: 'api' })) as Todo
   assert.equal(moved.ref, 'API-1')
-  const bad: Record<string, string>[] = [{}, { ref: 'WEB-1' }, { id: 'missing' }]
+  assert.equal(((await worker.request('todos.get', { ref: 'WEB-1' })) as Todo).id, 'a', 'the address it gave up still finds it')
+  const bad: Record<string, string>[] = [{}, { ref: 'WEB-9' }, { id: 'missing' }]
   for (const input of bad) await assert.rejects(worker.request('todos.get', input), invalid)
   await assert.rejects(worker.request('todos.refresh'), invalid)
 })
@@ -95,12 +99,12 @@ test('send to session: lists running agents everywhere, pastes the hand-off (sho
   await worker.request('todos.update', { id: a.id, description: 'Line one\nLine two' })
   const sent = (await worker.request('todos.send', { id: a.id, terminalId: 'term_1' })) as Todo
   assert.deepEqual(worker.host.callsOf('terminal.sendText'), [
-    { terminalId: 'term_1', text: '\x1b[200~Todo Kanso to-do WEB-1: Fix login\r\rLine one\rLine two\x1b[201~', enter: true }
+    { terminalId: 'term_1', text: 'Work on this to-do: \x1b[200~Dandori to-do WEB-1: Fix login\r\rLine one\rLine two\x1b[201~', enter: true }
   ])
   assert.deepEqual(worker.host.callsOf('terminal.focus'), [], 'already in the focused workspace')
   assert.equal(sent.status, 'doing')
   assert.deepEqual(
-    sent.sessions.map(({ at: _, ...s }) => s),
+    sent.sessions.map(({ at: _, startedAt: _start, ...s }) => s),
     [{ workspaceId: 'wt1', workspace: 'web', branch: 'main', agent: 'claude', terminalId: 'term_1', sessionId: 's1', state: 'working' }]
   )
   focused = []
@@ -128,7 +132,7 @@ test('a connected project writes <REF>.md in its folder, Refresh reads edits and
 
   await writeFile(
     `${todos}/WEB-1.md`,
-    `${text.replace('status: ready', 'status: review')}\nRepro steps\n\n## Notes\n\nfrom the file\n`
+    `${text.replace('status: ready', 'status: review').replace('## Notes\n', 'Repro steps\n\n## Notes\n\nfrom the file\n')}`
   )
   await rm(`${todos}/WEB-2.md`)
   await writeFile(`${todos}/idea.md`, '---\ntitle: From an agent\n---\n')
@@ -313,7 +317,7 @@ test('a file renamed outside is not recreated by a write; its to-do follows the 
   assert.match(await readFile(renamed, 'utf8'), /^title: Fix login$/m)
 })
 
-test('an outside rewrite without priority or dates keeps the Kanso edit and the body, with no empty Notes heading', async () => {
+test('an outside rewrite without priority or dates keeps the Dandori edit and the body', async () => {
   dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing(dir) } }) })
   const a = (await worker.request('todos.add', { text: 'Fix login +web' })) as Todo
@@ -329,7 +333,7 @@ test('an outside rewrite without priority or dates keeps the Kanso edit and the 
   assert.match(text, /^priority: low$/m, 'the file did not change the priority: Kanso keeps its own')
   assert.match(text, /Agent edit 2/)
   assert.equal(/1970-01-01/.test(text), false, 'never the epoch')
-  assert.equal(/^## Notes$/m.test(text), false, 'no heading for empty notes')
+  assert.match(text, /^## Notes$/m, 'the heading is written even with empty notes')
   const todo = (await worker.request('todos.get', { id: a.id })) as Todo
   assert.deepEqual([todo.priority, todo.description], ['low', 'Agent edit 2'])
   assert.ok(todo.createdAt > 0)
@@ -381,6 +385,104 @@ test('a Kanso edit pending when the folder is read again survives the read', asy
   assert.deepEqual([todo.title, todo.priority], ['Fix login on Safari', 'low'])
 })
 
+/** A connected `web` with three to-dos in files, and a wait for the write pass to leave just `want`. */
+async function threeFiles(others: string[] = []) {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const folder = `${dir}/.kanso/todos`
+  // `others`: more repositories open in Orca, each a folder of that name below `dir`.
+  const workspaces = [...listing(dir).workspaces, ...others.flatMap((name) => listing(`${dir}/${name}`, name).workspaces)]
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': { workspaces, truncated: false } } }) })
+  const [a, b, c] = [] as Todo[]
+  const added: Todo[] = [a, b, c]
+  for (const [i, title] of ['One', 'Two', 'Three'].entries()) added[i] = (await worker.request('todos.add', { text: `${title} +web` })) as Todo
+  await worker.request('projects.connect', { name: 'web' })
+  const edit = async (name: string, line: string): Promise<string> => {
+    const text = `${await readFile(`${folder}/${name}`, 'utf8')}${line}\n`
+    await writeFile(`${folder}/${name}`, text)
+    return text
+  }
+  return { folder, added, edit, host: worker }
+}
+
+test('a removed to-do whose file was edited outside keeps the file; an unedited one is deleted', async () => {
+  const { folder, added: [one, two], edit, host } = await threeFiles()
+  const edited = await edit('WEB-1.md', 'typed in an editor')
+  // A line ending rewrite (git) is not an edit.
+  await writeFile(`${folder}/WEB-2.md`, (await readFile(`${folder}/WEB-2.md`, 'utf8')).replace(/\n/g, '\r\n'))
+  await host.request('todos.remove', { id: one.id })
+  await host.request('todos.remove', { id: two.id })
+  assert.deepEqual(await settledFiles(folder, ['WEB-1.md', 'WEB-3.md']), ['WEB-1.md', 'WEB-3.md'])
+  assert.equal(await readFile(`${folder}/WEB-1.md`, 'utf8'), edited)
+  assert.deepEqual(host.refusals, [])
+})
+
+test('Refresh reports a to-do that came back from a kept file, and deleting it again removes the file', async () => {
+  const { folder, added: [one], edit, host } = await threeFiles()
+  await edit('WEB-1.md', 'typed in an editor')
+  await host.request('todos.remove', { id: one.id })
+  await host.request('todos.remove', { id: 'WEB-2' })
+  await settledFiles(folder, ['WEB-1.md', 'WEB-3.md'])
+  assert.deepEqual(await host.request('todos.refresh'), {
+    added: 1,
+    updated: 0,
+    removed: 0,
+    errors: [],
+    kept: [{ file: `${folder}/WEB-1.md`, note: 'WEB-1 was deleted in Dandori; its file was still there, so it is back. Delete it again to remove both' }]
+  })
+  await host.request('todos.remove', { id: 'WEB-1' })
+  assert.deepEqual(await settledFiles(folder, ['WEB-3.md']), ['WEB-3.md'])
+})
+
+test('Clear done keeps a file edited outside, even one with only a new front matter key', async () => {
+  const { folder, added: [one, two], host } = await threeFiles()
+  await host.request('todos.update', { id: one.id, status: 'done' })
+  await host.request('todos.update', { id: two.id, status: 'done' })
+  const read = (name: string): Promise<string> => readFile(`${folder}/${name}`, 'utf8')
+  for (let i = 0; i < 100 && !(await read('WEB-2.md')).includes('status: done'); i++) await new Promise((r) => setTimeout(r, 50))
+  const edited = (await read('WEB-1.md')).replace('ref: WEB-1\n', 'ref: WEB-1\nowner: sam\n')
+  await writeFile(`${folder}/WEB-1.md`, edited)
+  await host.request('todos.clearDone')
+  assert.deepEqual(await settledFiles(folder, ['WEB-1.md', 'WEB-3.md']), ['WEB-1.md', 'WEB-3.md'])
+  assert.equal(await read('WEB-1.md'), edited)
+})
+
+test('a moved to-do leaves its edited file: Refresh neither moves it back nor reads it, moving back never writes over it', async () => {
+  const { folder, added: [one, two], edit, host } = await threeFiles()
+  const edited = await edit('WEB-1.md', 'typed in an editor')
+  await host.request('todos.update', { id: one.id, project: null })
+  await host.request('todos.update', { id: two.id, project: null })
+  await settledFiles(folder, ['WEB-1.md', 'WEB-3.md'])
+  const note = `K-1 moved to No project; this edited file was kept and is not read. Delete it if you no longer need it`
+  const where = async () => ((await host.request('todos.get', { id: one.id })) as Todo).project
+  for (let pass = 0; pass < 2; pass++) {
+    const summary = (await host.request('todos.refresh')) as RefreshSummary
+    assert.deepEqual([summary.added, summary.updated, summary.removed, summary.kept], [0, 0, 0, [{ file: `${folder}/WEB-1.md`, note }]])
+    assert.equal(await where(), null)
+    assert.equal(await readFile(`${folder}/WEB-1.md`, 'utf8'), edited)
+  }
+
+  await host.request('todos.update', { id: one.id, project: 'web' })
+  await host.request('todos.add', { text: 'Signal +web' })
+  await settledFiles(folder, ['WEB-1.md', 'WEB-3.md', 'WEB-4.md'])
+  assert.equal(await readFile(`${folder}/WEB-1.md`, 'utf8'), edited, 'not written over')
+  const read = (await host.request('todos.refresh')) as RefreshSummary
+  assert.deepEqual([read.updated, read.kept], [1, undefined])
+  assert.equal(((await host.request('todos.get', { id: one.id })) as Todo).notes, 'typed in an editor')
+})
+
+test('deleting the kept file of a moved to-do never removes the to-do', async () => {
+  const { folder, added: [one, two], edit, host } = await threeFiles()
+  await edit('WEB-1.md', 'typed in an editor')
+  await host.request('todos.update', { id: one.id, project: null })
+  await host.request('todos.update', { id: two.id, project: null })
+  await settledFiles(folder, ['WEB-1.md', 'WEB-3.md'])
+  await host.request('todos.update', { id: one.id, project: 'web' })
+  await rm(`${folder}/WEB-1.md`)
+  const read = (await host.request('todos.refresh')) as RefreshSummary
+  assert.equal(read.removed, 0)
+  assert.equal(((await host.request('todos.get', { id: one.id })) as Todo).project, 'web')
+})
+
 test('board.open opens the large view on an empty .kanso/To-dos of the focused workspace, kept out of git and reused', async () => {
   dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
   let context: unknown = { workspaceId: 'wt1', branch: 'main', displayName: 'web', terminals: [] }
@@ -401,4 +503,274 @@ test('board.open opens the large view on an empty .kanso/To-dos of the focused w
   context = null
   await assert.rejects(worker.request('board.open'), invalid)
   assert.deepEqual(worker.refusals, [])
+})
+
+test('disconnect and connect again keeps the edited file of a moved to-do, and says a deleted one came back', async () => {
+  const { folder, added: [one, two], edit, host } = await threeFiles()
+  const moved = await edit('WEB-1.md', 'typed in an editor')
+  await edit('WEB-2.md', 'typed in an editor')
+  await host.request('todos.update', { id: one.id, project: null })
+  await host.request('todos.remove', { id: two.id })
+  await host.request('projects.disconnect', { name: 'web' })
+  const { read } = (await host.request('projects.connect', { name: 'web' })) as { read: RefreshSummary }
+  assert.deepEqual(read.kept?.map((k) => k.note).sort(), [
+    'K-1 moved to No project; this edited file was kept and is not read. Delete it if you no longer need it',
+    'WEB-2 was deleted in Dandori; its file was still there, so it is back. Delete it again to remove both'
+  ])
+  await host.request('todos.add', { text: 'Signal +web' })
+  await settledFiles(folder, ['WEB-1.md', 'WEB-2.md', 'WEB-3.md', 'WEB-4.md'])
+  assert.equal(await readFile(`${folder}/WEB-1.md`, 'utf8'), moved)
+  assert.equal(((await host.request('todos.get', { id: one.id })) as Todo).project, null)
+})
+
+test('a to-do moved while its project was disconnected keeps its edited file', async () => {
+  const { folder, added: [one], edit, host } = await threeFiles()
+  const edited = await edit('WEB-1.md', 'typed in an editor')
+  await host.request('projects.disconnect', { name: 'web' })
+  await host.request('todos.update', { id: one.id, project: null })
+  await host.request('projects.connect', { name: 'web' })
+  await host.request('todos.add', { text: 'Signal +web' })
+  await settledFiles(folder, ['WEB-1.md', 'WEB-2.md', 'WEB-3.md', 'WEB-4.md'])
+  assert.equal(await readFile(`${folder}/WEB-1.md`, 'utf8'), edited)
+})
+
+test('relinking to a repository that holds the edited file of a moved to-do keeps it', async () => {
+  const { folder, added: [one], edit, host } = await threeFiles(['web2'])
+  const edited = await edit('WEB-1.md', 'typed in an editor')
+  const other = `${dir}/web2`
+  await mkdir(`${other}/.kanso/todos`, { recursive: true })
+  await writeFile(`${other}/.kanso/todos/WEB-1.md`, edited)
+  await host.request('todos.update', { id: one.id, project: null })
+  await host.request('projects.update', { name: 'web', repo: 'web2' })
+  await host.request('todos.add', { text: 'Signal +web' })
+  await settledFiles(`${other}/.kanso/todos`, ['WEB-1.md', 'WEB-2.md', 'WEB-3.md', 'WEB-4.md'])
+  assert.equal(await readFile(`${other}/.kanso/todos/WEB-1.md`, 'utf8'), edited)
+  assert.equal(await readFile(`${folder}/WEB-1.md`, 'utf8'), edited)
+})
+
+test('an untouched file of a to-do moved and renamed while disconnected never replaces the newer to-do, nor brings it back unsaid', async () => {
+  const { folder, added: [one, two], host } = await threeFiles()
+  const before = await readFile(`${folder}/WEB-1.md`, 'utf8')
+  await host.request('projects.disconnect', { name: 'web' })
+  await host.request('todos.update', { id: one.id, project: null, title: 'One renamed' })
+  await host.request('todos.update', { id: two.id, project: null, title: 'Two renamed' })
+  const { read } = (await host.request('projects.connect', { name: 'web' })) as { read: RefreshSummary }
+  assert.ok(read.kept?.length === 2 && read.kept.every((k) => !k.note.includes('edited')), JSON.stringify(read.kept))
+  const get = async (id: string): Promise<Todo | null> => (await host.request('todos.get', { id }).catch(() => null)) as Todo | null
+
+  await host.request('todos.update', { id: one.id, project: 'web' })
+  await host.request('todos.remove', { id: two.id })
+  // Back in web it has a new address, so a new file; the old one stays as it was.
+  const files = await settledFiles(folder, ['WEB-1.md', 'WEB-2.md', 'WEB-3.md', 'WEB-4.md'])
+  assert.deepEqual(files, ['WEB-1.md', 'WEB-2.md', 'WEB-3.md', 'WEB-4.md'])
+  assert.equal(await readFile(`${folder}/WEB-1.md`, 'utf8'), before, 'never written over')
+  assert.match(await readFile(`${folder}/WEB-4.md`, 'utf8'), /title: One renamed/)
+  const refreshed = (await host.request('todos.refresh')) as RefreshSummary
+  assert.equal((await get(one.id))?.title, 'One renamed')
+  assert.equal(refreshed.added, 1)
+  assert.ok(refreshed.kept?.every((k) => !k.note.includes('edited')), JSON.stringify(refreshed.kept))
+  assert.ok(refreshed.kept?.some((k) => k.note.startsWith('WEB-2 was deleted in Dandori; an older file of it')), JSON.stringify(refreshed.kept))
+  const back = ((await host.request('todos.list')) as Todo[]).find((t) => t.title === 'Two')
+  await host.request('todos.remove', { id: back!.id })
+  assert.deepEqual(await settledFiles(folder, ['WEB-1.md', 'WEB-3.md', 'WEB-4.md']), ['WEB-1.md', 'WEB-3.md', 'WEB-4.md'])
+})
+
+test('the folder status lists an edited file a moved-back to-do has not been written over, until Refresh reads it', async () => {
+  // Held off: auto-reload would read the file by itself, as Refresh does here.
+  const every = workerModule.folderPoll.ms
+  workerModule.folderPoll.ms = 600_000
+  const { folder, added: [one, two], edit, host } = await threeFiles()
+  workerModule.folderPoll.ms = every
+  await edit('WEB-1.md', 'typed in an editor')
+  await host.request('todos.update', { id: one.id, project: null })
+  await host.request('todos.update', { id: two.id, project: null })
+  await settledFiles(folder, ['WEB-1.md', 'WEB-3.md'])
+  await host.request('todos.update', { id: one.id, project: 'web' })
+  await host.request('todos.add', { text: 'Signal +web' })
+  await settledFiles(folder, ['WEB-1.md', 'WEB-3.md', 'WEB-4.md'])
+  const unread = async (): Promise<string[] | undefined> => ((await host.request('projects.list')) as ProjectInfo[]).find((p) => p.name === 'web')!.sync?.unread
+  let got = await unread()
+  for (let i = 0; i < 100 && !got; i++, got = await unread()) await new Promise((r) => setTimeout(r, 50))
+  assert.deepEqual(got, ['WEB-1.md'])
+  await host.request('todos.refresh')
+  assert.equal(await unread(), undefined)
+})
+
+/** The folder status's unread files of `web`, once a write pass lists some (or as they are after 5 s). */
+async function unreadOf(host: TestWorker): Promise<string[] | undefined> {
+  const unread = async (): Promise<string[] | undefined> => ((await host.request('projects.list')) as ProjectInfo[]).find((p) => p.name === 'web')!.sync?.unread
+  let got = await unread()
+  for (let i = 0; i < 100 && !got; i++, got = await unread()) await new Promise((r) => setTimeout(r, 50))
+  return got
+}
+
+const copiesIn = async (folder: string): Promise<string[]> => (await readdir(folder)).filter((name) => name.startsWith('_'))
+
+/** The file's text once a write pass made it match (or as it is after 5 s). */
+async function written(path: string, pattern: RegExp): Promise<string> {
+  let text = await readFile(path, 'utf8')
+  for (let i = 0; i < 100 && !pattern.test(text); i++) {
+    await new Promise((r) => setTimeout(r, 50))
+    text = await readFile(path, 'utf8')
+  }
+  return text
+}
+
+test('a file edited without a new `updated` is not written over: it is read first, and the Dandori edit is applied on top', async () => {
+  const { folder, added: [one], edit, host } = await threeFiles()
+  await edit('WEB-1.md', 'typed in an editor')
+  await host.request('todos.update', { id: one.id, title: 'One renamed' })
+  const text = await written(`${folder}/WEB-1.md`, /title: One renamed/)
+  assert.match(text, /title: One renamed/)
+  assert.match(text, /typed in an editor/, 'the file keeps what was typed in it')
+  // Appended to the file, so below its `## Notes` heading.
+  assert.match(((await host.request('todos.get', { id: one.id })) as Todo).notes, /typed in an editor/)
+  assert.deepEqual(await copiesIn(folder), [], 'nothing was replaced, so no copy')
+})
+
+test('a field changed in Dandori and in the file keeps the file’s value, and what Dandori had is saved beside it', async () => {
+  const { folder, added: [one], host } = await threeFiles()
+  await writeFile(`${folder}/WEB-1.md`, (await readFile(`${folder}/WEB-1.md`, 'utf8')).replace('title: One', 'title: Typed title'))
+  await host.request('todos.update', { id: one.id, title: 'One renamed' })
+  for (let i = 0; i < 100 && (await copiesIn(folder)).length === 0; i++) await new Promise((r) => setTimeout(r, 50))
+  const [copy] = await copiesIn(folder)
+  assert.match(await readFile(`${folder}/${copy}`, 'utf8'), /title: One renamed/)
+  assert.match(await readFile(`${folder}/WEB-1.md`, 'utf8'), /title: Typed title/)
+  assert.equal(((await host.request('todos.get', { id: one.id })) as Todo).title, 'Typed title')
+})
+
+test('Refresh merges a pending edit the same way: the file’s value stays, and Dandori’s is saved and reported', async () => {
+  const { folder, added: [one], host } = await threeFiles()
+  await writeFile(`${folder}/WEB-1.md`, (await readFile(`${folder}/WEB-1.md`, 'utf8')).replace('title: One', 'title: Typed title'))
+  await host.request('todos.update', { id: one.id, title: 'One renamed', priority: 'low' })
+  const read = (await host.request('todos.refresh')) as RefreshSummary
+  const [copy, ...more] = await copiesIn(folder)
+  assert.deepEqual(more, [])
+  assert.match(await readFile(`${folder}/${copy}`, 'utf8'), /title: One renamed/)
+  assert.deepEqual(read.kept, [{ file: `${folder}/WEB-1.md`, note: `WEB-1 changed in Dandori and in this file; the file's title stays, and Dandori's version is saved in ${copy}` }])
+  const text = await written(`${folder}/WEB-1.md`, /priority: low/)
+  assert.match(text, /title: Typed title/)
+  assert.match(text, /priority: low/, 'a field the file did not change keeps the Dandori edit')
+})
+
+test('a key added by hand is not dropped by the next write: the file is read first', async () => {
+  const { folder, added: [one], host } = await threeFiles()
+  const edited = (await readFile(`${folder}/WEB-1.md`, 'utf8')).replace('ref: WEB-1\n', 'ref: WEB-1\nowner: sam\n')
+  await writeFile(`${folder}/WEB-1.md`, edited)
+  await host.request('todos.update', { id: one.id, title: 'One renamed' })
+  const text = await written(`${folder}/WEB-1.md`, /title: One renamed/)
+  assert.match(text, /\nowner: sam\n/)
+  assert.match(text, /title: One renamed/)
+})
+
+test('a file that is newer than the to-do wins at Refresh, and what Dandori had is saved beside it', async () => {
+  const { folder, added: [one], host } = await threeFiles()
+  const edited = (await readFile(`${folder}/WEB-1.md`, 'utf8'))
+    .replace('title: One', 'title: Typed title')
+    .replace(/\nupdated: .*\n/, '\nupdated: 2999-01-01T00:00:00.000Z\n')
+  await writeFile(`${folder}/WEB-1.md`, edited)
+  await host.request('todos.update', { id: one.id, title: 'One renamed' })
+  for (let i = 0; i < 100 && (await copiesIn(folder)).length === 0; i++) await new Promise((r) => setTimeout(r, 50))
+  await host.request('todos.refresh')
+  assert.equal(((await host.request('todos.get', { id: one.id })) as Todo).title, 'Typed title')
+  const [copy] = await copiesIn(folder)
+  assert.match(await readFile(`${folder}/${copy}`, 'utf8'), /title: One renamed/)
+})
+
+test('an older file read at connect has its text saved, then matches its to-do', async () => {
+  const { folder, added: [one], host } = await threeFiles()
+  const before = await readFile(`${folder}/WEB-1.md`, 'utf8')
+  await host.request('projects.disconnect', { name: 'web' })
+  await host.request('todos.update', { id: one.id, title: 'One renamed' })
+  await host.request('projects.connect', { name: 'web' })
+  const [copy] = await copiesIn(folder)
+  assert.equal(await readFile(`${folder}/${copy}`, 'utf8'), before)
+  assert.match(await readFile(`${folder}/WEB-1.md`, 'utf8'), /title: One renamed/)
+  // The next edit is written, not refused as a change in the file.
+  await host.request('todos.update', { id: one.id, priority: 'high' })
+  await host.request('todos.refresh')
+  assert.equal(await unreadOf(host), undefined)
+  assert.match(await readFile(`${folder}/WEB-1.md`, 'utf8'), /priority: high/)
+})
+
+test('a file `.kansoignore` lists is never written over by a new to-do of its name', async () => {
+  const { folder, host } = await threeFiles()
+  await writeFile(`${folder}/.kansoignore`, 'WEB-4.md\n')
+  await writeFile(`${folder}/WEB-4.md`, 'my own notes\n')
+  await host.request('todos.add', { text: 'Four +web' })
+  const files = await settledFiles(folder, ['.kansoignore', 'WEB-1.md', 'WEB-2.md', 'WEB-3.md', 'WEB-4-2.md', 'WEB-4.md'])
+  assert.ok(files.includes('WEB-4-2.md'), files.join(', '))
+  assert.equal(await readFile(`${folder}/WEB-4.md`, 'utf8'), 'my own notes\n')
+})
+
+test('a file holding another to-do\'s text is saved in a copy at Refresh, then written as its own to-do again', async () => {
+  const { folder, added: [one, two], host } = await threeFiles()
+  const pasted = await readFile(`${folder}/WEB-2.md`, 'utf8')
+  await writeFile(`${folder}/WEB-1.md`, pasted)
+  await host.request('todos.update', { id: two.id, title: 'Two renamed' })
+  await host.request('todos.update', { id: one.id, title: 'One renamed' })
+  assert.deepEqual(await unreadOf(host), ['WEB-1.md'])
+
+  const read = (await host.request('todos.refresh')) as RefreshSummary
+  const [copy, ...more] = await copiesIn(folder)
+  assert.deepEqual([copy.startsWith('_WEB-1-'), more], [true, []])
+  assert.equal(await readFile(`${folder}/${copy}`, 'utf8'), pasted)
+  assert.deepEqual(read.kept, [{ file: `${folder}/WEB-1.md`, note: `WEB-1.md held WEB-2's id, and WEB-2 is newer in Dandori; the file's text is saved in ${copy}, and the file is WEB-1 again` }])
+  assert.match(await readFile(`${folder}/WEB-1.md`, 'utf8'), /title: One renamed/)
+  assert.match(await readFile(`${folder}/WEB-2.md`, 'utf8'), /title: Two renamed/)
+  assert.equal(((await host.request('projects.list')) as ProjectInfo[]).find((p) => p.name === 'web')!.sync?.unread, undefined)
+  const again = (await host.request('todos.refresh')) as RefreshSummary
+  assert.deepEqual([again.added, again.updated, again.removed, again.kept], [0, 0, 0, undefined])
+})
+
+test('a `_` file of the same name with other text is left alone: the copy gets another name, which is reported', async () => {
+  const { folder, added: [one], edit, host } = await threeFiles()
+  const edited = await edit('WEB-1.md', 'typed in an editor')
+  const taken = `_WEB-1-${textHash(edited)}`
+  await writeFile(`${folder}/${taken}.md`, 'my own notes\n')
+  // Disconnected, the edit has no file to merge with: connecting again, the newer to-do replaces the file's text.
+  const reconnect = async (title: string): Promise<RefreshSummary> => {
+    await host.request('projects.disconnect', { name: 'web' })
+    await host.request('todos.update', { id: one.id, title })
+    return ((await host.request('projects.connect', { name: 'web' })) as { read: RefreshSummary }).read
+  }
+  const read = await reconnect('One renamed')
+  assert.equal(await readFile(`${folder}/${taken}.md`, 'utf8'), 'my own notes\n')
+  assert.equal(await readFile(`${folder}/${taken}-2.md`, 'utf8'), edited)
+  assert.match(read.kept![0].note, new RegExp(`saved in ${taken}-2\\.md$`))
+
+  // The same text is not saved twice.
+  await writeFile(`${folder}/WEB-1.md`, edited)
+  const again = await reconnect('One again')
+  assert.match(again.kept![0].note, new RegExp(`saved in ${taken}-2\\.md$`))
+  assert.deepEqual(await copiesIn(folder), [`${taken}-2.md`, `${taken}.md`].sort())
+})
+
+test('a renamed and edited file is not written again under its old name: it is read, then written under its new one', async () => {
+  const { folder, added: [one], host } = await threeFiles()
+  const edited = `${await readFile(`${folder}/WEB-1.md`, 'utf8')}long notes typed in the renamed file\n`
+  await writeFile(`${folder}/login.md`, edited)
+  await rm(`${folder}/WEB-1.md`)
+  await host.request('todos.update', { id: one.id, priority: 'high' })
+  const text = await written(`${folder}/login.md`, /priority: high/)
+  assert.match(text, /priority: high/)
+  assert.match(text, /long notes typed in the renamed file/)
+  assert.deepEqual((await readdir(folder)).sort(), ['WEB-2.md', 'WEB-3.md', 'login.md'])
+
+  const again = (await host.request('todos.refresh')) as RefreshSummary
+  assert.deepEqual([again.added, again.removed, again.kept], [0, 0, undefined])
+  assert.deepEqual((await readdir(folder)).sort(), ['WEB-2.md', 'WEB-3.md', 'login.md'])
+})
+
+test('a renamed file is written, or removed with its to-do, under its new name', async () => {
+  const { folder, added: [one, two], host } = await threeFiles()
+  await rename(`${folder}/WEB-1.md`, `${folder}/login.md`)
+  await host.request('todos.update', { id: one.id, title: 'One renamed' })
+  await rename(`${folder}/WEB-2.md`, `${folder}/gone.md`)
+  await host.request('todos.remove', { id: two.id })
+  assert.deepEqual(await settledFiles(folder, ['WEB-3.md', 'login.md']), ['WEB-3.md', 'login.md'])
+  for (let i = 0; i < 100 && !(await readFile(`${folder}/login.md`, 'utf8')).includes('One renamed'); i++) await new Promise((r) => setTimeout(r, 50))
+  assert.match(await readFile(`${folder}/login.md`, 'utf8'), /title: One renamed/)
+  const read = (await host.request('todos.refresh')) as RefreshSummary
+  assert.deepEqual([read.added, read.updated, read.removed, read.kept], [0, 0, 0, undefined])
 })

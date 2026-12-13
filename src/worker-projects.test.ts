@@ -159,3 +159,26 @@ test('renaming a project links the repo named like it; a connected one keeps its
   assert.deepEqual(await worker.request('todos.refresh', { project: 'site' }), { added: 0, updated: 0, removed: 1, errors: [] })
   assert.deepEqual(await todos(), [])
 })
+
+test('todos.add cleans the project like todos.update: spaces collapse, 60 characters at most', async () => {
+  worker = await mountWorker(workerModule, { host: mockHost() })
+  const a = (await worker.request('todos.add', { text: 'A', project: 'My   Proj' })) as Todo
+  const b = (await worker.request('todos.add', { text: 'B', project: 'My Proj' })) as Todo
+  assert.deepEqual([a.project, b.project], ['My Proj', 'My Proj'])
+  const projects = (await worker.request('projects.list')) as { name: string }[]
+  assert.deepEqual(projects.map((p) => p.name), ['My Proj'])
+  assert.deepEqual(((await worker.request('todos.list', { project: 'My Proj' })) as Todo[]).map((t) => t.title), ['A', 'B'])
+  const long = (await worker.request('todos.add', { text: 'C', project: 'x'.repeat(80) })) as Todo
+  assert.equal(long.project?.length, 60)
+  assert.equal(((await worker.request('todos.list')) as Todo[]).find((t) => t.title === 'C')?.project?.length, 60)
+})
+
+test('a project name cut at the 60-character limit keeps no trailing space', async () => {
+  worker = await mountWorker(workerModule, { host: mockHost() })
+  const name = `${'a'.repeat(59)} bc`
+  const added = (await worker.request('todos.add', { text: 'Cut', project: name })) as Todo
+  const stored = (await todos())[0]
+  assert.equal(added.project, 'a'.repeat(59))
+  assert.equal(stored.project, added.project)
+  assert.deepEqual((await list()).map((p) => p.name), [added.project])
+})

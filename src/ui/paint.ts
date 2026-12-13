@@ -1,10 +1,12 @@
 // Region repaints that keep menus alive, so an open list never blinks or replays its entrance.
 
+import { tokens } from './flip'
+
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 
 type Frame = { opacity: string | number; transform?: string }
 
-const hidden = (): Frame => (reduced.matches ? { opacity: 0 } : { opacity: 0, transform: 'translateY(-4px) scale(0.97)' })
+const hidden = (): Frame => (reduced.matches ? { opacity: 0 } : { opacity: 0, transform: 'translateY(-6px) scale(0.96)' })
 
 /** Eases `list` from where it is now (or `from`) to `to`, replacing any motion under way. */
 function ease(list: HTMLElement, to: Frame, duration: number, easing: string, from?: Frame): Animation {
@@ -16,14 +18,15 @@ function ease(list: HTMLElement, to: Frame, duration: number, easing: string, fr
 
 function enter(list: HTMLElement, from?: Frame): void {
   const to = reduced.matches ? { opacity: 1 } : { opacity: 1, transform: 'none' }
-  ease(list, to, 140, 'cubic-bezier(0.2, 0.8, 0.2, 1)', from).finished.then((a) => a.cancel(), () => {})
+  // Opens on the spring, so it seems to grow out of its button; closes on a short ease-in.
+  ease(list, to, tokens().d2, tokens().spring, from).finished.then((a) => a.cancel(), () => {})
 }
 
 /** Fades out untouchable, then goes. */
 function leave(list: HTMLElement): void {
   list.classList.add('is-closing')
   list.inert = true
-  ease(list, hidden(), 100, 'ease-in').finished.then(() => list.remove(), () => {})
+  ease(list, hidden(), tokens().d1, tokens().in).finished.then(() => list.remove(), () => {})
 }
 
 function syncAttributes(node: Element, next: Element): void {

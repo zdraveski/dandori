@@ -56,6 +56,15 @@ function gitlab(parts: string[]): LinkInfo | null {
   return { kind: 'repo', label: project, short: repo }
 }
 
+/** A path part decoded; a bare or broken `%` (`/sale-100%`) stays as typed, never throws. */
+function decodePart(part: string): string {
+  try {
+    return decodeURIComponent(part)
+  } catch {
+    return part
+  }
+}
+
 /** Unknown sites read as host and path. */
 export function describeLink(href: string): LinkInfo {
   let url: URL
@@ -65,7 +74,7 @@ export function describeLink(href: string): LinkInfo {
     return { kind: 'link', label: href, short: href.slice(0, 24) }
   }
   const host = url.hostname.replace(/^www\./, '')
-  const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent)
+  const parts = url.pathname.split('/').filter(Boolean).map(decodePart)
   const known =
     host === 'github.com'
       ? github(parts)

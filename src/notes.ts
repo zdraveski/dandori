@@ -22,23 +22,40 @@ export type NotesUi = { split: number; collapsed: boolean; selected: string | nu
 export const SPLIT_MIN = 0.15
 export const SPLIT_MAX = 0.85
 
-const cut = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text)
+/** Cuts to `max` UTF-16 units, never between the halves of a surrogate pair. */
+const cut = (text: string, max: number): string => {
+  if (text.length <= max) return text
+  const head = text.slice(0, max - 1)
+  return `${(/[\ud800-\udbff]$/.test(head) ? head.slice(0, -1) : head).trimEnd()}…`
+}
 
-/** The first heading, else the first non-empty line, without its markdown marks. */
-export function titleOf(body: string): string {
+/** The first heading, else the first non-empty line, with its block marks and link syntax gone (emphasis marks still in). */
+function titleLine(body: string): string {
   const lines = body.split('\n').map((l) => l.trim())
   const fence = lines.findIndex((l) => l.startsWith('```'))
   const usable = (l: string, i: number): boolean => !!l && (fence < 0 || i < fence) && !/^(-{3,}|\*{3,}|\|[-:| ]+\|?)$/.test(l)
   const line = lines.find((l, i) => /^#{1,6}\s+\S/.test(l) && usable(l, i)) ?? lines.find(usable) ?? ''
-  const plain = line
+  return line
     .replace(/^#{1,6}\s+/, '')
     .replace(/^>\s*/, '')
     .replace(/^[-*+]\s+(\[[ xX]\]\s+)?/, '')
     .replace(/^\d+[.)]\s+/, '')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/[*_`~]+/g, '')
+}
+
+/** The first heading, else the first non-empty line, without its markdown marks. */
+export function titleOf(body: string): string {
+  const plain = titleLine(body)
+    .replace(/[*`~]+/g, '')
+    .replace(/(^|\W)_+|_+(?=\W|$)/g, '$1') // emphasis underscores only; `snake_case` keeps its own
     .trim()
   return cut(plain || 'Untitled', TITLE_MAX)
+}
+
+/** The title the rule before the H4-9 fix derived (every underscore stripped, a long one cut even between surrogate halves): notes stored by it still count as derived in `updateNote`. */
+function legacyTitleOf(body: string): string {
+  const plain = titleLine(body).replace(/[*_`~]+/g, '').trim() || 'Untitled'
+  return plain.length > TITLE_MAX ? `${plain.slice(0, TITLE_MAX - 1).trimEnd()}…` : plain
 }
 
 const isNote = (n: unknown): n is Note => {
@@ -89,7 +106,7 @@ export function makeNote(
 /** A title that was derived from the body follows the body; one set by hand stays. */
 export function updateNote(note: Note, patch: { title?: string; body?: string }, now: number): Note {
   const body = patch.body ?? note.body
-  const derived = note.title === titleOf(note.body)
+  const derived = note.title === titleOf(note.body) || note.title === legacyTitleOf(note.body)
   const title = patch.title !== undefined ? cut(patch.title.trim(), TITLE_MAX) || titleOf(body) : derived ? titleOf(body) : note.title
   return { ...note, title, body, updatedAt: now }
 }

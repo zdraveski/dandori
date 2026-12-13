@@ -5,9 +5,9 @@ import {
   asPaste,
   applyAgentEvent,
   checklist,
+  fencedLines,
   handoffText,
   linkSession,
-  followScope,
   matchesScope,
   moveTodo,
   normalizeLink,
@@ -19,6 +19,7 @@ import {
   priorityCounts,
   SESSIONS_MAX,
   statusBarText,
+  withoutGoneAgents,
   TAG_COLORS,
   tagColor,
   todoChecklist,
@@ -31,14 +32,17 @@ import {
   toggledStatus,
   unlinkSession,
   updateTodo,
-  REF_PATTERN,
   repoLabel,
   repoOf,
   scopesOf,
   visibleTodos,
-  workspaceKey,
+  DONE_BY_MAX,
   type Session,
-  type Todo
+  type Todo,
+  type TodoPatch,
+  followScope,
+  REF_PATTERN,
+  workspaceKey
 } from './model'
 
 const todo = (over: Partial<Todo>): Todo => ({
@@ -70,10 +74,11 @@ const session = (over: Partial<Session>): Session => ({
   sessionId: null,
   state: null,
   at: 0,
+  startedAt: 0,
   ...over
 })
 
-const { at: _at, ...unlinked } = session({})
+const { at: _at, startedAt: _startedAt, ...unlinked } = session({})
 
 const ids = (list: readonly Todo[]): string[] => list.map((t) => t.id)
 
@@ -90,6 +95,9 @@ test('quick add pulls tags, priority and links out of the title', () => {
     project: null,
     parent: null
   })
+  // A number is not a project name.
+  assert.deepEqual(parseQuickAdd('Reply +1 to thread +2026'), { title: 'Reply +1 to thread +2026', priority: null, tags: [], ...none })
+  assert.equal(parseQuickAdd('Ship +web2').project, 'web2')
 })
 
 test('links are http(s) URLs, bare github.com/gitlab.com paths, or owner/repo#123', () => {
@@ -98,6 +106,12 @@ test('links are http(s) URLs, bare github.com/gitlab.com paths, or owner/repo#12
   assert.equal(normalizeLink('acme/web#42'), 'https://github.com/acme/web/issues/42')
   assert.equal(normalizeLink('http://localhost:3000'), null, 'needs a real host')
   for (const notLink of ['javascript:alert(1)', 'ftp://x.dev/a', 'and/or', '#42', 'e.g.']) assert.equal(normalizeLink(notLink), null, notLink)
+})
+
+test('H1-10: normalizeLink keeps a ) that closes a ( in the URL', () => {
+  assert.equal(normalizeLink('https://en.wikipedia.org/wiki/Foo_(bar)'), 'https://en.wikipedia.org/wiki/Foo_(bar)')
+  assert.equal(normalizeLink('https://en.wikipedia.org/wiki/Foo_(bar).'), 'https://en.wikipedia.org/wiki/Foo_(bar)')
+  assert.equal(normalizeLink('https://a.dev/x)'), 'https://a.dev/x')
 })
 
 test('a new to-do goes last in To do and needs a title', () => {
@@ -168,17 +182,49 @@ test('views filter by status, priority and search (title, labels, description, n
 
 test('checklists count and tick across description and notes', () => {
   const md = '- [ ] one\n- [x] two\n  * [X] nested\n- not a task\n```\n- [ ] in code\n```'
-  assert.deepEqual(checklist(md), { done: 2, total: 4 })
+  assert.deepEqual(checklist(md), { done: 2, total: 3 }, 'the fenced line is code, not a box')
+  assert.deepEqual(fencedLines(md.split('\n')), [false, false, false, false, true, true, true])
   assert.equal(toggleChecklistItem(md, 0).split('\n')[0], '- [x] one')
   assert.equal(toggleChecklistItem(md, 2).split('\n')[2], '  * [ ] nested')
   assert.equal(toggleChecklistItem(md, 9), md, 'an unknown index changes nothing')
   assert.deepEqual(todoChecklist(todo({ description: '- [x] a', notes: '- [ ] b\n- [ ] c' })), { done: 1, total: 3 })
 })
 
-test('the status bar counts open (backlog included), in progress and in review', () => {
+test('the status bar counts in progress and open (backlog included); the tooltip adds in review', () => {
   const list = [todo({ status: 'doing' }), todo({}), todo({ status: 'review' }), todo({ status: 'backlog' }), todo({ status: 'done' })]
-  assert.equal(statusBarText(list).text, '4 open · 1 in progress · 1 in review')
-  assert.equal(statusBarText([]).text, 'No open to-dos')
+  assert.deepEqual(statusBarText(list), {
+    text: '1 in progress · 4 open',
+    tooltip: '1 in progress, 1 in review, 4 open. Click to show or hide Dandori.',
+    tone: 'neutral'
+  })
+  assert.deepEqual(statusBarText([]), { text: 'No open to-dos', tooltip: 'No open to-dos. Click to show or hide Dandori.', tone: 'neutral' })
+})
+
+test('the status bar leads with what needs you: agents waiting for you and to-dos in review with a "Needs you:" line', () => {
+  const list = [
+    todo({ id: 'a', ref: 'AR-12', title: 'Fix login', status: 'doing', sessions: [session({ state: 'waiting' }), session({ state: 'blocked' })] }),
+    todo({ id: 'b', ref: 'AR-13', title: 'Pick a name', status: 'review', notes: 'Started.\nNeeds you: pick a name' }),
+    todo({ id: 'c', ref: 'AR-14', status: 'review', notes: 'needs you later, not at a line start' }),
+    todo({ id: 'd', ref: 'AR-15', status: 'doing', sessions: [session({ state: 'working' })] }),
+    todo({ id: 'e', ref: 'AR-16', status: 'ready', wait: { for: 'Sam' } }),
+    todo({ id: 'f', ref: 'AR-17', status: 'done', sessions: [session({ state: 'waiting' })] })
+  ]
+  assert.deepEqual(statusBarText(list), {
+    text: '2 need you · 1 waiting · 2 in progress · 5 open',
+    tooltip: 'Needs you: AR-12 Fix login, AR-13 Pick a name. 1 waiting, 2 in progress, 2 in review, 5 open. Click to show or hide Dandori.',
+    tone: 'warning'
+  })
+  assert.equal(statusBarText([list[1]]).text, '1 needs you · 1 open')
+})
+
+test('the status bar clips its text to 64 and its tooltip to 256 characters', () => {
+  const many = Array.from({ length: 40 }, (_, i) =>
+    todo({ id: `t${i}`, ref: `LONGPROJECT-${i}`, title: 'A rather long title for a to-do', status: 'doing', sessions: [session({ state: 'waiting' })], wait: { for: 'x' } })
+  )
+  const { text, tooltip } = statusBarText(many)
+  assert.ok(tooltip.length === 256 && tooltip.endsWith('…'), `tooltip ${tooltip.length}`)
+  assert.ok(text.length <= 64)
+  assert.equal(statusBarText(many.slice(0, 1)).text.length <= 64, true)
 })
 
 test('the box ticks any open status done, and done back to ready; add can start in the backlog', () => {
@@ -321,9 +367,9 @@ test('linking a session puts it first, replaces the same terminal or session, an
   ]
   const byTerminal = linkSession(list, 'a', { ...unlinked, terminalId: 't1', state: 'blocked' }, 10)!.todo
   assert.deepEqual(byTerminal.sessions, [
-    session({ terminalId: 't1', sessionId: 's1', state: 'blocked', at: 10 }),
+    session({ terminalId: 't1', sessionId: 's1', state: 'blocked', at: 10, startedAt: 10 }),
     session({ sessionId: 's2', at: 2 })
-  ], 'keeps the known session id')
+  ], 'keeps the known session id (the old record had no state: a new run)')
   assert.equal(byTerminal.status, 'ready', 'only a working agent starts it')
 
   const bySession = linkSession(list, 'a', { ...unlinked, terminalId: 't3', sessionId: 's2', state: 'working' }, 11)!.todo
@@ -337,6 +383,44 @@ test('linking a session puts it first, replaces the same terminal or session, an
   assert.equal(capped.length, SESSIONS_MAX)
   assert.equal(capped[0].terminalId, `n${SESSIONS_MAX + 1}`, 'newest first')
   assert.equal(linkSession(list, 'missing', unlinked, 1), null)
+})
+
+test('a session keeps startedAt from its first link across relinks and agent updates', () => {
+  const list = [todo({ id: 'a' })]
+  const first = linkSession(list, 'a', { ...unlinked, terminalId: 't1', state: 'working' }, 5)!
+  assert.equal(first.todo.sessions[0].startedAt, 5)
+  assert.equal(first.todo.sessions[0].at, 5)
+
+  const relinked = linkSession(first.todos, 'a', { ...unlinked, terminalId: 't1', state: 'blocked' }, 9)!
+  assert.equal(relinked.todo.sessions[0].startedAt, 5, 'the same terminal keeps its start')
+  assert.equal(relinked.todo.sessions[0].at, 9)
+
+  const updated = applyAgentEvent(relinked.todos, { terminalId: 't1', state: 'working' }, 12)!
+  const s = updated.find((t) => t.id === 'a')!.sessions[0]
+  assert.equal(s.startedAt, 5, 'an agent update keeps it')
+  assert.equal(s.at, 12)
+
+  const other = linkSession(updated, 'a', { ...unlinked, terminalId: 't2', state: 'working' }, 20)!.todo.sessions[0]
+  assert.equal(other.startedAt, 20, 'a new terminal starts now')
+
+  const parsed = parseTodos([{ id: 'p', title: 'P', sessions: [{ workspaceId: 'w', at: 7 }, { workspaceId: 'w', terminalId: 'x', at: 8, startedAt: 3 }] }])[0]
+  assert.deepEqual(parsed.sessions.map((r) => r.startedAt), [7, 3], 'a stored session without startedAt starts at its last change')
+})
+
+test('a new run starts the time on task again: a link or an agent event after done or no state', () => {
+  const list = [todo({ id: 'a', status: 'review', sessions: [session({ terminalId: 't1', state: 'done', at: 8, startedAt: 5 })] })]
+  const relinked = linkSession(list, 'a', { ...unlinked, terminalId: 't1', state: 'working' }, 30)!
+  assert.equal(relinked.todo.sessions[0].startedAt, 30, 'sent again after it finished')
+
+  const idle = [todo({ id: 'a', sessions: [session({ sessionId: 's1', state: null, at: 8, startedAt: 5 })] })]
+  assert.equal(linkSession(idle, 'a', { ...unlinked, sessionId: 's1', terminalId: 't9', state: 'working' }, 31)!.todo.sessions[0].startedAt, 31, 'a record with no state')
+
+  const again = applyAgentEvent(list, { terminalId: 't1', state: 'working' }, 40)!
+  assert.equal(again.find((t) => t.id === 'a')!.sessions[0].startedAt, 40, 'the agent works again after done')
+  const resumed = applyAgentEvent([todo({ id: 'b', status: 'doing', sessions: [session({ terminalId: 't2', state: null, at: 2, startedAt: 2 })] })], { terminalId: 't2', state: 'blocked' }, 41)!
+  assert.equal(resumed.find((t) => t.id === 'b')!.sessions[0].startedAt, 41, 'a session with no state starts now')
+  const finished = applyAgentEvent(relinked.todos, { terminalId: 't1', state: 'done' }, 50)!
+  assert.equal(finished.find((t) => t.id === 'a')!.sessions[0].startedAt, 30, 'finishing keeps the start')
 })
 
 test('unlinking a session by its key', () => {
@@ -358,7 +442,7 @@ test('agent events update matching sessions and move the to-do', () => {
 
   const started = applyAgentEvent(list, { terminalId: 't1', state: 'working' }, 5)
   assert.equal(of(started, 'ready').status, 'doing')
-  assert.deepEqual(of(started, 'ready').sessions, [session({ terminalId: 't1', state: 'working', at: 5 })])
+  assert.deepEqual(of(started, 'ready').sessions, [session({ terminalId: 't1', state: 'working', at: 5, startedAt: 5 })], 'no state before: a new run')
 
   const resumed = applyAgentEvent(list, { terminalId: 't5', sessionId: 's2', state: 'working' }, 6)
   assert.equal(of(resumed, 'review').status, 'doing', 'by session id, back from review')
@@ -414,23 +498,24 @@ test('every real change stamps updatedAt on that to-do only; old records derive 
   assert.equal(stamped.updatedAt, 9)
 })
 
-test('the agent prompt carries the title, description, notes and links', () => {
+test('the agent prompt carries the address and title, description, notes and links', () => {
   assert.equal(
-    agentPrompt(todo({ title: 'Fix login', description: 'Steps\n', notes: 'Asked Sam', links: ['https://x.dev/a', 'https://x.dev/b'] })),
-    'Fix login\n\nSteps\n\nNotes:\nAsked Sam\n\nLinks:\n- https://x.dev/a\n- https://x.dev/b'
+    agentPrompt(todo({ ref: 'WEB-12', title: 'Fix login', description: 'Steps\n', notes: 'Asked Sam', links: ['https://x.dev/a', 'https://x.dev/b'] })),
+    'Dandori to-do WEB-12: Fix login\n\nSteps\n\nNotes:\nAsked Sam\n\nLinks:\n- https://x.dev/a\n- https://x.dev/b'
   )
-  assert.equal(agentPrompt(todo({ title: 'Fix login', notes: '  ' })), 'Fix login')
+  assert.equal(agentPrompt(todo({ ref: 'WEB-12', title: 'Fix login', notes: '  ' })), 'Dandori to-do WEB-12: Fix login')
+  assert.equal(agentPrompt(todo({ id: 'a1', title: 'Fix login' })), 'Dandori to-do a1: Fix login', 'no address yet: its id, as the hand-off')
 })
 
 test('the hand-off names the ref and title, the file in file mode, then the details; never a CLI line', () => {
   const t = todo({ id: 'a1', ref: 'WEB-12', title: 'Fix login', description: 'Steps', notes: 'Asked Sam', links: ['https://x.dev/a'] })
   assert.equal(
     handoffText(t, '/src/web/.kanso/todos/WEB-12.md'),
-    ['Todo Kanso to-do WEB-12: Fix login', 'File: /src/web/.kanso/todos/WEB-12.md', 'Steps', 'Notes:\nAsked Sam', 'Links:\n- https://x.dev/a'].join('\n\n')
+    ['Dandori to-do WEB-12: Fix login', 'File: /src/web/.kanso/todos/WEB-12.md', 'Steps', 'Notes:\nAsked Sam', 'Links:\n- https://x.dev/a'].join('\n\n')
   )
-  assert.equal(handoffText(t), ['Todo Kanso to-do WEB-12: Fix login', 'Steps', 'Notes:\nAsked Sam', 'Links:\n- https://x.dev/a'].join('\n\n'))
+  assert.equal(handoffText(t), ['Dandori to-do WEB-12: Fix login', 'Steps', 'Notes:\nAsked Sam', 'Links:\n- https://x.dev/a'].join('\n\n'))
   assert.equal(handoffText(t, null), handoffText(t))
-  assert.equal(handoffText(todo({ id: 'a1', title: 'x' })), 'Todo Kanso to-do a1: x', 'no ref yet: the id')
+  assert.equal(handoffText(todo({ id: 'a1', title: 'x' })), 'Dandori to-do a1: x', 'no ref yet: the id')
   assert.ok(!/orca plugin|local\./.test(handoffText(t, '/f.md')))
 })
 
@@ -454,7 +539,7 @@ test('stored sessions are read defensively; older records have none', () => {
     { id: 'b', title: 'B', sessions: 'junk' }
   ])
   assert.deepEqual(a.sessions, [
-    session({ workspaceId: 'w', terminalId: 't', at: 3 }),
+    session({ workspaceId: 'w', terminalId: 't', at: 3, startedAt: 3 }),
     session({ workspaceId: 'w2', workspace: 'w2', branch: null, agent: null })
   ])
   assert.deepEqual(b.sessions, [])
@@ -502,8 +587,13 @@ test('sub-issues: children oldest first, their parent while it exists, progress,
   assert.equal(parentOf(list, parent), null)
   assert.deepEqual(subProgress(list, 'p'), { done: 1, total: 2 })
   assert.deepEqual(subProgress(list, 'a'), { done: 0, total: 0 })
-  const stored = parseTodos([{ id: 'c', title: 'C', parentId: 'p' }, { id: 'd', title: 'D', parentId: 7 }])
-  assert.deepEqual(stored.map((t) => t.parentId), ['p', null])
+  const stored = parseTodos([{ id: 'p', title: 'P' }, { id: 'c', title: 'C', parentId: 'p' }, { id: 'd', title: 'D', parentId: 7 }])
+  assert.deepEqual(stored.map((t) => t.parentId), [null, 'p', null])
+})
+
+test('parseTodos: a parentId that names no stored to-do reads as top-level, so the worker and the page agree', () => {
+  const stored = parseTodos([{ id: 'c', title: 'C', parentId: 'gone' }, { id: 'p', title: 'P' }, { id: 'k', title: 'K', parentId: 'p' }])
+  assert.deepEqual(stored.map((t) => t.parentId), [null, null, 'p'])
 })
 
 test('quick add ^REF names the parent, upper-cased, and leaves the title', () => {
@@ -547,8 +637,8 @@ test('hand-offs name a sub-issue\'s parent and list a parent\'s sub-issues', () 
   assert.ok(child.includes('Sub-issue of WEB-12: Login'))
   assert.ok(child.includes('Safari works.'))
   assert.ok(handoffText(parent, null, all).endsWith('Sub-issues:\n- WEB-15 (Done): Repro\n- WEB-16 (Ready): Fix'))
-  assert.equal(handoffText(b, '/f.md'), 'Todo Kanso to-do WEB-16: Fix\n\nFile: /f.md')
-  assert.equal(handoffText(parent), 'Todo Kanso to-do WEB-12: Login\n\nSafari works.')
+  assert.equal(handoffText(b, '/f.md'), 'Dandori to-do WEB-16: Fix\n\nFile: /f.md')
+  assert.equal(handoffText(parent), 'Dandori to-do WEB-12: Login\n\nSafari works.')
 })
 
 test('removing a checklist item takes the right line and returns its text', () => {
@@ -556,4 +646,61 @@ test('removing a checklist item takes the right line and returns its text', () =
   assert.deepEqual(removeChecklistItem(md, 1), { markdown: 'Intro\n- [ ] one\n  * [ ] nested', text: 'two' })
   assert.deepEqual(removeChecklistItem(md, 2), { markdown: 'Intro\n- [ ] one\n- [x] two', text: 'nested' })
   assert.deepEqual(removeChecklistItem(md, 9), { markdown: md, text: '' })
+})
+
+test('doneBy: set only when a patch with `by` ticks it done; cleared on reopen; kept on other edits', () => {
+  const list = [todo({ id: 'a', status: 'doing' }), todo({ id: 'b', status: 'done', doneAt: 1, doneBy: 'Claude' })]
+  const patch = parsePatch({ status: 'done', by: '  Claude   Code ' })
+  assert.deepEqual(patch, { status: 'done', doneBy: 'Claude Code' })
+  const done = updateTodo(list, 'a', patch as TodoPatch, 42)!
+  assert.equal(done.todo.doneBy, 'Claude Code')
+  // A tick without `by` (the UI's) records no one.
+  assert.equal('doneBy' in updateTodo(list, 'a', { status: 'done' }, 42)!.todo, false)
+  // Reopened: cleared, whatever the patch says.
+  const reopened = updateTodo(done.todos, 'a', { status: 'doing', doneBy: 'x' }, 50)!
+  assert.equal('doneBy' in reopened.todo, false)
+  assert.equal('doneBy' in moveTodo(list, 'b', 'ready', null, 60)!.todo, false, 'a drag out of done clears it too')
+  // Other edits keep it; `by` alone does not change a done to-do.
+  assert.equal(updateTodo(list, 'b', { title: 'Renamed' }, 60)!.todo.doneBy, 'Claude')
+  assert.equal(updateTodo(list, 'b', { doneBy: 'Other' }, 60)!.todo.doneBy, 'Claude')
+  assert.equal(updateTodo(list, 'b', { status: 'done', doneBy: 'Other' }, 60)!.todo.doneBy, 'Claude', 'already done: no change')
+  // Bad `by`.
+  assert.equal(typeof parsePatch({ status: 'done', by: 3 }), 'string')
+  assert.equal(typeof parsePatch({ status: 'done', by: 'x'.repeat(DONE_BY_MAX + 1) }), 'string')
+  assert.deepEqual(parsePatch({ status: 'done', by: '  ' }), { status: 'done' }, 'a blank name is no name')
+})
+
+test('stored doneBy is read only on done to-dos', () => {
+  const [done, open, bad] = parseTodos([
+    { id: 'a', title: 'A', status: 'done', doneAt: 5, doneBy: ' Claude ' },
+    { id: 'b', title: 'B', status: 'ready', doneBy: 'Claude' },
+    { id: 'c', title: 'C', status: 'done', doneAt: 5, doneBy: 7 }
+  ])
+  assert.equal(done.doneBy, 'Claude')
+  assert.equal('doneBy' in open, false)
+  assert.equal('doneBy' in bad, false)
+})
+
+test('withoutGoneAgents: a needs-you session whose terminal Orca no longer lists is dropped, unless its workspace list failed', () => {
+  const gone = session({ terminalId: 't-gone', state: 'waiting', workspaceId: 'w1' })
+  const alive = session({ terminalId: 't-live', state: 'blocked', workspaceId: 'w1' })
+  const unknown = session({ terminalId: 't-x', state: 'waiting', workspaceId: 'w2' })
+  const working = session({ terminalId: 't-gone2', state: 'working', workspaceId: 'w1' })
+  const noTerminal = session({ terminalId: null, sessionId: 's1', state: 'waiting', workspaceId: 'w1' })
+  const todos = [todo({ id: 'a', sessions: [gone, alive, unknown, working, noTerminal] }), todo({ id: 'b' })]
+  const kept = withoutGoneAgents(todos, { terminals: ['t-live'], failed: ['w2'] })
+  assert.deepEqual(kept[0].sessions, [alive, unknown, working, noTerminal])
+  assert.equal(kept[1], todos[1], 'untouched to-dos stay the same object')
+  const onlyGone = [todo({ id: 'c', sessions: [gone] })]
+  assert.equal(statusBarText(withoutGoneAgents(onlyGone, { terminals: [], failed: [] })).tone, 'neutral', 'not counted')
+  assert.equal(statusBarText(onlyGone).tone, 'warning')
+})
+
+test('a stored colour map with an Object property name loads and reads safely', () => {
+  const stored = JSON.parse('{"__proto__":"red","constructor":"teal","x":"nope"}') as unknown
+  const colors = parseTagColors(stored)
+  assert.deepEqual(Object.keys(colors).sort(), ['__proto__', 'constructor'])
+  assert.equal(tagColor('constructor', colors), 'teal')
+  assert.equal(tagColor('__proto__', colors), 'red')
+  assert.equal(typeof tagColor('valueOf', colors), 'string')
 })

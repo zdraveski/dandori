@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping. The best way in is an [issue](https://github.com/0xskars/todo-kanso/issues/new/choose): a bug with steps to reproduce, or an idea with the problem it solves.
+Thanks for helping. The best way in is an [issue](https://github.com/zdraveski/dandori/issues/new/choose): a bug with steps to reproduce, or an idea with the problem it solves.
 
 Everyone taking part, in issues, pull requests and discussions, follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
@@ -12,12 +12,12 @@ Everyone taking part, in issues, pull requests and discussions, follows the [Cod
 ## Setup
 
 ```sh
-git clone https://github.com/0xskars/todo-kanso.git && cd todo-kanso
+git clone https://github.com/zdraveski/dandori.git && cd dandori
 orca plugin types .      # writes the Orca typings into .orca/
 orca plugin dev load .   # then re-run with the --approve <fingerprint> it prints
 ```
 
-Orca reloads the plugin when files change. A dev-loaded Todo Kanso answers `orca plugin dev request local.todo-kanso <request>`.
+Orca reloads the plugin when files change. A dev-loaded Dandori answers `orca plugin dev request local.dandori <request>`.
 
 ## Checks
 
@@ -27,7 +27,7 @@ CI runs these on every push and pull request, against the Orca version pinned in
 orca plugin types .
 npx -y -p typescript@7.0.2 tsc -p . --noEmit   # types
 orca plugin validate .                          # manifest and packaging
-orca plugin test .                              # unit tests (*.test.ts)
+orca plugin test .                              # unit tests (*.test.{ts,mjs}: src/, bin/, scripts/)
 orca plugin release-entry .                     # the catalog entry builds
 ```
 
@@ -75,7 +75,7 @@ For collaborators:
 1. Branch from `main` and keep the change to one topic.
 2. Add or update tests for logic changes; CI has to pass.
 3. Update `README.md`, `docs/guide.md` and `CHANGELOG.md` (under **Unreleased**) when behaviour changes.
-4. Open the pull request and fill in the template. `@0xskars` reviews every change; it is squash-merged.
+4. Open the pull request and fill in the template. `@zdraveski` reviews every change; it is squash-merged.
 
 ## Forks
 

@@ -1,0 +1,68 @@
+import { readFile } from 'node:fs/promises'
+import { assert, test } from 'orca/testing'
+import { viewSettings } from './view-settings'
+
+interface Ui {
+  appearance: string
+  filter: string
+}
+
+const parse = (value: unknown): Ui => ({ appearance: 'auto', filter: 'active', ...(value as Partial<Ui> | undefined) })
+
+/** One stored object that both views read and write. */
+function shared() {
+  let stored: unknown
+  return {
+    get: async () => stored,
+    set: async (_key: string, value: unknown) => void (stored = value),
+    now: () => stored
+  }
+}
+
+test('each view writes only what was picked, so the other view\'s change stays', async () => {
+  const storage = shared()
+  const panel = viewSettings(storage, 'ui', parse)
+  const tab = viewSettings(storage, 'ui', parse)
+  await tab.save({ appearance: 'light' })
+  await panel.save({ filter: 'done' })
+  assert.deepEqual(storage.now(), { appearance: 'light', filter: 'done' })
+})
+
+test('two quick saves of one view both stay', async () => {
+  const storage = shared()
+  const panel = viewSettings(storage, 'ui', parse)
+  await Promise.all([panel.save({ appearance: 'light' }), panel.save({ filter: 'done' })])
+  assert.deepEqual(storage.now(), { appearance: 'light', filter: 'done' })
+})
+
+test('a read after another view\'s change gives it, and nothing when this view has saved since it asked', async () => {
+  const storage = shared()
+  const panel = viewSettings(storage, 'ui', parse)
+  await viewSettings(storage, 'ui', parse).save({ appearance: 'light' })
+  assert.equal((await panel.read())?.appearance, 'light')
+  const read = panel.read()
+  await panel.save({ appearance: 'auto' })
+  assert.equal(await read, null)
+})
+
+test('a failed save does not stop the next one', async () => {
+  const storage = shared()
+  let fail = true
+  const panel = viewSettings(
+    { get: storage.get, set: (key, value) => (fail ? Promise.reject(new Error('no')) : storage.set(key, value)) },
+    'ui',
+    parse
+  )
+  await panel.save({ filter: 'done' }).catch(() => undefined)
+  fail = false
+  await panel.save({ appearance: 'light' })
+  assert.deepEqual(storage.now(), { appearance: 'light', filter: 'active' })
+})
+
+test('app: settings are saved through it, and theme and grouping follow the other view', async () => {
+  const app = await readFile('src/ui/app.ts', 'utf8')
+  assert.ok(!app.includes('storage.set(UI_KEY'), 'nothing writes the whole object')
+  assert.match(app, /settings\.save\(next\)/)
+  assert.match(app, /if \(key === UI_KEY\) void followSettings\(\)/)
+  assert.match(app, /const \{ appearance, subs \} = stored/)
+})

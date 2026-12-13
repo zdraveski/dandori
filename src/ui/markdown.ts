@@ -1,5 +1,5 @@
 // A small, safe markdown renderer: text is escaped first; links allow only http(s) and mailto.
-import { CHECK_LINE, type TextField } from '../model'
+import { CHECK_LINE, FENCE_OPEN, closesFence, trimLinkEnd, type TextField } from '../model'
 import { esc, unesc } from './html'
 import { describeLink } from './links'
 
@@ -7,7 +7,14 @@ export { esc }
 
 const CHECK_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.6 6.3 5 8.6l4.4-5"/></svg>'
 
-const LINK = /\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)|(https?:\/\/[^\s<]+)/g
+/** The box of the checklist line a click landed on, so its words tick it like the box; null on a link or a button, or off a checklist line. */
+export function lineBox(target: Element): HTMLElement | null {
+  if (target.closest('a, button')) return null
+  return target.closest('.md-task')?.querySelector<HTMLElement>('[data-action="check-item"]') ?? null
+}
+
+// The label has no `[`, so each `[` scans at most to the next one: many `[` without `]` stay linear.
+const LINK = /\[([^\][]+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)|(https?:\/\/[^\s<]+)/g
 
 export function inline(text: string): string {
   return text
@@ -17,10 +24,10 @@ export function inline(text: string): string {
       // Set links aside so `_` or `*` in a URL is not read as emphasis.
       const anchors: string[] = []
       const keep = (html: string): string => `\u0000${anchors.push(html) - 1}\u0000`
-      return esc(part)
+      return esc(part.replace(/\u0000/g, '')) // a NUL in the text would read as a placeholder
         .replace(LINK, (_match, label: string | undefined, href: string | undefined, bare: string | undefined) => {
           if (label && href) return keep(`<a href="${href}" data-action="link" data-href="${href}">${label}</a>`)
-          const url = (bare ?? '').replace(/[.,;:!?)\]]+$/, '')
+          const url = trimLinkEnd(bare ?? '')
           const tail = (bare ?? '').slice(url.length)
           const name = esc(describeLink(unesc(url)).label)
           return keep(`<a href="${url}" data-action="link" data-href="${url}" title="${url}">${name}</a>`) + tail
@@ -52,13 +59,14 @@ const cells = (line: string): string[] =>
 /** Each block carries `data-line`, the source line a click puts the caret on. Notes (`field` 'note') get a copy button per code block. */
 export function renderMarkdown(markdown: string, field: TextField | 'note'): string {
   const out: string[] = []
-  const lines = markdown.split('\n')
+  // Split on `\n` like the checklist helpers in the model (so a box keeps its index); a CRLF line's `\r` is not text, and `.` would not match it.
+  const lines = markdown.split('\n').map((line) => line.replace(/\r$/, ''))
   let list: 'ul' | 'ol' | null = null
   let paragraph: string[] = []
   let paragraphEnd = 0
   let quote: string[] = []
   let quoteEnd = 0
-  let fence: { lang: string; lines: string[]; indent: number; nested: boolean } | null = null
+  let fence: { lang: string; lines: string[]; indent: number; nested: boolean; ticks: number } | null = null
   let table: { aligns: string[]; rows: string[] } | null = null
   let checkIndex = -1
 
@@ -112,7 +120,7 @@ export function renderMarkdown(markdown: string, field: TextField | 'note'): str
     const isCheck = CHECK_LINE.test(line)
     if (isCheck) checkIndex++
     if (fence) {
-      if (/^\s*```/.test(line)) {
+      if (closesFence(line, fence.ticks)) {
         out.push(fenced(fence, i - 1))
         fence = null
       } else {
@@ -121,12 +129,12 @@ export function renderMarkdown(markdown: string, field: TextField | 'note'): str
       }
       return
     }
-    const open = /^([ \t]*)```\s*([\w+#.-]*)/.exec(line)
+    const open = FENCE_OPEN.exec(line)
     if (open) {
       // An indented fence right under a list item stays in the list; its lines drop the item's indentation, up to the opener's.
       const nested = list !== null && open[1].length > 0
       if (!nested) closeBlocks()
-      fence = { lang: open[2], lines: [], indent: open[1].length, nested }
+      fence = { lang: open[3], lines: [], indent: open[1].length, nested, ticks: open[2].length }
       return
     }
     if (table) {

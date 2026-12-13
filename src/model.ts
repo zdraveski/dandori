@@ -1,4 +1,7 @@
 // Pure to-do rules, shared by the worker and the UI.
+import { cleanCodeFolder, folderLine, storedCodeFolder } from './codefolder'
+import { dueInput, isDate } from './due'
+import { isRepeat, nextDue, nextId, repeatInput } from './repeat'
 
 export type Priority = 'high' | 'med' | 'low'
 export type Status = 'backlog' | 'ready' | 'doing' | 'review' | 'done'
@@ -27,7 +30,26 @@ export type Todo = {
   /** Last user-visible change. */
   updatedAt: number
   doneAt: number | null
+  /** Who ticked it done, when the tick said so (an agent's name); a tick in Dandori records no one. Gone once reopened. */
+  doneBy?: string
+  /** Set while the to-do waits; absent means not waiting. The status stays as it is. */
+  wait?: Wait
+  /** Where its code is on this computer, a full path; absent uses its parent's, then its project's. Kept in Orca, never in its file. */
+  codeFolder?: string
+  /** A calendar date `YYYY-MM-DD`, the local day; absent means no due date. */
+  due?: string
+  /** A repeat rule such as `weekly` or `2w` (repeat.ts); ticking the to-do creates the next one and moves the rule to it. */
+  repeat?: string
 }
+
+/**
+ * What a to-do waits for; at least one part is set. `for`: a person or thing, cleared only by hand;
+ * `by`: the id of the to-do blocking it, released once that one is done or gone; `until`: an ISO time, released once passed.
+ */
+export type Wait = { for?: string; by?: string; until?: string }
+
+export const WAIT_FOR_MAX = 200
+export const DONE_BY_MAX = 80
 
 export type AgentState = 'working' | 'blocked' | 'waiting' | 'done'
 export const AGENT_STATES: readonly AgentState[] = ['working', 'blocked', 'waiting', 'done']
@@ -46,11 +68,16 @@ export type Session = {
   state: AgentState | null
   /** Last change. */
   at: number
+  /** When this run began (time on task): its link, kept on later updates, until a link or agent event after `done` or no state starts a new run. */
+  startedAt: number
 }
 
 export const SESSIONS_MAX = 10
 
 export const sessionKey = (s: Session): string => s.terminalId ?? s.sessionId ?? s.workspaceId
+
+/** The agent waits for you: blocked or waiting ("Needs you" in the panel). */
+export const agentNeedsYou = (s: Session): boolean => s.state === 'blocked' || s.state === 'waiting'
 
 /** Only the worker writes this key. */
 export const STORAGE_KEY = 'todos'
@@ -69,7 +96,8 @@ export const TEXT_FIELDS = ['description', 'notes'] as const
 export type TextField = (typeof TEXT_FIELDS)[number]
 export const TEXT_MAX = 20_000
 
-export type Filter = 'active' | 'backlog' | 'done' | 'all'
+/** `waiting`: open to-dos with a wait, whatever their status. */
+export type Filter = 'active' | 'backlog' | 'done' | 'all' | 'waiting'
 
 export type PriorityFilter = 'any' | Priority | 'none'
 
@@ -86,10 +114,134 @@ const PRIORITY_WORDS: Record<string, Priority> = {
 const isPriority = (v: unknown): v is Priority => v === 'high' || v === 'med' || v === 'low'
 export const isStatus = (v: unknown): v is Status => STATUSES.some((s) => s === v)
 export const isDone = (todo: Todo): boolean => todo.status === 'done'
+export const isWaiting = (todo: Todo): boolean => todo.wait !== undefined && !isDone(todo)
+
+const WAIT_PARTS = ['for', 'by', 'until']
+/** A date, or a date and time (seconds and fraction optional) with an optional zone; nothing before or after. bin/dandori.mjs holds a copy. */
+export const ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/
+/**
+ * `2026-12-20`, `2026-12-20T09:00:00Z` and the like, as an ISO string; null when not exactly such a date (or not a real day).
+ * A date alone is local midnight (Date.parse would read it as UTC midnight), like a date and time without a zone.
+ */
+export function isoTime(text: string): string | null {
+  const t = text.trim()
+  const m = ISO_TIME.exec(t)
+  if (!m) return null
+  const day = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
+  if (day.getUTCMonth() !== Number(m[2]) - 1 || day.getUTCDate() !== Number(m[3])) return null
+  if (t.length === 10) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toISOString()
+  const ms = Date.parse(t)
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString()
+}
+
+/** Validates an outside wait: null clears; a string names what is wrong. `by` stays as given (an id or address). */
+export function parseWait(value: unknown): Wait | null | string {
+  if (value === null) return null
+  if (typeof value !== 'object' || Array.isArray(value)) return 'wait must be { for?, by?, until? } or null to stop waiting'
+  const r = value as Record<string, unknown>
+  const other = Object.keys(r).find((k) => !WAIT_PARTS.includes(k))
+  if (other) return `wait has no part ${other.slice(0, 40)}; it takes for, by and until`
+  const wait: Wait = {}
+  if (r.for !== undefined && r.for !== null) {
+    if (typeof r.for !== 'string') return 'wait.for must be a string: who or what it waits for'
+    const text = r.for.replace(/\s+/g, ' ').trim()
+    if (text.length > WAIT_FOR_MAX) return `wait.for must be at most ${WAIT_FOR_MAX} characters`
+    if (!text) return 'wait.for must not be empty; leave it out instead'
+    wait.for = text
+  }
+  if (r.by !== undefined && r.by !== null) {
+    if (typeof r.by !== 'string' || !r.by.trim()) return 'wait.by must be a to-do id or address, such as "WEB-12"'
+    wait.by = r.by.trim()
+  }
+  if (r.until !== undefined && r.until !== null) {
+    const until = typeof r.until === 'string' ? isoTime(r.until) : null
+    if (!until) return 'wait.until must be an ISO time, such as "2026-12-20T09:00:00Z"'
+    wait.until = until
+  }
+  if (!wait.for && !wait.by && !wait.until) return 'wait needs for, by or until; send wait: null to stop waiting'
+  return wait
+}
+
+/** A stored wait, keeping the parts that are well formed; undefined when none is. */
+function storedWait(value: unknown): Wait | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const r = value as Record<string, unknown>
+  const wait: Wait = {}
+  if (typeof r.for === 'string' && r.for.trim()) wait.for = r.for.trim().slice(0, WAIT_FOR_MAX)
+  if (typeof r.by === 'string' && r.by) wait.by = r.by
+  const until = typeof r.until === 'string' ? isoTime(r.until) : null
+  if (until) wait.until = until
+  return wait.for || wait.by || wait.until ? wait : undefined
+}
+
+/** Why `id` cannot wait on `byId`: itself, missing, already done, or `byId` already waits on `id` (directly or down a chain); null when it can. */
+export function waitProblem(todos: readonly Todo[], id: string, byId: string): string | null {
+  if (id === byId) return 'a to-do cannot wait on itself'
+  const blocker = todos.find((t) => t.id === byId)
+  if (!blocker) return `no to-do with id ${byId}`
+  const name = blocker.ref || blocker.id
+  if (isDone(blocker)) return `${name} is already done`
+  const seen = new Set<string>()
+  for (let at: Todo | undefined = blocker; at?.wait?.by && !seen.has(at.id); ) {
+    if (at.wait.by === id) return `${name} already waits on this to-do, directly or through others; that would be a loop`
+    seen.add(at.id)
+    const by: string = at.wait.by
+    at = todos.find((t) => t.id === by)
+  }
+  return null
+}
+
+/** Timers longer than 2^31-1 ms fire at once; a later until waits in steps of this (24 days). */
+export const WAIT_TIMER_MAX_MS = 24 * 24 * 60 * 60 * 1000
+
+/** Ms until the earliest `until` of an open to-do (0 when passed, at most `max`), or null when none waits on a time. */
+export function nextWaitDelay(todos: readonly Todo[], now: number, max = WAIT_TIMER_MAX_MS): number | null {
+  const times = todos.flatMap((t) => (t.wait?.until && !isDone(t) ? [Date.parse(t.wait.until)] : [])).filter((ms) => !Number.isNaN(ms))
+  if (!times.length) return null
+  return Math.min(Math.max(0, Math.min(...times) - now), max)
+}
+
+/**
+ * Drops the wait parts that are over: `by` once its to-do is done or gone, `until` once passed; a wait with nothing left goes.
+ * Done to-dos stay as they are. `updatedAt` is not stamped: the changed file hash rewrites the file, and a file edited
+ * since with a newer `updated` still wins (shouldWrite). Null when nothing changes.
+ */
+export function releaseWaits(todos: readonly Todo[], now: number): Todo[] | null {
+  const byId = new Map(todos.map((t) => [t.id, t]))
+  let changed = false
+  const next = todos.map((t) => {
+    if (!t.wait || isDone(t)) return t
+    const { for: what, by, until } = t.wait
+    const blocker = by === undefined ? undefined : byId.get(by)
+    const keepBy = blocker !== undefined && !isDone(blocker)
+    const keepUntil = until !== undefined && !(Date.parse(until) <= now)
+    if (keepBy === (by !== undefined) && keepUntil === (until !== undefined)) return t
+    changed = true
+    const { wait: _old, ...rest } = t
+    const wait: Wait = { ...(what ? { for: what } : {}), ...(keepBy ? { by } : {}), ...(keepUntil ? { until } : {}) }
+    return wait.for || wait.by || wait.until ? { ...rest, wait } : rest
+  })
+  return changed ? next : null
+}
+
+/** Cuts the sentence punctuation after a URL; a `)` stays when it closes a `(` inside the URL (Wikipedia-style links). */
+export function trimLinkEnd(url: string): string {
+  let end = url.length
+  let balance = 0 // `(` minus `)` in url[0, end)
+  for (const c of url) balance += c === '(' ? 1 : c === ')' ? -1 : 0
+  while (end > 0) {
+    const c = url[end - 1]
+    if (c === ')' && balance >= 0) break
+    if (c === ')') balance++
+    else if (c === '(' || !'.,;:!?]'.includes(c)) break
+    end--
+  }
+  return url.slice(0, end)
+}
 
 /** A URL, bare github/gitlab path or `owner/repo#123` as a URL; null if not a link. */
 export function normalizeLink(text: string): string | null {
-  const word = text.trim().replace(/[.,;:!?)\]]+$/, '')
+  const word = trimLinkEnd(text.trim())
   const short = /^([\w.-]+)\/([\w.-]+)#(\d+)$/.exec(word)
   if (short) return `https://github.com/${short[1]}/${short[2]}/issues/${short[3]}`
   const candidate = /^(github\.com|gitlab\.com)\//i.test(word) ? `https://${word}` : word
@@ -105,14 +257,19 @@ export function normalizeLink(text: string): string | null {
 export const LINKS_MAX = 20
 const LINK_MAX_LENGTH = 2000
 
-/** Pulls `#tag`, `!priority`, `+project`, `^REF` (parent) and links out of quick-add text. */
-export function parseQuickAdd(text: string): {
+/** Pulls `#tag`, `!priority`, `+project`, `^REF` (parent), `due:`, `repeat:` and links out of quick-add text; `now` dates `today` and `tomorrow`. */
+export function parseQuickAdd(
+  text: string,
+  now: number = Date.now()
+): {
   title: string
   priority: Priority | null
   tags: string[]
   links: string[]
   project: string | null
   parent: string | null
+  due?: string
+  repeat?: string
 } {
   const words: string[] = []
   const tags: string[] = []
@@ -120,6 +277,8 @@ export function parseQuickAdd(text: string): {
   let priority: Priority | null = null
   let project: string | null = null
   let parent: string | null = null
+  let due: string | null = null
+  let repeat: string | null = null
   for (const word of text.trim().split(/\s+/)) {
     const link = normalizeLink(word)
     if (link) {
@@ -133,11 +292,11 @@ export function parseQuickAdd(text: string): {
       continue
     }
     const named = /^\+([\p{L}\p{N}_.-]+)$/u.exec(word)?.[1]
-    if (named && named.length <= PROJECT_MAX) {
+    if (named && named.length <= PROJECT_MAX && !/^\d+$/.test(named)) {
       project = named
       continue
     }
-    const ref = /^\^([A-Za-z0-9]{1,4}-[1-9]\d*)$/.exec(word)?.[1]
+    const ref = /^\^([A-Za-z0-9]{1,6}-[1-9]\d*)$/.exec(word)?.[1]
     if (ref) {
       parent = ref.toUpperCase()
       continue
@@ -147,9 +306,22 @@ export function parseQuickAdd(text: string): {
       priority = level
       continue
     }
+    const every = /^repeat:(.+)$/i.exec(word)?.[1]
+    const rule = every ? repeatInput(every) : null
+    if (rule) {
+      repeat = rule
+      continue
+    }
+    // A date or rule it cannot read stays in the title, so nothing typed is lost.
+    const dated = /^due:(.+)$/i.exec(word)?.[1]
+    const day = dated ? dueInput(dated, now) : null
+    if (day) {
+      due = day
+      continue
+    }
     if (word) words.push(word)
   }
-  return { title: words.join(' '), priority, tags, links, project, parent }
+  return { title: words.join(' '), priority, tags, links, project, parent, ...(due ? { due } : {}), ...(repeat ? { repeat } : {}) }
 }
 
 const byOrder = (a: Todo, b: Todo): number => a.order - b.order
@@ -170,7 +342,7 @@ export function addTodo(
   status: Status = 'ready',
   parent: Todo | null = null
 ): Todo | null {
-  const quick = parseQuickAdd(text)
+  const quick = parseQuickAdd(text, now)
   if (!quick.title) return null
   const name = quick.project ?? parent?.project ?? project
   return {
@@ -189,7 +361,9 @@ export function addTodo(
     order: edgeOrder(todos, status, 'last'),
     createdAt: now,
     updatedAt: now,
-    doneAt: status === 'done' ? now : null
+    doneAt: status === 'done' ? now : null,
+    ...(quick.due ? { due: quick.due } : {}),
+    ...(quick.repeat ? { repeat: quick.repeat } : {})
   }
 }
 
@@ -202,6 +376,16 @@ export type TodoPatch = {
   notes?: string
   links?: string[]
   project?: string | null
+  /** Replaces the whole wait; null clears it. `by` is a to-do id once the worker resolved it. */
+  wait?: Wait | null
+  /** Who ticks it done (`by` in a request); used only when this patch moves it to done. */
+  doneBy?: string
+  /** A full path; null clears it. */
+  codeFolder?: string | null
+  /** `YYYY-MM-DD`; null clears it. A request may also say `today` or `tomorrow`. */
+  due?: string | null
+  /** A repeat rule; null clears it. */
+  repeat?: string | null
 }
 
 /** Validates an outside patch; a string names the first bad field. */
@@ -253,27 +437,157 @@ export function parsePatch(input: unknown): TodoPatch | string {
     if (urls.length > LINKS_MAX) return `at most ${LINKS_MAX} links`
     patch.links = urls
   }
+  if ('wait' in r) {
+    const wait = parseWait(r.wait)
+    if (typeof wait === 'string') return wait
+    patch.wait = wait
+  }
+  if ('by' in r) {
+    if (typeof r.by !== 'string') return 'by must be a name (string): who ticks it done'
+    const name = r.by.replace(/\s+/g, ' ').trim()
+    if (name.length > DONE_BY_MAX) return `by must be at most ${DONE_BY_MAX} characters`
+    if (name) patch.doneBy = name
+  }
+  if ('codeFolder' in r) {
+    const folder = cleanCodeFolder(r.codeFolder)
+    if (folder !== null && typeof folder === 'object') return folder.error
+    patch.codeFolder = folder
+  }
+  if ('due' in r) {
+    const due = typeof r.due === 'string' ? dueInput(r.due.trim(), Date.now()) : null
+    if (r.due !== null && !due) return 'due must be a date such as "2027-01-20", "today", "tomorrow", or null'
+    patch.due = due
+  }
+  if ('repeat' in r) {
+    const rule = typeof r.repeat === 'string' ? repeatInput(r.repeat) : null
+    if (r.repeat !== null && !rule) return 'repeat must be "daily", "weekly", "monthly", "yearly", a count such as "2w" (d, w, m or y), or null'
+    patch.repeat = rule
+  }
   return patch
 }
 
-/** A new status puts the to-do first in it and sets or clears `doneAt`; a real change stamps `updatedAt`. */
+/** `answer`: the change is the user's (the panel, the CLI, a drag), so leaving review answers its Needs you lines. */
+export type ChangeBy = { answer?: boolean }
+
+/**
+ * A new status puts the to-do first in it and sets or clears `doneAt` and `doneBy`; a real change stamps `updatedAt`.
+ * With `answer`, a move out of review marks its Needs you lines answered; an agent event or report never does.
+ */
 export function updateTodo(
   todos: readonly Todo[],
   id: string,
   patch: TodoPatch,
-  now: number
+  now: number,
+  by: ChangeBy = {}
 ): { todos: Todo[]; todo: Todo } | null {
   const old = todos.find((t) => t.id === id)
   if (!old) return null
-  const todo: Todo = { ...old, ...patch }
+  const { wait, doneBy, codeFolder, due, repeat, ...rest } = patch
+  const todo: Todo = { ...old, ...rest }
+  if (due) todo.due = due
+  else if (due === null) delete todo.due
+  if (repeat) todo.repeat = repeat
+  else if (repeat === null) delete todo.repeat
+  if (wait) todo.wait = wait
+  else if (wait === null) delete todo.wait
+  if (codeFolder) todo.codeFolder = codeFolder
+  else if (codeFolder === null) delete todo.codeFolder
   if (patch.project) todo.project = canonicalProject(todos.filter((t) => t.id !== id), patch.project)
   if (patch.status && patch.status !== old.status) {
     todo.order = edgeOrder(todos, patch.status, 'first', id)
     todo.doneAt = patch.status === 'done' ? now : null
+    if (patch.status === 'done' && doneBy) todo.doneBy = doneBy
+    else delete todo.doneBy
+    // You took it out of review: its Needs you lines were answered. They stay as notes but need no one back in review.
+    if (by.answer && old.status === 'review') todo.notes = answeredNotes(todo.notes)
   }
   const keys = Object.keys(patch) as (keyof TodoPatch)[]
   if (keys.some((k) => JSON.stringify(todo[k]) !== JSON.stringify(old[k]))) todo.updatedAt = now
   return { todos: todos.map((t) => (t.id === id ? todo : t)), todo }
+}
+
+/** What a bulk edit can set on every to-do it names; null clears. */
+export type BulkPatch = Pick<TodoPatch, 'status' | 'priority' | 'project' | 'due'>
+export type BulkChange = { delete: true } | { patch: BulkPatch }
+
+/** Whether `change` would do anything to `todo`; a project spelled otherwise is the same project. */
+export function bulkChanges(todo: Todo, change: BulkChange): boolean {
+  if ('delete' in change) return true
+  const { status, priority, project, due } = change.patch
+  return (
+    (status !== undefined && status !== todo.status) ||
+    (priority !== undefined && priority !== todo.priority) ||
+    (project !== undefined && (project?.toLowerCase() ?? null) !== (todo.project?.toLowerCase() ?? null)) ||
+    (due !== undefined && due !== (todo.due ?? null))
+  )
+}
+
+/**
+ * Makes one change to every to-do in `ids`, for the panel and the worker: a delete leaves their sub-issues top level, as a single
+ * delete does; a patch is the user's own change to each, as `updateTodo` makes it. `found`: the ids that named a to-do, once each.
+ */
+export function bulkTodos(todos: readonly Todo[], ids: readonly string[], change: BulkChange, now: number): { todos: Todo[]; found: string[] } {
+  const here = new Set(todos.map((t) => t.id))
+  const found = [...new Set(ids)].filter((id) => here.has(id))
+  if ('delete' in change) {
+    const gone = new Set(found)
+    const kept = todos.filter((t) => !gone.has(t.id)).map((t) => (t.parentId && gone.has(t.parentId) ? { ...t, parentId: null } : t))
+    return { todos: kept, found }
+  }
+  // Last first: a new status puts each at the top of its column, so they end up in the order given.
+  let next = [...todos]
+  for (const id of [...found].reverse()) next = updateTodo(next, id, change.patch, now, { answer: true })?.todos ?? next
+  return { todos: next, found }
+}
+
+/** Every checklist box outside fenced code, unticked. */
+function unticked(markdown: string): string {
+  const lines = markdown.split('\n')
+  const fenced = fencedLines(lines)
+  return lines.map((line, i) => (fenced[i] ? line : line.replace(CHECK_LINE, '$1[ ]'))).join('\n')
+}
+
+/**
+ * The one place a recurring to-do makes its next occurrence: for each to-do that was not done in `before` and is done in
+ * `after` with a `repeat`, the rule moves to a new ready to-do. So a to-do already done, or one that arrives done, makes
+ * none, and ticking it again after a reopen finds no rule. The new one's id comes from the old one (repeat.ts `nextId`):
+ * where it is already there, none is added.
+ */
+export function spawnRepeats(before: readonly Todo[], after: Todo[], now: number): Todo[] {
+  const open = new Set(before.filter((t) => !isDone(t)).map((t) => t.id))
+  let todos = after
+  for (const ticked of after) {
+    const { repeat, ...old } = ticked
+    if (!repeat || !isDone(ticked) || !open.has(ticked.id)) continue
+    todos = todos.map((t) => (t.id === ticked.id ? { ...old, updatedAt: now } : t))
+    const id = nextId(ticked.id, ticked.due)
+    if (todos.some((t) => t.id === id)) continue
+    todos = [
+      ...todos,
+      {
+        id,
+        ref: '',
+        title: ticked.title,
+        status: 'ready',
+        priority: ticked.priority,
+        tags: ticked.tags,
+        description: unticked(ticked.description),
+        notes: '',
+        links: ticked.links,
+        sessions: [],
+        project: ticked.project,
+        parentId: ticked.parentId,
+        order: edgeOrder(todos, 'ready', 'last'),
+        createdAt: now,
+        updatedAt: now,
+        doneAt: null,
+        ...(ticked.codeFolder ? { codeFolder: ticked.codeFolder } : {}),
+        due: nextDue(ticked.due, repeat, now),
+        repeat
+      }
+    ]
+  }
+  return todos
 }
 
 /** Moves `id` into `status` before `beforeId` (null: last). */
@@ -282,9 +596,10 @@ export function moveTodo(
   id: string,
   status: Status,
   beforeId: string | null,
-  now: number
+  now: number,
+  by: ChangeBy = {}
 ): { todos: Todo[]; todo: Todo } | null {
-  const moved = updateTodo(todos, id, { status }, now)
+  const moved = updateTodo(todos, id, { status }, now, by)
   if (!moved) return null
   const column = moved.todos.filter((t) => t.status === status && t.id !== id).sort(byOrder)
   const at = beforeId === null ? -1 : column.findIndex((t) => t.id === beforeId)
@@ -307,17 +622,20 @@ const sameSession = (a: Pick<Session, 'terminalId' | 'sessionId' | 'workspaceId'
 export function linkSession(
   todos: readonly Todo[],
   id: string,
-  session: Omit<Session, 'at'>,
+  session: Omit<Session, 'at' | 'startedAt'>,
   now: number
 ): { todos: Todo[]; todo: Todo } | null {
   const old = todos.find((t) => t.id === id)
   if (!old) return null
   const same = old.sessions.filter((s) => sameSession(session, s))
+  // A record that finished or has no state ends its run: linking it again starts a new one.
+  const running = same.filter((s) => s.state !== 'done' && s.state !== null)
   const linked: Session = {
     ...session,
     terminalId: session.terminalId ?? same.find((s) => s.terminalId)?.terminalId ?? null,
     sessionId: session.sessionId ?? same.find((s) => s.sessionId)?.sessionId ?? null,
-    at: now
+    at: now,
+    startedAt: running.length ? Math.min(...running.map((s) => s.startedAt)) : now
   }
   const sessions = [linked, ...old.sessions.filter((s) => !same.includes(s))].slice(0, SESSIONS_MAX)
   const start = session.state === 'working' && (old.status === 'backlog' || old.status === 'ready')
@@ -349,6 +667,8 @@ export type AgentEvent = {
 }
 
 const FAILED = ['failure', 'cancellation', 'interruption']
+/** Agent states a person resumes from. */
+const ANSWERING = ['waiting', 'blocked', 'done']
 
 /** Records a live agent state on matching sessions and moves their to-dos; null when nothing changes. */
 export function applyAgentEvent(todos: readonly Todo[], event: AgentEvent, now: number): Todo[] | null {
@@ -370,17 +690,23 @@ export function applyAgentEvent(todos: readonly Todo[], event: AgentEvent, now: 
       }
       if (updated.state === s.state && updated.terminalId === s.terminalId && updated.sessionId === s.sessionId) return s
       touched = true
-      return { ...updated, at: now }
+      // An agent that goes live after it finished, or after a link with no state, starts a new run.
+      const fresh = (s.state === 'done' || s.state === null) && event.state !== 'done'
+      return { ...updated, at: now, startedAt: fresh ? now : s.startedAt }
     })
+    // Out of review only when an agent starts working again: Orca repeats `working` for one already working (a title update).
+    const resumed = old.sessions.some((s) => matches(s) && s.state !== 'working')
     const status =
-      event.state === 'working' && (old.status === 'backlog' || old.status === 'ready' || old.status === 'review')
+      event.state === 'working' && (old.status === 'backlog' || old.status === 'ready' || (old.status === 'review' && resumed))
         ? 'doing'
         : event.state === 'done' && old.status === 'doing' && !FAILED.includes(event.outcome ?? '')
           ? 'review'
           : null
     if (status) {
       touched = true
-      next = updateTodo(next, old.id, { status }, now)?.todos ?? next
+      // Only a person resumes a stopped or waiting agent (an answer typed in its terminal, a prompt approved): out of review, that answers its Needs you lines.
+      const answer = status === 'doing' && old.status === 'review' && old.sessions.some((s) => matches(s) && ANSWERING.includes(s.state ?? ''))
+      next = updateTodo(next, old.id, { status }, now, { answer })?.todos ?? next
     }
     if (!touched) continue
     changed = true
@@ -399,14 +725,18 @@ function promptDetails(todo: Todo): string[] {
   ]
 }
 
-/** What a new agent is told: the title, description, notes and links. */
-export function agentPrompt(todo: Todo): string {
-  return [todo.title, ...promptDetails(todo)].filter(Boolean).join('\n\n')
+/** The first line an agent reads about a to-do: its address (its id until it has one) and title. */
+const todoLine = (todo: Todo): string => `Dandori to-do ${todo.ref || todo.id}: ${todo.title}`
+
+/** What a new agent is told: with `folder`, first to work there; then the address and title, description, notes and links; last the report `footer` (reports.ts), when given. */
+export function agentPrompt(todo: Todo, folder?: string | null, footer?: string | null): string {
+  return [folder ? folderLine(folder) : '', todoLine(todo), ...promptDetails(todo), footer ?? ''].filter(Boolean).join('\n\n')
 }
 
 // No `orca plugin dev request` line: a plugin cannot learn its own key or whether it is a development load.
-/** What an agent is handed: the address and title, the file in file mode, the description, notes and links, then with `all` its parent or sub-issues. */
-export function handoffText(todo: Todo, file?: string | null, all: readonly Todo[] = []): string {
+// So the agent reports back by appending a line to an inbox file the worker reads instead (the `footer`, reports.ts).
+/** What an agent is handed: the address and title, the file in file mode, the description, notes and links, then with `all` its parent or sub-issues; last the report `footer`, when given. */
+export function handoffText(todo: Todo, file?: string | null, all: readonly Todo[] = [], footer?: string | null): string {
   const parent = parentOf(all, todo)
   const children = childrenOf(all, todo.id)
   const family = parent
@@ -414,7 +744,7 @@ export function handoffText(todo: Todo, file?: string | null, all: readonly Todo
     : children.length
       ? `Sub-issues:\n${children.map((c) => `- ${c.ref || c.id} (${STATUS_NAME[c.status]}): ${c.title}`).join('\n')}`
       : ''
-  return [`Todo Kanso to-do ${todo.ref || todo.id}: ${todo.title}`, file ? `File: ${file}` : '', ...promptDetails(todo), family]
+  return [todoLine(todo), file ? `File: ${file}` : '', ...promptDetails(todo), family, footer ?? '']
     .filter(Boolean)
     .join('\n\n')
 }
@@ -423,6 +753,9 @@ export function handoffText(todo: Todo, file?: string | null, all: readonly Todo
 /** `text` as a single paste for an agent's prompt. */
 export const asPaste = (text: string): string =>
   `\x1b[200~${text.replace(/\r\n?|\n/g, '\r').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '')}\x1b[201~`
+
+/** Typed before the to-do pasted into a running agent: the agent reads a line outside the paste as the user's own ask, so it starts the work instead of asking what the paste is for. */
+export const SEND_LEAD = 'Work on this to-do: '
 
 export const toggledStatus = (todo: Todo): Status => (isDone(todo) ? 'ready' : 'done')
 
@@ -441,6 +774,7 @@ export function matchesPriority(todo: Todo, priority: PriorityFilter): boolean {
 export function matchesStatus(todo: Todo, filter: Filter): boolean {
   if (filter === 'all') return true
   if (filter === 'active') return ACTIVE.includes(todo.status)
+  if (filter === 'waiting') return isWaiting(todo)
   return todo.status === filter
 }
 
@@ -624,26 +958,107 @@ export function counts(todos: readonly Todo[]): Record<Filter | Status | 'open',
     open: todos.length - done,
     ready: by('ready'),
     doing: by('doing'),
-    review: by('review')
+    review: by('review'),
+    waiting: todos.filter(isWaiting).length
   }
 }
 
-export function statusBarText(todos: readonly Todo[]): { text: string; tooltip: string } {
+/** The line `dandori needs` writes into a to-do's notes when a step waits on the user. */
+export const NEEDS_YOU_LINE = 'Needs you:'
+/** What a Needs you line becomes once its to-do leaves review: you answered it. */
+export const ANSWERED_LINE = 'Answered:'
+
+/** `notes` with each Needs you line marked answered. */
+export const answeredNotes = (notes: string): string =>
+  notes
+    .split('\n')
+    .map((l) => (l.startsWith(NEEDS_YOU_LINE) ? ANSWERED_LINE + l.slice(NEEDS_YOU_LINE.length) : l))
+    .join('\n')
+
+/** An open to-do that needs you: an agent on it is blocked or waiting, or it is in review with a "Needs you:" line in its notes. */
+export const needsYou = (todo: Todo): boolean =>
+  !isDone(todo) &&
+  (todo.sessions.some(agentNeedsYou) || (todo.status === 'review' && todo.notes.split('\n').some((l) => l.startsWith(NEEDS_YOU_LINE))))
+
+/** The agent terminals Orca lists now, and the workspaces whose list failed (`agents.live`). */
+export type LiveTerminals = { terminals: readonly string[]; failed: readonly string[] }
+
+/**
+ * `todos` without the needs-you sessions whose terminal Orca no longer lists: an agent that died while it waited
+ * needs no one. A session in a workspace whose list failed, or without a terminal, is kept. The panel drops the same
+ * ones (ui/view.ts staleTerminals); this is for the worker's status bar and notifications.
+ */
+export function withoutGoneAgents(todos: readonly Todo[], live: LiveTerminals): Todo[] {
+  const alive = new Set(live.terminals)
+  const failed = new Set(live.failed)
+  const gone = (s: Session): boolean => agentNeedsYou(s) && s.terminalId !== null && !alive.has(s.terminalId) && !failed.has(s.workspaceId)
+  return todos.map((t) => (t.sessions.some(gone) ? { ...t, sessions: t.sessions.filter((s) => !gone(s)) } : t))
+}
+
+export const STATUS_TEXT_MAX = 64
+export const STATUS_TOOLTIP_MAX = 256
+const clipTo = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
+
+/** The status bar item: what needs you first, then waiting, in progress and open; `warning` while anything needs you. */
+export function statusBarText(todos: readonly Todo[]): { text: string; tooltip: string; tone: 'neutral' | 'warning' } {
   const n = counts(todos)
-  const parts = [n.open ? `${n.open} open` : 'No open to-dos']
-  if (n.doing) parts.push(`${n.doing} in progress`)
-  if (n.review) parts.push(`${n.review} in review`)
-  return { text: parts.join(' · '), tooltip: 'Todo Kanso: toggle sidebar' }
+  const needs = todos.filter(needsYou)
+  const open = n.open ? `${n.open} open` : 'No open to-dos'
+  const text = [
+    needs.length ? `${needs.length} ${needs.length === 1 ? 'needs' : 'need'} you` : '',
+    n.waiting ? `${n.waiting} waiting` : '',
+    n.doing ? `${n.doing} in progress` : '',
+    open
+  ]
+  const breakdown = [n.waiting ? `${n.waiting} waiting` : '', n.doing ? `${n.doing} in progress` : '', n.review ? `${n.review} in review` : '', open]
+  const tooltip = [
+    needs.length ? `Needs you: ${needs.map((t) => `${t.ref || t.id} ${t.title}`).join(', ')}` : '',
+    breakdown.filter(Boolean).join(', '),
+    'Click to show or hide Dandori.'
+  ]
+  return {
+    text: clipTo(text.filter(Boolean).join(' · '), STATUS_TEXT_MAX),
+    // A long needs-you list clips the counts and the click hint off the tooltip; the text keeps the counts.
+    tooltip: clipTo(tooltip.filter(Boolean).join('. '), STATUS_TOOLTIP_MAX),
+    tone: needs.length ? 'warning' : 'neutral'
+  }
 }
 
 /** Group 1: marker and indent; group 2: the tick. */
 export const CHECK_LINE = /^(\s*[-*+]\s+)\[( |x|X)\](?=\s|$)/
 
+/** A code fence opens on this line (group 1: indent; group 2: the backtick run; group 3: language) and closes on `closesFence`; the markdown renderer and `fencedLines` share both. As in CommonMark, the info string after the opener has no backtick, and a closing fence has no info string. */
+export const FENCE_OPEN = /^([ \t]*)(`{3,})[ \t]*([\w+#.-]*)[^`]*$/
+/** A closing fence candidate (group 1: the backtick run). */
+export const FENCE_CLOSE = /^\s*(`{3,})\s*$/
+
+/** Whether this line closes a fence opened with `ticks` backticks: a bare run of at least as many (so a shorter run inside it is code text). */
+export function closesFence(line: string, ticks: number): boolean {
+  const run = FENCE_CLOSE.exec(line)
+  return run !== null && run[1].length >= ticks
+}
+
+/** For each line, whether it is a fence marker or inside one (an unclosed fence runs to the end): such lines render as code. */
+export function fencedLines(lines: readonly string[]): boolean[] {
+  let ticks = 0
+  return lines.map((line) => {
+    if (ticks) {
+      if (closesFence(line, ticks)) ticks = 0
+      return true
+    }
+    ticks = FENCE_OPEN.exec(line)?.[2].length ?? 0
+    return ticks > 0
+  })
+}
+
+/** Done and total checklist lines; lines in fenced code render as code, not boxes, so they are not counted. */
 export function checklist(markdown: string): { done: number; total: number } {
   let done = 0
   let total = 0
-  for (const line of markdown.split('\n')) {
-    const match = CHECK_LINE.exec(line)
+  const lines = markdown.split('\n')
+  const fenced = fencedLines(lines)
+  for (const [i, line] of lines.entries()) {
+    const match = fenced[i] ? null : CHECK_LINE.exec(line)
     if (!match) continue
     total++
     if (match[2] !== ' ') done++
@@ -726,16 +1141,29 @@ function parseSessions(value: unknown): Session[] {
           terminalId: stringOrNull(r.terminalId),
           sessionId: stringOrNull(r.sessionId),
           state: isAgentState(r.state) ? r.state : null,
-          at: typeof r.at === 'number' && Number.isFinite(r.at) ? r.at : 0
+          at: typeof r.at === 'number' && Number.isFinite(r.at) ? r.at : 0,
+          // Older records predate it: their last change stands in.
+          startedAt:
+            typeof r.startedAt === 'number' && Number.isFinite(r.startedAt)
+              ? r.startedAt
+              : typeof r.at === 'number' && Number.isFinite(r.at)
+                ? r.at
+                : 0
         }
       ]
     })
     .slice(0, SESSIONS_MAX)
 }
 
-/** Drops malformed records and migrates old shapes. */
+/** Drops malformed records and migrates old shapes; a parentId naming no to-do (its parent was removed) reads as top-level. */
 export function parseTodos(value: unknown): Todo[] {
   if (!Array.isArray(value)) return []
+  const todos = parseTodoRecords(value)
+  const ids = new Set(todos.map((t) => t.id))
+  return todos.some((t) => t.parentId && !ids.has(t.parentId)) ? todos.map((t) => (t.parentId && !ids.has(t.parentId) ? { ...t, parentId: null } : t)) : todos
+}
+
+function parseTodoRecords(value: unknown[]): Todo[] {
   return value.flatMap((v, index): Todo[] => {
     if (typeof v !== 'object' || v === null) return []
     const r = v as Record<string, unknown>
@@ -744,6 +1172,9 @@ export function parseTodos(value: unknown): Todo[] {
     const status: Status = isStatus(r.status) ? r.status : r.status === 'todo' ? 'ready' : r.done === true ? 'done' : 'ready'
     const createdAt = typeof r.createdAt === 'number' ? r.createdAt : 0
     const doneAt = status === 'done' && typeof r.doneAt === 'number' ? r.doneAt : null
+    const wait = storedWait(r.wait)
+    const doneBy = status === 'done' && typeof r.doneBy === 'string' ? r.doneBy.trim().slice(0, DONE_BY_MAX) : ''
+    const codeFolder = storedCodeFolder(r.codeFolder)
     return [
       {
         id: r.id,
@@ -766,7 +1197,12 @@ export function parseTodos(value: unknown): Todo[] {
         order: typeof r.order === 'number' && Number.isFinite(r.order) ? r.order : index,
         createdAt,
         updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : Math.max(createdAt, doneAt ?? 0),
-        doneAt
+        doneAt,
+        ...(doneBy ? { doneBy } : {}),
+        ...(wait ? { wait } : {}),
+        ...(codeFolder ? { codeFolder } : {}),
+        ...(isDate(r.due) ? { due: r.due } : {}),
+        ...(isRepeat(r.repeat) ? { repeat: r.repeat } : {})
       }
     ]
   })
@@ -781,8 +1217,9 @@ export const isTagColor = (v: unknown): v is TagColor => TAG_COLORS.some((c) => 
 
 /** The picked colour, else a stable non-gray one from the name. */
 export function tagColor(tag: string, picked: Readonly<Record<string, TagColor>>): TagColor {
-  const chosen = picked[tag]
-  if (chosen) return chosen
+  // Own properties only: `picked['constructor']` is a function, and a tag is user text.
+  const chosen = Object.hasOwn(picked, tag) ? picked[tag] : undefined
+  if (chosen && isTagColor(chosen)) return chosen
   let hash = 0
   for (const ch of tag) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0
   return TAG_COLORS[1 + (hash % (TAG_COLORS.length - 1))]

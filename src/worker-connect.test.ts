@@ -7,16 +7,21 @@ import type { Todo } from './model'
 import type { ProjectInfo } from './projects'
 import type { FolderStatuses, RefreshSummary } from './todofile'
 import * as workerModule from './worker'
+import { importTaskKey } from './worker'
 
 type Connected = { project: ProjectInfo; read: RefreshSummary; written: number }
 
-/** The file's text once it matches `want`, or as it is after 5 s; the real debounce, as mountWorker has no fake clock. */
+/**
+ * The file's text once it matches `want`, or as it is after 5 s; the real debounce, as mountWorker has no fake clock.
+ * Reads late and seldom: on Windows a read open while Dandori renames its new text over the file fails that write.
+ */
 async function settledText(path: string, want: RegExp): Promise<string> {
   const deadline = Date.now() + 5000
+  await pastDebounce()
   for (;;) {
     const text = await readFile(path, 'utf8').catch(() => '')
     if (want.test(text) || Date.now() > deadline) return text
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await new Promise((resolve) => setTimeout(resolve, 250))
   }
 }
 
@@ -24,6 +29,7 @@ async function settledText(path: string, want: RegExp): Promise<string> {
 const pastDebounce = (): Promise<unknown> => new Promise((resolve) => setTimeout(resolve, 600))
 
 let worker: TestWorker | undefined
+
 let dir: string | undefined
 afterEach(async () => {
   await worker?.deactivate()
@@ -33,6 +39,7 @@ afterEach(async () => {
 })
 
 const invalid = (e: unknown): boolean => e instanceof Error && 'code' in e && e.code === 'invalid_params'
+
 const listing = (...repos: string[]) => ({
   workspaces: repos.map((project, i) => ({
     id: `w${i}`,
@@ -46,10 +53,13 @@ const listing = (...repos: string[]) => ({
   })),
   truncated: false
 })
+
 const statusOf = (w: TestWorker): FolderStatuses => (w.host.data().storage['folders.status'] ?? {}) as FolderStatuses
+
 const todos = async (): Promise<Todo[]> => (await worker!.request('todos.list')) as Todo[]
 
 const FIX_LOGIN = '---\ntitle: Fix login\nassignee: sam\n---\nSafari only.\n'
+
 const BROKEN = '---\ntitle: Broken\nstatus: whenever\ncreated: soon\n---\n'
 
 test('connecting agent/todos imports its files under their own names, keeps unknown keys, and leaves a broken file alone', async () => {
@@ -140,11 +150,11 @@ test('disconnect and delete keep the files; reconnecting matches by id', async (
   const back = (await worker.request('projects.connect', { name: 'web' })) as Connected
   assert.deepEqual([back.read.added, back.written, (await todos()).length], [0, 0, 1])
 
-  // Connected: the to-do leaves Kanso, the file stays.
-  assert.deepEqual(await worker.request('projects.remove', { name: 'web' }), { removed: 1, moved: 0 })
+  // Connected or not, the to-do stays, in No project; so does the file.
+  assert.deepEqual(await worker.request('projects.remove', { name: 'web' }), { removed: 1, moved: 1 })
   await pastDebounce()
   assert.deepEqual(await readdir(folder), ['WEB-1.md'])
-  assert.deepEqual(await todos(), [])
+  assert.deepEqual((await todos()).map((t) => [t.ref, t.project ?? null]), [['WEB-1', null]])
   assert.deepEqual([worker.host.data().storage.files, statusOf(worker)], [{}, {}])
   assert.deepEqual(worker.refusals, [])
 })
@@ -163,14 +173,18 @@ test('connecting matches files without records by id, then by address, and readi
   await writeFile(`${folder}/todo-list.md`, '---\nkanso: list\n---\n\n## Ready\n- [ ] WEB-3 From the list\n')
 
   const first = (await worker.request('projects.connect', { name: 'web', folder: 'agent/todos' })) as Connected
-  assert.deepEqual([first.read.added, first.written, (await todos()).length], [0, 0, 3])
+  // Dandori is newer than the two hand-written files: each is rewritten, its old text saved beside it.
+  assert.deepEqual([first.read.added, first.written, (await todos()).length], [0, 2, 3])
+  const copies = (await readdir(folder)).filter((f) => f.startsWith('_')).sort()
+  assert.deepEqual(copies.map((f) => f.slice(0, 7)), ['_WEB-1-', '_WEB-2-'])
+  assert.equal(await readFile(`${folder}/${copies[1]}`, 'utf8'), '---\nref: WEB-2\ntitle: By address\nstatus: ready\n---\n')
   assert.deepEqual((await todos()).map((t) => [t.id, t.project]).sort(), [[byAddress.id, 'web'], [byId.id, 'web'], [listed.id, 'web']].sort())
 
   // Its records are gone after a disconnect: the files are matched again, not imported a second time.
   await worker.request('projects.disconnect', { name: 'web' })
   const again = (await worker.request('projects.connect', { name: 'web', folder: 'agent/todos' })) as Connected
   assert.deepEqual([again.read.added, again.read.updated, again.written, (await todos()).length], [0, 0, 0, 3])
-  assert.deepEqual((await readdir(folder)).sort(), ['by-address.md', 'by-id.md', 'todo-list.md'])
+  assert.deepEqual((await readdir(folder)).sort(), [...copies, 'by-address.md', 'by-id.md', 'todo-list.md'])
   assert.deepEqual(worker.refusals, [])
 })
 
@@ -369,6 +383,9 @@ test('a root todo.txt is listed with its count, imports as kebab-named files, an
   assert.match(call, /\nref: WEB-\d+\n/)
   assert.match(call, /\npriority: high\n/)
   assert.match(call, /\ndue: 2024-03-05\n/)
+  // Its `due:` is the to-do's due date.
+  const imported = (await worker.request('todos.list', { filter: 'all' })) as { title: string; due?: string }[]
+  assert.equal(imported.find((t) => t.title === 'Call bank about card')?.due, '2024-03-05')
   assert.match(call, /## Notes\n\nSource: TODO\.txt\n/)
   assert.match(await readFile(`${folder}/renew-domain-2.md`, 'utf8'), /\nstatus: done\n/)
 
@@ -377,7 +394,7 @@ test('a root todo.txt is listed with its count, imports as kebab-named files, an
   await assert.rejects(worker.request('projects.importTodoTxt', { name: 'Web', file: 'TODO.txt' }), invalid)
   await writeFile(`${dir}/web/TODO.txt`, `${txt}Pay rent\n`)
   await worker.request('todos.refresh', { project: 'Web' })
-  assert.deepEqual(statusOf(worker).web.imports, [{ file: 'TODO.txt', tasks: 4 }])
+  assert.deepEqual(statusOf(worker).web.imports, [{ file: 'TODO.txt', tasks: 1 }])
 })
 
 test('a .md the folder .kansoignore lists is never read', async () => {
@@ -499,10 +516,10 @@ test('a config prefix used by another project is a folder problem, not a renumbe
   const connected = (await worker.request('projects.connect', { name: 'Acme', folder: 'todos' })) as Connected
   const problem = connected.project.sync?.problems.find((p) => p.file === '.kanso/config.json')
   assert.equal(problem?.level, 'error')
-  assert.match(problem?.error ?? '', /used by other/)
+  assert.match(problem?.error ?? '', /used by Other/)
 })
 
-test('a to-do read back after its project was re-created keeps its retired-prefix address through an outside edit', async () => {
+test('a to-do kept when its project was removed keeps its address through a reconnect and an outside edit', async () => {
   dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
   const folder = `${dir}/fix-test/todos`
   await mkdir(folder, { recursive: true })
@@ -515,7 +532,7 @@ test('a to-do read back after its project was re-created keeps its retired-prefi
   assert.deepEqual([before.project, before.ref], ['Fix Test', 'FT-1'])
 
   await worker.request('projects.remove', { name: 'Fix Test' })
-  assert.deepEqual(await todos(), [], 'a connected project’s to-dos leave Kanso; its files stay')
+  assert.deepEqual((await todos()).map((t) => [t.project ?? null, t.ref]), [[null, 'FT-1']], 'the to-do stays, in No project')
   await worker.request('projects.add', { name: 'Fix Test' })
   await worker.request('projects.connect', { name: 'Fix Test', repo: 'fix-test', folder: 'todos' })
   const after = await todos()
@@ -531,3 +548,158 @@ test('a to-do read back after its project was re-created keeps its retired-prefi
   assert.equal((await todos())[0].ref, 'FT-1')
   assert.deepEqual(worker.refusals, [])
 })
+
+test('importing a changed todo.txt writes only its new tasks; a retry after a failed import adds nothing twice', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const folder = `${dir}/web/.kanso/todos`
+  await mkdir(folder, { recursive: true })
+  await writeFile(`${dir}/web/TODO.txt`, 'Buy ink\nCall bank\n')
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
+  await worker.request('projects.add', { name: 'Web' })
+  await worker.request('projects.connect', { name: 'Web' })
+  await worker.request('projects.importTodoTxt', { name: 'Web', file: 'TODO.txt' })
+  assert.deepEqual((await readdir(folder)).sort(), ['buy-ink.md', 'call-bank.md'])
+
+  await writeFile(`${dir}/web/TODO.txt`, 'Buy ink\nCall bank\nPay rent\n')
+  await worker.request('todos.refresh', { project: 'Web' })
+  assert.deepEqual(statusOf(worker).web.imports, [{ file: 'TODO.txt', tasks: 1 }])
+  await worker.request('projects.importTodoTxt', { name: 'Web', file: 'TODO.txt' })
+  assert.deepEqual((await readdir(folder)).sort(), ['buy-ink.md', 'call-bank.md', 'pay-rent.md'])
+  assert.equal(((await worker.request('todos.list')) as Todo[]).length, 3)
+
+  // The same line twice is two tasks, and each is imported once.
+  await writeFile(`${dir}/web/TODO.txt`, 'Buy ink\nCall bank\nPay rent\nPay rent\n')
+  await worker.request('todos.refresh', { project: 'Web' })
+  await worker.request('projects.importTodoTxt', { name: 'Web', file: 'TODO.txt' })
+  assert.deepEqual((await readdir(folder)).sort(), ['buy-ink.md', 'call-bank.md', 'pay-rent-2.md', 'pay-rent.md'])
+})
+
+test('an import that stopped halfway (first task written, its record kept, no file hash) is finished by a retry without duplicates', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const folder = `${dir}/web/.kanso/todos`
+  await mkdir(folder, { recursive: true })
+  await writeFile(`${dir}/web/TODO.txt`, 'Buy ink\nCall bank\n')
+  await writeFile(`${folder}/buy-ink.md`, '---\ntitle: Buy ink\n---\n')
+  const storage = { 'folders.imported': { [importTaskKey(`${dir}/web/TODO.txt`, 'Buy ink', 1)]: '1' } }
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') }, storage }) })
+  await worker.request('projects.add', { name: 'Web' })
+  await worker.request('projects.connect', { name: 'Web' })
+  await worker.request('projects.importTodoTxt', { name: 'Web', file: 'TODO.txt' })
+  assert.deepEqual((await readdir(folder)).sort(), ['buy-ink.md', 'call-bank.md'])
+})
+
+test('ticking or re-dating a line of an imported todo.txt offers nothing; a new task with the same text is offered once', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const folder = `${dir}/web/.kanso/todos`
+  await mkdir(folder, { recursive: true })
+  await writeFile(`${dir}/web/TODO.txt`, 'Buy ink\nCall bank\n')
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
+  await worker.request('projects.add', { name: 'Web' })
+  await worker.request('projects.connect', { name: 'Web' })
+  await worker.request('projects.importTodoTxt', { name: 'Web', file: 'TODO.txt' })
+
+  for (const edited of ['x 2026-12-11 Buy ink\nCall bank\n', 'x 2026-12-11 2026-12-01 Buy ink\n(A) Call bank\n', '(B) 2026-12-02 Buy   ink\nCall bank\n']) {
+    await writeFile(`${dir}/web/TODO.txt`, edited)
+    await worker.request('todos.refresh', { project: 'Web' })
+    assert.equal(statusOf(worker).web.imports, undefined, JSON.stringify(edited))
+  }
+  assert.deepEqual((await readdir(folder)).sort(), ['buy-ink.md', 'call-bank.md'])
+
+  await writeFile(`${dir}/web/TODO.txt`, '(B) 2026-12-02 Buy ink\nCall bank\nBuy ink\n')
+  await worker.request('todos.refresh', { project: 'Web' })
+  assert.deepEqual(statusOf(worker).web.imports, [{ file: 'TODO.txt', tasks: 1 }])
+  await worker.request('projects.importTodoTxt', { name: 'Web', file: 'TODO.txt' })
+  assert.deepEqual((await readdir(folder)).sort(), ['buy-ink-2.md', 'buy-ink.md', 'call-bank.md'])
+  assert.equal(((await worker.request('todos.list')) as Todo[]).length, 3)
+  await worker.request('todos.refresh', { project: 'Web' })
+  assert.equal(statusOf(worker).web.imports, undefined)
+})
+
+/** A worker whose one todo.txt was imported by the version that recorded only the whole-file hash; `edit` then changes the file before it starts. */
+async function legacyImport(edit?: string): Promise<string> {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const folder = `${dir}/web/.kanso/todos`
+  await mkdir(folder, { recursive: true })
+  await writeFile(`${dir}/web/TODO.txt`, 'Buy ink\nCall bank\n')
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
+  await worker.request('projects.add', { name: 'Web' })
+  await worker.request('projects.connect', { name: 'Web' })
+  await worker.request('projects.importTodoTxt', { name: 'Web', file: 'TODO.txt' })
+  const storage = worker.host.data().storage
+  const imported = storage['folders.imported'] as Record<string, string>
+  const legacy = Object.fromEntries(Object.entries(imported).filter(([key]) => !key.includes('#')))
+  assert.equal(Object.keys(legacy).length, 1, 'only the whole-file hash is left')
+  await worker.deactivate()
+  if (edit !== undefined) await writeFile(`${dir}/web/TODO.txt`, edit)
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') }, storage: { ...storage, 'folders.imported': legacy } }) })
+  return folder
+}
+
+test('a todo.txt imported before per-task records, unchanged since: its first refresh records every task, so a later edit offers only the new one', async () => {
+  const folder = await legacyImport()
+  await worker!.request('todos.refresh', { project: 'Web' })
+  assert.equal(statusOf(worker!).web.imports, undefined)
+  await writeFile(`${dir}/web/TODO.txt`, 'Buy ink\nCall bank\nPay rent\n')
+  await worker!.request('todos.refresh', { project: 'Web' })
+  assert.deepEqual(statusOf(worker!).web.imports, [{ file: 'TODO.txt', tasks: 1 }])
+  await worker!.request('projects.importTodoTxt', { name: 'Web', file: 'TODO.txt' })
+  assert.deepEqual((await readdir(folder)).sort(), ['buy-ink.md', 'call-bank.md', 'pay-rent.md'])
+})
+
+test('a todo.txt imported before per-task records and edited before the first refresh: tasks already a to-do of the project are skipped, the rest offered', async () => {
+  const folder = await legacyImport('BUY INK\nCall bank\nPay rent\n')
+  await worker!.request('todos.refresh', { project: 'Web' })
+  assert.deepEqual(statusOf(worker!).web.imports, [{ file: 'TODO.txt', tasks: 1 }])
+  await worker!.request('projects.importTodoTxt', { name: 'Web', file: 'TODO.txt' })
+  assert.deepEqual((await readdir(folder)).sort(), ['buy-ink.md', 'call-bank.md', 'pay-rent.md'])
+  assert.equal(((await worker!.request('todos.list')) as Todo[]).length, 3)
+})
+
+// The test host's storage drops a `__proto__` key, so that project's status is not read back here; it must still save without a crash and keep its ref.
+for (const name of ['constructor', '__proto__']) {
+  test(`a connected project named ${name} saves its status and keeps its ref`, async () => {
+    dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+    await mkdir(`${dir}/${name}/agent/todos`, { recursive: true })
+    worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing(name) } }) })
+    await worker.request('projects.add', { name })
+    const t = (await worker.request('todos.add', { text: `Ship +${name}` })) as Todo
+    assert.match(t.ref, /^[A-Z0-9]{2,4}-1$/)
+    const connected = (await worker.request('projects.connect', { name, folder: 'agent/todos' })) as Connected
+    const stored = worker.host.data().storage['folders.status'] as object
+    if (name === 'constructor') {
+      assert.equal(connected.project.sync?.state, 'ok')
+      assert.ok(Object.hasOwn(stored, name))
+    }
+    // A second save keeps the ref.
+    await worker.request('todos.update', { id: t.id, status: 'doing' })
+    assert.equal(((await worker.request('todos.get', { id: t.id })) as Todo).ref, t.ref)
+    await worker.request('todos.refresh', { project: name })
+    const listed = (await worker.request('projects.list')) as ProjectInfo[]
+    assert.equal(listed.find((p) => p.name === name)?.sync?.state, name === 'constructor' ? 'ok' : undefined)
+    assert.equal(((await worker.request('todos.get', { id: t.id })) as Todo).ref, t.ref)
+  })
+}
+
+// M1: the Connect page sends the project's own folder (or a scanned one) back as it is; connecting it again must not re-point it.
+for (const stored of ['a?b', 'a:b/c*d', 'notes: old', 'con']) {
+  test(`connecting a project to its own stored folder ${stored} keeps it as saved, not made Windows-safe`, async () => {
+    dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+    // A folder Windows cannot create stays absent there; on macOS or Linux it is a real folder with a to-do.
+    const made = await mkdir(`${dir}/web/${stored}`, { recursive: true }).then(
+      () => true,
+      () => false
+    )
+    if (made) await writeFile(`${dir}/web/${stored}/fix-login.md`, FIX_LOGIN)
+    const projects = [{ name: 'Web', color: 'blue', repo: 'web', folder: stored, createdAt: 1 }]
+    worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') }, storage: { projects } }) })
+    const reply = await worker.request('projects.connect', { name: 'Web', folder: stored }).then(
+      (r) => r as Connected,
+      () => null
+    )
+    const saved = (worker.host.data().storage.projects as { folder: string | null }[])[0].folder
+    assert.equal(saved, stored, 'the stored folder is kept')
+    if (made) assert.equal(reply?.project.folder, stored)
+    const safe = stored.replace(/[<>:"|?*]/g, '-').replace(/^con$/, 'con-folder')
+    assert.equal(await readdir(`${dir}/web/${safe}`).then(() => true, () => false), false, 'no Windows-safe folder was created')
+  })
+}

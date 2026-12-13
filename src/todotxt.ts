@@ -13,8 +13,8 @@ const OWN_KEYS = /^(id|ref|parent|title|status|state|priority|labels|tags|links|
 const dateOf = (s: string | undefined): number | null => (s && DATE.test(s) && !Number.isNaN(Date.parse(s)) ? Date.parse(s) : null)
 const yamlValue = (s: string): string => (/^[\w./-]+$/.test(s) && !/^(null|true|false|yes|no|on|off|none|~)$/i.test(s) ? s : JSON.stringify(s))
 
-function parseLine(line: string): TodoTxtTask | null {
-  const words = line.trim().split(/\s+/)
+/** A line's leading `x`, `(A)` priority and dates, and `i`: where the task's own words begin. */
+function lineHead(words: string[]): { done: boolean; priority: FileTodo['priority']; doneAt: number | null; createdAt: number | null; i: number } {
   let i = 0
   const done = words[0] === 'x'
   if (done) i++
@@ -30,6 +30,18 @@ function parseLine(line: string): TodoTxtTask | null {
     doneAt = dateOf(words[i++])
     if (dateOf(words[i]) !== null) createdAt = dateOf(words[i++])
   } else if (dateOf(words[i]) !== null) createdAt = dateOf(words[i++])
+  return { done, priority, doneAt, createdAt, i }
+}
+
+/** A line without its `x `, completion and creation dates and `(A)` priority, spaces collapsed: what stays when a task is ticked or re-dated. */
+export const taskText = (line: string): string => {
+  const words = line.trim().split(/\s+/)
+  return words.slice(lineHead(words).i).join(' ')
+}
+
+function parseLine(line: string): TodoTxtTask | null {
+  const words = line.trim().split(/\s+/)
+  const { done, priority, doneAt, createdAt, i } = lineHead(words)
   const title: string[] = []
   const tags: string[] = []
   const links: string[] = []
@@ -59,13 +71,19 @@ function parseLine(line: string): TodoTxtTask | null {
 /** One task per non-empty line; `createdAt` is 0 when the line has no date. */
 export const parseTodoTxt = (text: string): TodoTxtTask[] => text.split(/\r?\n/).flatMap((l) => (l.trim() ? (parseLine(l) ?? []) : []))
 
-/** A file name from a title: lower-case words joined by `-`. */
-export const kebabName = (title: string): string =>
-  title
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 60)
-    .replace(/-+$/, '') || 'task'
+/** Names Windows cannot create (`con`, `nul`, `com1`...) and names Refresh never reads (`readme`, `license`...). */
+const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9]|readme|index|changelog|license|contributing|agents|claude)$/
+
+/** A file name from a title: lower-case words joined by `-`; a reserved name gets `-task`. */
+export const kebabName = (title: string): string => {
+  const name =
+    title
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 60)
+      .replace(/-+$/, '') || 'task'
+  return RESERVED_NAME.test(name) ? `${name}-task` : name
+}

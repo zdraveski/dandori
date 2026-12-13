@@ -1,6 +1,8 @@
-# Todo Kanso guide
+# Dandori guide
 
-The same in short, with instructions for your agent: the **?** in the panel's header, or **Guide** in Settings.
+Dandori is a fork of [Todo Kanso](https://github.com/0xskars/todo-kanso) by 0xskars (MIT).
+
+The same in short, with instructions for your agent: **More** (`⋯`) › **Guide** in the panel's header, or **Guide** in Settings.
 
 ## Quick add
 
@@ -8,14 +10,65 @@ The same in short, with instructions for your agent: the **?** in the panel's he
 Fix login #auth !high +web acme/web#42
 ```
 
-`#label` · `!high` `!med` `!low` · `+project` · `^WEB-12` (a sub-issue of WEB-12; it starts with its project and labels) · links (URLs or `owner/repo#123`)
+`#label` · `!high` `!med` `!low` · `+project` · `^WEB-12` (a sub-issue of WEB-12; it starts with its project and labels) · `due:2027-01-20`, `due:today`, `due:tomorrow` · `repeat:weekly` · links (URLs or `owner/repo#123`)
+
+## Due dates
+
+A to-do can have a due date: a calendar date (`YYYY-MM-DD`), with no time, read as your local day. Set or clear it in the details under **Due**, with `due:` in quick add, with `dandori due <ref> <date|today|tomorrow|none>`, or as `due` on `todos.add` and `todos.update` (`null` clears it). A row and a board card show the date; while the to-do is not done, today's and a past date say **Today** or **Overdue**, with their own mark and border. Sub-issues do not take their parent's date.
+
+## Recurring to-dos
+
+A to-do can repeat: `daily`, `weekly`, `monthly`, `yearly`, or a count of days, weeks, months or years such as `2d`, `3w`, `6m`, `2y`. Set it in the details under **Repeat**, with `repeat:` in quick add, with `dandori repeat <ref> <rule|none>`, or as `repeat` on `todos.add` and `todos.update` (`null` clears it).
+
+When a repeating to-do is marked done (in the panel, by `dandori done`, by an agent's report or in its file), Dandori creates the next one, once:
+
+- It has the same title, project, labels, priority, description (checklist unticked), links, parent and code folder, and status **Ready**. Sessions, notes, the wait, who ticked it and the sub-issues are not copied.
+- Its due date moves on from the old due date by whole steps to the first one after today. A to-do with no due date counts from the day it was done. Monthly and yearly dates that fall past a month's end take its last day, and later ones count from that day.
+- The repeat rule moves to the new to-do. Reopening the old one and ticking it again creates nothing.
+
+A to-do that is already done when it gets a rule, or that arrives done in a file, creates nothing.
+
+## Select several
+
+In the panel's list, press **Select** beside the priority filter, `x` on a focused row, or Ctrl/Cmd+click or Shift+click a row. While selecting, a row is a checkbox: a click or Space toggles it, Shift+click or Shift+Space picks every row from the last one toggled, and **Select all shown** (Ctrl/Cmd+A) picks every row in the list. **Cancel** or `Esc` leaves.
+
+The bar over the list sets **Status**, **Priority**, **Project** (one that exists, or none) or **Due** (today, tomorrow, a date, or none) on the selected to-dos, or deletes them. It acts only on rows the list shows: a to-do that a tab, the search, a filter, a focus or "Show more" hides, or that is deleted elsewhere, leaves the selection. The board has no selection.
+
+One **Undo** takes back the whole action. As with deleting one to-do, nothing is saved until the Undo window (5 seconds, waiting while the Undo bar has the focus) ends, so Undo leaves every to-do, its file and its order as they were, and a repeating to-do marked done has not created its next one. Until then the files, the CLI, agents, the board and the status bar still show the old state. A held change is saved early when you change anything else in the panel, or close it. A to-do that someone else changes during the window (an agent, the CLI, its file or the board) is left as it is, whole: the others still change or are deleted, and the panel says how many were left and why. An agent session on it starting, finishing or waiting, or being linked or unlinked, counts as a change. Deleting one to-do follows the same rule.
+
+## Keys
+
+| Keys | What they do |
+| --- | --- |
+| `/` | Search the to-dos. |
+| `n` | Add a new to-do. |
+| `s` | Change the status of the focused or open to-do. |
+| `p` | Change the priority of the focused or open to-do. |
+| `x` | Select the focused to-do, or take it out of the selection. |
+| `Shift+Space` `Shift+click` | While selecting, pick every row from the last one toggled. |
+| `Cmd+A` | While selecting, select all shown; Ctrl on Windows and Linux. |
+| `Esc` | Leave selection, or close the details, a page or the search. |
+| `Alt+↑` `Alt+↓` | Move the focused to-do up or down one place in its group or column (Option on a Mac). A screen reader hears its new place, such as "Moved Fix login to position 3 of 7". |
+| `Cmd+[` `Cmd+]` | Back and forward; Ctrl on Windows and Linux. |
 
 ## CLI
 
-Agents and scripts call Todo Kanso's requests with `orca plugin dev request`, which works when Todo Kanso is loaded as a development plugin (key `local.todo-kanso`).
+`bin/dandori.mjs` reads and changes the list from a terminal (it needs Node): `list`, `get`, `next`, `claim`, `done`, `add`, `due`, `repeat`, `note`, `needs`, `wait`, `unwait`, `block`, `unblock` and `status`; run it with no command for the usage.
+
+For an installed Dandori, turn on **Agent CLI** in Settings (off by default). Settings then shows the command to run, with this install's full path:
 
 ```sh
-K=local.todo-kanso
+node "<Dandori's folder>/bin/dandori.mjs" list
+```
+
+The Guide's instructions for your agent include that command while the setting is on. An update may move the folder, so copy the command again if it stops being found. Orca must be running. The CLI writes each request into `~/.dandori/<id>/cli/`, Dandori answers it there, and `~/.dandori/cli.id` says which install to talk to (the last one that turned the setting on, or started with it on). Only the requests the CLI makes are taken: list, get, add, update (status, who ticked it, due date, repeat, notes and wait) and claim. A request Dandori has not taken up in 10 seconds is taken back and never applied, and the CLI exits 2. One it has already taken up can still be applied: the CLI waits 20 more seconds for the answer, then exits 2 saying it may have been applied, so check the to-do before running the command again. A request Dandori drops (too large, unreadable or out of time) is answered as not applied. Turning the setting off, or stopping the plugin, removes `cli.id`.
+
+On a development load the CLI uses `orca plugin dev request` and needs no setting; it turns to the files only when that request never reached Dandori. With `DANDORI_PLUGIN` set it talks to that plugin only, never through the files, so leave it unset for an installed Dandori.
+
+Agents and scripts can also call Dandori's requests themselves with `orca plugin dev request`, which works only when Dandori is loaded as a development plugin (key `local.dandori`).
+
+```sh
+K=local.dandori
 orca plugin dev request $K todos.list --data '{"filter":"active"}' --json
 orca plugin dev request $K todos.add --data '{"text":"Fix login #auth !high +web"}' --json
 orca plugin dev request $K todos.get --data '{"ref":"WEB-12"}' --json
@@ -32,15 +85,35 @@ orca plugin dev request $K todos.claim --data "{\"id\":\"<id>\",\"workspace\":\"
 
 | Area | Requests |
 | --- | --- |
-| To-dos | `todos.list` (`filter?`, `priority?`, `query?`, `project?`, `repo?`), `todos.get` (`ref` or `id`), `todos.add` (`text`, `project?`, `status?`, `parent?`), `todos.update` (`id` plus any of `title`, `status`, `priority`, `tags`, `description`, `notes`, `project`, `links`, `parent`), `todos.move` (`id`, `status?`, `beforeId?`), `todos.remove` (`id`), `todos.clearDone` (`ids?`), `todos.projects`, `todos.refresh` (`project?`), `todos.moveToFile` (`id`), `todos.resolveConflict` (`id`, `use`: `mine` or `file`) |
-| Agents | `todos.start` (`id`, `workspaceId`, `agent`), `todos.claim` (`id`, `workspace`, `terminal`, `agent?`), `todos.send` (`id`, `terminalId`), `todos.linkSession` (`id`, `sessionId`), `todos.unlinkSession` (`id`, `key`), `sessions.open` (`id`, `key`), `sessions.recent` (`workspaceId?`), `agents.running`, `workspaces.list` |
+| To-dos | `todos.list` (`filter?`, `priority?`, `query?`, `project?`, `repo?`), `todos.get` (`ref` or `id`), `todos.add` (`text`, `project?`, `status?`, `parent?`, `due?`, `repeat?`), `todos.update` (`id` plus any of `title`, `status`, `priority`, `tags`, `description`, `notes`, `project`, `links`, `parent`, `wait`, `by`, `codeFolder`, `due`, `repeat`), `todos.move` (`id`, `status?`, `beforeId?`), `todos.remove` (`id`), `todos.bulk` (`ids`, with either `delete: true` or any of `status`, `priority`, `project`, `due`; `seen?`, `at?`), `todos.clearDone` (`ids?`), `todos.projects`, `todos.refresh` (`project?`), `todos.moveToFile` (`id`), `todos.resolveConflict` (`id`, `use`: `mine` or `file`) |
+| Agents | `todos.start` (`id`, `workspaceId`, `agent`; or `id`, `agent`, `newWorktree: true`), `todos.folder` (`id`), `start.worktree` (`projectId`, `on`), `todos.claim` (`id`, `workspace`, `terminal`, `agent?`), `todos.send` (`id`, `terminalId`), `todos.linkSession` (`id`, `sessionId`), `todos.unlinkSession` (`id`, `key`), `sessions.open` (`id`, `key`), `sessions.recent` (`workspaceId?`), `agents.running`, `agents.live`, `agents.tools`, `workspaces.list` |
 | Notes | `notes.list`, `notes.add` (`body`, `title?`, `source?`), `notes.update` (`id`, `title?`, `body?`), `notes.remove` (`id`) |
 | Labels | `tags.colors`, `tags.setColor` (`tag`, `color`) |
-| Projects | `projects.list`, `projects.add` (`name`, `color?`, `repo?`), `projects.update` (`name` plus any of `rename`, `color`, `repo`; `repo: null` unlinks), `projects.setPrefix` (`name`, `prefix`), `projects.remove` (`name`), `projects.folders` (`name`, `repo?`), `projects.connect` (`name`, `repo?`, `folder?`), `projects.setup` (`name`, `repo?`, `folder?`, `terminalId`), `projects.disconnect` (`name`), `projects.convert` (`name`, `terminalId`), `projects.importTodoTxt` (`name`, `file`), `projects.makeList` (`name`, `file`) |
+| Projects | `projects.list`, `projects.add` (`name`, `color?`, `repo?`), `projects.update` (`name` plus any of `rename`, `color`, `repo`, `codeFolder`; `repo: null` unlinks), `projects.setPrefix` (`name`, `prefix`), `projects.remove` (`name`), `projects.folders` (`name`, `repo?`), `projects.connect` (`name`, `repo?`, `folder?`), `projects.setup` (`name`, `repo?`, `folder?`, `terminalId`), `projects.disconnect` (`name`), `projects.convert` (`name`, `terminalId`), `projects.importTodoTxt` (`name`, `file`), `projects.makeList` (`name`, `file`) |
 | Folders | `folders.offers`, `folders.connectOffers` (`repos?`), `folders.dismissOffer` (`repo`), `folders.default`, `folders.setDefault` (`folder`; `null` clears it), `files.open` (`project`, `file` relative to its folder) |
 | Views | `board.open` (the large view, in the focused workspace) |
 
+A to-do's `id` in the To-dos and Agents requests (not `beforeId` or `ids`) can also be its address, such as `WEB-12`, in any case; when a key is one to-do's id and another's address, the id wins. An id matches only as written, while an address matches in any case, so `k-2` names the to-do whose address is `K-2` even when another to-do's id is `K-2`.
+
+`todos.bulk` changes many to-dos and saves once. `ids` takes ids or addresses; `null` clears `priority`, `project` or `due`. It answers `{ "changed": <n>, "missing": [...] }`: the ids that named no to-do are listed and the others are still changed. To leave alone what changed since you read it, send `seen`, an object giving each of `ids` the `updatedAt` values you know for it, such as `{ "<id>": [<updatedAt>] }`: a to-do stored with any other value is not touched and the answer lists it in `skipped`. `at` (a time in milliseconds) is stamped as the `updatedAt` of the ones that change. A request with a bad value changes nothing.
+
 `parent` is a to-do's id or address, or `null` to clear it. Sub-issues go one level deep: a sub-issue cannot have its own, and a to-do with sub-issues cannot become one. `todos.get` adds `parent` and `children`; removing a parent keeps its sub-issues as plain to-dos.
+
+In the panel, set a wait in a to-do's details under **Waiting on**: who or what it waits for, a time it waits until, another to-do it waits for, or any of these together. **Clear wait** removes it.
+
+`wait` marks a to-do as waiting; its status stays. It is `{ "for": "who or what", "by": "<id or address of the blocking to-do>", "until": "<ISO time>" }` (a date alone, such as `2026-12-20`, is local midnight) with at least one part, and replaces any wait already set; `null` clears it. A to-do cannot wait on itself, on a done one, or on one that already waits on it. A wait lets go by itself: `by` once that to-do is done or removed, `until` once the time has passed (checked on every change, on start, on `todos.list` and `todos.get` and by a timer; a release does not change the to-do's `updated` time, and done to-dos keep theirs as they are); `for` stays until cleared. `todos.list` with `filter: "waiting"` lists the open to-dos that wait; `active` still includes them.
+
+`by` (with `status: "done"`) names who ticked it, such as an agent: the panel's **Done today** shows it after the time, and reopening clears it. A tick in the panel records no one.
+
+The panel's **Agents now**, above Done today, lists the agents working on a to-do or waiting for you: the to-do, **Working** or **Needs you**, time on task (since this run began: the session was linked, or its agent went back to work after it finished; none past 7 days) and the tool the agent runs now (an MCP tool as `server · tool`; while one waits for your yes, "asks to run" the tool); a click opens its terminal. `agents.tools` answers the tool each agent runs now, by terminal id: `{ "<terminalId>": "Bash" }`, the newest call still open (inside a Task, the tool the Task runs), nothing between tools. `agents.live` answers `{ "terminals": [...], "failed": [...] }`: the terminal ids of the agents Orca lists in every workspace, and the workspaces whose list failed. When the panel opens, a session whose terminal is not listed gets no row, unless its workspace is one that failed.
+
+**Notifications**: Dandori shows a desktop notification when an agent linked to a to-do needs you (blocked or waiting: "AR-12 needs you: Fix login"), and when a to-do is ticked done with a `by` name ("AR-12 done by Claude: Fix login"). A tick with a name counts as an agent's: `dandori done AR-12 --by Claude`, a `DANDORI_BY` set in the agent's shell, or `by` in `todos.update` all notify; a tick in the panel names no one and does not. Each one shows once, even after Orca restarts, and what was already there the first time Dandori runs shows nothing; an agent whose terminal Orca no longer lists needs no one, and neither notifies nor counts in the status bar; an agent that goes back to work and needs you again notifies again. Events older than 12 hours (Orca was closed) show nothing, and more than 3 at once share one notification. Turn them off with the **Notifications** setting.
+
+**New worktree**: beside Start, **New worktree** starts the agent in a new branch and worktree of the to-do's Git project instead of an open workspace, through Orca's `workspace.create` (Orca with host API 1.8, and the `workspace:create` permission; without them the option is hidden). When the to-do, its parent or its project has a code folder, the project is the one of the Orca workspace that holds that folder (matched by id and host); if no open workspace holds it, the option is greyed out rather than guessing. Otherwise it is the Orca project named by the repo the to-do's project links, one on this computer first; two projects of that name on this computer also grey it out. With no project, a folder project, or when Orca's project list cannot be read, the option is greyed out and the reason shows under it. The workspace and branch are named from the to-do's address and title, lowercase with hyphens and at most 40 characters, such as `web-12-fix-login`; when Orca says that name is taken, Dandori tries `web-12-fix-login-2` once, unless a workspace of that name has appeared meanwhile, which it reports instead. The branch starts from the project's default branch, and Orca runs the project's setup script as its settings say. The prompt is Start's, except its first line: a code folder below the repo's folder is given relative to the new worktree ("Work in the "packages/api" folder of this worktree…"), and one at the repo's folder gets no line, since the agent starts there. Then come the address and title, the details, and the report lines (none for a project on another host or in WSL). The new session is linked and the to-do moves to In progress, as with Start. If the create fails, the to-do stays as it was and the error shows; if the agent fails after the workspace exists, the error names that workspace once, by its name, and it is kept. If saving the New worktree choice fails, the checkbox goes back. The choice is kept per Orca project (`start.worktree`), off until you turn it on. `todos.folder` answers it as `worktree`: `null` when hidden, else `{ projectId, project, reason, on }`.
+
+**Agent reports**: an agent you start on a to-do (Start in New Session, Start in New Worktree, or Send to running agent) is told how to report back by itself. The end of its prompt asks it to add one line to `~/.dandori/<id>/inbox.md` when it finishes, `done AR-12 <what you did>`, or when it is blocked, `stuck AR-12 <what you need>`; the prompt gives the full path. `<id>` is a random id each install of Dandori keeps, so a development load and the installed plugin each read only their own file. Dandori reads that file every 5 seconds, when an agent stops, and when Orca starts. `done` ticks the to-do done by the agent on it (or `agent`) and adds the line as a note, so it shows in Done today and notifies. `stuck` moves an open to-do to In review with a `Needs you: <what you need>` line in its notes, so it counts in the status bar and notifies (an agent that also waits on you notifies once). A line that names no to-do, or a to-do Dandori did not give these lines, is skipped; the same line read twice adds its note once. Dandori reads the file only after it first handed out these lines, and empties it as it reads. An agent in a workspace on another host (SSH) or in WSL gets no report lines, since it cannot reach this computer's home folder, and an agent in a sandbox (Codex in workspace-write mode, Claude Code's sandbox) may not be allowed to write the file. Turn it off with the **Agent reports** setting.
+
+**Status bar**: Dandori's item in Orca's status bar leads with what needs you, then what waits and what is in progress, then the open count, such as `2 need you · 1 waiting · 3 in progress · 12 open`. A to-do needs you when an agent on it is blocked or waiting, or it is in review with a `Needs you:` line in its notes (what `dandori needs` writes). When the to-do leaves In review because of you (a status change, a drag, `dandori claim`, or the agent resuming after you answer in its terminal or approve a prompt), that line becomes `Answered:` and needs no one. While one does, the item is coloured as a warning; its tooltip names those to-dos and adds the in-review count. A click shows or hides the sidebar.
 
 Statuses are `backlog`, `ready`, `doing`, `review`, `done`.
 
@@ -50,27 +123,29 @@ Statuses are `backlog`, `ready`, `doing`, `review`, `done`.
 
 - **Rename**: its to-dos follow, keep their addresses, and new ones keep its prefix (`WEB-12` stays `WEB-12`). A project filed in the repo named like it stays linked to that repo.
 - **Colour** and **Repository**: the repository is an Orca workspace's repo (`project` in `workspaces.list`). Focusing on that repo shows the project's to-dos.
-- **Folder**: **In Kanso** (the to-dos live only in Orca), a folder in the repo, or **Other folder…**. See [Connect folder](#connect-folder).
-- **Delete**: a connected project's to-dos are deleted from Kanso and its files stay in the folder, so connecting again reads them back; a project without a folder moves its to-dos to No project. **Delete all** in the No project list clears the leftovers.
+- **Folder**: **In Dandori** (the to-dos live only in Orca), a folder in the repo, or **Other folder…**. See [Connect folder](#connect-folder).
+- **Delete**: its to-dos move to No project and keep their addresses; no to-do is deleted.
 
-`+name` in quick add and the details' Project field create a project when it is new.
+`+name` in quick add and the details' Project field create a project when it is new (in quick add a number alone, such as `+1`, stays in the title).
+
+**Code folder**, under each project: where its code is on this computer, as a full path such as `C:\Code\web`. Orca opens an agent at its workspace's folder, so **Start** begins the agent's prompt with "Work in "C:\Code\web": change to that folder before anything else.", then the to-do's address and title ("Dandori to-do WEB-12: Fix login"), and picks the workspace holding that folder in its **in** menu. A project linked to a repository uses that repository's folder until you set one. A to-do can set its own in the details' **Code folder** field (for a project with two codebases); a sub-issue without one uses its parent's, then its project's. The line under Start shows where the agent opens and where it works. A folder this computer does not have is kept, with a warning; one that does not answer within 1 second (a share on an offline NAS) gets no warning and `found` is null. In a workspace on another computer, Start leaves the folder line out. A path may not hold `"`, and a drive or share path not `< > | ? *` or a colon after the drive. The folder stays in Orca and is never written to a to-do's file. Requests: `todos.update` and `projects.update` take `codeFolder` (a full path; empty or null clears it); `todos.folder` (`id`) answers `{ folder, from, workspaceId, found }`.
 
 **Follow workspace** in the focus menu makes the list follow the workspace open in Orca: the project linked to its repo (one with a folder first, then by name), else the repo when to-dos link to it, else All work. Worktrees of a repo show the same list, and the panel and the large view follow together. Picking anything else in the menu turns it off.
 
 ## Connect folder
 
-A project lives in Todo Kanso only, or is connected to a folder in its repo and syncs both ways with it: each `.md` file in the folder is one to-do. Open the **Connect a folder** page from the folder button in the header, **Connect folder** in Settings › Projects, a project's `⋯` › **Folder**, or the line in an empty project. Pick the project, its repo and the folder, then **Connect**, or **Let an agent set it up**: a running agent (or **Copy prompt**) looks through the repo for existing to-do lists and turns each task into a file in the folder (request `projects.setup`: `name`, `repo?`, `folder?`, `terminalId`). The Guide's **To-dos as files** section explains it in short. Todo Kanso scans the repo and suggests folders that hold to-dos: files with front matter, or files in folders named like `todos` or `tasks` (`12 to-dos`, `8 files · 3 to convert`), plus `.kanso/todos` as a new folder. **Other folder…** takes any path inside the repo. Connecting reads the folder's files and writes the project's to-dos there; **In Kanso** disconnects. Neither deletes a file, and Todo Kanso never commits.
+A project lives in Dandori only, or is connected to a folder in its repo and syncs both ways with it: each `.md` file in the folder is one to-do. Open the **Connect a folder** page from **More** (`⋯`) › **Connect a folder** in the header, **Connect folder** in Settings › Projects, a project's `⋯` › **Folder**, or the line in an empty project. Pick the project, its repo and the folder, then **Connect**, or **Let an agent set it up**: a running agent (or **Copy prompt**) looks through the repo for existing to-do lists and turns each task into a file in the folder (request `projects.setup`: `name`, `repo?`, `folder?`, `terminalId`). The Guide's **To-dos as files** section explains it in short. Dandori scans the repo and suggests folders that hold to-dos: files with front matter, or files in folders named like `todos` or `tasks` (`12 to-dos`, `8 files · 3 to convert`), plus `.kanso/todos` as a new folder. **Other folder…** takes any path inside the repo. Connecting reads the folder's files and writes the project's to-dos there; **In Dandori** disconnects. Neither deletes a file, and Dandori never commits.
 
 - A file whose front matter has `kanso: list` holds many to-dos, one checkbox line each; see [List files](#list-files).
-- Files keep their names. Only to-dos created in Todo Kanso get `<ADDRESS>.md` (`<ADDRESS>-2.md` on a clash).
-- An address a file already has (`ref`, or a list line's) is kept as written; Todo Kanso adds one only when it is missing.
-- Front-matter keys Todo Kanso does not know are kept when it writes the file.
+- Files keep their names. Only to-dos created in Dandori get `<ADDRESS>.md` (`<ADDRESS>-2.md` on a clash).
+- An address a file already has (`ref`, or a list line's) is kept as written; Dandori adds one only when it is missing.
+- Front-matter keys Dandori does not know are kept when it writes the file.
 - A file without front matter still reads: the title comes from its first `# heading`, else from the file name, and common keys such as `state`, `tags` or `url` are understood.
 - `README`, `INDEX`, `CHANGELOG`, `LICENSE`, `CONTRIBUTING`, `AGENTS` and `CLAUDE` files, and names starting with `_` or `.`, are not to-dos.
-- A file Todo Kanso cannot read is never overwritten. Manage projects shows `3 files need converting` under the project; click it for the files and their reasons, then **Send to agent** (a running agent) or **Copy brief**. The brief asks the agent to convert those files in place. Todo Kanso reads them as they change; the list shrinks until it is gone.
+- A file Dandori cannot read is never overwritten. Manage projects shows `3 files need converting` under the project; click it for the files and their reasons, then **Send to agent** (a running agent) or **Copy brief**. The brief asks the agent to convert those files in place. Dandori reads them as they change; the list shrinks until it is gone.
 - A file without front matter that holds several tasks (at least two `- [ ]` lines at the start of a line, and no `# heading` on top, a list name such as `todo.md` or `backlog.md`, or tasks under two or more `## ` headings) shows to convert as `holds 5 tasks; add "kanso: list" to its front matter to read it as a list, or split it into files`. **Use as list** (`projects.makeList`: `name`, `file`) adds the marker and reads it as a [list file](#list-files). A `# Title` file whose checklist is its steps stays one to-do.
-- `.kansoignore` in the folder lists files Todo Kanso never reads, one name per line (`#` comments; a trailing `*` matches a prefix). The brief asks agents to make a checklist a list file in place; a file they split instead stays untouched, with its name added there. Todo Kanso never writes it.
-- A `todo.txt` in the folder or at the repo root (with `done.txt` next to it) shows under the project as `todo.txt · 3 tasks` with **Import**: one new `.md` per task, named from its title, with a `Source:` line in its notes. Priorities, dates, `+project` and `@context` labels, `key:value` pairs and links carry over; the `.txt` is never changed. Once imported it is not offered again until it changes. The request is `projects.importTodoTxt` (`name`, `file`, repo-relative).
+- `.kansoignore` in the folder lists files Dandori never reads, one name per line (`#` comments; a trailing `*` matches a prefix). The brief asks agents to make a checklist a list file in place; a file they split instead stays untouched, with its name added there. Dandori never writes it.
+- A `todo.txt` in the folder or at the repo root (with `done.txt` next to it) shows under the project as `todo.txt · 3 tasks` with **Import**: one new `.md` per task, named from its title, with a `Source:` line in its notes. Priorities, dates, `+project` and `@context` labels, `key:value` pairs and links carry over (`due:2027-01-20` becomes the to-do's due date); the `.txt` is never changed. When the file changes, Import offers and writes only its new tasks; a line you ticked or edited (priority, dates) is not imported again. The request is `projects.importTodoTxt` (`name`, `file`, repo-relative).
 - The details of a to-do in a connected project show its **File** (repo-relative) with **Open**, which opens it in the editor (`todos.openFile`, `id`).
 - Under a connected project Manage projects also says when the folder is missing (**Reconnect**) or its repo is not open in Orca.
 
@@ -99,9 +174,9 @@ Description in markdown.
 Notes in markdown.
 ```
 
-Todo Kanso checks connected folders every 2 seconds and reads a file once it has stopped changing for half a second, so edits from an agent or an editor show by themselves; its own writes are not read back. The header's Refresh button (shown when a project is connected), **Todo Kanso: Reload to-dos from files** and `todos.refresh` read at once. New files become to-dos (a `title` is enough), changed files update theirs, deleted files remove theirs. When both sides changed, the newer `updated` wins. `parent` (only on sub-issues) is the parent's address; an address it cannot find is reported and the to-do is kept as a plain one.
+Dandori checks connected folders every 2 seconds and reads a file once it has stopped changing for half a second, so edits from an agent or an editor show by themselves; its own writes are not read back. The header's Refresh button (shown when a project is connected), **Dandori: Reload to-dos from files** and `todos.refresh` read at once. new files become to-dos (a `title` is enough), changed files update theirs, deleted files remove theirs. A renamed file stays its to-do's file. When two files hold one `id` (a copied file), only the to-do's own file is read and Refresh names the other; if that one differs from the to-do, copy what you want to keep before you delete it. A file in another project's folder is read once it is newer than the to-do, which then moves to that project. A file older than its to-do that Dandori has no record of (changed while disconnected, say) is saved in a `_` copy and written again from the to-do; one that is not older is read, and the values it replaces are named and saved in a `_` copy. A file edited outside Dandori is never written over before it has been read, whether or not its `updated` line changed. When both sides changed, the newer `updated` wins (so an edit that left `updated` alone loses to the Dandori change), and the other side's whole text is saved beside the file as `_<address>-<code>.md`, such as `_WEB-1-005327b4.md`. Refresh names that copy. Dandori never reads files whose name starts with `_`; take what you need from it and delete it. A change made in Dandori that had not reached the file is treated field by field: what only you changed is kept on top of the file's text, and where both changed the same field the file's value stays, your version is saved in such a `_` copy, and the to-do's details say "Changed in the file while you were editing; your edit was not saved." **Use mine** writes your edit over it (a field you edited again since keeps the newer value), **Keep file** drops it. When a file cannot be written, such as while another program holds it open, Dandori tries again by itself: after a couple of seconds, then less and less often, up to once a minute. Each try first reads what changed in the file, and merges it as above. `parent` (only on sub-issues) is the parent's address; an address Refresh cannot find is reported and the to-do is kept as a plain one. A waiting to-do adds `waiting_for` (who or what), `blocked_by` (the blocking to-do's address; Refresh also takes its id) and `until` (an ISO time), each only while set. A to-do with a due date adds `due` (`2027-01-20`), and a repeating one `repeat` (`weekly`, `2w`; lower case). Dandori reads each only as one line in that exact form; any other (a date with a time, free text) stays in the file as it is, as an unknown key, and the to-do has no due date or rule. Setting one in Dandori over such a line keeps the old value as a `# was due: …` or `# was repeat: …` comment. A done to-do adds `done_by` when the tick named who did it (`by` on `todos.update`, `dandori done --by NAME` or `DANDORI_BY`); reopening it drops the key. A `blocked_by` Refresh cannot find, or one that would make a loop, is reported and dropped.
 
-When a file or list item changed outside while you edited its to-do in Todo Kanso, the file wins and your edit is kept aside: the to-do's details say "Changed in the file while you were editing; your edit was not saved." **Use mine** writes your edit over it, **Keep file** drops it.
+Deleting a to-do, **Clear done**, or moving it to another project also removes its file, unless the file was edited outside Dandori since Dandori last wrote or read it: then the file stays. The next Refresh says so. A deleted to-do comes back from that file (delete it again to remove both); a moved one stays where you moved it, and its old file is not read. This holds after **Disconnect** or a change of repository too. Move a to-do back to its old project and the next Refresh reads that file into it, naming the values it replaced and saving them in a `_` copy; until then Dandori does not write the file and the project says `1 edited file not read yet`. A file found after **Disconnect** or a change of repository that is older than its to-do, now in another project, is kept too, as Dandori cannot tell whether it was edited: it is read only once it is newer than the to-do. Moved back, the to-do gets a new file beside it; deleted, it comes back from that file, and Refresh says so. An `until` that is not an ISO date or date-time (such as `until: next sprint` in an older file) is kept as an unknown key, as written.
 
 ### List files
 
@@ -134,17 +209,24 @@ kanso: list
 | `^GEN-2` | parent |
 | URLs, `owner/repo#123` | links |
 | `@backlog` `@ready` `@doing` `@review` | status, over the section's |
-| `key:value` | another field, such as `due:2026-12-20`, kept as written |
+| `due:2026-12-20` | due date |
+| `repeat:weekly` | repeat rule: `daily`, `weekly`, `monthly`, `yearly` or a count such as `2w` |
+| `waiting_for:"legal sign off"` | who or what it waits for; quotes when it holds spaces |
+| `blocked_by:GEN-4` | the to-do it waits on |
+| `until:2027-01-05` | waits until then (a day or an ISO time) |
+| `done_by:"Claude Code"` | who ticked it, on a done line |
+| `key:value` | any other field, kept as written |
 | `done:2026-12-06` | the day it was done; written when it is done |
 | `created:2026-12-01` | the day it was made; kept when the line has it |
 
 - **Description**: lines under an item indented at least two spaces (four under a sub-issue) that are not checkboxes. A description line that is exactly `---` is written back as `***`.
 - **Sub-issues**: a checkbox indented two to four spaces under an item. Its status is `[x]`, else its `@status`, else its parent's section. Deeper checkboxes are part of its description.
-- **Notes**: a line that is exactly `Notes:`, indented like the description, starts the notes; the lines after it, indented at least as deep, are the notes until the next item. Todo Kanso writes them after the description.
-- Other dates, agent sessions and step checklists do not fit on a line: they stay in Todo Kanso, or the to-do needs its own file.
-- When Todo Kanso reads the file, items without an address get one, written after the checkbox. That is the only change Todo Kanso makes to a list file without an edit in Todo Kanso.
-- Editing a to-do rewrites only its own lines; a new status moves it to the end of that section (added when missing). New to-dos go to the end of their section, or under their parent. Todo Kanso re-reads the file right before writing; an item that changed outside since it was last read is not overwritten, and its to-do shows the conflict.
-- A to-do created in Todo Kanso goes into the folder's list file when there is one (with several, the one named `todo-list.md` in any case, else the first by name); otherwise into `<ADDRESS>.md`.
+- **Notes**: a line that is exactly `Notes:`, indented like the description, starts the notes; the lines after it, indented at least as deep, are the notes until the next item. Dandori writes them after the description.
+- Other dates, agent sessions and step checklists do not fit on a line: they stay in Dandori, or the to-do needs its own file.
+- **Due date, repeat, waiting, done-by**: the words `due:`, `repeat:`, `waiting_for:`, `blocked_by:`, `until:` and `done_by:` work both ways. A value set in Dandori is written to the line; changing or removing the word changes the to-do. A date is `YYYY-MM-DD` (`due:today` is for quick add only). A word Dandori cannot read, such as `due:friday`, changes nothing and stays; when Dandori has a value to write there, it renames the old word `was_due:friday`. It does the same with an older word Dandori never took up, such as one edited on a line before these words worked. A value no word can say, such as waiting for `none`, stays in Dandori only, and a word giving an older value there is renamed the same way. A word removes its value only once the line has held that value, so to-dos from before these words keep theirs; a line gets the word when Dandori next writes it, at the latest when its to-do changes. Ticking a repeating to-do adds the next one to the same list file, once. A change to one field on both sides follows the conflict rule above. **Move to its own file** takes the values Dandori holds; a word for a value it does not hold moves as `was_<word>`, or not at all when Dandori cleared it.
+- When Dandori reads the file, items without an address get one, written after the checkbox. That is the only change Dandori makes to a list file without an edit in Dandori.
+- Editing a to-do rewrites only its own lines; a new status moves it to the end of that section (added when missing). New to-dos go to the end of their section, or under their parent. Dandori re-reads the file right before writing; an item that changed outside since it was last read is not overwritten, and its to-do shows the conflict.
+- A to-do created in Dandori goes into the folder's list file when there is one (with several, the one named `todo-list.md` in any case, else the first by name); otherwise into `<ADDRESS>.md`.
 - The details show its file as `agent/todos/todo-list.md › GEN-4` with **Open** and **Move to its own file** (`todos.moveToFile`, `id`): the line leaves the list and `<ADDRESS>.md` takes its fields. `todos.get` gives the list file as `file`, with `list: true`.
 - Folder suggestions count list items as to-dos: `1 list · 12 to-dos`.
 - Prefer separate files for bigger work and for agents working in parallel: two branches adding to the end of one section conflict when merged, and separate files never do.
@@ -169,23 +251,26 @@ A repo can declare its to-do folder in a committed `.kanso/config.json`, so ever
 
 `prefix` sets the project's addresses: 2–6 uppercase letters or digits, starting with a letter. It applies to new to-dos; existing ones keep their addresses, and numbering continues after any address a file already has. `project` names the project an offer creates; without it the project is named after the repo. **Settings › Projects** has a **Prefix** field per project, which writes `prefix` back to this file when the project is connected.
 
-When an open repo's declared folder exists and no project is connected to that repo, a bar at the top of the list offers it: `2 repos keep to-dos in agent/todos · Connect · ×`. **Connect** connects each to the project linked to the repo or named like it, else to a new one named after the repo or by `project`, without rewriting a file. **×** dismisses the offer. **Default folder** on Todo Kanso's Settings page does the same for repos that have that folder but no config file.
+When an open repo's declared folder exists and no project is connected to that repo, a bar at the top of the list offers it: `2 repos keep to-dos in agent/todos · Connect · ×`. **Connect** connects each to the project linked to the repo or named like it, else to a new one named after the repo or by `project`, without rewriting a file. **×** dismisses the offer. **Default folder** on Dandori's Settings page does the same for repos that have that folder but no config file.
 
 ## Large view
 
-The expand button in the panel's header opens Todo Kanso in a tab of the focused workspace, with the list or the board; the tab keeps its own choice, so the panel's stays as it was. Close the tab to go back.
+The expand button in the panel's header opens Dandori in a tab of the focused workspace, with the list or the board; the tab keeps its own choice, so the panel's stays as it was. Close the tab to go back.
 
 Orca opens tabs only for files in a workspace, so the tab is an empty file, `.kanso/To-dos`, created there once and reused. A `.kanso/.gitignore` beside it keeps both out of git; an existing one is left alone.
 
 ## Settings
 
-Change them in Orca's Settings or on Todo Kanso's own Settings page, behind the gear in its header.
+Change them in Orca's Settings or on Dandori's own Settings page, behind the gear in its header.
 
 | Setting | Default | |
 | --- | --- | --- |
 | **Notes pane** (`notes.enabled`) | on | Show the Notes pane under the to-dos. |
+| **Notifications** (`notifications.enabled`) | on | Show a desktop notification when an agent on a to-do needs you, or ticks a to-do done. |
+| **Agent reports** (`reports.enabled`) | on | Ask agents you start on a to-do to report done or stuck in `~/.dandori/<id>/inbox.md`, and read that file. Off: no report lines in the prompt, and the file is left alone. |
+| **Agent CLI** (`cli.enabled`) | off | Let `bin/dandori.mjs` list, add and update to-dos through request files in `~/.dandori`, and show the command to run. |
 
-**Default folder** on Todo Kanso's own Settings page: repos with this folder and no `.kanso/config.json` are offered for connecting (see [Repo-declared folders](#repo-declared-folders)).
+**Default folder** on Dandori's own Settings page: repos with this folder and no `.kanso/config.json` are offered for connecting (see [Repo-declared folders](#repo-declared-folders)).
 
 ## Moving from the Storage setting
 

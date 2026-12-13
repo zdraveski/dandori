@@ -8,7 +8,6 @@
   <body class="mode-board">
     <main class="app">
       <header id="head" class="head"></header>
-      <p id="error" class="error" role="alert" hidden></p>
 
       <div class="board-bar">
         <label class="composer">
@@ -24,15 +23,20 @@
         <div id="priority-menu" class="priority-menu"></div>
       </div>
 
+      <p id="add-note" class="filter-note" hidden></p>
       <p id="filter-note" class="filter-note" hidden></p>
       <section id="list-view" class="tab-list" hidden>
-        <div id="list" class="list"></div>
+        <div id="list" class="list" role="tabpanel"></div>
         <footer id="foot" class="foot" hidden></footer>
       </section>
       <div id="board" class="board"></div>
     </main>
     <div id="scrim" class="scrim" data-action="close" hidden></div>
-    <aside id="details-view" class="details drawer" aria-label="To-do details" hidden></aside>
+    <aside id="details-view" class="details drawer" role="dialog" aria-modal="true" aria-label="To-do details" tabindex="-1" hidden></aside>
+    <div id="todo-undo" class="notes-undo todo-undo" hidden><span class="notes-undo-text">To-do deleted</span><button type="button" data-undo-delete>Undo</button></div>
+    <!-- Outside main.app, which the open drawer makes inert: an error from the drawer is still said and seen. -->
+    <div id="error" class="error" role="alert" hidden></div>
+    <p id="announce" class="sr-only" role="status" aria-live="polite"></p>
     <script type="module" src="./board.ts"></script>
   </body>
 </html>

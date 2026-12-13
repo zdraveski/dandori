@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { kebabName, parseTodoTxt } from './todotxt'
+import { kebabName, parseTodoTxt, taskText } from './todotxt'
 
 const day = (s: string): number => Date.parse(s)
 
@@ -37,4 +37,19 @@ test('URLs become links, not title words or keys; empty lines are skipped', () =
   const tasks = parseTodoTxt('\n  \nRead https://acme.test/spec?a=1 notes:x\r\n\n')
   assert.equal(tasks.length, 1)
   assert.deepEqual([tasks[0].title, tasks[0].links, tasks[0].extra], ['Read', ['https://acme.test/spec?a=1'], 'notes: x'])
+})
+
+test('taskText drops a leading x, its dates and the priority, and collapses spaces, so a ticked line keeps its text', () => {
+  for (const line of ['Buy ink', '  Buy   ink ', 'x 2026-12-11 Buy ink', 'x 2026-12-11 2026-12-01 Buy ink', '(A) Buy ink', '(B) 2026-12-01 Buy ink', 'x (C) 2026-12-11 2026-12-01 Buy ink']) {
+    assert.equal(taskText(line), 'Buy ink', line)
+  }
+  assert.equal(taskText('Buy ink +home due:2026-12-20'), 'Buy ink +home due:2026-12-20')
+  assert.equal(taskText('xylophone lesson'), 'xylophone lesson', 'only a lone x word counts')
+  assert.equal(taskText('2026-12-01 Buy ink'), 'Buy ink')
+})
+
+test('H1-9: a title that is a reserved or skipped file name gets a suffix', () => {
+  for (const t of ['License', 'Index', 'Readme', 'Claude', 'CON', 'nul', 'Com1', 'lpt9', 'aux', 'prn']) assert.equal(kebabName(t), `${t.toLowerCase()}-task`, t)
+  assert.equal(kebabName('Licensed to kill'), 'licensed-to-kill')
+  assert.equal(kebabName('com10'), 'com10')
 })

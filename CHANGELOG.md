@@ -2,10 +2,25 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [0.5.0] - 2026-12-11
+## [Unreleased]
+
+## [0.7.0] - 2026-12-13
 
 ### Added
 
+- Install from GitHub with `orca plugin install zdraveski/dandori`.
+- **Agent CLI** setting (off by default): `bin/dandori.mjs` now works with an installed Dandori, not only a development load, through request files under `~/.dandori`. Settings and the Guide show the command to run.
+
+## [0.6.0] - 2026-12-13
+
+### Added
+
+- Deleting a to-do no longer removes one that changed during its Undo window (an agent, the CLI, a file or the board): it stays, and the panel says so.
+- Bulk edit: select several to-dos in the panel's list (**Select**, `x`, or Ctrl/Cmd+click and Shift+click), then set their status, priority, project or due date, or delete them, with one Undo. A to-do someone else changes during the Undo window is left as it is, and the panel says so. The new `todos.bulk` request does the same in one save.
+- Due dates: set one in a to-do's details, with `due:2027-01-20`, `due:today` or `due:tomorrow` in quick add, with `dandori due`, or as `due` in a request or a to-do file. Rows and board cards show it, and today and overdue stand out.
+- Recurring to-dos: `daily`, `weekly`, `monthly`, `yearly` or a count such as `2w`, set in the details, with `repeat:` in quick add, with `dandori repeat`, or in a request or a to-do file. Marking one done creates the next one, once, with its due date moved on.
+- List lines hold due dates, repeat rules, waiting and who ticked, both ways: `due:`, `repeat:`, `waiting_for:`, `blocked_by:`, `until:` and `done_by:`. A value set before this is kept, and appears on the line when Dandori next writes it, at the latest when its to-do changes. Ticking a repeating to-do adds the next one to the same list file, once. **Move to its own file** no longer carries a leftover word that could bring back a cleared due date.
+- The features of Todo Kanso 0.5.0, listed next.
 - **List files**: a `.md` file whose front matter has `kanso: list` holds many to-dos, one checkbox line each. Sections set the status, `[x]` is done, quick-add tokens set priority, labels, links and parent, `key:value` keeps other fields, indented lines are the description and indented checkboxes are sub-issues. Editing a to-do rewrites only its own lines; new to-dos go to the end of their section, or to the folder's list file when it has one.
 - **Move to its own file** under **File** in a list item's details writes it to `<ADDRESS>.md` with the same fields. Request: `todos.moveToFile`.
 - **Use as list** on a file reported as holding several tasks adds the `kanso: list` marker and reads it as a list file. Request: `projects.makeList`.
@@ -14,25 +29,126 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - `.kanso/config.json` takes `prefix` and `project`: the prefix applies when connecting and on every read, and `project` names the project an offer creates.
 - Settings › **Default folder**: repos with this folder and no config file are offered too. Requests: `folders.default`, `folders.setDefault`.
 - Guide: a **List files** section; the instructions for agents explain adding and updating a line in a list file, and list the common mistakes.
-- **Auto-reload**: Todo Kanso reads a connected folder's changed, new and deleted files within a few seconds, once a file stops changing. Refresh still reads at once.
-- **Problems bar** at the top of the list: list-file lines Todo Kanso cannot read, and warnings for lines read maybe not as meant, with the file, line and **Open**. A to-do whose line cannot be read stays as it was. Request: `files.open`.
+- **Auto-reload**: Dandori reads a connected folder's changed, new and deleted files within a few seconds, once a file stops changing. Refresh still reads at once.
+- **Problems bar** at the top of the list: list-file lines Dandori cannot read, and warnings for lines read maybe not as meant, with the file, line and **Open**. A to-do whose line cannot be read stays as it was. Request: `files.open`.
 - **Conflicts**: when a file changed outside while you edited its to-do, the details say so, with **Use mine** and **Keep file**. Request: `todos.resolveConflict`.
 - **Delete all** for the No project scope clears every to-do without a project in one step, after a confirm. Request: `todos.removeAll` with `scope`: `none`.
-- To-dos and notes are stored in parts, so a list past 256 KB is kept; the index is written last and an interrupted save leaves the previous data.
 - **Notes and dates in list files**: a `Notes:` line under an item's description starts its notes; `done:YYYY-MM-DD` is written when an item is done, and `created:` is kept.
 - The list can follow the workspace open in Orca: **Follow workspace** in the scope menu.
+- Keys: `n` adds a to-do, `s` changes the status and `p` the priority of the focused or open one.
+- **Waiting on** in a to-do's details: set, change or clear who or what it waits for, until when, and which other to-do it waits for, without the command line.
+- **Notifications**: a desktop notification when an agent linked to a to-do needs you ("AR-12 needs you: Fix login") and when an agent ticks a to-do done ("AR-12 done by Claude: Fix login"). Each shows once, even after a restart; events older than 12 hours show nothing, and more than 3 at once share one notification. The **Notifications** setting (on by default, also on Dandori's Settings page) turns them off. Dandori now asks Orca for `notifications:show`, a new permission to approve when this version loads.
+- **Agent reports**: Start in New Session and Send to running agent end the agent's prompt with two lines it can run when it is finished or blocked, such as `echo 'done AR-12 <what you did>' >> "<home>/.dandori/<id>/inbox.md"`, where `<id>` is a random id each install keeps in its own storage, so a development load and the installed plugin never take each other's reports. Dandori reads that file every 5 seconds: `done` ticks the to-do done by that agent with the line as a note; `stuck` moves it to In review with a `Needs you:` line, which the status bar counts and a notification shows (once, with the agent that waits on you). Only a to-do Dandori gave these lines takes a report; a report read twice adds its note once, and a note that would pass the notes limit is left out while the to-do still moves. Lines from bash (UTF-8), Windows PowerShell 5 (UTF-16) and cmd.exe (quotes and all) are read. A workspace on another host (SSH) or in WSL gets no report lines, and an agent in a sandbox (Codex workspace-write, Claude Code's sandbox) may not be allowed to write the file. The **Agent reports** setting (on by default, also on Dandori's Settings page) turns it off. The footer, the safe read and the mixed-encoding decoding follow csavur/simple-todo (MIT).
+- **New worktree**: beside Start, a checkbox to start the agent in a new branch and worktree of the to-do's Git project (Orca's `workspace.create`) instead of an open workspace. The name comes from the to-do's address and title (`ar-12-fix-login`, lowercase ASCII, at most 40 characters; `-2` once when Orca says it is taken and no workspace of that name has appeared), the branch starts from the project's default branch, and the prompt is Start's, report lines included (none on another host or in WSL), with a code folder below the repo's folder given relative to the new worktree. The project is the one of the open workspace holding the to-do's code folder, matched by id and host, else the one named by its project's repo; a code folder no workspace holds, or two projects of that name, grey the option out with the reason shown under it. The session is linked and the to-do moves to In progress; a failed create leaves the to-do alone, and an agent that fails after the workspace exists names that workspace once, by its name, and keeps it. Off by default, kept per project; hidden on an Orca without host API 1.8 and greyed out, with the reason, for a to-do with no Git project. Dandori now asks Orca for `workspace:create`, a new permission to approve when this version loads. Sending a to-do to a new workspace of its project follows orca-tasks by rickyking (MIT).
+- **Notifications** also show when a to-do in review gets a `Needs you:` line in its notes.
+- **Notifications** stay quiet on the first run (what is already there is recorded, not shown), skip an agent whose terminal is gone, and a hung notification or status bar call gives up after 10 seconds instead of holding up the next.
+- A `Needs you:` line becomes `Answered:` when the to-do leaves In review because of you: a status change or a drag in the panel, `dandori claim`, or the agent resuming after it stopped or waited (an answer typed in its terminal, or a prompt approved). So the agent finishing later does not count or notify it again. A repeated `working` update from an agent already working moves nothing, and a line notifies once however often the to-do goes in and out of review. A new stuck report adds a fresh `Needs you:` line, even with the same text; only lines left over from a stopped read are skipped once answered. An agent whose terminal is gone stays recorded once told, so a failed agent list does not notify it again, while one dropped before it was ever shown still notifies once Orca lists it.
+- **Move with the keyboard**: **Alt+Up** and **Alt+Down** (Option on a Mac) move the focused to-do one place in its group or column, as a drag does, and a screen reader hears its new place ("Moved Fix login to position 3 of 7"). Listed in the Guide.
 
 ### Changed
 
+- Long lists open faster: each group in the list shows 100 to-dos, then a "Show more" button for the next 100.
 - A file holding several tasks says how to read it as a list: `holds N tasks; add "kanso: list" to its front matter to read it as a list, or split it into files`.
 - The conversion brief makes a checklist a list file in place and splits only other files; the setup brief writes small tasks into `todo-list.md` and bigger ones as their own files.
+- Deleting a connected project still moves its to-dos to No project; unlike Todo Kanso 0.5.0, none is deleted.
+- An address may have up to six characters before the number wherever one is typed (`^WEBAPP-2` in quick add and `dandori --parent`).
+- **Dark theme follows Orca's theme**: the page, text, muted text, borders and error red come from the colours Orca gives the panel, and cards, hovers and selected rows are built from them, so the panel matches a dark theme other than GitHub Dark (Dracula, a warm or blue theme, a custom one). With no Orca colours it looks as before; the light theme is unchanged.
+- **Names for screen readers**: the status tabs are a tab list (the chosen tab is the one the Tab key lands on, Left, Right, Home and End move along them) that controls the list; each group in the list and each board column has a heading that says its count ("Ready, 2 to-dos"); a board card is named by its title and status ("Fix login, In progress"; "Fix login, Waiting, In progress" when it waits) and describes its project, priority, labels and progress. Nothing looks different.
+- Renamed to **Dandori**, a fork of Todo Kanso by 0xskars (MIT): manifest id `dandori`, so the development key is `local.dandori` (was `local.todo-kanso`). The panel, commands, hand-off line (`Dandori to-do <ADDRESS>: <title>`) and agent brief say Dandori. File names stay: `.kanso/todos`, `.kansoignore` and the `kanso.*` command ids.
+- The `dandori` CLI talks to `local.dandori`; set `DANDORI_PLUGIN` to point it at another key.
+- `scripts/move-storage.mjs` copies the to-do storage from `local.todo-kanso` to `local.dandori`. It refuses while either key is loaded in Orca, saves the target's files to a dated `move-storage-backup` folder before `--force` overwrites them, and puts the target back when the verify fails.
+- **Start in New Session** tells the agent the to-do's address: its prompt begins with `Dandori to-do <ADDRESS>: <title>`, as the hand-off does, after the code-folder line when there is one.
+- The status bar item leads with what needs you: `2 need you · 1 waiting · 3 in progress · 12 open`, coloured as a warning while anything needs you (an agent blocked or waiting, or a to-do in review with a `Needs you:` line). Its tooltip names those to-dos and adds the in-review count, which moved from the item's text to the tooltip. An agent whose terminal Orca no longer lists does not count. Dandori updates the item only when it changed.
 
 ### Fixed
 
-- A file changed outside since Kanso last read it is read before Kanso writes it, so the file's edits stay and only the fields edited in Kanso are applied. A field changed on both sides keeps the file's value, with a conflict to choose. A file renamed or deleted outside is no longer recreated by a write; the next read decides.
+- Deleting a to-do right after editing it no longer keeps it as if someone else had changed it. A change by anyone else in between still keeps it.
+- **Delete all** (No project) has **Undo**, like the other deletes: a to-do changed during the window is kept. Esc closes its question.
+- A refused project prefix shows its whole message, keeps what you typed and, after Enter, the focus. A prefix taken by another project names it as you wrote it.
+- The problems bar wraps its summary and messages instead of cutting them off.
+- A file that could not be opened says so, not "The change could not be saved.", and the message goes away when you go on to a to-do.
+- Connecting an offered folder that is gone says so in plain words.
+- After **Keep file**, **Use mine** or dismissing the offered folders, keyboard focus stays in the to-do or moves to the new to-do field.
+- Esc in a project's **Prefix…**, in **Default folder** and in a **Code folder** field cancels: what was typed is not saved.
+- A file conflict notice shows all of your unsaved edit, on as many lines as it needs, before you choose.
+- **Reload from files** counts only the files that need converting, not list lines that could not be read.
+- A long project name on a row is cut with an ellipsis instead of running off the list.
+- A to-do file that could not be written, such as while another program holds it open, is tried again by itself, after a couple of seconds and then up to once a minute; what changed in it meanwhile is read first.
+- **Use mine** on a conflict no longer puts an older value over one you chose or edited since, and when it fails in storage **Keep file** still keeps the file's version.
+- The panel and the board tab no longer undo each other's view settings; the theme and sub-task grouping now change in both at once.
+- A `## Notes` line typed inside a to-do's notes stays in the notes through its file.
+- A large list (past 256 KB, Orca's limit for one stored value) saves again: to-dos, notes and file records are stored in parts once they outgrow one value.
+- A to-do file you edit is no longer overwritten when you forget to change its `updated` line: Dandori reads it before writing, and when both sides changed the same field it saves the losing side in a `_` copy and tells you. A file `.kansoignore` lists is no longer overwritten by a new to-do with its name.
+- A to-do file holding another to-do's text (pasted over it) no longer stays unread for good: Refresh saves that text in a `_` copy and writes the file as its own to-do again.
+- A copy of a to-do's file no longer replaces the to-do at Refresh: Dandori reads the to-do's own file and tells you about the copy, and says to keep what you need from it when it differs.
+- A to-do file you rename stays its to-do's file: Dandori no longer writes a second one under the old name.
+- A to-do you change while its project is disconnected now reaches its file when you connect again; the file's old text is saved in a `_` copy. When the file is not older and is read instead, the values it replaces are named and saved in a `_` copy.
+- `+1` or another number in quick add stays in the title instead of creating a project.
+- Muted text reads more clearly in dim dark themes such as One Dark and Solarized Dark.
+- Edit, unlink, copy and turn-into-sub-issue icons show faintly without hovering.
+- A screen reader hears a to-do's status on its circle, not only its title.
+- The Guide says what `.kansoignore` and `.kanso/todos` hold, and the guide names Todo Kanso as the project Dandori is a fork of.
+- Accessibility: Needs you, waiting-on, Start, settings segments and switches are easier to read; switches, the selected tab, status, priority, segment and colour, and the progress bar show in Windows High Contrast; small controls are at least 24px to the pointer.
+- A to-do added from a tab, filter, search or focus that does not show it (Done, Waiting, a priority) now says where it went, with **Show**.
+- A row's priority mark opens a menu of the levels; it no longer changes the priority on each click.
+- The header has fewer icons: the theme switch, **Connect a folder** and the **Guide** are in a **More** menu.
+- A to-do's chips no longer disappear when the row is too narrow for them; they wrap to the next line.
+- **Start in Current Session** is now **Send to running agent**, which says what it does.
+- Status, priority and settings choices are one Tab stop each, and the arrow keys move between them; the notes divider tells a screen reader its position.
+- A half-typed **Until** time is no longer wiped when the window loses focus, and a screen reader calls the blocker box by the word it shows ("After").
+- A failed request says what happened in plain words, with the raw text under **Details** and **Retry** where sending it again does no harm.
+- A file changed outside since Dandori last read it is read before Dandori writes it, so the file's edits stay and only the fields edited in Dandori are applied. A field changed on both sides keeps the file's value, with a conflict to choose and Dandori's version saved in a `_` copy beside the file. A file that is missing is still written again from its to-do.
 - Connecting a folder again matches its files to existing to-dos by `id`, then by address, so no duplicate to-dos are made; a matched to-do moves into the project.
-- Deleting a connected project deletes its to-dos from Kanso instead of leaving them in No project; its files stay and come back if it is connected again.
 - An address read from a file is kept as written when no project uses its prefix: it is no longer renumbered, numbering continues after it, and an edit no longer rewrites its `ref`.
+- **Delete to-do** shows an **Undo** bar for 5 seconds; the to-do is only deleted when the bar goes, or when you close the panel. Deleting from the keyboard puts the focus on Undo, and the bar stays while the focus is on it.
+- Connected folders: deleting, clearing or moving a to-do no longer deletes its file when the file was edited outside Dandori since the last sync. Refresh says so: a deleted to-do comes back from the file, a moved one stays moved and the old file is not read, also after Disconnect or a change of repository. A to-do moved back reads that file and names the values it replaced, and the project says when an edited file has not been read yet. A file found older than its to-do after Disconnect or a change of repository is kept but never read over newer edits: a to-do moved back gets a new file, and a deleted one comes back from it only with a note that says so.
+- In a list row, hovering a to-do's project, labels or checklist count shows its own tooltip and hover again (the title's click area had covered them); a click on one still opens the details. A screen reader now reads the row's project, labels and checklist count as the title button's description, and its name stays the title.
+- A done to-do's address (`DAN-8`) is no longer faded: it was 2.4:1 against the page in the light theme and now reads at the same muted colour as the struck-through title (over 4.5:1).
+- A done to-do's labels, priority chip and session chip are no longer faded either (about 2.2:1 against the page in the light theme): they use that muted colour too (5.25:1 in the light theme, 5.97:1 in the dark), so they still look quieter than an open to-do's but can be read. The priority chip is an outline instead of a tinted pill.
+- Hovering an open to-do's status icon now also draws a soft circle behind it. Under Orca themes the icon's hover colour was almost the same as its resting colour, so nothing showed that it could be clicked; the circle is one step darker than the row's own hover, in both themes.
+- The rows under the list (Agents now, Done today) and the "show more" button were 23.4 px high, a hair under the 24 px a click target should have; they are now 24 px high.
+- The "Add a to-do" box in a very narrow panel (160 px wide, a 320 px window at 200% zoom) keeps the + beside its label instead of above it. The box also keeps its height when the list is long and the window is short (it was squeezed to 21 px).
+- On the board, Space on a focused card now opens its details, as Enter does (it did nothing, and the board scrolled). Space on a button inside the card, such as the status tick, still does that button's own job.
+- After the list redraws, keyboard focus on a row's parent or sub-issue chip stays on the chip instead of jumping to the row's title.
+- Typing in the search box is quicker with a long list: keys typed in the same moment redraw once, and the rows no longer glide while you type (they still glide when you change tab or status). With 300 to-dos, a burst of 8 keys took about 185 ms and now takes about 74 ms, and the key press itself no longer waits for the redraw.
+- The divider between the to-dos and the notes no longer sticks to the mouse when the system cancels the drag (a touch interrupted, alt-tab in the middle, the window losing the pointer): every way a drag can end puts it down and saves its place, and Escape puts it back where it started.
+- **Zoomed in or a narrow panel** (WCAG 1.4.4, 1.4.10): at 200% zoom, or a panel about 320 px wide or less, a to-do title now takes its own line and wraps instead of shrinking to a few letters; its labels, ref and priority wrap under it, and a long label wraps inside its pill. Details put each field name above its value, the Settings choices and the add box hint wrap instead of being cut off, a board card title wraps in full, and the board tab stacks its columns when two no longer fit. Wide layouts look the same.
+- **Contrast** (WCAG 1.4.3, 1.4.11): muted text (refs such as DAN-12, counts, "2 of 9 done", times, done titles, the `#tag` hint) now reads at 4.5:1 or more on the page, cards and hovered rows in both themes (light 2.71:1 to 5.25:1, dark 3.77:1 to 5.14:1 on cards); the In progress glyph holds 3:1, and the Working chip and the error banner read at 4.5:1.
+- **Keyboard and screen readers** (WCAG 2.4.3, 2.4.7, 4.1.2): every button, row, card, field and menu item shows a clear focus ring (2px, 3:1 or more in both themes, and in the system highlight colour under Windows High Contrast). Opening a to-do's details or a page moves focus into it, and closing it puts focus back on the row, card or button you came from. The board's details drawer acts as a dialog while open: the board under it cannot be reached, and Esc closes it. Screen readers now hear the highlighted option as the arrow keys move through a menu, and the Priority menu's arrow keys walk its own levels instead of the project list.
+- **Dragging a sub-issue** in the nested list keeps its own status: dropped inside its parent's group it no longer takes the parent's status, and it lands among the parent's sub-issues of its own status (or last among them), as Alt+Up and Alt+Down already did. Dropped in any other group, it stays where it is, so a nested sub-issue's status no longer changes by dragging (use its status icon or details). Board cards still change status when dragged to another column.
+- **Contrast under Orca themes**: muted text (refs, hints, counts) now sits 2% under Orca's own muted colour instead of 6%, so it reads at 4.5:1 or more on every row in Tokyo Night (was 4.28:1 on the lightest one) and in the other dark themes we check. One Dark's own muted colour is only 4.03:1 on the page, so there the muted text reaches 3.24:1 on the lightest row and stays below that colour. GitHub Dark looks the same.
+- **Keyboard** (WCAG 2.1.1, 4.1.2): in a list row, the session chip (agent and workspace) and the parent or sub-issue chip can now be reached with the Tab key and opened with Enter or Space, and a screen reader names them ("Open Claude session in motion, Working"; "Open Subtask, sub-issue of DAN-5"). The session chip is a real button beside the row's title button, not inside it, so the title button is named by the title alone (it used to read out the chip's text too) and Shift+Enter or Ctrl+Enter on the chip opens the session instead of the details. They look and sit the same as before, and a click anywhere else in the title area still opens the details. The session chip (list and board) and the parent or sub-issue chip take a click 24 px high (they are 20 px high on screen), so they are easier to hit and meet the 24 px target size (WCAG 2.5.8).
+- **Reading to-do files**: a file that starts with a byte-order mark, or with a blank line before the opening `---`, is read instead of refused.
+- **Reading to-do files**: a value on the line after its key, a folded `>` block, a literal `|` block, wrapped quoted text and a list are read as one value.
+- **Reading to-do files**: `created:` is kept, and so is the done date, when a file is re-read.
+- **Reading to-do files**: the line separator U+2028 inside a key or a list item no longer splits it.
+- **Reading to-do files**: a to-do whose parent file is gone no longer keeps a dangling parent.
+- **Clearing done to-dos** frees their sub-issues instead of leaving them under a parent that is gone.
+- **A to-do added with a long or spaced project name** is cleaned like an update (spaces collapsed) and cut at 60 characters, where an update refuses a longer name.
+- **Importing a changed todo.txt** writes only its new tasks; a ticked or re-dated line is not imported again.
+- **An address a to-do gave up** when it moved to another project still finds it, in reports and in `todos.get`.
+- **A link with a bad `%` escape** no longer breaks every redraw of the panel.
+- **A label or project named `constructor` or `__proto__`** no longer crashes, and a project of that name keeps one address prefix instead of a new one on every save.
+- **A checklist saved with CRLF line endings** shows its boxes again, and the count matches them.
+- **A `- [ ]` inside a fenced block** is no longer counted as a checklist box.
+- **A drag** ends after a drop that moves a to-do, instead of sticking to the mouse. A repaint in the middle of a drag (an agent writing to the list, say) no longer refuses the drop.
+- **A double-click on a checklist line** edits it and no longer ticks it. A click on the words now ticks after a quarter of a second, so a slower double-click can still tick before it edits; the checkbox itself ticks at once.
+- **An open editor** follows an agent's change to the to-do, and sends nothing unless you typed.
+- **A top row dropped on a nested row** lands after that parent's sub-issues.
+- **Focus stays on the control** after cycling status or priority, removing a tag or a link, or checking a checklist item.
+- **`dandori done`** on a step that is already done changes nothing and makes no other step ready.
+- **A code fence** follows Markdown's rule: it opens with three or more backticks and no backtick in the text after them, and a line closes it only when it is just backticks, at least as many as opened it. A fenced block that shows another fenced block inside it keeps the rest of the text visible, and the checklist count matches what is drawn. A line such as ` ```x``` ` is a plain line, not a fence. Old text with a four-backtick fence closed by three backticks now stays open to its end.
+- **A link** in a description or note no longer takes a closing `)` that belongs to the text around it (`(see https://a.dev/x)`), but keeps one that closes a `(` inside the address (`.../Foo_(bar)`). A `[` in front of a link label no longer joins the label (`[a [b](url)` links only `b`), and a long run of `[` no longer slows the page down. A NUL character in a description is dropped before it is drawn.
+- **A note's title** taken from its first line keeps underscores inside words (`snake_case`), and a title cut at 120 characters no longer ends on half an emoji. A note whose title came from the old rule still follows its text when you edit it.
+- **The copy button** shows the copy icon again after a failed copy that follows a successful one.
+- **To-do files**: a closing `---` followed by spaces closes the front matter; a `#` comment at the start of a line under a key no longer takes the lines below it (a list, a folded title) away from that key; and a `# comment` after a quoted value or a list is ignored. Comments and unknown lines at the start of a line are kept when the file is saved again. A value that only starts with a letter, such as `title: Bug in tab B #3`, is read whole.
+- **File names for imported todo.txt tasks** avoid Windows device names (`con`, `nul`, `com1`) and the names Dandori skips (`readme`, `index`, `changelog`, and the like); the file gets `-task` on the end.
+- **A folder typed on the Connect page** has `< > : " | ? *` changed to `-` and a Windows device name given `-folder`. A folder already saved is left as it was.
+- **A refused quick-add or sub-issue add** puts the typed text back if the box is still empty. A refused colour change, and a refused project rename, put the panel back as it was.
+- **Esc during IME composition** in the add box, search, the title and the editor no longer clears or closes them. A right or middle click on the divider no longer starts a drag.
+- **`dandori next`** on a task with no steps says so and exits 1; `dandori status` skips waiting steps as `next` does; if `dandori done` ticks a step but cannot make the next one ready, it says so and exits 2.
+- **Not fixed (needs a design choice):** the panel and the board tab can overwrite each other's saved view settings; a `## Notes` line typed inside a to-do's notes moves the notes split.
+- A project whose name starts with a digit gets a usable address prefix (`P3-1` for `3d`), instead of to-dos that lose their address and never get a file.
 
 ## [0.4.2] - 2026-12-08
 

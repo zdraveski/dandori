@@ -1,13 +1,17 @@
 // Projects as records: each to-do names its project; a project also has a colour and may link a repo and connect a folder in it.
 import { isDone, isTagColor, PROJECT_MAX, TAG_COLORS, tagColor, type TagColor, type Todo } from './model'
+import { storedCodeFolder } from './codefolder'
 import type { FolderStatus } from './todofile'
 
 export const PROJECTS_KEY = 'projects'
 
-/** `repo`: an Orca workspace's repository, as `workspaces.list` names it; null guesses it from the name. `folder`: repo-relative, `/`-separated; null keeps the project in Kanso only; a folder implies a repo. */
-export type Project = { name: string; color: TagColor; repo: string | null; folder: string | null; createdAt: number }
-/** `sync`: the connected folder's last status, null when not connected. */
-export type ProjectInfo = Project & { open: number; total: number; sync: FolderStatus | null }
+/**
+ * `repo`: an Orca workspace's repository, as `workspaces.list` names it; null guesses it from the name. `folder`: repo-relative, `/`-separated; null keeps the project in Dandori only; a folder implies a repo.
+ * `codeFolder`: where its code is on this computer, a full path; absent uses its repo's folder. Agents started on its to-dos work there.
+ */
+export type Project = { name: string; color: TagColor; repo: string | null; folder: string | null; createdAt: number; codeFolder?: string }
+/** `sync`: the connected folder's last status, null when not connected. `codeFolderFound`: with a code folder, whether the worker sees it; absent when it did not answer in time. */
+export type ProjectInfo = Project & { open: number; total: number; sync: FolderStatus | null; codeFolderFound?: boolean }
 
 export const cleanProjectName = (name: string): string => name.replace(/\s+/g, ' ').trim()
 
@@ -27,10 +31,11 @@ export function parseProjects(value: unknown): Project[] {
     if (!name || seen.has(name.toLowerCase())) return []
     seen.add(name.toLowerCase())
     const repo = typeof r.repo === 'string' && r.repo.trim() ? r.repo.trim() : null
-    const cleaned = repo ? cleanFolder(r.folder) : null
+    const cleaned = repo ? tidyFolder(r.folder) : null
     const folder = typeof cleaned === 'string' ? cleaned : null
     const createdAt = typeof r.createdAt === 'number' && Number.isFinite(r.createdAt) ? r.createdAt : 0
-    return [{ name, color: isTagColor(r.color) ? r.color : defaultProjectColor(name), repo, folder, createdAt }]
+    const codeFolder = storedCodeFolder(r.codeFolder)
+    return [{ name, color: isTagColor(r.color) ? r.color : defaultProjectColor(name), repo, folder, createdAt, ...(codeFolder ? { codeFolder } : {}) }]
   })
 }
 
@@ -99,8 +104,20 @@ export function projectInfos(projects: readonly Project[], todos: readonly Todo[
 export const projectRepos = (projects: readonly Project[]): Map<string, string> =>
   new Map(projects.flatMap((p) => (p.repo ? [[p.name.toLowerCase(), p.repo] as const] : [])))
 
-/** Normalised folder (`./a\\b/` → `a/b`), or why it cannot be used. */
+/** A folder typed in the Connect page's Other folder… field: normalised, and with characters and names Windows cannot create made safe. Not for a stored or scanned folder, nor in the worker: see `tidyFolder`. */
 export function cleanFolder(input: unknown): string | { error: string } {
+  const folder = tidyFolder(input)
+  if (typeof folder !== 'string') return folder
+  // Characters and names Windows cannot create are made safe, not refused.
+  return folder.split('/').map((p) => p.replace(/[<>:"|?*]/g, '-')).map((p) => p.replace(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i, '$1-folder$2')).join('/')
+}
+
+/**
+ * Normalised folder (`./a\\b/` → `a/b`), or why it cannot be used. A stored folder is read with this alone, and the worker's connect
+ * takes its folder with this alone, so a folder already connected or scanned on macOS or Linux as `a?b` stays `a?b`; on Windows such a
+ * folder cannot exist, and the typed field has already made it safe.
+ */
+export function tidyFolder(input: unknown): string | { error: string } {
   if (typeof input !== 'string') return { error: 'folder must be a folder inside the repo, such as agent/todos' }
   if (/[\u0000-\u001f\u007f]/.test(input)) return { error: 'folder must not contain control characters' }
   const raw = input.trim().replace(/\\/g, '/')
@@ -138,23 +155,18 @@ export const repoOwner = (projects: readonly Project[], repo: string, except?: P
 export const renameTodos = (todos: readonly Todo[], from: string, to: string): Todo[] =>
   todos.map((t) => (t.project?.toLowerCase() === from.toLowerCase() ? { ...t, project: to } : t))
 
-/**
- * Its to-dos move to No project, or, for a connected project, are deleted from Kanso (their files stay);
- * sub-issues of a deleted to-do lose their parent. No file is deleted.
- */
+/** Its to-dos move to No project and keep their refs; none is deleted, and no file is. */
 export function removeProject(
   todos: readonly Todo[],
   projects: readonly Project[],
   project: Project
-): { todos: Todo[]; projects: Project[]; moved: number; deleted: number } {
+): { todos: Todo[]; projects: Project[]; moved: number } {
   const key = project.name.toLowerCase()
-  const gone = new Set(todos.filter((t) => t.project?.toLowerCase() === key).map((t) => t.id))
-  const next = projects.filter((p) => p !== project)
-  if (isConnected(project)) {
-    const kept = todos
-      .filter((t) => !gone.has(t.id))
-      .map((t) => (t.parentId && gone.has(t.parentId) ? { ...t, parentId: null } : t))
-    return { todos: kept, projects: next, moved: 0, deleted: gone.size }
-  }
-  return { todos: todos.map((t) => (gone.has(t.id) ? { ...t, project: null } : t)), projects: next, moved: gone.size, deleted: 0 }
+  let moved = 0
+  const next = todos.map((t) => {
+    if (t.project?.toLowerCase() !== key) return t
+    moved++
+    return { ...t, project: null }
+  })
+  return { todos: next, projects: projects.filter((p) => p !== project), moved }
 }

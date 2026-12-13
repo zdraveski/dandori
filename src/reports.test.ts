@@ -1,0 +1,337 @@
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { assert, test } from 'orca/testing'
+import { agentPrompt, handoffText, NEEDS_YOU_LINE, needsYou, TEXT_MAX, type Session, type Todo } from './model'
+import { INBOX_READ_MAX, inboxFiles, readInbox } from './inbox'
+import {
+  applyReports,
+  decodeText,
+  inboxOf,
+  newInstance,
+  parseInstance,
+  parseReports,
+  parseSent,
+  REPORT_TEXT_MAX,
+  reportFooter,
+  REPORTS_TODOS_MAX,
+  withSent
+} from './reports'
+
+const todo = (over: Partial<Todo>): Todo => ({
+  id: 'x',
+  ref: '',
+  title: 'x',
+  status: 'doing',
+  priority: null,
+  tags: [],
+  description: '',
+  notes: '',
+  links: [],
+  sessions: [],
+  project: null,
+  order: 0,
+  createdAt: 0,
+  updatedAt: 0,
+  doneAt: null,
+  parentId: null,
+  ...over
+})
+
+const session = (over: Partial<Session>): Session => ({
+  workspaceId: 'w1',
+  workspace: 'web',
+  branch: 'main',
+  agent: 'claude',
+  terminalId: 't1',
+  sessionId: null,
+  state: 'working',
+  at: 0,
+  startedAt: 0,
+  ...over
+})
+
+const INBOX = 'C:/Users/Sam Lee/.dandori/0123456789abcdef/inbox.md'
+
+test('the footer gives both report lines with the address and the quoted inbox path', () => {
+  const footer = reportFooter('AR-12', INBOX)
+  assert.ok(footer.includes(`echo 'done AR-12 <one line: what you did>' >> "${INBOX}"`), footer)
+  assert.ok(footer.includes(`echo 'stuck AR-12 <one line: what you need>' >> "${INBOX}"`), footer)
+  assert.ok(footer.split('\n').length <= 6, 'short')
+})
+
+test('the Start prompt and the hand-off end with the footer when given one, and not without', () => {
+  const t = todo({ id: 'a1', ref: 'AR-12', title: 'Fix login', description: 'Steps' })
+  const footer = reportFooter('AR-12', INBOX)
+  assert.ok(agentPrompt(t, '/src/web', footer).endsWith(`\n\n${footer}`))
+  assert.ok(agentPrompt(t, null, footer).startsWith('Dandori to-do AR-12: Fix login'))
+  assert.equal(agentPrompt(t, null, null), agentPrompt(t))
+  assert.ok(handoffText(t, '/f.md', [t], footer).endsWith(`\n\n${footer}`))
+  assert.equal(handoffText(t, null, [], null), handoffText(t))
+  assert.ok(!agentPrompt(t).includes('inbox'))
+})
+
+test('reports: done and stuck lines with an address; other lines are left out', () => {
+  const text = [
+    'done AR-12 fixed the login form',
+    "stuck ar-13 'need the API key'",
+    '- done AR-14: tests pass',
+    'something else entirely',
+    'done',
+    'doneAR-15 x',
+    '  STUCK AR-16  ',
+    ''
+  ].join('\r\n')
+  assert.deepEqual(parseReports(text), [
+    { kind: 'done', ref: 'AR-12', text: 'fixed the login form' },
+    { kind: 'stuck', ref: 'ar-13', text: 'need the API key' },
+    { kind: 'done', ref: 'AR-14', text: 'tests pass' },
+    { kind: 'stuck', ref: 'AR-16', text: '' }
+  ])
+  const long = parseReports(`done AR-1 ${'a'.repeat(2000)}`)[0]
+  assert.equal(long.text.length, REPORT_TEXT_MAX, 'text is capped')
+  assert.equal(parseReports('done AR-1 a\x1b[31mb\x07')[0].text, 'a[31mb', 'no control bytes')
+})
+
+test('reports: cmd.exe writes the quotes around an echo, and they are let pass', () => {
+  assert.deepEqual(parseReports(`'done AR-1 did it' \r\n"stuck AR-2 need the key"\r\n'stuck AR-3'\r\n`), [
+    { kind: 'done', ref: 'AR-1', text: 'did it' },
+    { kind: 'stuck', ref: 'AR-2', text: 'need the key' },
+    { kind: 'stuck', ref: 'AR-3', text: '' }
+  ])
+})
+
+test('reports: C1 controls and the invisible characters that reorder or hide text are dropped from the text and the ref', () => {
+  const [report] = parseReports('done AR-1\u202e a\u0085b\u009bc\u200bd\u200fe\u202af\u2066g\u2069h\ufeffi')
+  assert.equal(report.ref, 'AR-1')
+  assert.equal(report.text, 'abcdefghi')
+  assert.deepEqual(parseReports('done \u202e\u200b x'), [], 'a ref of nothing but those names no to-do')
+})
+
+/** `text` as Windows PowerShell 5 `>>` appends it: UTF-16LE, no byte-order mark when the file is there. */
+const utf16le = (text: string): Uint8Array => {
+  const out = new Uint8Array(text.length * 2)
+  for (let i = 0; i < text.length; i++) {
+    out[i * 2] = text.charCodeAt(i) & 0xff
+    out[i * 2 + 1] = text.charCodeAt(i) >> 8
+  }
+  return out
+}
+const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text)
+const join = (...parts: Uint8Array[]): Uint8Array => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0))
+  let at = 0
+  for (const p of parts) {
+    out.set(p, at)
+    at += p.length
+  }
+  return out
+}
+
+test('decoding: UTF-8 lines and UTF-16LE lines in one file, in either order, with or without a byte-order mark', () => {
+  const mixed = join(utf8('done AR-1 café\n'), utf16le('stuck AR-2 need key\r\n'), utf8('done AR-3 ok\n'))
+  assert.equal(decodeText(mixed), 'done AR-1 café\nstuck AR-2 need key\r\ndone AR-3 ok\n')
+  const marked = join(new Uint8Array([0xff, 0xfe]), utf16le('done AR-4 a\r\n'), utf8('done AR-5 b\n'))
+  assert.equal(decodeText(marked), 'done AR-4 a\r\ndone AR-5 b\n')
+  assert.deepEqual(
+    parseReports(decodeText(mixed)).map((r) => r.ref),
+    ['AR-1', 'AR-2', 'AR-3']
+  )
+})
+
+test('done ticks the to-do by its agent with a note; stuck moves it to review with a Needs you line; an unknown address is returned', () => {
+  const todos = [
+    todo({ id: 'a', ref: 'AR-12', title: 'A', notes: 'Asked Sam', sessions: [session({ agent: 'codex', at: 5 }), session({ agent: 'claude', terminalId: 't2', at: 9 })] }),
+    todo({ id: 'b', ref: 'AR-13', title: 'B' }),
+    todo({ id: 'c', ref: 'AR-14', title: 'C' })
+  ]
+  const result = applyReports(
+    todos,
+    [
+      { kind: 'done', ref: 'ar-12', text: 'fixed it' },
+      { kind: 'stuck', ref: 'AR-13', text: 'need the API key' },
+      { kind: 'done', ref: 'ZZ-9', text: 'x' },
+      { kind: 'done', ref: 'c', text: '' }
+    ],
+    1000,
+    new Set(['a', 'b', 'c'])
+  )
+  const [a, b, c] = result.todos
+  assert.equal(a.status, 'done')
+  assert.equal(a.doneBy, 'claude', 'the latest session’s agent')
+  assert.equal(a.doneAt, 1000)
+  assert.equal(a.notes, 'Asked Sam\n\nDone by claude: fixed it')
+  assert.equal(b.status, 'review')
+  assert.equal(b.notes, `${NEEDS_YOU_LINE} need the API key`)
+  assert.ok(needsYou(b), 'counts as needs you')
+  assert.equal(c.status, 'done', 'an id works as the address before a ref is given')
+  assert.equal(c.doneBy, 'agent', 'no session: "agent"')
+  assert.equal(c.notes, '', 'no text: no note')
+  assert.deepEqual(result.unknown, ['ZZ-9'])
+  assert.equal(result.changed, true)
+  const none = applyReports(todos, [{ kind: 'done', ref: 'NOPE-1', text: 'x' }], 1000, new Set(['a', 'b', 'c']))
+  assert.equal(none.changed, false)
+  assert.equal(none.todos, todos)
+})
+
+test('stuck on a to-do already done leaves it done', () => {
+  const done = todo({ id: 'a', ref: 'AR-1', status: 'done', doneAt: 5 })
+  const result = applyReports([done], [{ kind: 'stuck', ref: 'AR-1', text: 'help' }], 9, new Set(['a']))
+  assert.equal(result.todos[0].status, 'done')
+  assert.equal(result.changed, false)
+})
+
+test('only a to-do this install handed the report lines to takes a report; another is returned by its ref', () => {
+  const todos = [todo({ id: 'a', ref: 'AR-1' }), todo({ id: 'b', ref: 'AR-2' })]
+  const result = applyReports(
+    todos,
+    [
+      { kind: 'done', ref: 'AR-2', text: 'not asked' },
+      { kind: 'stuck', ref: 'a', text: 'help' }
+    ],
+    9,
+    new Set(['a'])
+  )
+  assert.equal(result.todos[0].status, 'review')
+  assert.equal(result.todos[1].status, 'doing')
+  assert.equal(result.todos[1].notes, '')
+  assert.deepEqual(result.unknown, ['AR-2'])
+})
+
+test('a report read twice (a crash or a failed delete after the save) adds its note once', () => {
+  const sent = new Set(['a', 'b'])
+  const todos = [todo({ id: 'a', ref: 'AR-1', notes: 'Asked Sam' }), todo({ id: 'b', ref: 'AR-2' })]
+  const reports = [
+    { kind: 'done' as const, ref: 'AR-1', text: 'fixed it' },
+    { kind: 'stuck' as const, ref: 'AR-2', text: 'need the key' }
+  ]
+  const once = applyReports(todos, reports, 9, sent)
+  const twice = applyReports(once.todos, reports, 20, sent)
+  assert.equal(twice.changed, false, 'done on a done to-do with that line, stuck on a to-do in review with that line: nothing')
+  assert.equal(twice.todos, once.todos)
+  assert.equal(twice.todos[0].notes, 'Asked Sam\n\nDone by agent: fixed it')
+  assert.equal(twice.todos[1].notes, `${NEEDS_YOU_LINE} need the key`)
+  // Reopened by hand meanwhile: done ticks it again, without a second note.
+  const reopened = applyReports([{ ...once.todos[0], status: 'doing', doneAt: null }], [reports[0]], 30, sent)
+  assert.equal(reopened.todos[0].status, 'done')
+  assert.equal(reopened.todos[0].notes, 'Asked Sam\n\nDone by agent: fixed it')
+  // A new line on a done to-do is still added.
+  const more = applyReports(once.todos, [{ kind: 'done', ref: 'AR-1', text: 'and the docs' }], 40, sent)
+  assert.equal(more.todos[0].notes, 'Asked Sam\n\nDone by agent: fixed it\n\nDone by agent: and the docs')
+})
+
+test('a report that would take the notes past their limit still ticks or moves the to-do, without its note', () => {
+  const full = 'n'.repeat(TEXT_MAX - 10)
+  const sent = new Set(['a', 'b'])
+  const result = applyReports(
+    [todo({ id: 'a', ref: 'AR-1', notes: full }), todo({ id: 'b', ref: 'AR-2', notes: full })],
+    [
+      { kind: 'done', ref: 'AR-1', text: 'fixed the login form' },
+      { kind: 'stuck', ref: 'AR-2', text: 'need the API key' }
+    ],
+    9,
+    sent
+  )
+  const [a, b] = result.todos
+  assert.equal(a.status, 'done')
+  assert.equal(a.notes, full)
+  assert.equal(b.status, 'review')
+  assert.equal(b.notes, full)
+  assert.ok(result.todos.every((t) => t.notes.length <= TEXT_MAX))
+})
+
+test('each install has its own random id, and its inbox is a folder of that id', () => {
+  const id = newInstance()
+  assert.match(id, /^[a-z0-9]{16}$/)
+  assert.notEqual(newInstance(), id)
+  assert.equal(parseInstance(id), id)
+  for (const junk of [undefined, null, 7, '', '../up', 'A'.repeat(16), 'abc']) assert.equal(parseInstance(junk), null, String(junk))
+  assert.equal(inboxOf('C:\\Users\\Sam Lee\\', id), `C:/Users/Sam Lee/.dandori/${id}/inbox.md`)
+})
+
+test('the to-dos handed the report lines: newest last, each once, at most REPORTS_TODOS_MAX', () => {
+  assert.deepEqual(parseSent(['a', 3, 'b', null]), ['a', 'b'])
+  assert.deepEqual(parseSent('junk'), [])
+  assert.deepEqual(withSent(['a', 'b'], 'a'), ['b', 'a'])
+  const many = Array.from({ length: REPORTS_TODOS_MAX }, (_, i) => `t${i}`)
+  const next = withSent(many, 'new')
+  assert.equal(next.length, REPORTS_TODOS_MAX)
+  assert.equal(next[0], 't1', 'the oldest goes')
+  assert.equal(next.at(-1), 'new')
+})
+
+test('reading the inbox: a leftover .taken first, then the inbox moved aside; both are removed after', async () => {
+  const dir = await mkdtemp(`${tmpdir()}/dandori-inbox-`)
+  try {
+    const path = `${dir}/inbox.md`
+    assert.deepEqual(await readInbox(path, async () => undefined), { texts: [], cut: false }, 'no inbox: nothing')
+    await writeFile(`${path}.taken`, utf16le('done AR-1 left over\r\n'))
+    await writeFile(path, join(utf8('stuck AR-2 new\n'), utf16le('done AR-3 ps\r\n')))
+    const seen: [string, boolean][] = []
+    await readInbox(path, async (text, leftover) => {
+      seen.push([text, leftover])
+    })
+    assert.deepEqual(seen, [['done AR-1 left over\r\n', true], ['stuck AR-2 new\ndone AR-3 ps\r\n', false]], 'a leftover is marked so')
+    assert.deepEqual(await readdir(dir), [], 'both files are gone')
+
+    await writeFile(path, utf8('done AR-4 x\n'))
+    await readInbox(path, async () => {
+      throw new Error('store failed')
+    }).catch(() => undefined)
+    assert.deepEqual(await readdir(dir), ['inbox.md.taken'], 'a failed apply keeps the lines for next time')
+    assert.equal(new TextDecoder().decode(await readFile(`${path}.taken`)), 'done AR-4 x\n')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a leftover .taken that cannot be read (only a missing file counts as none) is kept, and the inbox is not moved over it', async () => {
+  const dir = await mkdtemp(`${tmpdir()}/dandori-inbox-`)
+  const read = inboxFiles.read
+  try {
+    const path = `${dir}/inbox.md`
+    await writeFile(`${path}.taken`, 'done AR-1 left over\n')
+    await writeFile(path, 'done AR-2 new\n')
+    inboxFiles.read = async (file, max) => {
+      if (file.endsWith('.taken')) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' })
+      return read(file, max)
+    }
+    const seen: string[] = []
+    const failed = await readInbox(path, async (text) => {
+      seen.push(text)
+    }).then(
+      () => null,
+      (error: unknown) => error
+    )
+    assert.ok(failed instanceof Error, 'the error comes back to be logged')
+    assert.deepEqual(seen, [])
+    assert.equal(new TextDecoder().decode(await readFile(`${path}.taken`)), 'done AR-1 left over\n', 'the leftover is intact')
+    assert.equal(new TextDecoder().decode(await readFile(path)), 'done AR-2 new\n', 'the inbox was not moved')
+  } finally {
+    inboxFiles.read = read
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('an inbox past INBOX_READ_MAX: only its whole lines in the first INBOX_READ_MAX bytes are read, and it is removed', async () => {
+  const dir = await mkdtemp(`${tmpdir()}/dandori-inbox-`)
+  try {
+    const path = `${dir}/inbox.md`
+    const filler = `${'x'.repeat(99)}\n`
+    const body = `done AR-1 first\n${filler.repeat(Math.ceil(INBOX_READ_MAX / filler.length))}done AR-2 late\n`
+    await writeFile(path, body)
+    const seen: string[] = []
+    const { cut } = await readInbox(path, async (text) => {
+      seen.push(text)
+    })
+    assert.equal(cut, true)
+    assert.equal(seen.length, 1)
+    assert.ok(seen[0].length <= INBOX_READ_MAX && seen[0].endsWith('\n'), 'whole lines only')
+    assert.deepEqual(
+      parseReports(seen[0]).map((r) => r.ref),
+      ['AR-1']
+    )
+    assert.deepEqual(await readdir(dir), [])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

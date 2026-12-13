@@ -1,0 +1,186 @@
+// Agent reports: an agent started on a to-do says by itself that it is done, or stuck on you, with one line
+// appended to an inbox file; the worker reads that file and ticks the to-do or marks it as needing you.
+// The footer, the report line, the safe read (move the inbox aside, read that, a leftover is read first) and
+// the mixed UTF-8 / UTF-16LE decoding follow csavur/simple-todo (MIT): src/worker/chores.ts (reportFooter,
+// readReports, applyReports) and src/worker/encoding.ts (decodeText). Pure: the panel reads REPORTS_SETTING; the file side is inbox.ts.
+import { ANSWERED_LINE, DONE_BY_MAX, isDone, NEEDS_YOU_LINE, TEXT_MAX, updateTodo, type Todo } from './model'
+import { findByRef } from './refs'
+
+/** The setting that adds the footer and reads the inbox; on by default. */
+export const REPORTS_SETTING = 'reports.enabled'
+/** Storage flag set once a footer was handed out: the worker leaves the inbox alone until then. */
+export const REPORTS_SENT_KEY = 'reports.sent'
+/**
+ * Storage key of this install's random id, made with its first footer. Its inbox is `~/.dandori/<id>/inbox.md`, so a
+ * development load and the installed plugin, which keep separate storage, never take each other's reports.
+ */
+export const REPORTS_INSTANCE_KEY = 'reports.instance'
+/** Storage key of the ids of the to-dos handed a footer, newest last: only their reports are applied. */
+export const REPORTS_TODOS_KEY = 'reports.todos'
+/** The most to-do ids REPORTS_TODOS_KEY keeps; the oldest go first. */
+export const REPORTS_TODOS_MAX = 500
+/** A report's text is cut to this many characters. */
+export const REPORT_TEXT_MAX = 300
+const REF_LOG_MAX = 40
+
+const INSTANCE = /^[a-z0-9]{16}$/
+/** A new install id: 16 random lowercase hex digits. */
+export const newInstance = (): string => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('')
+/** The stored install id, or null when none (or anything else) is stored. */
+export const parseInstance = (value: unknown): string | null => (typeof value === 'string' && INSTANCE.test(value) ? value : null)
+
+/** Install `id`'s inbox under the user's home, with forward slashes, which Git Bash and PowerShell both take. */
+export const inboxOf = (home: string, id: string): string => `${home.replace(/\\/g, '/').replace(/\/+$/, '')}/.dandori/${id}/inbox.md`
+
+/** The stored ids of the to-dos handed a footer. */
+export const parseSent = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [])
+/** `ids` with `id` last, once, keeping the newest REPORTS_TODOS_MAX. */
+export const withSent = (ids: readonly string[], id: string): string[] => [...ids.filter((i) => i !== id), id].slice(-REPORTS_TODOS_MAX)
+
+/** What an agent is told after the to-do: the line to append when it is done, or stuck on the user. */
+export function reportFooter(ref: string, inbox: string): string {
+  return [
+    'When you finish, report back with one line (no single quotes inside):',
+    `echo 'done ${ref} <one line: what you did>' >> "${inbox}"`,
+    'If you are blocked and need the user, send this instead:',
+    `echo 'stuck ${ref} <one line: what you need>' >> "${inbox}"`
+  ].join('\n')
+}
+
+export type Report = { kind: 'done' | 'stuck'; ref: string; text: string }
+
+/**
+ * `done <REF> <text>` or `stuck <REF> <text>`; a list marker before it or a colon after the ref is let pass, and so
+ * is a quote around the whole line, which cmd.exe's `echo '…'` writes as it is.
+ */
+const REPORT_LINE = /^\s*(?:[-*+]\s+)?(['"]?)(done|stuck)\s+([^\s:'"]+):?(?:\s+(.*?))?(?:\1)?\s*$/i
+/** Control characters (C0, DEL, C1) and the invisible ones that hide or reorder text: zero-width, bidi marks and overrides, byte-order mark. */
+const UNSAFE = /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g
+
+/** The report lines in `text`, in order; every other line is ignored. */
+export function parseReports(text: string): Report[] {
+  const reports: Report[] = []
+  for (const line of text.split(/\r\n?|\n/)) {
+    const match = REPORT_LINE.exec(line)
+    if (!match) continue
+    const ref = match[3].replace(UNSAFE, '')
+    if (!ref) continue
+    const said = (match[4] ?? '')
+      .replace(/^(['"])(.*)\1$/, '$2')
+      .replace(UNSAFE, '')
+      .trim()
+      .slice(0, REPORT_TEXT_MAX)
+    reports.push({ kind: match[2].toLowerCase() as Report['kind'], ref, text: said })
+  }
+  return reports
+}
+
+/** The agent on the to-do's latest session, else "agent". */
+const agentOf = (todo: Todo): string => {
+  const latest = [...todo.sessions].filter((s) => s.agent).sort((a, b) => b.at - a.at)[0]
+  return (latest?.agent ?? 'agent').slice(0, DONE_BY_MAX)
+}
+
+/**
+ * `notes` with `line` added at the end; as they were when that exact line is there already (a report read twice,
+ * after a crash or a failed delete), or when it would take them past TEXT_MAX (the to-do still moves).
+ */
+const withLine = (notes: string, line: string): string => {
+  if (notes.split(/\r?\n/).includes(line)) return notes
+  const next = notes.trim() ? `${notes.trimEnd()}\n\n${line}` : line
+  return next.length > TEXT_MAX ? notes : next
+}
+
+/**
+ * Applies the reports in order: done ticks the to-do done by its agent and adds the text as a note; stuck
+ * moves an open to-do to review with a `Needs you:` line. Applying the same report again changes nothing; with `leftover` (lines from a `.taken` a stopped run left), a stuck one whose line you already answered is skipped too.
+ * `from.moved` (RefState.moved) lets the address a to-do had before it changed project still find it.
+ * A report naming no to-do (by address or id), or one not in `sent` (the to-dos this install handed a
+ * footer), changes nothing; its ref comes back in `unknown`.
+ */
+export function applyReports(
+  todos: readonly Todo[],
+  reports: readonly Report[],
+  now: number,
+  sent: ReadonlySet<string>,
+  from: { leftover?: boolean; moved?: Readonly<Record<string, string>> } = {}
+): { todos: Todo[]; changed: boolean; unknown: string[] } {
+  let next = [...todos]
+  let changed = false
+  const unknown: string[] = []
+  for (const report of reports) {
+    const todo = next.find((t) => t.id === report.ref) ?? findByRef(next, report.ref, { moved: from.moved })
+    if (!todo || !sent.has(todo.id)) {
+      unknown.push(report.ref.slice(0, REF_LOG_MAX))
+      continue
+    }
+    if (report.kind === 'done') {
+      const by = agentOf(todo)
+      const notes = report.text ? withLine(todo.notes, `Done by ${by}: ${report.text}`) : todo.notes
+      if (isDone(todo) && notes === todo.notes) continue
+      const patch = isDone(todo) ? { notes } : { status: 'done' as const, doneBy: by, notes }
+      const updated = updateTodo(next, todo.id, patch, now)
+      if (!updated) continue
+      next = updated.todos
+      changed = true
+    } else {
+      if (isDone(todo)) continue
+      const said = report.text || 'the agent is stuck'
+      // A leftover read again after you answered it (a crash or a failed delete): already applied. Fresh, the same text is a new need.
+      if (from.leftover && todo.notes.split(/\r?\n/).includes(`${ANSWERED_LINE} ${said}`)) continue
+      const notes = withLine(todo.notes, `${NEEDS_YOU_LINE} ${said}`)
+      if (todo.status === 'review' && notes === todo.notes) continue
+      const updated = updateTodo(next, todo.id, { status: 'review', notes }, now)
+      if (!updated) continue
+      next = updated.todos
+      changed = true
+    }
+  }
+  return { todos: changed ? next : (todos as Todo[]), changed, unknown }
+}
+
+// Agents append from any shell: bash writes UTF-8, but Windows PowerShell 5 `>>` writes UTF-16LE whatever the
+// file holds, so one inbox can hold both. A byte-order mark says what follows; UTF-8 never holds a zero byte,
+// while an ASCII character in UTF-16LE is that byte and a zero, so UTF-8 runs until such a pair. UTF-16 is read
+// a line at a time, since PowerShell appends whole lines and report lines start with ASCII.
+const utf8 = new TextDecoder('utf-8')
+const utf16le = new TextDecoder('utf-16le')
+const utf16be = new TextDecoder('utf-16be')
+type Mode = 'utf8' | 'utf16le' | 'utf16be'
+
+const markAt = (bytes: Uint8Array, at: number): Mode | null =>
+  bytes[at] === 0xff && bytes[at + 1] === 0xfe ? 'utf16le' : bytes[at] === 0xfe && bytes[at + 1] === 0xff ? 'utf16be' : null
+
+const asciiUnitAt = (bytes: Uint8Array, at: number, mode: 'utf16le' | 'utf16be'): boolean =>
+  mode === 'utf16le' ? bytes[at] !== 0 && bytes[at + 1] === 0 : bytes[at] === 0 && bytes[at + 1] !== 0
+
+/** The text of an inbox's bytes, in UTF-8, UTF-16 or both, without byte-order marks. */
+export function decodeText(bytes: Uint8Array): string {
+  let text = ''
+  let mode: Mode = 'utf8'
+  let at = 0
+  while (at < bytes.length) {
+    const mark = markAt(bytes, at)
+    if (mark) {
+      mode = mark
+      at += 2
+      continue
+    }
+    if (mode === 'utf8') {
+      let end = at
+      while (end < bytes.length && !markAt(bytes, end) && !asciiUnitAt(bytes, end, 'utf16le')) end++
+      text += utf8.decode(bytes.subarray(at, end))
+      if (end < bytes.length && !markAt(bytes, end)) mode = 'utf16le'
+      at = end
+      continue
+    }
+    const unit = (k: number): number => (mode === 'utf16le' ? bytes[k] | (bytes[k + 1] << 8) : (bytes[k] << 8) | bytes[k + 1])
+    let end = at
+    while (end + 1 < bytes.length && unit(end) !== 0x0a) end += 2
+    end = Math.min(end + 2, bytes.length)
+    text += (mode === 'utf16le' ? utf16le : utf16be).decode(bytes.subarray(at, end))
+    at = end
+    if (at + 1 < bytes.length && !markAt(bytes, at) && !asciiUnitAt(bytes, at, mode)) mode = 'utf8'
+  }
+  return text.replace(/\uFEFF/g, '')
+}

@@ -4,10 +4,13 @@ import { clampSplit, isMarkdownFile, NOTES_KEY, NOTES_SETTING, NOTES_UI_KEY, par
 import { coalesceReload } from '../store'
 import { back, canBack, canForward, currentId, forward, LIST, previous, prune, push, startHistory, type History } from './history'
 import { copyText } from './clipboard'
+import { flashCopied as flashCopiedButton } from './copyflash'
+import { attachDividerDrag } from './divider-drag'
 import { esc } from './html'
-import { continueList, lineEndOffset } from './markdown'
-import { notesHeadHtml, notesListHtml, notesToggleTitle, noteViewHtml, undoHtml } from './notes-view'
+import { continueList, lineBox, lineEndOffset } from './markdown'
+import { notesFold, notesHeadHtml, notesListHtml, notesToggleTitle, noteViewHtml, splitAria, undoHtml } from './notes-view'
 import { COPIED } from './view'
+import { exitGhost } from './flip'
 import type { Direction } from './swipe'
 
 const UNDO_MS = 5000
@@ -53,6 +56,8 @@ export function startNotes(): NotesNav {
   let editing: { id: string; area: HTMLTextAreaElement; timer?: ReturnType<typeof setTimeout> } | null = null
   let removing: { note: Note; history: History; timer: ReturnType<typeof setTimeout> } | null = null
   let leaving = false
+  /** Whether the stored notes have been read once; until then the pane does not count as empty. */
+  let loaded = false
   let barTimer: ReturnType<typeof setTimeout> | undefined
   /** The open/close animation running, if any. */
   let folding: Animation[] = []
@@ -75,7 +80,16 @@ export function startNotes(): NotesNav {
     clearTimeout(barTimer)
     bar.innerHTML = html
     bar.hidden = false
-    barTimer = setTimeout(() => (bar.hidden = true), ms)
+    barTimer = setTimeout(hideBar, ms)
+  }
+
+  /** The toast sinks and fades as it goes, quicker than it came. */
+  function hideBar(): void {
+    exitGhost(bar, [
+      { opacity: 1, transform: 'none' },
+      { opacity: 0, transform: 'translateY(8px) scale(0.98)' }
+    ])
+    bar.hidden = true
   }
 
   const run = <T>(call: Promise<T>): Promise<T | null> =>
@@ -95,10 +109,12 @@ export function startNotes(): NotesNav {
 
   /** The pane open or closed at rest: what render shows, and where a fold lands. */
   function showFold(): void {
-    divider.hidden = !enabled || ui.collapsed
-    pane.classList.toggle('is-collapsed', ui.collapsed)
-    body.hidden = ui.collapsed
-    body.inert = ui.collapsed
+    const at = notesFold({ enabled, collapsed: ui.collapsed, count: shown().length, editing: editing !== null, undoPending: removing !== null, loaded })
+    divider.hidden = at.dividerHidden
+    pane.classList.toggle('is-collapsed', at.collapsed)
+    pane.classList.toggle('is-empty', at.empty)
+    body.hidden = at.collapsed
+    body.inert = at.collapsed
   }
 
   /** Ends a running fold at its destination. */
@@ -132,7 +148,8 @@ export function startNotes(): NotesNav {
     const to = pane.getBoundingClientRect().height
     // Closing, the body (already inert) and the divider stay laid out while they fade; showFold hides them once it lands.
     body.hidden = false
-    divider.hidden = false
+    // An empty pane has no split, so no divider to fade.
+    divider.hidden = pane.classList.contains('is-empty')
     // A plain ease-out: the slide's sharper curve would cover most of the height in the first frames.
     const timing = (duration: number, delay: number): KeyframeAnimationOptions => ({ duration, delay, easing: 'ease-out', fill: 'both' })
     const height = [{ height: `${from}px` }, { height: `${to}px` }]
@@ -156,9 +173,15 @@ export function startNotes(): NotesNav {
     )
   }
 
+  /** The notes' share of the height, and what the divider tells a screen reader about it. */
+  const showSplit = (split: number): void => {
+    document.body.style.setProperty('--notes-split', String(split))
+    for (const [name, value] of Object.entries(splitAria(split))) divider.setAttribute(name, value)
+  }
+
   function render(): void {
     document.body.classList.toggle('has-notes', enabled)
-    document.body.style.setProperty('--notes-split', String(ui.split))
+    showSplit(ui.split)
     pane.hidden = !enabled
     if (!enabled) settleFold()
     if (!folding.length) showFold()
@@ -189,8 +212,16 @@ export function startNotes(): NotesNav {
   /** A back when the bars are the page before. */
   const closeNote = (): void => navigate(previous(history)?.kind === 'list' ? back(history) : push(history, LIST), 'back')
 
-  async function load(): Promise<void> {
+  /** One read at a time, in order: notes in parts take several, and an older one must not land last. */
+  let loading: Promise<void> = Promise.resolve()
+  function load(): Promise<void> {
+    loading = loading.then(loadNow, loadNow)
+    return loading
+  }
+
+  async function loadNow(): Promise<void> {
     notes = await readNotes(orca.storage)
+    loaded = true
     history = prune(history, exists)
     render()
   }
@@ -296,7 +327,8 @@ export function startNotes(): NotesNav {
     clearTimeout(removing.timer)
     const restored = removing.history
     removing = null
-    bar.hidden = true
+    clearTimeout(barTimer)
+    hideBar()
     navigate(restored, 'forward')
   }
 
@@ -312,17 +344,7 @@ export function startNotes(): NotesNav {
     }
   }
 
-  /** "Copied ✓" for a moment; the code blocks' icon button just shows the check. */
-  function flashCopied(button: HTMLElement, ok: boolean): void {
-    const before = button.innerHTML
-    const label = button.querySelector('span') ? `<span>${ok ? 'Copied' : 'Copy failed'}</span>` : ''
-    button.classList.add(ok ? 'is-copied' : 'is-failed')
-    button.innerHTML = `${ok ? COPIED : button.querySelector('svg')?.outerHTML ?? ''}${label}`
-    setTimeout(() => {
-      button.classList.remove('is-copied', 'is-failed')
-      button.innerHTML = before
-    }, 1500)
-  }
+  const flashCopied = (button: HTMLElement, ok: boolean): void => flashCopiedButton(button, ok, COPIED)
 
   pane.addEventListener('click', (event) => {
     const target = event.target instanceof Element ? event.target : null
@@ -332,7 +354,10 @@ export function startNotes(): NotesNav {
     // Copying keeps the editor open; any other action saves and closes it first.
     if (editing && action && name !== 'copy' && name !== 'copy-code') closeEditor()
     const note = current()
-    const check = target.closest<HTMLElement>('[data-action="check-item"][data-field="note"]')
+    // The words of a checklist line tick it, as its box does; selecting them does not.
+    const check =
+      target.closest<HTMLElement>('[data-action="check-item"][data-field="note"]') ??
+      (window.getSelection()?.toString() ? null : lineBox(target))
     if (check && note) {
       const body = toggleChecklistItem(note.body, Number(check.dataset.index))
       notes = notes.map((n) => (n.id === note.id ? { ...n, body, updatedAt: Date.now() } : n))
@@ -458,21 +483,16 @@ export function startNotes(): NotesNav {
     const next = clampSplit(split)
     if (persist) saveUi({ split: next })
     else ui = { ...ui, split: next }
-    document.body.style.setProperty('--notes-split', String(next))
+    showSplit(next)
   }
-  divider.addEventListener('pointerdown', (event) => {
-    event.preventDefault()
-    divider.setPointerCapture(event.pointerId)
-    divider.classList.add('is-dragging')
-  })
-  divider.addEventListener('pointermove', (event) => {
-    if (divider.hasPointerCapture(event.pointerId)) setSplit((innerHeight - event.clientY) / innerHeight, false)
-  })
-  divider.addEventListener('pointerup', (event) => {
-    if (!divider.hasPointerCapture(event.pointerId)) return
-    divider.releasePointerCapture(event.pointerId)
-    divider.classList.remove('is-dragging')
-    setSplit(ui.split, true)
+  // Every end of a drag (release, cancelled pointer, lost capture, blur, Escape) cleans up the same way; Escape puts the divider back.
+  let splitBeforeDrag = ui.split
+  attachDividerDrag(divider, { win: window }, {
+    start: () => {
+      splitBeforeDrag = ui.split
+    },
+    move: (clientY) => setSplit((innerHeight - clientY) / innerHeight, false),
+    end: (cancelled) => setSplit(cancelled ? splitBeforeDrag : ui.split, true)
   })
   divider.addEventListener('dblclick', () => setSplit(0.5, true))
   divider.addEventListener('keydown', (event) => {

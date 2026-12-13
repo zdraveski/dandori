@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import type { Todo } from './model'
-import { findByRef, parseRefState, prefixCandidates, renamePrefix, retirePrefix, setPrefix, withRefs, type RefState } from './refs'
+import { findByRef, MOVED_MAX, parseRefState, prefixCandidates, renamePrefix, retirePrefix, withRefs, type RefState, setPrefix } from './refs'
 
 const todo = (over: Partial<Todo>): Todo => ({
   id: 'x',
@@ -23,6 +23,7 @@ const todo = (over: Partial<Todo>): Todo => ({
 })
 
 const empty: RefState = { prefixes: {}, next: {} }
+
 const refsOf = (todos: Todo[]): Record<string, string> => Object.fromEntries(todos.map((t) => [t.id, t.ref]))
 
 test('prefixes come from the project name: initials of several words, else its first letters', () => {
@@ -68,6 +69,15 @@ test('numbers are never reused, and moving project gives the next number of the 
   assert.deepEqual(refsOf(moved.todos), { a: 'API-1', c: 'WEB-3' })
   const back = withRefs([{ ...moved.todos[0], project: 'web' }, moved.todos[1]], moved.state)
   assert.equal(back.todos[0].ref, 'WEB-4')
+})
+
+test('a to-do moved into a project gets its address: from No project, and from a project’s former prefix', () => {
+  const loose = withRefs([todo({ id: 'a', project: null, createdAt: 1 }), todo({ id: 'b', project: 'web', createdAt: 2 })], { prefixes: {}, next: {} })
+  assert.deepEqual(refsOf(loose.todos), { a: 'K-1', b: 'WEB-1' })
+  const renamed = setPrefix(loose.state, 'web', 'SITE')
+  if ('error' in renamed) throw new Error(renamed.error)
+  const moved = withRefs(loose.todos.map((t) => ({ ...t, project: 'api' })), renamed)
+  assert.deepEqual(refsOf(moved.todos), { a: 'API-1', b: 'API-2' })
 })
 
 test('a duplicate ref goes to the newer to-do; refs from files push the counter past them', () => {
@@ -174,4 +184,55 @@ test('refs are found case-insensitively; bad stored state is dropped', () => {
     former: { web: ['OLD'] }
   })
   assert.deepEqual(parseRefState(null), empty)
+})
+
+test('a to-do that gets a new ref keeps its old address findable; duplicates and unknown refs do not', () => {
+  const first = withRefs([todo({ id: 'a', ref: 'WEB-1', project: 'Web' })], empty)
+  const moved = withRefs([{ ...first.todos[0], project: 'Api' }], first.state)
+  assert.equal(moved.todos[0].ref, 'API-1')
+  assert.deepEqual(moved.state.moved, { 'WEB-1': 'a' })
+  assert.deepEqual(parseRefState(JSON.parse(JSON.stringify(moved.state))), moved.state)
+  assert.equal(findByRef(moved.todos, 'web-1', moved.state)?.id, 'a')
+  assert.equal(findByRef(moved.todos, 'web-9', moved.state), undefined)
+  // Two to-dos holding one ref: the one that keeps it owns it.
+  const dup = withRefs([todo({ id: 'a', ref: 'WEB-1', project: 'Web' }), todo({ id: 'b', ref: 'WEB-1', project: 'Web', createdAt: 1 })], empty)
+  assert.equal(dup.state.moved, undefined)
+})
+
+test('the moved addresses keep the newest MOVED_MAX: the 501st evicts the oldest', () => {
+  const first = withRefs([todo({ id: 'a', ref: 'WEB-1', project: 'Web' })], empty)
+  const seeded = Object.fromEntries(Array.from({ length: MOVED_MAX }, (_, i) => [`OLD-${i + 1}`, `o${i + 1}`]))
+  const full = withRefs([first.todos[0]], { ...first.state, moved: seeded })
+  assert.equal(Object.keys(full.state.moved ?? {}).length, MOVED_MAX, 'a full list stays full when nothing moves')
+  const over = withRefs([{ ...first.todos[0], project: 'Api' }], { ...first.state, moved: seeded })
+  const kept = Object.keys(over.state.moved ?? {})
+  assert.equal(kept.length, MOVED_MAX)
+  assert.equal(kept.includes('OLD-1'), false, 'the oldest is evicted')
+  assert.equal(kept.includes('OLD-2'), true)
+  assert.equal(over.state.moved?.['WEB-1'], 'a', 'the newest is kept')
+  assert.equal(findByRef(over.todos, 'old-1', over.state), undefined)
+})
+
+test('a project named constructor or __proto__ gets a stable prefix, the same after a second save', () => {
+  for (const project of ['constructor', '__proto__', 'toString']) {
+    const first = withRefs([todo({ id: 'a', ref: '', project })], empty)
+    assert.match(first.todos[0].ref, /^[A-Z0-9]{2,4}-1$/)
+    assert.equal(Object.hasOwn(first.state.prefixes, project.toLowerCase()), true)
+    const stored = JSON.parse(JSON.stringify(first.state))
+    const second = withRefs(first.todos, parseRefState(stored))
+    assert.equal(second.todos[0].ref, first.todos[0].ref)
+    assert.equal(second.changed, false)
+    assert.deepEqual(Object.getPrototypeOf(first.state.prefixes), Object.prototype)
+    // Renaming and deleting such a project look at its own prefix only.
+    assert.equal(retirePrefix(empty, project), empty)
+    assert.equal(renamePrefix(empty, project, 'other'), empty)
+    assert.deepEqual(retirePrefix(first.state, project).retired, [first.todos[0].ref.replace(/-1$/, '')])
+  }
+})
+
+test('a project whose name starts with a digit gets a usable prefix', () => {
+  assert.equal(prefixCandidates('3d')[0], 'P3')
+  const made = withRefs([todo({ id: 'a', project: '3d' }), todo({ id: 'b', project: '4k' })], { prefixes: {}, next: {} })
+  assert.deepEqual(made.todos.map((t) => t.ref), ['P3-1', 'P4-1'])
+  assert.deepEqual(parseRefState(made.state).prefixes, made.state.prefixes)
 })

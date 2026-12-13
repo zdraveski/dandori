@@ -347,7 +347,8 @@ test('an item as a single file reads back the same', () => {
         priority: it.priority,
         tags: it.tags,
         links: it.links,
-        extra: it.extra,
+        // The file of its own reads `due:` as the due date, so it is not left among the unknown keys.
+        extra: it.extra.split('\n').filter((l) => !l.startsWith('due: ')).join('\n'),
         description: it.description,
         notes: it.notes,
         parent: it.parent

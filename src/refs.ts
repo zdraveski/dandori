@@ -14,14 +14,19 @@ export const PREFIX_PATTERN = /^[A-Z][A-Z0-9]{1,5}$/
  * `former`: prefixes a project used before (its to-dos keep them); `retired`: prefixes of deleted projects, never
  * given again, whose to-dos keep their refs without a project.
  */
-export type RefState = {
-  prefixes: Record<string, string>
-  next: Record<string, number>
-  former?: Record<string, string[]>
-  retired?: string[]
-}
+export type RefState = { prefixes: Record<string, string>; next: Record<string, number>; former?: Record<string, string[]>; retired?: string[]; moved?: Record<string, string> }
+
+/**
+ * `moved` (inside RefState): a ref a to-do gave up when its project changed → that to-do's id, so a report line naming the
+ * address an agent was given still finds it. Numbers are never reused, so an old ref names one to-do for good; the newest MOVED_MAX are kept.
+ */
+export const MOVED_MAX = 500
 
 const isPrefix = (value: unknown): value is string => typeof value === 'string' && PREFIX_PATTERN.test(value)
+
+/** Only a project's own entry: one may be named `constructor`. */
+const own = <T>(record: Readonly<Record<string, T>> | undefined, key: string): T | undefined =>
+  record && Object.hasOwn(record, key) ? record[key] : undefined
 
 export function parseRefState(value: unknown): RefState {
   const r = typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
@@ -35,38 +40,41 @@ export function parseRefState(value: unknown): RefState {
       if (prefixes.length) former[key] = prefixes
     }
   }
+  const moved = record(r.moved, (x): x is string => typeof x === 'string' && x !== '')
   return {
     prefixes: record(r.prefixes, isPrefix),
     next: record(r.next, (x): x is number => typeof x === 'number' && Number.isInteger(x) && x > 0),
     ...(Object.keys(former).length ? { former } : {}),
-    ...(retired.length ? { retired } : {})
+    ...(retired.length ? { retired } : {}),
+    ...(Object.keys(moved).length ? { moved } : {})
   }
 }
 
 /**
  * Gives a project `prefix`, keeping its old one in `former` so its to-dos keep their addresses. Refuses a prefix that is
- * invalid, used by another project, or was a deleted project's.
+ * invalid, used by another project, or was a deleted project's. `names` holds the projects as written, for the refusal.
  */
-export function setPrefix(state: RefState, project: string, prefix: string): RefState | { error: string } {
+export function setPrefix(state: RefState, project: string, prefix: string, names: readonly string[] = []): RefState | { error: string } {
   const value = typeof prefix === 'string' ? prefix.trim() : ''
   if (!PREFIX_PATTERN.test(value)) return { error: 'prefix must be 2 to 6 uppercase letters or digits, starting with a letter' }
   const key = project.toLowerCase()
   const owner =
     Object.entries(state.prefixes).find(([other, used]) => other !== key && used === value) ??
     Object.entries(state.former ?? {}).find(([other, list]) => other !== key && list.includes(value))
-  if (owner) return { error: `prefix ${value} is used by ${owner[0]}` }
+  if (owner) return { error: `prefix ${value} is used by ${names.find((n) => n.toLowerCase() === owner[0]) ?? owner[0]}` }
   if (state.retired?.includes(value)) return { error: `prefix ${value} was used by a deleted project` }
-  const old = state.prefixes[key]
+  const old = own(state.prefixes, key)
   if (old === value) return state
   const former = { ...state.former }
-  const history = [...new Set([...(former[key] ?? []), ...(old ? [old] : [])])].filter((p) => p !== value)
+  const history = [...new Set([...(own(former, key) ?? []), ...(old ? [old] : [])])].filter((p) => p !== value)
   if (history.length) former[key] = history
   else delete former[key]
   return {
     prefixes: { ...state.prefixes, [key]: value },
     next: { ...state.next },
     ...(Object.keys(former).length ? { former } : {}),
-    ...(state.retired?.length ? { retired: state.retired } : {})
+    ...(state.retired?.length ? { retired: state.retired } : {}),
+    ...(state.moved ? { moved: state.moved } : {})
   }
 }
 
@@ -74,41 +82,32 @@ export function setPrefix(state: RefState, project: string, prefix: string): Ref
 export function renamePrefix(state: RefState, from: string, to: string): RefState {
   const [old, key] = [from.toLowerCase(), to.toLowerCase()]
   if (old === key) return state
-  const prefix = state.prefixes[old]
-  const moved = state.former?.[old]
-  if (prefix === undefined && !moved?.length) return state
-  const prefixes = { ...state.prefixes }
-  delete prefixes[old]
-  const stale = prefix !== undefined ? prefixes[key] : undefined
+  const prefix = own(state.prefixes, old)
+  const before = own(state.former, old)
+  if (prefix === undefined && !before?.length) return state
+  const { [old]: _old, ...prefixes } = state.prefixes
+  const stale = prefix !== undefined ? own(prefixes, key) : undefined
   if (prefix !== undefined) prefixes[key] = prefix
-  const former = { ...state.former }
-  if (moved?.length) former[key] = [...new Set([...(former[key] ?? []), ...moved])]
+  const { former: was, ...rest } = state
+  const former = { ...was }
+  if (before?.length) former[key] = [...new Set([...(own(former, key) ?? []), ...before])]
   delete former[old]
-  const next: RefState = {
-    prefixes,
-    next: state.next,
-    ...(Object.keys(former).length ? { former } : {}),
-    ...(state.retired?.length ? { retired: state.retired } : {})
-  }
+  const next: RefState = { ...rest, prefixes, ...(Object.keys(former).length ? { former } : {}) }
   return stale ? withRetired(next, stale) : next
 }
 
 /** A deleted project's prefixes are never given again; its to-dos keep their refs. */
 export function retirePrefix(state: RefState, project: string): RefState {
   const key = project.toLowerCase()
-  const prefix = state.prefixes[key]
-  const moved = state.former?.[key]
-  if (prefix === undefined && !moved?.length) return state
+  const prefix = own(state.prefixes, key)
+  const before = own(state.former, key)
+  if (prefix === undefined && !before?.length) return state
   const { [key]: _prefix, ...prefixes } = state.prefixes
-  const former = { ...state.former }
+  const { former: was, ...rest } = state
+  const former = { ...was }
   delete former[key]
-  const retired = [...new Set([...(state.retired ?? []), ...[prefix, ...(moved ?? [])].filter(isPrefix)])]
-  return {
-    prefixes,
-    next: state.next,
-    ...(Object.keys(former).length ? { former } : {}),
-    ...(retired.length ? { retired } : {})
-  }
+  const retired = [...new Set([...(state.retired ?? []), ...[prefix, ...(before ?? [])].filter(isPrefix)])]
+  return { ...rest, prefixes, ...(Object.keys(former).length ? { former } : {}), ...(retired.length ? { retired } : {}) }
 }
 
 const withRetired = (state: RefState, prefix: string): RefState => ({
@@ -129,6 +128,8 @@ export function prefixCandidates(project: string): string[] {
     .toUpperCase()
     .split(/[^A-Z0-9]+/)
     .filter(Boolean)
+  // A prefix starts with a letter, so a name that starts with a digit is given one.
+  if (/^[0-9]/.test(words[0] ?? '')) words.unshift('P')
   const compact = words.join('') || 'PRJ'
   const initials = words.map((w) => w[0]).join('')
   const base = words.length > 1 && initials.length >= 2 ? initials.slice(0, 4) : compact.slice(0, 3)
@@ -145,14 +146,15 @@ export function prefixCandidates(project: string): string[] {
  * project's (retired) prefix.
  */
 export function withRefs(todos: readonly Todo[], state: RefState): { todos: Todo[]; state: RefState; changed: boolean } {
-  const prefixes = { ...state.prefixes }
-  const next = { ...state.next }
-  const former = { ...state.former }
+  // No prototype: a project named `constructor` or `__proto__` must not read or set an inherited member.
+  const prefixes: Record<string, string> = Object.assign(Object.create(null), state.prefixes)
+  const next: Record<string, number> = Object.assign(Object.create(null), state.next)
+  const former: Record<string, string[]> = Object.assign(Object.create(null), state.former)
   const retired = new Set(state.retired)
   const prefixOf = (project: string | null): string => {
     if (!project) return NO_PROJECT_PREFIX
     const key = project.toLowerCase()
-    if (!prefixes[key]) {
+    if (!Object.hasOwn(prefixes, key)) {
       // A re-created project takes back a retired prefix its own to-dos read from a file still hold.
       const reclaimed = todos
         .filter((t) => t.project?.toLowerCase() === key)
@@ -164,9 +166,10 @@ export function withRefs(todos: readonly Todo[], state: RefState): { todos: Todo
     }
     return prefixes[key]
   }
-  /** A prefix an active project has. A retired one is free for an address read from a file, and may be taken back. */
-  const owned = (prefix: string): boolean => Object.values(prefixes).includes(prefix)
-  /** A to-do keeps its address under its project's current or former prefix, or a prefix no active project owns (as a file may have). */
+  /** A prefix an active project has or had, or No project's. A retired one is free for an address read from a file, and may be taken back. */
+  const owned = (prefix: string): boolean =>
+    prefix === NO_PROJECT_PREFIX || Object.values(prefixes).includes(prefix) || Object.values(former).some((list) => list.includes(prefix))
+  /** A to-do keeps its address under its project's current or former prefix, or a prefix nobody owns (as a file may have). */
   const keeps = (t: Todo, prefix: string): boolean => {
     const own = parseRef(t.ref)?.prefix
     if (!own) return false
@@ -180,22 +183,30 @@ export function withRefs(todos: readonly Todo[], state: RefState): { todos: Todo
   const oldestFirst = todos.map((t, i) => ({ t, i })).sort((a, b) => a.t.createdAt - b.t.createdAt || a.i - b.i)
   const seen = new Set<string>()
   const refs = new Map<string, string>()
+  const moved = { ...state.moved }
   for (const { t } of oldestFirst) {
     const prefix = prefixOf(t.project)
     if (keeps(t, prefix) && !seen.has(t.ref)) {
       seen.add(t.ref)
       continue
     }
+    // A valid ref nobody else holds is an address someone may still use: keep it findable.
+    if (parseRef(t.ref) && !seen.has(t.ref) && !todos.some((o) => o.id !== t.id && o.ref === t.ref)) {
+      delete moved[t.ref]
+      moved[t.ref] = t.id
+    }
     const number = next[prefix] ?? 1
     next[prefix] = number + 1
     refs.set(t.id, `${prefix}-${number}`)
     seen.add(`${prefix}-${number}`)
   }
+  const movedList = Object.entries(moved).slice(-MOVED_MAX)
   const out: RefState = {
-    prefixes,
-    next,
-    ...(Object.keys(former).length ? { former } : {}),
-    ...(retired.size ? { retired: [...retired] } : {})
+    prefixes: { ...prefixes },
+    next: { ...next },
+    ...(Object.keys(former).length ? { former: { ...former } } : {}),
+    ...(retired.size ? { retired: [...retired] } : {}),
+    ...(movedList.length ? { moved: Object.fromEntries(movedList) } : {})
   }
   const changed = refs.size > 0 || JSON.stringify(out) !== JSON.stringify(state)
   return {
@@ -205,6 +216,11 @@ export function withRefs(todos: readonly Todo[], state: RefState): { todos: Todo
   }
 }
 
-/** Case-insensitive. */
-export const findByRef = (todos: readonly Todo[], ref: string): Todo | undefined =>
-  todos.find((t) => t.ref && t.ref === ref.trim().toUpperCase())
+/** Case-insensitive; with `state`, an address the to-do gave up when it changed project finds it too (its current ref wins). */
+export const findByRef = (todos: readonly Todo[], ref: string, state?: Pick<RefState, 'moved'>): Todo | undefined => {
+  const key = ref.trim().toUpperCase()
+  const own = todos.find((t) => t.ref && t.ref === key)
+  if (own || !state?.moved) return own
+  const id = state.moved[key]
+  return id === undefined ? undefined : todos.find((t) => t.id === id)
+}

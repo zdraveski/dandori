@@ -62,14 +62,14 @@ jobs:
         run: .github/scripts/check.sh
 
       - name: Source archive
-        run: git archive --format=tar.gz --prefix="todo-kanso-$VERSION/" -o "todo-kanso-$VERSION.tar.gz" "$GITHUB_REF_NAME"
+        run: git archive --format=tar.gz --prefix="dandori-$VERSION/" -o "dandori-$VERSION.tar.gz" "$GITHUB_REF_NAME"
 
       - name: Attest the archive's provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: todo-kanso-${{ env.VERSION }}.tar.gz
+          subject-path: dandori-${{ env.VERSION }}.tar.gz
 
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "todo-kanso-$VERSION.tar.gz" --repo "$GITHUB_REPOSITORY" --title "Todo Kanso $VERSION" --notes-file notes.md --verify-tag
+        run: gh release create "$GITHUB_REF_NAME" "dandori-$VERSION.tar.gz" --repo "$GITHUB_REPOSITORY" --title "Dandori $VERSION" --notes-file notes.md --verify-tag

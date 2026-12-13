@@ -36,7 +36,7 @@ This Code of Conduct applies within all community spaces, and also applies when 
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement privately, through a report in this repository's Security tab ([Report a vulnerability](https://github.com/0xskars/todo-kanso/security/advisories/new)) with "Code of conduct" in its title. All complaints will be reviewed and investigated promptly and fairly.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement privately, through a report in this repository's Security tab ([Report a vulnerability](https://github.com/zdraveski/dandori/security/advisories/new)) with "Code of conduct" in its title. All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the reporter of any incident.
 

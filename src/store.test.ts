@@ -1,6 +1,6 @@
-import type { JsonValue } from 'orca'
 import { assert, test } from 'orca/testing'
-import { coalesceReload, PART_BYTES, readChunked, writeChunked, type Storage } from './store'
+import type { JsonValue } from 'orca'
+import { PART_BYTES, readChunked, readMap, writeChunked, writeMap, type Storage, coalesceReload } from './store'
 
 /** A promise and its resolver, for gating a reload without real-time waits (lib is ES2022: no `Promise.withResolvers`). */
 function deferred(): { promise: Promise<void>; resolve: () => void } {
@@ -11,7 +11,7 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve }
 }
 
-const fake = (): { storage: Storage; data: Map<string, JsonValue> } => {
+const plain = (): { storage: Storage; data: Map<string, JsonValue> } => {
   const data = new Map<string, JsonValue>()
   return {
     data,
@@ -31,7 +31,7 @@ const fake = (): { storage: Storage; data: Map<string, JsonValue> } => {
 const gen = (time: number): string => `${time.toString(36)}-test`
 
 test('a ~600 KB list round-trips across parts, each under the part size', async () => {
-  const { storage, data } = fake()
+  const { storage, data } = plain()
   const items = Array.from({ length: 60 }, (_, i) => ({ id: `t${i}`, title: `${i} ${'x'.repeat(10_000)}` }))
   await writeChunked(storage, 'todos', items)
   assert.deepEqual(await readChunked(storage, 'todos'), items)
@@ -44,7 +44,7 @@ test('a ~600 KB list round-trips across parts, each under the part size', async 
 })
 
 test('a legacy plain array is read as it is', async () => {
-  const { storage, data } = fake()
+  const { storage, data } = plain()
   const todos = [{ id: 'a', title: 'Fix login' }]
   data.set('todos', todos)
   assert.deepEqual(await readChunked(storage, 'todos'), todos)
@@ -52,7 +52,7 @@ test('a legacy plain array is read as it is', async () => {
 })
 
 test('an interrupted write leaves the previous generation readable', async () => {
-  const { storage, data } = fake()
+  const { storage, data } = plain()
   const old = [{ id: 'a', title: 'Old' }]
   await writeChunked(storage, 'todos', old)
   // The new parts landed, the index did not: the old index still points at the complete old generation.
@@ -60,21 +60,21 @@ test('an interrupted write leaves the previous generation readable', async () =>
   assert.deepEqual(await readChunked(storage, 'todos'), old)
 })
 
-test('a missing part falls back to the previous complete generation, else throws', async () => {
-  const { storage, data } = fake()
+test('a missing part never falls back to an older generation: it throws', async () => {
+  const { storage, data } = plain()
   data.set('todos', { chunked: 1, gen: gen(2000), parts: 2 })
   data.set(`todos.${gen(2000)}.0`, [{ id: 'new' }])
   data.set(`todos.${gen(1000)}.0`, [{ id: 'old' }])
   data.set(`todos.${gen(1000)}.1`, [{ id: 'older' }])
-  assert.deepEqual(await readChunked(storage, 'todos'), [{ id: 'old' }, { id: 'older' }])
-  data.delete(`todos.${gen(1000)}.0`)
-  await assert.rejects(readChunked(storage, 'todos'), /one of its stored parts is missing/)
+  await assert.rejects(readChunked(storage, 'todos'), /a stored part is missing/)
 })
 
 test('writing again removes every part of older generations', async () => {
-  const { storage, data } = fake()
-  await writeChunked(storage, 'todos', [{ id: 'a' }])
-  await writeChunked(storage, 'todos', [{ id: 'b' }])
+  const { storage, data } = plain()
+  // Past one value, so it is stored in parts: a small list stays plain.
+  const big = (id: string) => Array.from({ length: 30 }, (_, i) => ({ id: `${id}${i}`, title: 'x'.repeat(10_000) }))
+  await writeChunked(storage, 'todos', big('a'))
+  await writeChunked(storage, 'todos', big('b'))
   const parts = [...data.keys()].filter((key) => key.startsWith('todos.'))
   assert.ok(parts.length > 0)
   const gens = new Set(parts.map((key) => key.split('.')[1]))
@@ -136,9 +136,145 @@ test('a reload runs one at a time, queues just one more, and swallows failures',
   await Promise.resolve()
 })
 
-test('one item over a part is refused with a message saying which', async () => {
-  const { storage } = fake()
-  await assert.rejects(writeChunked(storage, 'notes', [{ id: 'a', body: 'x'.repeat(PART_BYTES + 10) }]), (error: unknown) => {
-    return error instanceof Error && /One notes item is \d+ bytes; at most 200000 fit in a part/.test(error.message)
+test('one item over a value is refused with a message saying which', async () => {
+  const { storage } = plain()
+  await assert.rejects(writeChunked(storage, 'notes', [{ id: 'a', body: 'x'.repeat(262_200) }]), (error: unknown) => {
+    return error instanceof Error && /One notes item is \d+ bytes; at most 262142 fit/.test(error.message)
   })
+})
+
+const bytes = (value: unknown): number => new TextEncoder().encode(JSON.stringify(value)).length
+
+/** Storage with Orca's limits: 256 KB a value and 1024 keys. */
+function fake(): Storage & { data: Map<string, JsonValue>; failOn: (key: string) => boolean; onSet: (key: string) => Promise<void> } {
+  const data = new Map<string, JsonValue>()
+  const store = {
+    data,
+    failOn: (_key: string) => false,
+    onSet: async (_key: string) => {},
+    get: async (key: string) => (data.has(key) ? (JSON.parse(JSON.stringify(data.get(key))) as JsonValue) : null),
+    set: async (key: string, value: JsonValue) => {
+      await store.onSet(key)
+      if (store.failOn(key)) throw new Error('storage exceeds 5242880 bytes')
+      if (bytes(value) > 262_144) throw new Error('value exceeds 262144 bytes')
+      if (!data.has(key) && data.size >= 1024) throw new Error('storage exceeds the 1024-key limit')
+      data.set(key, JSON.parse(JSON.stringify(value)) as JsonValue)
+    },
+    delete: async (key: string) => void data.delete(key),
+    keys: async () => [...data.keys()]
+  }
+  return store
+}
+
+const list = (count: number, size = 1000): JsonValue[] => Array.from({ length: count }, (_, i) => ({ id: `t${i}`, text: 'x'.repeat(size) }))
+
+test('a list that fits one value is stored as the plain list, as before', async () => {
+  const storage = fake()
+  await writeChunked(storage, 'todos', list(10))
+  assert.deepEqual(storage.data.get('todos'), list(10))
+  assert.deepEqual([...storage.data.keys()], ['todos'])
+  assert.deepEqual(await readChunked(storage, 'todos'), list(10))
+})
+
+test('anything Orca takes in one value stays plain, up to its limit', async () => {
+  const storage = fake()
+  const near = list(250)
+  assert.ok(bytes(near) > PART_BYTES && bytes(near) <= 262_144)
+  await writeChunked(storage, 'todos', near)
+  assert.deepEqual([...storage.data], [['todos', near]])
+  const map = Object.fromEntries(near.map((item, i) => [`f${i}`, item]))
+  await writeMap(storage, 'files', map)
+  assert.deepEqual(storage.data.get('files'), map)
+})
+
+test('a save leaves the parts another worker is still writing', async () => {
+  const storage = fake()
+  await writeChunked(storage, 'todos', list(700))
+  // Newer than anything this save knows of: a second worker's first part, its index not yet written.
+  const other = 'zzzzzzzzz-abcdef'
+  storage.data.set(`todos.${other}.0`, list(1))
+  await writeChunked(storage, 'todos', list(800))
+  await writeChunked(storage, 'todos', list(3))
+  assert.ok(storage.data.has(`todos.${other}.0`))
+})
+
+test('a list past 256 KB is split into parts and read back in order', async () => {
+  const storage = fake()
+  await writeChunked(storage, 'todos', list(700))
+  assert.ok(storage.data.size > 2)
+  for (const value of storage.data.values()) assert.ok(bytes(value) <= PART_BYTES)
+  assert.deepEqual(await readChunked(storage, 'todos'), list(700))
+})
+
+test('each save removes the last one’s parts, and a list that shrinks is plain again', async () => {
+  const storage = fake()
+  await writeChunked(storage, 'todos', list(700))
+  const count = storage.data.size
+  await writeChunked(storage, 'todos', list(700))
+  assert.equal(storage.data.size, count)
+  await writeChunked(storage, 'todos', list(3))
+  assert.deepEqual([...storage.data.keys()], ['todos'])
+})
+
+test('an item over a part gets its own, and one over a value is refused before anything is written', async () => {
+  const storage = fake()
+  const big = [{ id: 'a', text: 'x'.repeat(40_000) }, { id: 'b', text: 'x'.repeat(230_000) }, { id: 'c' }]
+  await writeChunked(storage, 'notes', big)
+  assert.deepEqual(await readChunked(storage, 'notes'), big)
+  const before = [...storage.data]
+  await assert.rejects(writeChunked(storage, 'notes', [{ id: 'd', text: 'x'.repeat(300_000) }]), /Shorten it/)
+  assert.deepEqual([...storage.data], before)
+})
+
+test('a save that fails keeps the last list and leaves no parts behind', async () => {
+  const storage = fake()
+  await writeChunked(storage, 'todos', list(700))
+  const before = [...storage.data]
+  // The index is written last.
+  storage.failOn = (key) => key === 'todos'
+  await assert.rejects(writeChunked(storage, 'todos', list(800)), /5242880/)
+  assert.deepEqual([...storage.data], before)
+  assert.deepEqual(await readChunked(storage, 'todos'), list(700))
+})
+
+test('two saves at once do not remove each other’s parts', async () => {
+  const storage = fake()
+  storage.onSet = () => new Promise((done) => setTimeout(done, 1))
+  await Promise.all([writeChunked(storage, 'todos', list(700)), writeChunked(storage, 'todos', list(900))])
+  assert.deepEqual(await readChunked(storage, 'todos'), list(900))
+})
+
+test('a read that a save overtakes reads the new list', async () => {
+  const storage = fake()
+  await writeChunked(storage, 'todos', list(700))
+  const get = storage.get
+  let overtaken = false
+  storage.get = async (key) => {
+    const value = await get(key)
+    if (key === 'todos' && !overtaken) {
+      overtaken = true
+      await writeChunked(storage, 'todos', list(800))
+    }
+    return value
+  }
+  assert.deepEqual(await readChunked(storage, 'todos'), list(800))
+})
+
+test('a missing part is an error, never a shorter list', async () => {
+  const storage = fake()
+  await writeChunked(storage, 'todos', list(700))
+  storage.data.delete([...storage.data.keys()].find((key) => key.endsWith('.1'))!)
+  await assert.rejects(readChunked(storage, 'todos'), /part is missing/)
+})
+
+test('a map past 256 KB is split too, and a small one stays a plain object', async () => {
+  const storage = fake()
+  const small = { a: { id: '1' } }
+  await writeMap(storage, 'files', small)
+  assert.deepEqual(storage.data.get('files'), small)
+  const big = Object.fromEntries(Array.from({ length: 1500 }, (_, i) => [`/repo/web/todos/WEB-${i}.md`, { id: `t${i}`, hash: 'x'.repeat(200) }]))
+  await writeMap(storage, 'files', big)
+  assert.deepEqual(await readMap(storage, 'files'), big)
+  await writeMap(storage, 'files', small)
+  assert.deepEqual([...storage.data.keys()], ['files'])
 })

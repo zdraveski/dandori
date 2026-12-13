@@ -19,3 +19,9 @@ test('GitLab merge requests and issues, Linear issues, other pages', () => {
   assert.deepEqual(describeLink('https://linear.app/acme/issue/ENG-12/fix-login'), { kind: 'issue', label: 'ENG-12', short: 'ENG-12' })
   assert.deepEqual(describeLink('https://www.docs.dev/guide/'), { kind: 'link', label: 'docs.dev/guide', short: 'docs.dev' })
 })
+
+test('a bad % escape in the path never throws', () => {
+  assert.equal(describeLink('https://example.com/sale-100%').kind, 'link')
+  assert.equal(describeLink('https://github.com/acme/web%ZZ').kind, 'repo')
+  assert.equal(describeLink('https://github.com/acme/ok%20name/x%').label, 'acme/ok name · x%')
+})

@@ -1,8 +1,10 @@
 // Controller for the panel and the board tab: renders view.ts and sends changes to the worker.
 import {
+  bulkChanges,
+  type BulkChange,
   childrenOf,
-  cyclePriority,
   handoffText,
+  STATUS_NAME,
   isAgentState,
   isDone,
   isStatus,
@@ -34,7 +36,13 @@ import {
   type TextField,
   type Todo
 } from '../model'
+import { cleanCodeFolder, type CodeFolder } from '../codefolder'
+import { isDate } from '../due'
+import { repeatInput } from '../repeat'
 import { NOTES_SETTING } from '../notes'
+import { NOTIFICATIONS_SETTING } from '../notify'
+import { REPORTS_SETTING } from '../reports'
+import { CLI_SETTING } from '../cli-setting'
 import { CONFIG_FILE } from '../offers'
 import { convertBrief, setupBrief } from '../convert'
 import type { FolderSuggestion } from '../folders'
@@ -60,8 +68,8 @@ import { parseRefState, REFS_KEY, type RefState } from '../refs'
 import { CONFLICTS_KEY, FOLDER_STATUS_KEY, parseConflicts, parseFolderStatuses, TODO_DIR, type Conflict, type FolderStatuses, type RefreshSummary } from '../todofile'
 import { coalesceReload, readChunked } from '../store'
 import { copyText } from './clipboard'
-import { AGENT_BRIEF, guideHtml } from './guide'
-import { continueList, lineEndOffset } from './markdown'
+import { agentBrief, guideHtml } from './guide'
+import { continueList, lineBox, lineEndOffset } from './markdown'
 import {
   agentItems,
   agentName,
@@ -73,8 +81,13 @@ import {
   detailsLabelsHtml,
   detailsLinksHtml,
   detailsPriorityHtml,
+  detailsRepeatHtml,
   detailsStatusHtml,
   footHtml,
+  pinnedSectionsHtml,
+  staleTerminals,
+  stillStale,
+  toolChangeShows,
   headerHtml,
   CONVERT_MENU,
   CONNECT_AGENT,
@@ -100,6 +113,9 @@ import {
   problemsBarHtml,
   refreshOf,
   listHtml,
+  listGroups,
+  capLimit,
+  PAGE_ROWS,
   parentItems,
   parentLinkHtml,
   markdownViewHtml,
@@ -109,9 +125,18 @@ import {
   paletteHtml,
   parseTagInput,
   filterNoteHtml,
+  menuId,
   menuListHtml,
+  menuOptionId,
   priorityItems,
   priorityMenuHtml,
+  addedNoteHtml,
+  reveal,
+  rowPriorityItems,
+  rowPriorityMenu,
+  type Viewing,
+  HEAD_MENU,
+  headItems,
   projectActions,
   projectMark,
   projectMenu,
@@ -129,9 +154,13 @@ import {
   offersBarHtml,
   parseSuggestions,
   settingsHtml,
+  keptText,
+  refreshProblemText,
   subIssuesHtml,
   tabsHtml,
   workspaceItems,
+  codeFolderPlaceholder,
+  type Agent,
   type Copied,
   type Layout,
   type MenuItem,
@@ -139,14 +168,32 @@ import {
   type PastSession,
   type ProblemEntry,
   type RunningAgent,
+  type LiveAgents,
   type SendNote,
   type Ui,
-  type WorkspaceOption
+  type WorkspaceOption,
+  type StartWorktree,
+  startsWorktree
 } from './view'
 import { back, canBack, canForward, current, currentId, forward, LIST, previous, prune, push, startHistory, type Entry, type History, type Page } from './history'
+import { letterKey } from './keys'
+import { focusClass, focusSelector, holdFocus, refocusOr, showView, viewFocus, type FocusMark } from './focus'
+import { syncEditor, typedEdit } from './editsync'
+import { blockerItems, editWait, localInput, waitByHtml, waitRefusal, type WaitChange } from './wait-edit'
+import { failureHtml } from './failure'
+import { esc } from './markdown'
+import { dragMove, grabbed, keyMove } from './reorder'
 import type { NotesNav } from './notes'
 import { morphTo, repaint } from './paint'
 import { navPane, type Pane } from './panes'
+import { pendingDelete } from './pending-delete'
+import { bulkItems, bulkPatchOf, bulkText, leftText, pickBarHtml, rangeOf } from './bulk'
+import { viewSettings } from './view-settings'
+import { startSections } from './sections'
+import { startClock } from './clock'
+import { startLiveTools } from './livetools'
+import { enteredRows, freedIds, waitingIds } from './motion'
+import { barShot, calm, dotStates, exitGhost, growBar, measure, play, popChangedDots, slidePill, stop, tokens, type KeyOf, type PlayOptions, type Shot } from './flip'
 import { startSwipe, swipeArmed, swipeDirection, swipeProgress, swipeWheel, type Direction } from './swipe'
 
 /** Links in typed text, and the first word that is not one. */
@@ -159,7 +206,9 @@ function linksFrom(text: string): { urls: string[]; bad: string | null } {
 export type Mode = 'panel' | 'board'
 
 /** Menus that float under a typed field, which keeps focus and handles its own keys. */
-const fieldMenu = (name: string | undefined): boolean => name === 'project' || name === 'parent'
+const fieldMenu = (name: string | undefined): boolean => name === 'project' || name === 'parent' || name === 'wait-by'
+/** The details' pickers that list to-dos, by their field's id. */
+const TODO_PICKERS: Record<string, string> = { 'd-parent-find': 'parent', 'd-wait-find': 'wait-by' }
 const UI_KEY = 'ui'
 
 const fieldsOf = (value: unknown): Record<string, unknown> =>
@@ -213,6 +262,33 @@ function parseRecent(value: unknown): PastSession[] {
   })
 }
 
+type FolderInfo = { folder: CodeFolder | null; workspaceId: string | null; worktree: StartWorktree | null }
+
+const FOLDER_FROM = ['todo', 'parent', 'project', 'repo'] as const
+const textOrNull = (value: unknown): string | null => (typeof value === 'string' && value ? value : null)
+
+/** The `todos.folder` answer. */
+function parseFolder(value: unknown): FolderInfo {
+  const r = fieldsOf(value)
+  const from = FOLDER_FROM.find((f) => f === r.from)
+  const w = r.worktree === null || typeof r.worktree !== 'object' ? null : fieldsOf(r.worktree)
+  return {
+    folder: typeof r.folder === 'string' && from ? { path: r.folder, from } : null,
+    workspaceId: typeof r.workspaceId === 'string' ? r.workspaceId : null,
+    worktree: w ? { projectId: textOrNull(w.projectId), project: textOrNull(w.project), reason: textOrNull(w.reason), on: w.on === true } : null
+  }
+}
+
+/** Lower-case project → whether the worker finds its code folder, from `projects.list`. */
+function parseFound(value: unknown): Record<string, boolean> {
+  return Object.fromEntries(
+    (Array.isArray(value) ? value : []).flatMap((item: unknown): [string, boolean][] => {
+      const p = fieldsOf(item)
+      return typeof p.name === 'string' && typeof p.codeFolderFound === 'boolean' ? [[p.name.toLowerCase(), p.codeFolderFound]] : []
+    })
+  )
+}
+
 /** The repos open in Orca, as `workspaces.list` names them (`project`), each once. */
 function parseRepos(value: unknown): string[] {
   const list = fieldsOf(value).workspaces
@@ -232,6 +308,20 @@ function parseSummary(value: unknown): RefreshSummary {
     return typeof f.file === 'string' && typeof f.error === 'string' ? [{ file: f.file, error: f.error }] : []
   })
   return { added: num(s.added), updated: num(s.updated), removed: num(s.removed), errors }
+}
+
+/** The worker's `agents.tools`: terminal id to a tool name; anything else is dropped. */
+function parseToolsNow(value: unknown): Record<string, string> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
+  return Object.fromEntries(Object.entries(value).filter((e): e is [string, string] => typeof e[1] === 'string' && e[1] !== ''))
+}
+
+/** The worker's `agents.live`; null when malformed, which drops nothing (as a failed list). */
+function parseLive(value: unknown): LiveAgents | null {
+  const r = fieldsOf(value)
+  if (!Array.isArray(r.terminals) || !Array.isArray(r.failed)) return null
+  const strings = (v: unknown[]): string[] => v.filter((s): s is string => typeof s === 'string')
+  return { terminals: strings(r.terminals), failed: strings(r.failed) }
 }
 
 function parseRunning(value: unknown): RunningAgent[] {
@@ -254,6 +344,22 @@ function parseRunning(value: unknown): RunningAgent[] {
 const parsePriority = (v: unknown): PriorityFilter =>
   v === 'high' || v === 'med' || v === 'low' || v === 'none' ? v : 'any'
 
+/** What layout motion follows in the list and the board: rows and cards by to-do, group headers and columns by status. */
+const ITEMS = '[data-drag-id], .group, .column'
+const itemKey: KeyOf = (el) => {
+  if (el.dataset.dragId) return `id:${el.dataset.dragId}`
+  if (el.matches('.column')) return `col:${el.querySelector('.column-head')?.id ?? ''}`
+  if (el.matches('.group')) {
+    const items = el.nextElementSibling
+    const status = items instanceof HTMLElement ? items.dataset.dropStatus : undefined
+    return `group:${status ?? el.dataset.kind ?? el.textContent ?? ''}`
+  }
+  return null
+}
+/** The blocks under the header, which glide when something above them opens or closes (search, the error bar, a filter note). */
+const BLOCKS = '.composer, .toolbar, .board-bar, #add-note, #filter-note, #list, #board, #foot, #sections'
+const blockKey: KeyOf = (el) => el.id || ['composer', 'toolbar', 'board-bar'].find((c) => el.classList.contains(c)) || null
+
 function element<T extends HTMLElement>(selector: string, root: ParentNode = document): T {
   const found = root.querySelector<T>(selector)
   if (!found) throw new Error(`page markup is missing ${selector}`)
@@ -265,6 +371,26 @@ const isTextField = (v: unknown): v is TextField => v === 'description' || v ===
 /** Typing goes to inputs, textareas and the markdown editor. */
 const isTyping = (el: EventTarget | null): boolean =>
   el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || (el instanceof HTMLElement && el.isContentEditable)
+
+/** Requests that only read. Any other one is sent after a held bulk edit, or that edit would land on top of what was done next. */
+const READS: ReadonlySet<string> = new Set(['agents.live', 'agents.running', 'agents.tools', 'projects.folders', 'projects.list', 'sessions.recent', 'todos.folder', 'todos.get', 'workspaces.list'])
+
+/** Orca's bridge as the app uses it, running `first` before every request that is not one of `READS`. */
+function sendingAfter(first: () => void): typeof globalThis.orca {
+  const host = globalThis.orca
+  const send = host.plugin.request.bind(host.plugin) as (...args: unknown[]) => Promise<unknown>
+  const request = (...args: unknown[]): Promise<unknown> => {
+    if (!READS.has(String(args[0]))) first()
+    return send(...args)
+  }
+  return {
+    ...host,
+    plugin: { on: host.plugin.on.bind(host.plugin), request: request as typeof host.plugin.request },
+    storage: host.storage,
+    settings: host.settings,
+    shell: host.shell
+  }
+}
 
 /** No wheel events for this long: the fingers rest or have lifted without momentum (see the swipe handler). */
 const SWIPE_IDLE_MS = 300
@@ -283,15 +409,24 @@ function scrollsAlong(target: EventTarget | null, sign: number): boolean {
 
 /** `notes`: the panel's Notes pane, whose own back and forward get the swipes, keys and mouse buttons aimed at it. */
 export function startApp(mode: Mode, notes?: NotesNav): void {
+  /** Sends a held bulk edit now; set once the holding starts. */
+  let settle = (): void => {}
+  const orca = sendingAfter(() => settle())
   const head = element('#head')
   const errorBar = element('#error')
+  /** The failure the bar shows, and what its Retry button sends again. */
+  let failed: { error: unknown; fallback: string } | null = null
+  let retry: (() => void) | null = null
   const detailsView = element('#details-view')
   const addInput = element<HTMLInputElement>('#add')
   const searchRow = element('#search-row')
   const searchInput = element<HTMLInputElement>('#search')
   const priorityMenu = element('#priority-menu')
   const filterNote = element('#filter-note')
+  const addNote = element('#add-note')
   const board = element('#board')
+  const undoBar = element('#todo-undo')
+  const undoButton = undoBar.querySelector<HTMLButtonElement>('[data-undo-delete]')
   // Panel only.
   const listView = document.querySelector<HTMLElement>('#list-view')
   const tabs = document.querySelector<HTMLElement>('#tabs')
@@ -299,6 +434,17 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   const foot = document.querySelector<HTMLElement>('#foot')
   // Board tab only.
   const scrim = document.querySelector<HTMLElement>('#scrim')
+  // Panel only: the sections pinned under the list.
+  const sectionsBox = document.querySelector<HTMLElement>('#sections')
+  const top = document.querySelector<HTMLElement>('#top')
+  const app = document.querySelector<HTMLElement>('main.app')
+  // Panel only: bulk edit.
+  const pickStart = document.querySelector<HTMLElement>('#pick-start')
+  const pickBox = document.querySelector<HTMLElement>('#pick')
+  const pickBar = document.querySelector<HTMLElement>('#pick-bar')
+  const pickDateRow = document.querySelector<HTMLElement>('#pick-date-row')
+  const pickDate = document.querySelector<HTMLInputElement>('#pick-date')
+  const sections = sectionsBox && list && top ? startSections(sectionsBox, list, top, document.querySelector<HTMLElement>('#notes'), () => render()) : null
 
   let todos: Todo[] = []
   let colors: Record<string, TagColor> = {}
@@ -306,9 +452,13 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let query = ''
   /** Not persisted; resets on a new focus. */
   let priority: PriorityFilter = 'any'
+  /** A new to-do that landed out of view, until it shows. */
+  let landed: Todo | null = null
   /** The open menu and its keyboard-highlighted item. */
   let menu: { name: string; active: number } | null = null
   let searching = false
+  /** The animation frame waiting to draw the search results (0: none). */
+  let searchFrame = 0
   /** Follows the current view of `history`. */
   let selectedId: string | null = null
   /** Back/forward through the list and details views. */
@@ -318,6 +468,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let paletteTag: string | null = null
   let editing: TextField | null = null
   let caretLine: number | null = null
+  /** The text the open description or notes editor started from, or was last synced or saved to; only text typed past it is sent (editsync.ts). */
+  let editBase = ''
+  /** The same for the title field: what it last matched in storage. */
+  let titleBase = ''
   let saveTimer: ReturnType<typeof setTimeout> | undefined
   /** In-flight writes; storage echoes wait for them. */
   let pending = 0
@@ -328,8 +482,15 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** The focused workspace (see `workspaceKey`), undefined until Orca names it; `followed` is its row once listed, while following. */
   let focusKey: string | null | undefined
   let followed: { key: string | null; row: { project: string | null } | null } | null = null
-  /** The picked Start workspace; the focused one until then. */
+  /** The picked Start workspace; the one holding the code folder, else the focused one, until then. */
   let startIn: string | null = null
+  /** Where Start's agent works, for the to-do as `folderFor` stamps it; null while loading. */
+  let folderInfo: FolderInfo | null = null
+  let folderFor: string | null = null
+  /** Rises with each New worktree click, so a `todos.folder` answer asked before it does not undo it. */
+  let worktreeClicks = 0
+  /** Lower-case project → whether its code folder is found on this computer. */
+  let codeFound: Record<string, boolean> = {}
   let startingId: string | null = null
   /** Drops answers meant for an earlier details opening. */
   let agentLoads = 0
@@ -347,7 +508,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let copiedTimer: ReturnType<typeof setTimeout> | undefined
   /** Each connected folder's last read, by lower-case project. */
   let statuses: FolderStatuses = {}
-  /** Kanso edits the write pass skipped because their file changed outside, by to-do id. */
+  /** Dandori edits the write pass skipped because their file changed outside, by to-do id. */
   let conflicts: Record<string, Conflict> = {}
   /** The problems bar lists its lines. */
   let problemsShown = false
@@ -356,12 +517,24 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let todoFile: { id: string; ref: string; file: Promise<FileRef | null> } | null = null
   /** `notes.enabled`, shown on the Settings page. */
   let notesEnabled = true
+  /** `notifications.enabled`, shown on the Settings page. */
+  let notifyEnabled = true
+  /** `reports.enabled`, shown on the Settings page; as the worker reads it, a missing value is off. */
+  let reportsEnabled = true
+  /** `cli.enabled`, shown on the Settings page: off by default, so a missing value is off. */
+  let cliEnabled = false
+  /** The command that runs this install's CLI, from the worker. */
+  let cliCommand: string | null = null
   /** Project records: colours, linked repos, and the projects without to-dos. */
   let projects: Project[] = []
   /** Stored per-project prefixes and their next numbers, for the Prefix rows. */
   let refState: RefState = { prefixes: {}, next: {} }
   /** Why a Prefix row's last save was refused, by lower-case project. */
   let prefixErrors: Record<string, string> = {}
+  /** What the open Prefix field holds: typed or refused, so a redraw does not put the stored one back. */
+  let prefixDraft: string | null = null
+  /** True while Enter's blur saves the field: a refusal then gives the focus back. */
+  let prefixEntered = false
   /** The repos open in Orca, for a project's Repository menu; null until loaded. */
   let repos: string[] | null = null
   /** Manage projects: the open row menu shows its Repository list. */
@@ -382,7 +555,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let folderScan: { key: string; list: FolderSuggestion[] | null; error: string | null } | null = null
   /** The Guide section to scroll to once it shows. */
   let guideSection: string | null = null
-  /** The open to-do's file, once known; null for one kept only in Kanso. */
+  /** The open to-do's file, once known; null for one kept only in Dandori. */
   let shownFile: { id: string; file: FileRef | null } | null = null
   /** Repos whose declared or default folder can be connected; the panel's offers bar. */
   let offers: Offer[] = []
@@ -401,17 +574,36 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let confirmingProject: string | null = null
   /** The colour of the new project being named, or null when + New project shows. */
   let adding: TagColor | null = null
-  /** To-dos just ticked done, still shown under the status they had (see `toggle`). */
-  const leaving = new Map<string, Status>()
+  /** To-dos just ticked done, still shown under the status and at the place they had (see `toggle`). */
+  const leaving = new Map<string, { status: Status; order: number; held?: boolean }>()
+  /** Agents now: terminals agents.list no longer showed when the panel opened, at `staleSince` (the worker's open tools are `liveTools`). */
+  let staleAgents: ReadonlySet<string> = new Set()
+  let staleSince = 0
+  /** The stale terminals, less those a session has changed on since the reconcile (an agent relaunched there). */
+  const stale = (): ReadonlySet<string> => (staleAgents = stillStale(staleAgents, todos, staleSince))
+  /** The Agents now rows of the last draw; null before the first, so opening the panel animates none. */
+  let agentRowsBefore: Set<string> | null = null
   const leaveTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  /** The selected to-dos; null outside selection. Never one whose row is not drawn (`drawPicks`). */
+  let picked: Set<string> | null = null
+  /** The row a Shift+click or Shift+Space range starts from. */
+  let anchor: string | null = null
+  /** Said after the count when a pick changed nothing. */
+  let pickNote = ''
 
   const findTodo = (id: string | null | undefined): Todo | undefined => todos.find((t) => t.id === id)
   const selected = (): Todo | undefined => findTodo(selectedId)
 
   /** Last HTML per region, so unchanged regions are left alone. */
   const drawn = new WeakMap<HTMLElement, string>()
+  /**
+   * While render records (motion on), where the list's and board's rows and cards stood just before each was redrawn, for those
+   * shown when render began. A region whose HTML did not change is neither redrawn nor measured.
+   */
+  let shots: { from: ReadonlySet<HTMLElement>; taken: Map<HTMLElement, Shot | null> } | null = null
   function paint(el: HTMLElement, html: string): void {
     if (drawn.get(el) === html) return
+    if (shots?.from.has(el)) shots.taken.set(el, measure(el, ITEMS, itemKey))
     repaint(el, html)
     drawn.set(el, html)
   }
@@ -431,8 +623,41 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   const listFilter = (): Filter => (layoutNow() === 'board' ? 'all' : ui.filter)
   const projectInput = (): HTMLInputElement | null => detailsView.querySelector<HTMLInputElement>('#d-project')
 
+  /** What to change so `todo` shows in the list or board; null when it shows. */
+  const hiddenBy = (todo: Todo): Partial<Viewing> | null => reveal(todo, { scope: ui.scope, filter: listFilter(), query, priority }, projectRepos(projects))
+
+  /** A to-do just added that this view does not show gets the note above the list. */
+  function noteLanded(result: unknown): void {
+    const [todo] = parseTodos([result])
+    landed = todo && (hiddenBy(todo) || capped(todo)) ? todo : null
+    if (!landed) return
+    announce(`Added ${landed.ref || landed.title} to ${STATUS_NAME[landed.status]}, not in this view.`)
+    render()
+  }
+
+  /** The note's Show: changes only what hides the new to-do, then focuses it. */
+  function showAdded(): void {
+    const todo = landed && (findTodo(landed.id) ?? landed)
+    const change = todo && hiddenBy(todo)
+    landed = null
+    if (change?.priority) priority = change.priority
+    if (change?.query !== undefined) openSearch(false)
+    const next: Partial<Ui> = {}
+    if (change?.scope) next.scope = change.scope
+    if (change?.filter) next.filter = change.filter
+    saveUi(next)
+    if (todo && uncap(todo.id)) render()
+    const item = todo ? itemOf(todo.id) : null
+    ;(item?.querySelector<HTMLElement>('.title') ?? item ?? addInput).focus()
+  }
+
   function menuOf(name: string): { items: MenuItem[]; current: string; empty?: string } {
+    if (name.startsWith('pick:')) return { items: bulkItems(name, todos, projects), current: '' }
     if (name === 'scope') return { items: scopeItems(todos, scopeNow(), projects), current: ui.follow ? FOLLOW_WORKSPACE : ui.scope }
+    // The same items the menu draws, so the arrow keys walk them.
+    if (name === 'priority') return { items: priorityItems(scoped(), listFilter()), current: priority }
+    if (name === HEAD_MENU) return { items: headItems(ui.appearance), current: '' }
+    if (name.startsWith('prio:')) return { items: rowPriorityItems(), current: findTodo(name.slice('prio:'.length))?.priority ?? 'none' }
     if (name === 'link-session') {
       const todo = selected()
       return { items: todo ? recentItems(todo, recent ?? [], Date.now()) : [], current: '' }
@@ -458,6 +683,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       if (!p) return { items: [], current: '' }
       return repoMenu ? { items: repoItems(p, repos, projects), current: `repo:${p.repo ?? ''}` } : { items: projectActions(p), current: '' }
     }
+    if (name === 'wait-by') {
+      const todo = selected()
+      const typed = detailsView.querySelector<HTMLInputElement>('#d-wait-find')?.value ?? ''
+      return { items: todo ? blockerItems(todos, todo.id, typed) : [], current: '' }
+    }
     // Project suggestions, narrowed by what is typed.
     const typed = (projectInput()?.value ?? '').trim().toLowerCase()
     const items = scopesOf(todos, projects)
@@ -466,7 +696,151 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     return { items, current: selected()?.project ?? '' }
   }
 
-  function render(): void {
+  /**
+   * One per-minute redraw keeps the countdowns on timed waits true, Agents now's time on task current, and rolls Done today over at
+   * local midnight; it runs only while the page is visible and the list shows a countdown or a due date, or a pinned section shows a row.
+   */
+  const clock = startClock({
+    page: document,
+    wanted: () =>
+      !!listView &&
+      !listView.hidden &&
+      ((!!list && !list.hidden && list.querySelector('[data-until], [data-due]') !== null) ||
+        (!!sectionsBox && !sectionsBox.hidden && sectionsBox.querySelector('.dn-row, .ag-row') !== null)),
+    // A redraw mid-drag would strip the drag's marks.
+    busy: () => dragId !== null,
+    tick: () => render()
+  })
+
+  /** The worker's open tool by terminal (agents.tools): a post repaints Agents now alone, only for a row it shows, never mid-drag. */
+  const liveTools = startLiveTools({
+    shows: (before, after) => toolChangeShows(scoped(), stale(), before, after),
+    busy: () => dragId !== null,
+    paint: () => drawSections()
+  })
+
+  /** The to-dos waiting at the last render; a row whose wait has cleared since glows once. */
+  let waitedBefore = new Set<string>()
+
+  /** Set by a drop: the card glides from under the pointer into its slot on the next render. */
+  let landing: PlayOptions['landing'] = null
+  /** Rows and cards (by item key) that arrive with a settle on the next render: a done one reaching Done, a dropped one. */
+  const settling = new Set<string>()
+
+  /**
+   * Draws, then plays what changed: rows and cards glide to their new places, the blocks under an opening search row or error bar
+   * glide down, the progress bar grows, the tab pill slides and a changed agent dot pops. Positions are read before and after the
+   * draw; the draw itself is never held back.
+   */
+  function render(typing = false): void {
+    if (typing && !calm()) {
+      // Typing in the search box: the rows change on every key, so nothing glides (a drop point or settle asked for stays queued).
+      draw()
+      clock.sync()
+      glowFreed()
+      return
+    }
+    if (calm()) {
+      // Nothing plays, so a drop point or a settle asked for now must not wait for motion to come back on.
+      landing = null
+      settling.clear()
+      draw()
+      clock.sync()
+      glowFreed()
+      return
+    }
+    const blocks = measure(app, BLOCKS, blockKey)
+    const regions = [list, board].filter((el): el is HTMLElement => el !== null && !el.hidden && el.getClientRects().length > 0)
+    // Nothing was drawn yet (the panel just opened and its to-dos were still loading): the first view appears in place.
+    const first = !regions.some((el) => el.querySelector(ITEMS) !== null)
+    const bar = barShot(head.querySelector<HTMLElement>('.bar'))
+    const dots = dotStates(document)
+    const pill = tabs?.querySelector('[aria-selected="true"]')?.getBoundingClientRect() ?? null
+    const shownBefore = listShown()
+    shots = { from: new Set(regions), taken: new Map() }
+    const { taken } = shots
+    try {
+      draw()
+    } finally {
+      shots = null
+    }
+    clock.sync()
+    glowFreed()
+    const options: PlayOptions = { landing, settle: new Set(settling) }
+    landing = null
+    settling.clear()
+    if (first) return
+    const shownNow = listShown()
+    // List and board trade places: the one coming in rises and fades in, and the blocks' glide leaves it to that.
+    const swapIn = shownBefore !== null && shownNow !== null && shownBefore !== shownNow ? shownNow : null
+    play(blocks, app, BLOCKS, blockKey, { skip: new Set(swapIn ? [swapIn] : []) })
+    for (const [el, shot] of taken) play(shot, el, ITEMS, itemKey, options)
+    growBar(bar, head.querySelector<HTMLElement>('.bar'))
+    popChangedDots(dots, document)
+    slidePill(pill, tabs?.querySelector<HTMLElement>('[aria-selected="true"]') ?? null)
+    if (swapIn) {
+      const t = tokens()
+      const el = swapIn === 'board' ? board : list
+      if (el) {
+        stop(el)
+        el.animate([{ opacity: 0, transform: 'translateY(8px) scale(0.99)' }, { opacity: 1, transform: 'none' }], { duration: t.d3 + t.d1, easing: t.out }).id = 'flip'
+      }
+    }
+  }
+
+  /** Rows shown per list group past the first PAGE_ROWS; kept while the panel is open, never saved. */
+  const limits = new Map<string, number>()
+  /** The to-do whose row was drawn when its details opened, so Back still draws it. */
+  let backRow: string | null = null
+  const groupsNow = (all: readonly Todo[] = scoped()) => listGroups(all, listFilter(), query, priority, leaving, ui.subs === 'parent')
+  /** Whether the list holds `todo` behind a "Show more" (it may not be loaded yet). */
+  const capped = (todo: Todo): boolean =>
+    layoutNow() !== 'board' && capLimit(groupsNow(findTodo(todo.id) ? scoped() : [...scoped(), todo]), limits, todo.id) !== null
+  /** Raises its group's limit so the list draws `id`; true when the next render has to. */
+  function uncap(id: string): boolean {
+    const more = layoutNow() === 'board' ? null : capLimit(groupsNow(), limits, id)
+    if (more) limits.set(more.key, more.limit)
+    return more !== null
+  }
+  /** Every row of the list group a zone draws, hidden ones too, for a move; null outside the list. */
+  function groupSlots(zone: HTMLElement, status: string): { id: string; child: boolean; leaving: boolean }[] | null {
+    const group = zone.closest('#list') ? groupsNow().find((g) => g.key === status) : undefined
+    return group ? group.items.map((i) => ({ id: i.t.id, child: i.child, leaving: leaving.has(i.t.id) })) : null
+  }
+
+  /** Which of the list and the board shows, if either. */
+  function listShown(): 'list' | 'board' | null {
+    if (!board.hidden && board.getClientRects().length) return 'board'
+    if (list && !list.hidden && list.getClientRects().length) return 'list'
+    return null
+  }
+
+  /** New Agents now rows slide in once (CSS under prefers-reduced-motion: no-preference). */
+  function enterAgentRows(box: HTMLElement): void {
+    const rows = [...box.querySelectorAll<HTMLElement>('.ag-row')]
+    const keys = rows.map((r) => r.dataset.row ?? '')
+    const fresh = new Set(enteredRows(agentRowsBefore, keys))
+    agentRowsBefore = new Set(keys)
+    for (const row of rows) {
+      if (!fresh.has(row.dataset.row ?? '')) continue
+      row.classList.add('is-entering')
+      row.addEventListener('animationend', () => row.classList.remove('is-entering'), { once: true })
+    }
+  }
+
+  function glowFreed(): void {
+    const freed = freedIds(waitedBefore, todos)
+    waitedBefore = waitingIds(todos)
+    // The glow is CSS under prefers-reduced-motion: no-preference; without motion the class does nothing.
+    for (const id of freed) {
+      const row = itemOf(id)
+      if (!row) continue
+      row.classList.add('is-freed')
+      row.addEventListener('animationend', () => row.classList.remove('is-freed'), { once: true })
+    }
+  }
+
+  function draw(): void {
     document.documentElement.dataset.appearance = ui.appearance
     // Deleted to-dos leave the history; an open one goes back to the view before it.
     const live = prune(history, (id) => Boolean(findTodo(id)))
@@ -485,11 +859,13 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const shownPage = page()
     const scopeHtml = scopePickerHtml(todos, scope, scopeActive !== null, scopeActive ?? -1, projects, ui.follow)
     const lit = shownPage === 'guide' || shownPage === 'connect' ? shownPage : shownPage ? 'settings' : null
-    paint(head, headerHtml(inScope, ui.appearance, searching, scopeHtml, layoutNow(), refresh, lit, mode === 'panel'))
+    paint(head, headerHtml(inScope, ui.appearance, searching, scopeHtml, layoutNow(), refresh, lit, mode === 'panel', menu))
     searchRow.hidden = !searching
     const todo = selected()
-    detailsView.hidden = !todo && !shownPage
-    if (scrim) scrim.hidden = detailsView.hidden
+    // The board's drawer is a modal dialog: the board under it takes no focus, clicks or screen reader reading while it is open.
+    showView({ view: detailsView, scrim, under: app }, shownPage ?? (todo ? 'details' : null), mode === 'board')
+    // Selection is the list's: a page, the details or the board ends it.
+    if (picked && (shownPage || todo || asBoard)) endPicks()
     if (shownPage) renderPage(shownPage)
     else if (todo) renderDetails(todo)
     const marks = projectColors(projects)
@@ -503,8 +879,13 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     )
     paint(filterNote, note)
     filterNote.hidden = note === ''
+    // Gone once the new to-do shows, however it got there.
+    if (landed && !hiddenBy(landed) && !capped(landed)) landed = null
+    const added = landed ? addedNoteHtml(findTodo(landed.id) ?? landed) : ''
+    paint(addNote, added)
+    addNote.hidden = added === ''
     board.hidden = !asBoard
-    if (asBoard) paint(board, boardHtml(inScope, query, priority, colors, showProject, leaving, marks, todos))
+    if (asBoard) paintHeld(board, (l) => boardHtml(inScope, query, priority, colors, showProject, l, marks, todos))
     if (listView && tabs && list && foot) {
       // The panel swaps the list for the details; the board tab's details are a drawer over it.
       listView.hidden = mode === 'panel' ? !detailsView.hidden : asBoard
@@ -512,14 +893,134 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       list.hidden = asBoard
       if (mode === 'panel' && !detailsView.hidden) return
       paint(tabs, tabsHtml(inScope, ui.filter))
+      list.setAttribute('aria-labelledby', `tab-${ui.filter}`)
       // A focused project not yet connected offers a folder when it has no to-dos.
       const focused = scope.startsWith('project:') ? projects.find((p) => `project:${p.name}`.toLowerCase() === scope.toLowerCase()) : undefined
       const offer = focused && !isConnected(focused) ? focused.name : null
-      paint(list, offersBarHtml(offers, offersBusy) + problemsBarHtml(scopedProblems(scope), problemsShown) + listHtml(inScope, ui.filter, query, priority, colors, showProject, leaving, marks, ui.subs === 'parent', todos, offer))
+      // A focused row an edit or a sync pushed past its group's limit stays drawn.
+      const focusedRow = document.activeElement?.closest<HTMLElement>('#list [data-drag-id]:not(.is-leaving)')?.dataset.dragId
+      if (focusedRow) uncap(focusedRow)
+      // A list change from elsewhere redraws the rows: the one being selected keeps the focus.
+      const focusedPick = document.activeElement?.closest<HTMLElement>('#list [data-action="pick"]')?.dataset.id
+      paintHeld(list, (l) => offersBarHtml(offers, offersBusy) + problemsBarHtml(scopedProblems(scope), problemsShown) + listHtml(inScope, ui.filter, query, priority, colors, showProject, l, marks, ui.subs === 'parent', todos, offer, undefined, menu, limits, picked))
+      if (focusedPick && picked && document.activeElement === document.body) focusPick(focusedPick)
+      drawPicks()
       const footer = asBoard ? '' : footHtml({ done: inScope.filter((t) => t.status === 'done').length, clearing: confirmingClear, none: scope === 'none' ? inScope.length : 0, confirmingNone: confirmingDeleteAll })
       paint(foot, footer)
       foot.hidden = footer === ''
+      drawSections(inScope)
     }
+    markHeld()
+    followDrag()
+  }
+
+  /** The ids of the rows the list draws while selecting, top to bottom: all a selection can hold. */
+  const shownPicks = (): string[] =>
+    [...(list?.querySelectorAll<HTMLElement>('[data-action="pick"]') ?? [])].flatMap((el) => (el.closest('[inert], [aria-hidden="true"]') ? [] : (el.dataset.id ?? [])))
+
+  /** Drops what is no longer drawn (filtered or searched away, past "Show more", deleted), then draws the Select button and the bar. */
+  function drawPicks(): void {
+    const shown = new Set(picked ? shownPicks() : [])
+    if (picked) {
+      const before = picked.size
+      for (const id of picked) if (!shown.has(id)) picked.delete(id)
+      if (picked.size !== before) announce(`${picked.size} selected.`)
+      if (picked.size === 0) {
+        if (menu?.name.startsWith('pick:')) menu = null
+        if (pickDateRow) pickDateRow.hidden = true
+      }
+    }
+    if (pickStart) pickStart.hidden = picked !== null || layoutNow() === 'board' || !list?.querySelector('[data-drag-id]')
+    if (pickBox) pickBox.hidden = picked === null
+    if (pickBar) paint(pickBar, picked ? pickBarHtml(picked.size, shown.size, menu, todos, projects, pickNote) : '')
+  }
+
+  /** Forgets the selection; the next draw shows it gone. */
+  function endPicks(): void {
+    picked = null
+    anchor = null
+    pickNote = ''
+    if (menu?.name.startsWith('pick:')) menu = null
+    if (pickDateRow) pickDateRow.hidden = true
+  }
+
+  const focusPick = (id: string): void => list?.querySelector<HTMLElement>(`[data-action="pick"][data-id="${CSS.escape(id)}"]`)?.focus()
+
+  /** Enters selection, with `id` picked when it was asked for on a row. */
+  function startPicking(id: string | null = null): void {
+    if (mode !== 'panel' || layoutNow() === 'board') return
+    for (const held of [...leaving.keys()]) release(held)
+    menu = null
+    pickNote = ''
+    picked = new Set(id ? [id] : [])
+    anchor = id
+    render()
+    const first = id ?? shownPicks()[0]
+    if (first) focusPick(first)
+    announce(`Selecting to-dos. ${picked?.size ?? 0} selected. Press Escape to leave.`)
+  }
+
+  function leavePicking(): void {
+    const at = document.activeElement?.closest<HTMLElement>('#list [data-drag-id]')?.dataset.dragId
+    endPicks()
+    render()
+    ;((at ? itemOf(at)?.querySelector<HTMLElement>('.title') : null) ?? pickStart)?.focus()
+    announce('Selection ended.')
+  }
+
+  /** Toggles one row, or with `range` picks every row from the last one toggled to this one. */
+  function pick(id: string, range: boolean): void {
+    if (!picked) return
+    if (range) for (const each of rangeOf(shownPicks(), anchor, id)) picked.add(each)
+    else if (!picked.delete(id)) picked.add(id)
+    if (!range || !anchor) anchor = id
+    pickNote = ''
+    render()
+    focusPick(id)
+    if (picked) announce(`${picked.size} selected.`)
+  }
+
+  function pickAll(): void {
+    if (!picked) return
+    const at = document.activeElement?.closest<HTMLElement>('#list [data-drag-id]')?.dataset.dragId
+    picked = new Set(shownPicks())
+    pickNote = ''
+    render()
+    // The redraw replaces the row, and the button turns off: focus must not fall to the page.
+    const to = at ?? shownPicks()[0]
+    if (to) focusPick(to)
+    announce(`${picked?.size ?? 0} selected.`)
+  }
+
+  /** A leaving to-do drawn once has played its done moment; redrawn in the beat, it holds the end state (view.ts `Leaving`). */
+  function markHeld(): void {
+    for (const entry of leaving.values()) entry.held = true
+  }
+
+  /**
+   * Paints a region that may show leaving to-dos. Held ones are drawn held only when the region changes for another reason: a
+   * redraw that would change nothing else (a storage echo of the tick) leaves their done moment playing.
+   */
+  function paintHeld(el: HTMLElement, html: (l: typeof leaving) => string): void {
+    if (leaving.size > 0 && drawn.get(el) === html(new Map([...leaving].map(([id, e]) => [id, { ...e, held: false }])))) return
+    paint(el, html(leaving))
+  }
+
+  /** The pinned sections, top to bottom Agents now then Done today, each empty when it has nothing to show; none on the board. */
+  function drawSections(inScope: readonly Todo[] = scoped()): void {
+    if (!sectionsBox || !sections || !listView || listView.hidden) return
+    const html = layoutNow() === 'board' ? '' : pinnedSectionsHtml(inScope, { tools: liveTools.now(), stale: stale() }, Date.now(), sections.isShut)
+    paint(sectionsBox, html)
+    sectionsBox.hidden = html === ''
+    enterAgentRows(sectionsBox)
+  }
+
+  /** A field that keeps focus while arrows move its list's highlight names the list and the highlighted option, as menuHtml does for a trigger. */
+  function pointTo(field: HTMLElement, name: string, open: boolean, active: number): void {
+    if (open) field.setAttribute('aria-controls', `${menuId(name)}-list`)
+    else field.removeAttribute('aria-controls')
+    if (open && active >= 0) field.setAttribute('aria-activedescendant', menuOptionId(name, active))
+    else field.removeAttribute('aria-activedescendant')
   }
 
   /** Problems of the connected projects in scope: all of them, the focused project, or those linked to the focused repo. */
@@ -545,10 +1046,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       if (!fresh && typing && document.activeElement === typing) return
       const html =
         kind === 'guide'
-          ? guideHtml(nav, copied?.what === 'brief' ? copied.result : null)
+          ? guideHtml(nav, copied?.what === 'brief' ? copied.result : null, cliEnabled ? cliCommand : null)
           : kind === 'connect'
             ? connectHtml(nav)
-            : settingsHtml({ notes: notesEnabled, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder }, nav)
+            : settingsHtml({ notes: notesEnabled, notify: notifyEnabled, reports: reportsEnabled, cli: cliEnabled, cliCommand, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder }, nav)
       if (fresh) {
         detailsView.innerHTML = html
         // A long page starts at its top, wherever the view before was scrolled.
@@ -564,8 +1065,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (fresh) detailsView.innerHTML = projectsPageHtml(nav)
     const rows = element('#p-rows', detailsView)
     const field = rows.querySelector('#p-rename')
+    // A code folder being typed is never redrawn.
+    const typingPath = document.activeElement instanceof HTMLInputElement && document.activeElement.classList.contains('proj-path') && rows.contains(document.activeElement)
     const prefixField = rows.querySelector('.proj-prefix-input')
-    if (!((renaming && field && document.activeElement === field) || (prefixField && document.activeElement === prefixField))) {
+    if (!((renaming && field && document.activeElement === field) || (prefixField && document.activeElement === prefixField)) && !typingPath) {
       const open = menu?.name.startsWith('proj:') ? { ...menu, ...menuOf(menu.name) } : null
       const convert = {
         open: true,
@@ -588,7 +1091,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
           importing: importFor ? { name: importFor, view: { busy: importFile, note: sendNote } } : null,
           prefixing,
           prefixes: prefixViews(),
-          prefixErrors
+          prefixErrors,
+          prefixDraft
         })
       )
     }
@@ -674,7 +1178,15 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     element('#d-file-row', detailsView).hidden = file === ''
     const problems = record && isConnected(record) ? (statuses[record.name.toLowerCase()]?.problems ?? []) : []
     paint(element('#d-sync', detailsView), conflictNoticeHtml(todo.id, conflicts[todo.id] ?? null) + detailsProblemHtml(todo, problems))
-    if (document.activeElement !== title && title.value !== todo.title) title.value = todo.title
+    if (document.activeElement !== title) {
+      if (title.value !== todo.title) title.value = todo.title
+      titleBase = todo.title
+    } else {
+      // Focused: kept as typed, but untouched it follows a rename made elsewhere.
+      const synced = syncEditor({ typed: title.value, base: titleBase }, todo.title)
+      if (title.value !== synced.typed) title.value = synced.typed
+      titleBase = synced.base
+    }
     autosize(title)
     paint(element('#d-status', detailsView), detailsStatusHtml(todo))
     paint(element('#d-priority', detailsView), detailsPriorityHtml(todo))
@@ -691,6 +1203,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       suggestions.length ? menuListHtml('project', suggestions, todo.project ?? '', suggesting ?? -1) : ''
     )
     project.setAttribute('aria-expanded', String(suggestions.length > 0))
+    pointTo(project, 'project', suggestions.length > 0, suggesting !== null && suggesting < suggestions.length ? suggesting : -1)
     paint(element('#d-palette', detailsView), paletteTag ? paletteHtml(paletteTag, tagColor(paletteTag, colors)) : '')
     paint(element('#d-dates', detailsView), detailsDatesHtml(todo, Date.now()))
     paint(
@@ -707,11 +1220,18 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
           running,
           sending: sendingId === todo.id,
           note: sendNote,
-          copied: copied?.what === 'handoff' ? copied.result : null
+          copied: copied?.what === 'handoff' ? copied.result : null,
+          folder: folderInfo?.folder ?? null,
+          worktree: folderInfo?.worktree ?? null
         },
         Date.now()
       )
     )
+    const codeField = element<HTMLInputElement>('#d-code-folder', detailsView)
+    if (document.activeElement !== codeField) codeField.value = todo.codeFolder ?? ''
+    codeField.placeholder = codeFolderPlaceholder(folderInfo?.folder ?? null)
+    const stamp = folderStamp(todo)
+    if (workspaceList && stamp !== folderFor) loadFolder(todo, stamp)
     const parent = parentOf(todos, todo)
     const children = childrenOf(todos, todo.id)
     element('#d-subs-wrap', detailsView).hidden = parent !== null
@@ -723,7 +1243,132 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const picking = menu?.name === 'parent' ? menu.active : null
     paint(element('#d-parent-menu', detailsView), picking === null ? '' : menuListHtml('parent', menuOf('parent').items, '', picking, 'No to-dos to pick'))
     find.setAttribute('aria-expanded', String(picking !== null))
+    pointTo(find, 'parent', picking !== null, picking !== null && picking < menuOf('parent').items.length ? picking : -1)
+    renderDue(todo)
+    renderRepeat(todo)
+    renderWait(todo)
     for (const field of ['description', 'notes'] as const) renderField(todo, field)
+  }
+
+  function renderDue(todo: Todo): void {
+    const row = element('#d-due-row', detailsView)
+    if (row.dataset.todo !== todo.id) element('#d-due-error', detailsView).hidden = true
+    row.dataset.todo = todo.id
+    const field = element<HTMLInputElement>('#d-due', detailsView)
+    if (document.activeElement !== field) field.value = todo.due ?? ''
+    element('#d-due-clear', detailsView).hidden = !todo.due
+  }
+
+  /** On leaving the field or Enter, not on each change: a half-typed year is a change too. */
+  function saveDue(field: HTMLInputElement): void {
+    const todo = selected()
+    if (!todo || field.closest<HTMLElement>('#d-due-row')?.dataset.todo !== todo.id) return
+    const bad = field.validity.badInput || (field.value !== '' && !isDate(field.value))
+    const error = element('#d-due-error', detailsView)
+    error.textContent = bad ? 'Fill in a whole date.' : ''
+    error.hidden = !bad
+    if (bad) field.value = todo.due ?? ''
+    else if (field.value !== (todo.due ?? '')) update(todo.id, { due: field.value || null })
+  }
+
+  /** A done to-do has passed its rule on, so it has no Repeat row. */
+  function renderRepeat(todo: Todo): void {
+    const row = element('#d-repeat-row', detailsView)
+    const field = element<HTMLInputElement>('#d-repeat-custom', detailsView)
+    if (row.dataset.todo !== todo.id) {
+      field.value = ''
+      element('#d-repeat-error', detailsView).hidden = true
+    }
+    row.hidden = isDone(todo)
+    row.dataset.todo = todo.id
+    paint(element('#d-repeat', detailsView), detailsRepeatHtml(todo))
+  }
+
+  /** A typed rule, on leaving the field or Enter; one that is not a rule stays in the field to be fixed. */
+  function saveRepeat(field: HTMLInputElement): void {
+    const todo = selected()
+    if (!todo || field.closest<HTMLElement>('#d-repeat-row')?.dataset.todo !== todo.id) return
+    const typed = field.value.trim()
+    const rule = typed ? repeatInput(typed) : null
+    const error = element('#d-repeat-error', detailsView)
+    error.textContent = typed && !rule ? 'Use a count and d, w, m or y, such as 2w.' : ''
+    error.hidden = !typed || rule !== null
+    if (!rule) return
+    field.value = ''
+    update(todo.id, { repeat: rule })
+  }
+
+  /** A done to-do never waits, so it has no Waiting on row. */
+  function renderWait(todo: Todo): void {
+    const row = element('#d-wait-row', detailsView)
+    row.hidden = isDone(todo)
+    row.dataset.todo = todo.id
+    const what = element<HTMLInputElement>('#d-wait-for', detailsView)
+    if (document.activeElement !== what) what.value = todo.wait?.for ?? ''
+    const until = element<HTMLInputElement>('#d-wait-until', detailsView)
+    if (document.activeElement !== until) until.value = localInput(todo.wait?.until)
+    const blocker = waitByHtml(todo, todos)
+    paint(element('#d-wait-by', detailsView), blocker)
+    const find = element<HTMLInputElement>('#d-wait-find', detailsView)
+    find.hidden = blocker !== ''
+    const picking = menu?.name === 'wait-by' ? menu.active : null
+    const items = picking === null ? [] : menuOf('wait-by').items
+    paint(element('#d-wait-menu', detailsView), picking === null ? '' : menuListHtml('wait-by', items, '', picking, 'No to-dos to pick'))
+    find.setAttribute('aria-expanded', String(picking !== null))
+    pointTo(find, 'wait-by', picking !== null, picking !== null && picking < items.length ? picking : -1)
+    element('#d-wait-clear', detailsView).hidden = !todo.wait
+  }
+
+  /** A refusal shows in the row itself: the error bar at the top may be scrolled out of view. */
+  function sayWait(message: string | null): void {
+    const line = element('#d-wait-error', detailsView)
+    line.textContent = message ?? ''
+    line.hidden = message === null
+  }
+
+  /** Changes one part of the selected to-do's wait (null: all of it); a refusal shows and the fields go back. */
+  function saveWait(change: WaitChange | null): void {
+    const todo = selected()
+    if (!todo) return
+    const edit = editWait(todos, todo.id, change, Date.now())
+    if (!edit) return
+    sayWait('error' in edit ? edit.error : null)
+    if (!('error' in edit)) {
+      const next = updateTodo(todos, todo.id, { wait: edit.wait }, Date.now(), { answer: true })
+      if (next) todos = next.todos
+      run(
+        own(orca.plugin.request('todos.update', { id: todo.id, wait: edit.wait })).catch((error: unknown) => {
+          const code = (error as { code?: unknown } | null)?.code
+          throw Object.assign(new Error(waitRefusal(error instanceof Error ? error.message : 'The change could not be saved.')), { code })
+        })
+      )
+    }
+    // A field still focused is not redrawn, so it is put back here.
+    const stored = selected()?.wait
+    const field = document.activeElement
+    if (field instanceof HTMLInputElement && field.id === 'd-wait-for') field.value = stored?.for ?? ''
+    if (field instanceof HTMLInputElement && field.id === 'd-wait-until') field.value = localInput(stored?.until)
+    render()
+  }
+
+  /** False for a field of a to-do no longer shown: a redraw that removes the focused field still fires its events. */
+  const ofShown = (field: HTMLElement): boolean => field.closest<HTMLElement>('#d-wait-row')?.dataset.todo === selected()?.id
+
+  /** On leaving the field or Enter, not on each change: a half-typed year is a change too. */
+  function saveWaitUntil(field: HTMLInputElement): void {
+    if (!ofShown(field)) return
+    if (field.validity.badInput) {
+      sayWait('Fill in both the date and the time.')
+      field.value = localInput(selected()?.wait?.until)
+      return
+    }
+    saveWait({ until: field.value })
+  }
+
+  /** Removing the blocker or the wait hides its own button: focus goes to the first field. */
+  function dropWait(change: WaitChange | null): void {
+    saveWait(change)
+    detailsView.querySelector<HTMLInputElement>('#d-wait-for')?.focus()
   }
 
   /** Never redrawn while being edited. */
@@ -733,7 +1378,20 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       paint(box, markdownViewHtml(field, todo[field], todo.parentId === null))
       return
     }
-    if (box.querySelector('textarea')) return
+    const open = box.querySelector('textarea')
+    if (open) {
+      // An edit made elsewhere reaches an editor nothing was typed in; typed text is kept (and sent on save).
+      const synced = syncEditor({ typed: open.value, base: editBase }, todo[field])
+      if (open.value !== synced.typed) {
+        const { selectionStart, selectionEnd } = open
+        open.value = synced.typed
+        open.setSelectionRange(Math.min(selectionStart, synced.typed.length), Math.min(selectionEnd, synced.typed.length))
+        autosize(open)
+      }
+      editBase = synced.base
+      return
+    }
+    editBase = todo[field]
     // Start from the rendered height so the resize animates.
     const height = box.getBoundingClientRect().height
     drawn.delete(box)
@@ -765,7 +1423,39 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   function startWorkspace(): string | null {
     if (!workspaceList) return null
     const ids = workspaceList.workspaces.map((w) => w.id)
-    return [startIn, workspaceList.focused].find((id) => id !== null && ids.includes(id)) ?? ids[0] ?? null
+    return [startIn, folderInfo?.workspaceId ?? null, workspaceList.focused].find((id) => id !== null && ids.includes(id)) ?? ids[0] ?? null
+  }
+
+  /** What the code folder depends on, so a change asks again. */
+  const folderStamp = (todo: Todo): string => {
+    const parent = parentOf(todos, todo)
+    const project = projects.find((p) => p.name.toLowerCase() === (todo.project ?? parent?.project ?? '').toLowerCase())
+    return JSON.stringify([todo.id, todo.codeFolder ?? '', parent?.codeFolder ?? '', project?.name ?? '', project?.codeFolder ?? '', project?.repo ?? ''])
+  }
+
+  /** Where Start's agent will work and the workspace that holds it; the answer for an older stamp is dropped. */
+  function loadFolder(todo: Todo, stamp: string): void {
+    const load = agentLoads
+    const clicks = worktreeClicks
+    folderFor = stamp
+    orca.plugin.request('todos.folder', { id: todo.id }).then(
+      (result) => {
+        if (load !== agentLoads || folderFor !== stamp) return
+        const next = parseFolder(result)
+        const mine = folderInfo?.worktree
+        // A click since this was asked wins over the stored choice the answer carries.
+        if (clicks !== worktreeClicks && next.worktree && mine && mine.projectId === next.worktree.projectId) {
+          next.worktree = { ...next.worktree, on: mine.on }
+        }
+        folderInfo = next
+        render()
+      },
+      () => {
+        if (load !== agentLoads || folderFor !== stamp) return
+        folderInfo = { folder: null, workspaceId: null, worktree: null }
+        render()
+      }
+    )
   }
 
   /** Once per details opening, for the Start menu. */
@@ -774,6 +1464,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     workspaceList = null
     recent = null
     startIn = null
+    folderInfo = null
+    folderFor = null
     orca.plugin.request('workspaces.list').then(
       (result) => {
         if (load !== agentLoads) return
@@ -783,7 +1475,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       (error: unknown) => {
         if (load !== agentLoads) return
         workspaceList = { workspaces: [], focused: null }
-        showError(error instanceof Error ? error.message : 'Could not list the workspaces.')
+        showFailure(error, 'Could not list the workspaces.', loadWorkspaces)
         render()
       }
     )
@@ -803,7 +1495,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       (error: unknown) => {
         if (load !== agentLoads) return
         recent = []
-        showError(error instanceof Error ? error.message : 'Could not list the past sessions.')
+        showFailure(error, 'Could not list the past sessions.', loadRecent)
         render()
       }
     )
@@ -833,8 +1525,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const name = agentName(running?.find((a) => a.terminalId === terminalId)?.agent ?? null)
     sendingId = todo.id
     render()
-    orca.plugin
-      .request('todos.send', { id: todo.id, terminalId })
+    own(orca.plugin
+      .request('todos.send', { id: todo.id, terminalId }))
       .then(
         () => load === agentLoads && say(`Sent to ${name}`, false),
         (error: unknown) => load === agentLoads && say(error instanceof Error ? error.message : `Could not send to ${name}.`, true)
@@ -932,6 +1624,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (offersBusy || repos.length === 0) return
     offers = []
     render()
+    addInput.focus()
     run(Promise.all(repos.map((repo) => orca.plugin.request('folders.dismissOffer', { repo }))), loadOffers)
   }
 
@@ -973,9 +1666,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       render()
       return
     }
+    const entered = prefixEntered
     if (!prefix) {
-      prefixErrors[key] = 'Prefix must be 2 to 6 letters or digits, starting with a letter.'
-      render()
+      refusePrefix(key, prefix, 'Prefix must be 2 to 6 letters or digits, starting with a letter.', entered)
       return
     }
     pending++
@@ -991,10 +1684,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
           prefixing = null
           render()
         },
-        (error: unknown) => {
-          prefixErrors[key] = error instanceof Error ? error.message : 'The prefix could not be saved.'
-          render()
-        }
+        (error: unknown) => refusePrefix(key, prefix, error instanceof Error ? error.message : 'The prefix could not be saved.', entered)
       )
       .finally(() => {
         pending--
@@ -1005,23 +1695,44 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       })
   }
 
+  /** Shows why under the row and keeps what was typed; after Enter the field takes the focus back. */
+  function refusePrefix(key: string, typed: string, why: string, entered: boolean): void {
+    prefixErrors[key] = why
+    if (prefixing !== key) return render()
+    prefixDraft = typed
+    render()
+    if (entered && document.activeElement === document.body) detailsView.querySelector<HTMLInputElement>('.proj-prefix-input')?.focus()
+  }
+
   async function readSettings(): Promise<void> {
     notesEnabled = (await orca.settings.get(NOTES_SETTING)) !== false
+    notifyEnabled = (await orca.settings.get(NOTIFICATIONS_SETTING)) !== false
+    reportsEnabled = (await orca.settings.get(REPORTS_SETTING)) === true
+    cliEnabled = (await orca.settings.get(CLI_SETTING)) === true
     render()
   }
 
   /** Optimistic; Orca's Settings and the Notes pane hear it through `onDidChange`. */
-  function setSetting(key: typeof NOTES_SETTING, value: boolean): void {
-    notesEnabled = value
+  function setSetting(key: typeof NOTES_SETTING | typeof NOTIFICATIONS_SETTING | typeof REPORTS_SETTING | typeof CLI_SETTING, value: boolean): void {
+    if (key === NOTES_SETTING) notesEnabled = value
+    else if (key === REPORTS_SETTING) reportsEnabled = value
+    else if (key === CLI_SETTING) cliEnabled = value
+    else notifyEnabled = value
     render()
     orca.settings.set(key, value).catch((error: unknown) => {
-      showError(error instanceof Error ? error.message : 'The setting could not be saved.')
+      showFailure(error, 'The setting could not be saved.')
       void readSettings()
     })
   }
 
   /** Project records with their folder status. */
-  const infos = (): ProjectInfo[] => projectInfos(projects, todos).map((p) => ({ ...p, sync: statuses[p.name.toLowerCase()] ?? null }))
+  const infos = (): ProjectInfo[] =>
+    projectInfos(projects, todos).map((p) => {
+      // Own keys only: a project named constructor or __proto__ must not read an inherited member.
+      const key = p.name.toLowerCase()
+      const found = p.codeFolder && Object.hasOwn(codeFound, key) ? codeFound[key] : undefined
+      return { ...p, sync: Object.hasOwn(statuses, key) ? (statuses[key] ?? null) : null, ...(found === undefined ? {} : { codeFolderFound: found }) }
+    })
 
   /** Each project's stored prefix and the next number a new to-do gets, by lower-case name. */
   const prefixViews = (): Record<string, { prefix: string; next: number }> =>
@@ -1151,7 +1862,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const read = parseSummary(reply.read)
     if (connectPage) connectPage = { ...connectPage, busy: null, result: { read, written: typeof reply.written === 'number' ? reply.written : 0 } }
     problemsOpen = read.errors.length ? p.name.toLowerCase() : null
-    showError(null)
+    showError(keptText(reply.read) || null)
     reloadTodos()
   }
 
@@ -1173,11 +1884,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     void copyText(setupBrief({ repo, folder: folder ?? TODO_DIR, project })).then((ok) => say(ok ? 'Prompt copied' : 'Could not copy the prompt.', !ok))
   }
 
-  /** Back to In Kanso; no files are deleted. */
+  /** Back to In Dandori; no files are deleted. */
   function disconnect(p: Project): void {
     projects = projects.map((r) => (r === p ? { ...r, folder: null } : r))
     render()
-    run(orca.plugin.request('projects.disconnect', { name: p.name }))
+    retriable(() => orca.plugin.request('projects.disconnect', { name: p.name }))
   }
 
   /** Pastes the conversion brief into a running agent. */
@@ -1212,12 +1923,12 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         (result) => {
           const n = fieldsOf(result).written
           const written = typeof n === 'number' ? n : 0
-          showError(null)
+          showError(keptText(fieldsOf(result).read) || null)
           say(`Imported ${written} to-do${written === 1 ? '' : 's'}`, false)
         },
         (error: unknown) => {
           importFor = null
-          showError(error instanceof Error ? error.message : `Could not import ${file}.`)
+          showFailure(error, `Could not import ${file}.`)
         }
       )
       .finally(() => {
@@ -1238,6 +1949,13 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** Once per Manage projects opening, for the Repository menus. */
   function loadRepos(): void {
     repos = null
+    orca.plugin.request('projects.list').then(
+      (result) => {
+        codeFound = parseFound(result)
+        render()
+      },
+      () => undefined
+    )
     orca.plugin.request('workspaces.list').then(
       (result) => {
         repos = parseRepos(result)
@@ -1261,7 +1979,14 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       if (ui.scope.toLowerCase() === `project:${p.name.toLowerCase()}`) saveUi({ scope: `project:${patch.rename}` })
     }
     render()
-    run(orca.plugin.request('projects.update', { name, ...patch }))
+    // A Retry that succeeds follows the rename again: the failure below took the view back to the old name.
+    const follow = (): void => {
+      if (patch.rename && ui.scope.toLowerCase() === `project:${p.name.toLowerCase()}`) saveUi({ scope: `project:${patch.rename}` })
+    }
+    retriable(() => orca.plugin.request('projects.update', { name, ...patch }), follow, () => {
+      // Refused rename: the project keeps its old name, so the focus goes back to it.
+      if (patch.rename && ui.scope === `project:${patch.rename}`) saveUi({ scope: `project:${p.name}` })
+    })
   }
 
   /** Enter keeps the field open on a taken name; leaving it gives the rename up. */
@@ -1310,7 +2035,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     projects = removed.projects
     if (ui.scope.toLowerCase() === `project:${p.name.toLowerCase()}`) saveUi({ scope: 'all' })
     render()
-    run(orca.plugin.request('projects.remove', { name }))
+    retriable(() => orca.plugin.request('projects.remove', { name }))
   }
 
   /** A pick in a project's ⋯ menu; Repository and Folder turn the same menu into their lists. */
@@ -1329,6 +2054,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       delete prefixErrors[key]
       renaming = null
       prefixing = key
+      prefixDraft = null
       render()
       const field = detailsView.querySelector<HTMLInputElement>('#p-prefix')
       field?.focus()
@@ -1371,15 +2097,18 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     refreshing = true
     const began = performance.now()
     render()
-    let unread = ''
-    const read = orca.plugin.request('todos.refresh').then((summary) => {
-      const errors = fieldsOf(summary).errors
-      if (Array.isArray(errors) && errors.length) {
-        const connected = projects.filter(isConnected)
-        const where = connected.length === 1 ? ` in ${connected[0].folder}` : ''
-        unread = `${errors.length} file${errors.length === 1 ? '' : 's'}${where} need${errors.length === 1 ? 's' : ''} converting: see Projects`
-      }
-    })
+    let answer: unknown
+    const read = orca.plugin.request('todos.refresh').then((summary) => void (answer = summary))
+    const unread = (): string => {
+      const { errors } = fieldsOf(answer)
+      const connected = projects.filter(isConnected)
+      const where = connected.length === 1 ? ` in ${connected[0].folder}` : ''
+      // The list of all work shows every folder's problems bar (its status may not be reloaded yet); a narrower one, only what it has.
+      const barShows = !!list && !list.hidden && !listView?.hidden && (scopeNow() === 'all' || scopedProblems(scopeNow()).length > 0)
+      const bad = Array.isArray(errors) ? refreshProblemText(errors, where, barShows) : ''
+      // A file that stayed after its to-do was deleted or moved: said here, as nothing else would show why.
+      return [bad, keptText(answer)].filter(Boolean).join('. ')
+    }
     const settled = read.finally(
       () => new Promise<void>((resolve) => setTimeout(resolve, SPIN_MS - ((performance.now() - began) % SPIN_MS)))
     )
@@ -1388,17 +2117,64 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         refreshing = false
         render()
       }),
-      () => unread && showError(unread)
+      () => {
+        const said = unread()
+        if (said) showError(said)
+      }
     )
   }
 
+  /** The bar drops in (CSS) or fades out where it stood; what is under it glides to make or give back the room. */
   function showError(message: string | null): void {
-    errorBar.textContent = message ?? ''
-    errorBar.hidden = message === null
+    openFailed = false
+    failed = null
+    retry = null
+    paintError(message === null ? null : esc(message))
+  }
+
+  /** A failed request: a plain sentence (failure.ts), with Retry when `again` is safe to send. */
+  function showFailure(error: unknown, fallback: string, again: (() => void) | null = null): void {
+    openFailed = false
+    failed = { error, fallback }
+    retry = again
+    paintError(failureHtml(error, fallback, again !== null))
+  }
+
+  /** The error bar holds a failed Open, which going elsewhere clears. */
+  let openFailed = false
+
+  /** Opens something: a failure says what did not open, as nothing was being saved. */
+  function openIt(what: string, request: Promise<unknown>): void {
+    request.then(
+      () => {
+        if (openFailed) showError(null)
+      },
+      (error: unknown) => {
+        showFailure(error, `Could not open ${what}.`)
+        openFailed = true
+      }
+    )
+  }
+
+  function paintError(html: string | null): void {
+    const toggles = errorBar.hidden !== (html === null)
+    const blocks = toggles ? measure(app, BLOCKS, blockKey) : null
+    if (html === null && !errorBar.hidden) exitGhost(errorBar, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-4px)' }])
+    errorBar.innerHTML = html ?? ''
+    errorBar.hidden = html === null
+    play(blocks, app, BLOCKS, blockKey)
+  }
+
+  /** `run` for a change that does no harm when sent twice: its failure offers Retry. */
+  function retriable(send: () => Promise<unknown>, then?: () => void, undo?: () => void): void {
+    run(send(), then, () => {
+      undo?.()
+      if (failed) showFailure(failed.error, failed.fallback, () => retriable(send, then, undo))
+    })
   }
 
   /** On refusal, shows the error and reloads; storage echoes wait for the last write. */
-  function run(request: Promise<unknown>, then?: () => void): void {
+  function run(request: Promise<unknown>, then?: () => void, failed?: () => void): void {
     pending++
     request
       .then(
@@ -1407,8 +2183,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
           then?.()
         },
         (error: unknown) => {
-          showError(error instanceof Error ? error.message : 'The change could not be saved.')
+          showFailure(error, 'The change could not be saved.')
           staleWhilePending = true
+          failed?.()
         }
       )
       .finally(() => {
@@ -1420,6 +2197,13 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       })
   }
 
+  /** A change the panel made to one to-do: a delete right after it counts it as seen. */
+  const own = (request: Promise<unknown>): Promise<unknown> =>
+    request.then((answer) => {
+      deletion.wrote(answer)
+      return answer
+    })
+
   /** Optimistic: shows the change, then sends it. */
   function update(id: string, patch: Record<string, string | null | string[]>): void {
     const parsed = parsePatch(patch)
@@ -1427,16 +2211,16 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       showError(parsed)
       return
     }
-    const next = updateTodo(todos, id, parsed, Date.now())
+    const next = updateTodo(todos, id, parsed, Date.now(), { answer: true })
     if (next) {
       todos = next.todos
       render()
     }
-    run(orca.plugin.request('todos.update', { id, ...patch }))
+    retriable(() => own(orca.plugin.request('todos.update', { id, ...patch })))
   }
 
   const BEAT_MS = 600
-  const FOLD_MS = 200
+  const FOLD_MS = 240
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
   /** The shown row or card of a to-do. */
@@ -1456,10 +2240,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** Ticking done shows the tick where the to-do is for a beat, then it leaves (`leave`); ticking again in the beat restores its status. Unticking is immediate. */
   function toggle(todo: Todo, box: HTMLElement): void {
     const focused = document.activeElement === box
-    const status = leaving.get(todo.id) ?? toggledStatus(todo)
+    const status = leaving.get(todo.id)?.status ?? toggledStatus(todo)
     release(todo.id)
     if (status === 'done') {
-      leaving.set(todo.id, todo.status)
+      leaving.set(todo.id, { status: todo.status, order: todo.order })
       leaveTimers.set(
         todo.id,
         setTimeout(() => leave(todo.id), BEAT_MS)
@@ -1468,44 +2252,66 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     update(todo.id, { status })
     const icon = itemOf(todo.id)?.querySelector<HTMLElement>('.status-icon')
     if (status !== 'done' && !reducedMotion.matches) {
-      icon?.firstElementChild?.animate([{ transform: 'scale(0.6)', opacity: 0.3 }, { transform: 'none', opacity: 1 }], { duration: 180, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' })
+      const t = tokens()
+      icon?.firstElementChild?.animate([{ transform: 'scale(0.6)', opacity: 0.3 }, { transform: 'none', opacity: 1 }], { duration: t.d3, easing: t.spring })
     }
     if (focused) icon?.focus()
   }
 
-  /** Folds an element to nothing; `gap` is the flex gap it leaves behind. */
+  /** Folds an element to nothing as it slides out to the right; `gap` is the flex gap it leaves behind. */
   function fold(el: HTMLElement, gap: number): Animation {
     const s = getComputedStyle(el)
     el.style.overflow = 'hidden'
     return el.animate(
       [
         { height: s.height, minHeight: '0px', paddingTop: s.paddingTop, paddingBottom: s.paddingBottom, borderTopWidth: s.borderTopWidth, borderBottomWidth: s.borderBottomWidth, marginTop: '0px' },
-        { height: '0px', minHeight: '0px', paddingTop: '0px', paddingBottom: '0px', borderTopWidth: '0px', borderBottomWidth: '0px', marginTop: `${-gap}px`, opacity: 0 }
+        { height: '0px', minHeight: '0px', paddingTop: '0px', paddingBottom: '0px', borderTopWidth: '0px', borderBottomWidth: '0px', marginTop: `${-gap}px`, opacity: 0, transform: 'translateX(14px)' }
       ],
-      { duration: FOLD_MS, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)', fill: 'forwards' }
+      { duration: FOLD_MS, easing: tokens().out, fill: 'forwards' }
     )
   }
 
   /** After the beat the row or card folds away (its group too when it was the last), so what is below slides up; then it is drawn where done to-dos go, if this view shows them. */
   function leave(id: string): void {
     leaveTimers.delete(id)
+    // Mid-drag, a fold and redraw would pull rows from under the pointer (and the dragged row from its dragend): wait it out.
+    if (dragId !== null) {
+      leaveTimers.set(
+        id,
+        setTimeout(() => leave(id), BEAT_MS)
+      )
+      return
+    }
     const item = itemOf(id)
     const zone = item?.parentElement
     const hadFocus = Boolean(item?.contains(document.activeElement))
     // Focus moves on to the next status icon in the view, else the one before.
-    const icons = [...document.querySelectorAll<HTMLElement>('.status-icon')].filter((b) => b.offsetParent)
+    const icons = [...document.querySelectorAll<HTMLElement>('.status-icon')].filter((b) => b.offsetParent && !b.closest('.flip-ghost'))
     const at = icons.findIndex((b) => b.dataset.id === id)
     const nextId = at < 0 ? undefined : (icons[at + 1] ?? icons[at - 1])?.dataset.id
-    const finish = (): void => {
+    // `fadeIn`: it folded away and reappears among the done ones; a row that stayed glides there in view instead (render).
+    const finish = (fadeIn = true): void => {
       if (!leaving.delete(id)) return
       render()
       const back = itemOf(id)
-      if (back && !reducedMotion.matches) back.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' })
+      if (fadeIn && back && !reducedMotion.matches) back.animate([{ opacity: 0 }, { opacity: 1 }], { duration: tokens().d2, easing: tokens().out })
       if (hadFocus && nextId) itemOf(nextId)?.querySelector<HTMLElement>('.status-icon')?.focus()
     }
     if (!item || !zone) return finish()
+    // This view shows done to-dos (the board's Done column, the list's All or Done): the row glides there and settles, by
+    // render's layout motion, instead of folding away. Without motion it just shows there.
+    const stays = visibleTodos(scoped(), listFilter(), query, priority).some((t) => t.id === id)
+    if (stays) {
+      settling.add(`id:${id}`)
+      return finish(false)
+    }
+    // Focus moves on now, and the leaving row takes no clicks, keys or drags, nor counts as a drop target, while it goes.
+    if (hadFocus && nextId) itemOf(nextId)?.querySelector<HTMLElement>('.status-icon')?.focus()
+    item.inert = true
+    item.removeAttribute('draggable')
+    delete item.dataset.dragId
     if (reducedMotion.matches) {
-      item.animate([{ opacity: 0 }], { duration: 120, fill: 'forwards' }).finished.then(finish, finish)
+      item.animate([{ opacity: 0 }], { duration: 120, fill: 'forwards' }).finished.then(() => finish(), () => finish())
       return
     }
     const header = zone.childElementCount === 1 ? zone.previousElementSibling : null
@@ -1513,17 +2319,195 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       header instanceof HTMLElement && header.matches('.group')
         ? [fold(header, 0), fold(zone, 0)]
         : [fold(item, Number.parseFloat(getComputedStyle(zone).rowGap) || 0)]
-    Promise.all(folds.map((a) => a.finished)).then(finish, finish)
+    Promise.all(folds.map((a) => a.finished)).then(() => finish(), () => finish())
   }
 
   function saveUi(next: Partial<Ui>): void {
     ui = { ...ui, ...next }
     render()
-    void orca.storage.set(UI_KEY, ui)
+    void settings.save(next)
+  }
+
+  const settings = viewSettings(orca.storage, UI_KEY, parseUi)
+
+  /**
+   * Theme, grouping and Follow workspace picked or left in the other view apply here at once; filter and scope stay
+   * as this one was left, except that a change of Follow workspace brings its fixed scope along.
+   */
+  async function followSettings(): Promise<void> {
+    const stored = await settings.read()
+    if (!stored) return
+    const { appearance, subs } = stored
+    const { follow } = stored
+    const moved = follow !== ui.follow
+    if (appearance === ui.appearance && subs === ui.subs && !moved) return
+    ui = { ...ui, appearance, subs, ...(moved ? { follow, scope: stored.scope } : {}) }
+    if (moved) loadFollow()
+    render()
+  }
+
+  const KEPT = 'The to-do was not deleted: it changed after you chose this.'
+  /** A deleted to-do leaves the view at once; the worker is told only when its Undo window ends. */
+  const deletion = pendingDelete(
+    (id, stamps) => {
+      let skipped = 0
+      const removed = orca.plugin.request('todos.bulk', { ids: [id], delete: true, ...stamps }).then((answer) => {
+        skipped = (answer as { skipped?: unknown[] } | null)?.skipped?.length ?? 0
+      })
+      run(removed, () => {
+        if (!skipped) return
+        showError(KEPT)
+        // It is still drawn as deleted.
+        staleWhilePending = true
+      })
+      return removed
+    },
+    () => {
+      if (undoBar.contains(document.activeElement)) addInput.focus()
+      undoBar.hidden = true
+    }
+  )
+  settle = () => deletion.settle()
+  /** The view the last delete was made in, and the one it left, so Undo can go back. */
+  let deletedFrom: { before: History; after: History } | null = null
+  const undoText = undoBar.querySelector<HTMLElement>('.notes-undo-text')
+  /** What Undo says once it has undone the held action. */
+  let undone = 'Delete undone.'
+
+  function deleteTodo(todo: Todo, byKey: boolean): void {
+    release(todo.id)
+    const before = history
+    todos = deletion.hold(todos, todo.id, () => showError(KEPT))
+    render()
+    deletedFrom = { before, after: history }
+    undone = 'Delete undone.'
+    if (undoText) undoText.textContent = 'To-do deleted'
+    undoBar.hidden = false
+    if (byKey) undoButton?.focus()
+    announce(`Deleted ${todo.title}. Undo is available.`)
+  }
+
+  async function undoDelete(byKey: boolean): Promise<void> {
+    const id = deletion.undo()
+    if (id === null) return
+    undoBar.hidden = true
+    await loadTodos()
+    // Back to where it was deleted from, unless the view has changed since.
+    if (deletedFrom && history === deletedFrom.after && deletedFrom.before !== history) navigate(deletedFrom.before, 'forward')
+    if (uncap(id)) render()
+    // A closed details view keeps its old markup: its button cannot take the focus.
+    const again = detailsView.hidden ? null : detailsView.querySelector<HTMLElement>('[data-action="delete"]')
+    if (byKey) (again ?? itemOf(id)?.querySelector<HTMLElement>('.title'))?.focus()
+    announce(undone)
+  }
+
+  /** Does one thing to every selected to-do still shown, as one held action that one Undo drops, then leaves selection. */
+  function actOnPicked(change: BulkChange, byKey: boolean): void {
+    // What was typed or changed since the last draw leaves the selection before it is used.
+    render()
+    const chosen = picked
+    if (!chosen) return
+    const ids = shownPicks().filter((id) => {
+      const todo = findTodo(id)
+      return chosen.has(id) && todo !== undefined && bulkChanges(todo, change)
+    })
+    if (ids.length === 0) {
+      pickNote = chosen.size ? 'Nothing to change.' : ''
+      render()
+      announce('Nothing to change.')
+      return
+    }
+    holdMany(ids, change, byKey)
+  }
+
+  /** Holds `change` to `ids` as one action that one Undo drops: a bulk change, or Delete all. */
+  function holdMany(ids: string[], change: BulkChange, byKey: boolean): void {
+    /** How many the panel saw change elsewhere and left out of the request. */
+    let left = 0
+    todos = deletion.holdBulk(
+      todos,
+      ids,
+      change,
+      (held, stamps) => {
+        let answered: { changed?: number; missing?: unknown[]; skipped?: unknown[] } | null = null
+        const sent = orca.plugin.request('todos.bulk', { ids: [...held], ...('delete' in change ? { delete: true } : change.patch), ...stamps }).then((answer) => {
+          answered = answer as typeof answered
+        })
+        run(sent, () => {
+          const missing = answered?.missing?.length ?? 0
+          const skipped = answered?.skipped?.length ?? 0
+          if (missing || skipped || left) showError(leftText(change, missing, left + skipped, answered?.changed ?? 0))
+          // Those the worker skipped are still drawn with the held value.
+          if (skipped) staleWhilePending = true
+        })
+        return sent
+      },
+      (count, remaining) => {
+        left = count
+        showError(leftText(change, 0, count, 0))
+        if (remaining && undoText) undoText.textContent = bulkText(change, remaining)
+      }
+    )
+    if (picked) endPicks()
+    render()
+    deletedFrom = null
+    undone = 'Undone.'
+    const said = bulkText(change, ids.length)
+    if (undoText) undoText.textContent = said
+    undoBar.hidden = false
+    if (byKey) undoButton?.focus()
+    announce(`${said}. Undo is available.`)
+  }
+
+  function pickBulk(name: string, value: string, byKey: boolean): void {
+    if (name === 'pick:due' && value === 'date') {
+      if (pickDateRow) pickDateRow.hidden = false
+      render()
+      pickDate?.focus()
+      return
+    }
+    const patch = bulkPatchOf(name, value, Date.now())
+    if (patch) actOnPicked({ patch }, byKey)
+    else render()
+    // Nothing changed: still selecting, and focus stays on the menu's button.
+    if (picked) focusTrigger(name)
+  }
+
+  function setPickedDate(byKey: boolean): void {
+    const patch = pickDate ? bulkPatchOf('pick:due', pickDate.value, Date.now()) : null
+    if (!patch?.due) return pickDate?.focus()
+    actOnPicked({ patch }, byKey)
+  }
+
+  pickDate?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      setPickedDate(true)
+    } else if (event.key === 'Escape') {
+      event.stopPropagation()
+      if (pickDateRow) pickDateRow.hidden = true
+      focusTrigger('pick:due')
+    }
+  })
+
+  undoButton?.addEventListener('click', (event) => void undoDelete(event.detail === 0))
+  // Time to reach Undo: the window waits while focus is on the bar.
+  undoBar.addEventListener('focusin', () => deletion.pause())
+  undoBar.addEventListener('focusout', (event) => {
+    if (!(event.relatedTarget instanceof Node && undoBar.contains(event.relatedTarget))) deletion.resume()
+  })
+  // The panel or tab is closing: the delete that was asked for is sent now.
+  addEventListener('pagehide', () => deletion.commit())
+
+  /** One read at a time, in order: a list in parts takes several, and an older one must not land last. */
+  let loading: Promise<void> = Promise.resolve()
+  function loadTodos(): Promise<void> {
+    loading = loading.then(readTodos, readTodos)
+    return loading
   }
 
   /** The to-dos, the project records, their folder status and skipped edits, which change together. */
-  async function loadTodos(): Promise<void> {
+  async function readTodos(): Promise<void> {
     const [stored, records, status, skipped, refs] = await Promise.all([
       readChunked(orca.storage, STORAGE_KEY),
       orca.storage.get(PROJECTS_KEY),
@@ -1531,7 +2515,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       orca.storage.get(CONFLICTS_KEY),
       orca.storage.get(REFS_KEY)
     ])
-    todos = parseTodos(stored)
+    todos = deletion.hide(parseTodos(stored))
     projects = parseProjects(records)
     statuses = parseFolderStatuses(status)
     conflicts = parseConflicts(skipped)
@@ -1549,10 +2533,14 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   }
 
   function openSearch(open: boolean): void {
+    // Closing: a copy of the row fades up and away while the list glides up under it (render's layout motion).
+    if (!open && searching) exitGhost(searchRow, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-6px) scale(0.98)' }])
     searching = open
     if (!open) {
       query = ''
       searchInput.value = ''
+      cancelAnimationFrame(searchFrame)
+      searchFrame = 0
     }
     render()
     if (open) searchInput.focus()
@@ -1560,13 +2548,67 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   const viewKey = (entry: Entry): string => (entry.kind === 'details' ? `details:${entry.id}` : entry.kind)
 
+  function markOf(el: Element | null): FocusMark | null {
+    if (!(el instanceof HTMLElement) || el === document.body) return null
+    const { action, id: dataId, value } = el.dataset
+    const cls = focusClass(el.classList)
+    return { tag: el.tagName.toLowerCase(), ...(el.id ? { id: el.id } : {}), ...(action !== undefined ? { action } : {}), ...(dataId !== undefined ? { dataId } : {}), ...(value !== undefined ? { value } : {}), ...(cls !== undefined ? { cls } : {}) }
+  }
+
+  /** Every control `selector` finds that is shown: not hidden, not inert, not a sliding copy. */
+  const shownAll = (selector: string): HTMLElement[] =>
+    [...document.querySelectorAll<HTMLElement>(selector)].filter((el) => !el.closest('[hidden], [inert], [aria-hidden="true"]') && el.getClientRects().length > 0)
+
+  /**
+   * Runs `act` (a click's work, which redraws the region the control is in) and, when `target` had focus, gives it back to the redrawn
+   * control: focus would fall to the page otherwise (WCAG 2.4.3). `fallback`: where it goes when none of its kind is left (a label's last remove button);
+   * else the first to-do, the search box or the add box (a cycled priority takes the row out of a filtered list).
+   */
+  function keepFocus(target: HTMLElement, act: () => void, fallback?: string): void {
+    const held = document.activeElement === target ? holdFocus(markOf(target), target, shownAll) : null
+    act()
+    if (!held) return
+    const now = document.activeElement
+    if (now && now !== document.body && now.isConnected) return
+    const next = refocusOr(held, shownAll, fallback ? [fallback] : [])
+    next?.focus({ preventScroll: true })
+  }
+
+  /** Focus across view changes: back to where it was, else into the view that opened (see viewFocus). */
+  const moveFocus = viewFocus<HTMLElement>({
+    active: () => {
+      const el = document.activeElement
+      return el instanceof HTMLElement && el !== document.body ? el : null
+    },
+    mark: markOf,
+    // Not hidden, not inert, not a sliding copy.
+    shown: (selector) => shownAll(selector)[0] ?? null,
+    hidden: (el) => el.closest('[hidden]') !== null,
+    opened: (section) => (section ? detailsView.querySelector<HTMLElement>(`#g-${CSS.escape(section)}-h`) : null) ?? detailsView.querySelector<HTMLElement>('.page-title') ?? detailsView
+  })
+
   /** Shows the current view of `next`; `direction` animates the change. */
   function navigate(next: History, direction?: Direction): void {
     const from = viewKey(current(history))
-    history = next
     const to = viewKey(current(next))
+    // Focus in the Notes pane stays there: only the to-dos pane's focus moves with its views.
+    const inNotes = notes?.pane.contains(document.activeElement) === true
+    if (to !== from && !inNotes) moveFocus(from, to, guideSection, () => showNext(next, from, to, direction), direction === 'back')
+    else showNext(next, from, to, direction)
+  }
+
+  /** `navigate` without the focus: takes `next` as the history and draws its view, `from` and `to` its view keys before and after. */
+  function showNext(next: History, from: string, to: string, direction?: Direction): void {
+    // Read while the list still shows.
+    if (from === viewKey(LIST) && to !== from) {
+      const opened = currentId(next)
+      backRow = opened && itemOf(opened) ? opened : null
+    }
+    history = next
     const id = currentId(next)
+    if (to === viewKey(LIST) && to !== from && backRow) uncap(backRow)
     if (to !== from) {
+      if (openFailed) showError(null)
       if (editing) saveEditor()
       selectedId = id
       menu = null
@@ -1618,21 +2660,35 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** Panel, and the board's drawer between its views: the new view comes in from the side it lies on. Board: the drawer slides in, or its `ghosts` slide out. Reduced motion only fades. */
   function travel(direction: Direction, opened: boolean, ghosts: HTMLElement[]): void {
     const reduce = reducedMotion.matches
-    const easing = 'cubic-bezier(0.2, 0.8, 0.2, 1)'
+    const t = tokens()
     const shift = (px: number): string => (reduce ? 'none' : `translateX(${px}px)`)
     if (mode === 'panel' || (!opened && ghosts.length === 0)) {
       const view = detailsView.hidden ? listView : detailsView
-      view?.animate([{ opacity: 0, transform: shift(direction === 'back' ? -28 : 28) }, { opacity: 1, transform: 'none' }], { duration: reduce ? 150 : 280, easing })
+      view?.animate([{ opacity: 0, transform: shift(direction === 'back' ? -32 : 32) }, { opacity: 1, transform: 'none' }], { duration: reduce ? 150 : t.d4, easing: t.out })
+      if (view === detailsView && direction === 'forward') stagger(detailsView)
       return
     }
-    const timing: KeyframeAnimationOptions = { duration: reduce ? 150 : 250, easing, fill: 'forwards' }
+    // The drawer leaves faster than it came: exits are short, so the board is back under the pointer at once.
+    const exit: KeyframeAnimationOptions = { duration: reduce ? 120 : t.d2, easing: t.in, fill: 'forwards' }
     for (const copy of ghosts) {
-      const out = copy.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: copy.classList.contains('drawer') ? shift(28) : 'none' }], timing)
+      const out = copy.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: copy.classList.contains('drawer') ? shift(40) : 'none' }], exit)
       out.finished.then(() => copy.remove(), () => copy.remove())
     }
     if (!opened) return
-    detailsView.animate([{ opacity: 0, transform: shift(28) }, { opacity: 1, transform: 'none' }], { ...timing, fill: 'none' })
-    scrim?.animate([{ opacity: 0 }, { opacity: 1 }], { ...timing, fill: 'none' })
+    const enter: KeyframeAnimationOptions = { duration: reduce ? 150 : t.d4, easing: t.out }
+    detailsView.animate([{ opacity: 0, transform: shift(40) }, { opacity: 1, transform: 'none' }], enter)
+    scrim?.animate([{ opacity: 0 }, { opacity: 1 }], { ...enter, duration: reduce ? 150 : t.d3 })
+    stagger(detailsView)
+  }
+
+  /** The first parts of an opened view rise in one after another, so the eye reads it top down. */
+  function stagger(view: HTMLElement): void {
+    if (reducedMotion.matches) return
+    const t = tokens()
+    ;[...view.children].slice(0, 6).forEach((part, i) => {
+      if (!(part instanceof HTMLElement) || part.hidden) return
+      part.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: t.d3, delay: 40 + i * 30, easing: t.out, fill: 'backwards' })
+    })
   }
 
   function openDetails(id: string): void {
@@ -1668,7 +2724,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const todo = selected()
     if (!field || !todo) return
     const area = element(`#d-${field}`, detailsView).querySelector('textarea')
-    if (area && area.value !== todo[field]) update(todo.id, { [field]: area.value })
+    const typed = area ? typedEdit({ typed: area.value, base: editBase }) : null
+    if (typed === null) return
+    editBase = typed
+    update(todo.id, { [field]: typed })
   }
 
   function closeEditor(): void {
@@ -1681,9 +2740,16 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   function saveTitle(area: HTMLTextAreaElement): void {
     const todo = selected()
     if (!todo) return
+    // Nothing typed since the field matched storage: a rename made elsewhere stays.
+    if (typedEdit({ typed: area.value, base: titleBase }) === null) return
     const title = area.value.replace(/\s+/g, ' ').trim()
-    if (!title) area.value = todo.title
-    else if (title !== todo.title) update(todo.id, { title })
+    if (!title) {
+      area.value = todo.title
+      titleBase = todo.title
+    } else {
+      titleBase = area.value
+      if (title !== todo.title) update(todo.id, { title })
+    }
   }
 
   /** Non-links stay in the field and show in the error bar. */
@@ -1706,6 +2772,45 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     field.value = selected()?.project ?? ''
   }
 
+  /** A bad path shows why and puts the field back. */
+  function saveCodeFolder(field: HTMLInputElement): void {
+    const todo = selected()
+    if (!todo) return
+    const path = field.value.trim()
+    const cleaned = cleanCodeFolder(path)
+    if (cleaned !== null && typeof cleaned === 'object') showError(cleaned.error.replace(/^codeFolder/, 'The code folder'))
+    else if (path !== (todo.codeFolder ?? '')) update(todo.id, { codeFolder: path || null })
+    field.value = selected()?.codeFolder ?? ''
+  }
+
+  /** A project's code folder from the Projects page; the worker says whether it finds it. */
+  function saveProjectFolder(field: HTMLInputElement): void {
+    const p = projects.find((r) => r.name === field.dataset.tag)
+    if (!p) return
+    const cleaned = cleanCodeFolder(field.value)
+    if (cleaned !== null && typeof cleaned === 'object') {
+      showError(cleaned.error.replace(/^codeFolder/, 'The code folder'))
+      field.value = p.codeFolder ?? ''
+      return
+    }
+    if ((cleaned ?? '') === (p.codeFolder ?? '')) {
+      field.value = p.codeFolder ?? ''
+      return
+    }
+    const { codeFolder: _old, ...rest } = p
+    projects = projects.map((r) => (r === p ? { ...rest, ...(cleaned ? { codeFolder: cleaned } : {}) } : r))
+    const key = p.name.toLowerCase()
+    delete codeFound[key]
+    render()
+    run(
+      orca.plugin.request('projects.update', { name: p.name, codeFolder: cleaned }).then((info) => {
+        const found = parseFound([info])
+        if (Object.hasOwn(found, key)) codeFound = { ...codeFound, [key]: found[key] }
+        render()
+      })
+    )
+  }
+
   /** Repainting the header drops focus, so it goes back to the trigger. */
   function focusTrigger(name: string): void {
     document.querySelector<HTMLElement>(`.menu[data-menu="${CSS.escape(name)}"] > .menu-button`)?.focus()
@@ -1723,12 +2828,22 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     }
     render()
     focusTrigger(name)
+    // Under a last row the menu starts below the fold.
+    if (menu && name.startsWith('prio:')) document.querySelector('.menu-list:not(.is-closing)')?.scrollIntoView({ block: 'nearest' })
   }
 
-  function pickMenu(name: string, value: string): void {
+  function pickMenu(name: string, value: string, byKey = false): void {
     menu = null
+    if (name.startsWith('pick:')) return pickBulk(name, value, byKey)
     if (name.startsWith('proj:')) return pickProject(name, value)
     if (name === CONVERT_MENU) return sendConvert(value)
+    if (name === HEAD_MENU && (value === 'guide' || value === 'connect')) return openPage(value)
+    if (name === HEAD_MENU) {
+      saveUi({ appearance: ui.appearance === 'light' ? 'auto' : 'light' })
+      render()
+      return focusTrigger(name)
+    }
+    if (name.startsWith('prio:')) return pickRowPriority(name.slice('prio:'.length), value)
     if (name === CONNECT_PROJECT || name === CONNECT_REPO || name === CONNECT_FOLDER || name === CONNECT_AGENT) return pickConnect(name, value)
     if (name === 'scope' && value === MANAGE_PROJECTS) return openPage('projects')
     if (name === 'parent') {
@@ -1740,6 +2855,18 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       const todo = selected()
       if (todo) setParent(todo.id, value)
       return render()
+    }
+    if (name === 'wait-by') {
+      const field = detailsView.querySelector<HTMLInputElement>('#d-wait-find')
+      if (field) {
+        field.value = ''
+        field.blur()
+      }
+      saveWait({ by: value })
+      render()
+      // The picked to-do's link takes the field's place; a refused pick leaves the field.
+      detailsView.querySelector<HTMLElement>(selected()?.wait?.by === value ? '#d-wait-by .parent-link' : '#d-wait-for')?.focus()
+      return
     }
     if (name === 'project') {
       const field = projectInput()
@@ -1759,19 +2886,28 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     } else if (name === 'priority') {
       priority = parsePriority(value)
     } else if (name === 'agent') {
-      saveUi({ agent: parseUi({ agent: value }).agent })
+      saveUi({ agent: parseUi({ agent: value, agentPicked: true }).agent, agentPicked: true })
     } else if (name === 'workspace' && value !== startWorkspace()) {
       startIn = value
       recent = null
     } else if (name === 'link-session') {
       const todo = selected()
-      if (todo) run(orca.plugin.request('todos.linkSession', { id: todo.id, sessionId: value }))
+      if (todo) run(own(orca.plugin.request('todos.linkSession', { id: todo.id, sessionId: value })))
     } else if (name === 'send-session') {
       const todo = selected()
       if (todo) send(todo, value)
     }
     render()
     if (name !== 'project') focusTrigger(name)
+  }
+
+  /** A level picked on a row's pill; focus stays on the pill, else (a priority filter took the row out) goes to the first to-do or the add box. */
+  function pickRowPriority(id: string, value: string): void {
+    const level = value === 'high' || value === 'med' || value === 'low' ? value : null
+    if (findTodo(id)?.priority !== level) update(id, { priority: level })
+    render()
+    focusTrigger(rowPriorityMenu(id))
+    if (!document.activeElement || document.activeElement === document.body) (document.querySelector<HTMLElement>('#list .title') ?? addInput).focus()
   }
 
   /** Arrows move the highlight, Enter picks, Escape closes; true when the key was used. */
@@ -1789,7 +2925,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     else if (event.key === 'End' && !inField) active = last
     else if (event.key === 'Enter' && items[active]) {
       event.preventDefault()
-      pickMenu(m.name, items[active].value)
+      pickMenu(m.name, items[active].value, true)
       return true
     } else if (event.key === 'Escape') {
       event.preventDefault()
@@ -1809,6 +2945,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   // Pressing an item must not take focus from the field or the trigger.
   document.addEventListener('mousedown', (event) => {
     if (event.target instanceof Element && event.target.closest('.menu-list')) event.preventDefault()
+    // Shift+click picks a range of rows; it must not mark their text.
+    if (event.shiftKey && event.target instanceof Element && event.target.closest('#list [data-drag-id]')) event.preventDefault()
   })
   // Focus leaving a header menu closes it.
   document.addEventListener('focusin', (event) => {
@@ -1818,14 +2956,96 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     render()
   })
 
+  /** Opens a to-do's description or notes editor; `line` puts the caret on that markdown line, null at the end. */
+  function openField(field: string | undefined, line: number | null): void {
+    if (!isTextField(field) || editing === field) return
+    if (editing) closeEditor()
+    editing = field
+    caretLine = line
+    render()
+  }
+
+  /** How long a click on a checklist line's words waits for a second click before it ticks the box; about the system double-click time. */
+  const WORD_TICK_MS = 250
+  /** The checklist line whose words were clicked and whose tick waits out the double-click time (its box, and the timer). */
+  let wordTick: { box: HTMLElement; timer: ReturnType<typeof setTimeout> } | null = null
+
+  const sameLine = (a: HTMLElement, b: HTMLElement): boolean => a.dataset.field === b.dataset.field && a.dataset.index === b.dataset.index
+
+  /** Ends the waiting word tick: ticks its box now (`tick`), or drops it because a double-click on its line edits the line instead. */
+  function endWordTick(tick: boolean): void {
+    if (!wordTick) return
+    const { box, timer } = wordTick
+    wordTick = null
+    clearTimeout(timer)
+    if (tick && box.isConnected) box.click()
+  }
+
+  /**
+   * A click on the words of a checklist line: its tick waits for a second click on the same line. A tick still waiting for another
+   * line is not a double-click's first half, so it ticks now; its redraw replaces this line's box too, so this one is found again.
+   */
+  function waitWordTick(clicked: HTMLElement): void {
+    let box = clicked
+    if (wordTick && !sameLine(wordTick.box, clicked)) {
+      endWordTick(true)
+      if (!box.isConnected) box = detailsView.querySelector<HTMLElement>(`[data-action="check-item"][data-field="${CSS.escape(clicked.dataset.field ?? '')}"][data-index="${CSS.escape(clicked.dataset.index ?? '')}"]`) ?? box
+    } else endWordTick(false)
+    wordTick = { box, timer: setTimeout(() => endWordTick(true), WORD_TICK_MS) }
+  }
+
+  // A double-click opens the editor on the line clicked; a single click on the text opens nothing.
+  document.addEventListener('dblclick', (event) => {
+    const words = event.target instanceof Element ? lineBox(event.target) : null
+    if (wordTick && words && sameLine(wordTick.box, words)) endWordTick(false)
+    const md = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-dblclick="edit-field"]') : null
+    if (!md || !selected() || !(event.target instanceof Element) || event.target.closest('a, button')) return
+    // The double-click selected a word; the editor takes over from here.
+    window.getSelection()?.removeAllRanges()
+    const line = event.target.closest<HTMLElement>('[data-line]')?.dataset.line
+    openField(md.dataset.field, line === undefined ? null : Number(line))
+  })
+
   document.addEventListener('click', (event) => {
+    // A second click on the line whose tick waits is a double-click: it edits, it does not tick. A click on another line leaves that tick be.
+    const line = event.target instanceof Element ? lineBox(event.target) : null
+    if (event.detail >= 2 && wordTick && line && sameLine(wordTick.box, line)) endWordTick(false)
     // A click outside an open header menu closes it.
     const inMenu = event.target instanceof Element && event.target.closest('.menu, .menu-list')
     if (menu && !fieldMenu(menu.name) && !inMenu) {
       menu = null
       render()
     }
-    const target = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-action]') : null
+    // Ctrl, Cmd or Shift+click on a row (not on its status, priority or links) starts selecting with it.
+    if (!picked && (event.shiftKey || (isMac ? event.metaKey : event.ctrlKey)) && event.target instanceof Element) {
+      const id = event.target.closest<HTMLElement>('#list [data-drag-id]')?.dataset.dragId
+      const control = event.target.closest('[data-action], a, .menu')
+      if (id && mode === 'panel' && (!control || control.getAttribute('data-action') === 'open')) {
+        event.preventDefault()
+        startPicking(id)
+        return
+      }
+    }
+    let target = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-action]') : null
+    // The words of a checklist line in a to-do's description or notes tick it, as its box does; selecting them does not.
+    if (!target && event.target instanceof Element && event.target.closest('.md-field') && !window.getSelection()?.toString()) {
+      const box = lineBox(event.target)
+      if (box) {
+        // The words are also what a double-click edits (its first click lands here too): the tick waits out the double-click time, and the
+        // second click (or the dblclick) on the same line cancels it. The box itself ticks at once.
+        if (event.detail < 2) waitWordTick(box)
+        return
+      }
+    }
+    // A row's project, labels and checklist count rise above the title button's stretch (for their tooltips), so a click on one has no action
+    // of its own: it opens the row as the title button would. Selecting text by drag does not.
+    if (!target && event.target instanceof Element && !window.getSelection()?.toString()) {
+      const box = event.target.closest('.title-box')
+      if (box && !event.target.closest('a, button')) {
+        target = box.querySelector<HTMLElement>('button.title[data-action="open"]')
+        target?.focus({ preventScroll: true }) // a span takes no focus, and a click on the title button would have: Back returns here
+      }
+    }
     if (!target) return
     const todo = findTodo(target.dataset.id)
     const current = selected()
@@ -1833,6 +3053,19 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     switch (target.dataset.action) {
       case 'toggle':
         if (todo) toggle(todo, target)
+        break
+      case 'wait-clear':
+        dropWait(null)
+        break
+      case 'due-clear':
+        if (current) {
+          update(current.id, { due: null })
+          // The button hides itself: focus goes to the date.
+          element('#d-due', detailsView).focus()
+        }
+        break
+      case 'wait-unblock':
+        dropWait({ by: '' })
         break
       case 'parent-detach':
         if (current) setParent(current.id, null)
@@ -1848,13 +3081,32 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         break
       }
       case 'set-theme':
-        saveUi({ appearance: value === 'light' ? 'light' : 'auto' })
+        keepFocus(target, () => saveUi({ appearance: value === 'light' ? 'light' : 'auto' }))
         break
       case 'set-subs':
-        saveUi({ subs: value === 'parent' ? 'parent' : 'status' })
+        keepFocus(target, () => saveUi({ subs: value === 'parent' ? 'parent' : 'status' }))
         break
-      case 'cycle':
-        if (todo) update(todo.id, { priority: cyclePriority(todo.priority) })
+      case 'retry': {
+        const again = retry
+        showError(null)
+        ;(detailsView.hidden ? addInput : detailsView).focus()
+        again?.()
+        break
+      }
+      case 'more-rows': {
+        const key = value ?? ''
+        const rows = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('#list [data-drag-id]')]
+        const before = new Set(rows().map((r) => r.dataset.dragId))
+        const inGroup = new Set(groupsNow().find((g) => g.key === key)?.items.map((i) => i.t.id))
+        limits.set(key, (limits.get(key) ?? PAGE_ROWS) + PAGE_ROWS)
+        render()
+        // On to the first row that appeared: the button moved down, or is gone.
+        const first = rows().find((r) => inGroup.has(r.dataset.dragId ?? '') && !before.has(r.dataset.dragId))
+        first?.querySelector<HTMLElement>('.title')?.focus()
+        break
+      }
+      case 'show-added':
+        showAdded()
         break
       case 'open':
         if (todo) openDetails(todo.id)
@@ -1863,27 +3115,23 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         closeDetails()
         break
       case 'set-status':
-        if (current && isStatus(value)) update(current.id, { status: value })
+        if (current && isStatus(value)) keepFocus(target, () => update(current.id, { status: value }))
         break
       case 'set-priority':
-        if (current) update(current.id, { priority: value === 'high' || value === 'med' || value === 'low' ? value : null })
+        if (current) keepFocus(target, () => update(current.id, { priority: value === 'high' || value === 'med' || value === 'low' ? value : null }))
         break
-      case 'edit-field': {
-        const field = target.dataset.field
-        // Selecting text is not a click to edit.
-        if (!current || !isTextField(field) || editing === field || window.getSelection()?.toString()) break
-        if (editing) closeEditor()
-        const line = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-line]')?.dataset.line : undefined
-        editing = field
-        caretLine = line === undefined ? null : Number(line)
-        render()
+      case 'set-repeat':
+        if (current) keepFocus(target, () => update(current.id, { repeat: value && value !== 'none' ? value : null }))
         break
-      }
+      case 'edit-field':
+        // The pencil, or the empty field's prompt: the caret goes to the end.
+        if (current) openField(target.dataset.field, null)
+        break
       case 'check-item': {
         const field = target.dataset.field
         const index = Number(target.dataset.index)
         if (current && isTextField(field) && Number.isInteger(index)) {
-          update(current.id, { [field]: toggleChecklistItem(current[field], index) })
+          keepFocus(target, () => update(current.id, { [field]: toggleChecklistItem(current[field], index) }))
         }
         break
       }
@@ -1900,7 +3148,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         paletteTag = null
         if (tag && isTagColor(value)) {
           colors = { ...colors, [tag]: value }
-          run(orca.plugin.request('tags.setColor', { tag, color: value }))
+          retriable(() => orca.plugin.request('tags.setColor', { tag, color: value }), undefined, () => void loadColors()) // refused: show the saved colours again
         }
         render()
         break
@@ -1908,23 +3156,23 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       case 'tag-remove': {
         const tag = target.dataset.tag
         if (paletteTag === tag) paletteTag = null
-        if (current && tag) update(current.id, { tags: current.tags.filter((t) => t !== tag) })
+        if (current && tag) keepFocus(target, () => update(current.id, { tags: current.tags.filter((t) => t !== tag) }), '#d-tag-add')
         break
       }
       case 'link-remove': {
         const href = target.dataset.href
-        if (current && href) update(current.id, { links: current.links.filter((l) => l !== href) })
+        if (current && href) keepFocus(target, () => update(current.id, { links: current.links.filter((l) => l !== href) }), '#d-link-add')
         break
       }
       case 'delete':
-        if (todo) {
-          todos = todos.filter((t) => t.id !== todo.id)
-          render()
-          run(orca.plugin.request('todos.remove', { id: todo.id }))
-        }
+        // `detail` 0: pressed from the keyboard or a screen reader, not with a pointer.
+        if (todo) deleteTodo(todo, event.detail === 0)
         break
       case 'filter':
         saveUi({ filter: parseUi({ filter: value }).filter })
+        break
+      case 'section-fold':
+        sections?.toggle(target.dataset.key ?? '')
         break
       case 'clear':
         confirmingDeleteAll = false
@@ -1941,7 +3189,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         confirmingClear = false
         todos = todos.filter((t) => !ids.includes(t.id))
         render()
-        run(orca.plugin.request('todos.clearDone', { ids }))
+        retriable(() => orca.plugin.request('todos.clearDone', { ids }))
         break
       }
       case 'delete-none':
@@ -1954,13 +3202,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         render()
         break
       case 'delete-none-confirm': {
-        const gone = new Set(todos.filter((t) => !t.project).map((t) => t.id))
+        const ids = todos.filter((t) => !t.project).map((t) => t.id)
         confirmingDeleteAll = false
-        todos = todos
-          .filter((t) => !gone.has(t.id))
-          .map((t) => (t.parentId && gone.has(t.parentId) ? { ...t, parentId: null } : t))
-        render()
-        run(orca.plugin.request('todos.removeAll', { scope: 'none' }))
+        if (ids.length) holdMany(ids, { delete: true }, event.detail === 0)
+        else render()
         break
       }
       case 'search':
@@ -1974,11 +3219,29 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         if (value) toggleMenu(value)
         break
       case 'menu-pick':
-        if (target.dataset.menu && value !== undefined) pickMenu(target.dataset.menu, value)
+        if (target.dataset.menu && value !== undefined) pickMenu(target.dataset.menu, value, event.detail === 0)
+        break
+      case 'pick-start':
+        startPicking()
+        break
+      case 'pick':
+        if (target.dataset.id) pick(target.dataset.id, event.shiftKey)
+        break
+      case 'pick-all':
+        pickAll()
+        break
+      case 'pick-done':
+        leavePicking()
+        break
+      case 'pick-delete':
+        actOnPicked({ delete: true }, event.detail === 0)
+        break
+      case 'pick-date-set':
+        setPickedDate(event.detail === 0)
         break
       case 'session-open': {
         const key = target.dataset.key
-        if (todo && key) run(orca.plugin.request('sessions.open', { id: todo.id, key }))
+        if (todo && key) openIt('the session', orca.plugin.request('sessions.open', { id: todo.id, key }))
         break
       }
       case 'session-unlink': {
@@ -1989,15 +3252,39 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
           todos = next.todos
           render()
         }
-        run(orca.plugin.request('todos.unlinkSession', { id: todo.id, key }))
+        retriable(() => own(orca.plugin.request('todos.unlinkSession', { id: todo.id, key })))
+        break
+      }
+      case 'worktree-toggle': {
+        const worktree = folderInfo?.worktree
+        if (!folderInfo || !worktree?.projectId || worktree.reason) break
+        const on = !worktree.on
+        const projectId = worktree.projectId
+        const click = ++worktreeClicks
+        folderInfo = { ...folderInfo, worktree: { ...worktree, on } }
+        render()
+        // Not saved: back to how it was, unless another click came since.
+        const saved = orca.plugin.request('start.worktree', { projectId, on }).catch((error: unknown) => {
+          const now = folderInfo?.worktree
+          if (click === worktreeClicks && folderInfo && now?.projectId === projectId && now.on === on) {
+            folderInfo = { ...folderInfo, worktree: { ...now, on: !on } }
+            render()
+          }
+          throw error
+        })
+        run(saved)
         break
       }
       case 'session-start': {
         const workspaceId = startWorkspace()
-        if (!todo || !workspaceId || startingId) break
+        const fresh = startsWorktree(folderInfo?.worktree)
+        if (!todo || (!workspaceId && !fresh) || startingId) break
         startingId = todo.id
         render()
-        const started = orca.plugin.request('todos.start', { id: todo.id, workspaceId, agent: ui.agent })
+        const started = orca.plugin.request(
+          'todos.start',
+          fresh ? { id: todo.id, agent: ui.agent, newWorktree: true } : { id: todo.id, workspaceId, agent: ui.agent }
+        )
         run(
           started.finally(() => {
             startingId = null
@@ -2012,10 +3299,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         break
       }
       case 'expand':
-        run(orca.plugin.request('board.open'))
-        break
-      case 'theme':
-        saveUi({ appearance: ui.appearance === 'light' ? 'auto' : 'light' })
+        openIt('the large view', orca.plugin.request('board.open'))
         break
       case 'refresh':
         refresh()
@@ -2046,14 +3330,14 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         closeDetails()
         break
       case 'file-open':
-        if (todo) run(orca.plugin.request('todos.openFile', { id: todo.id }))
+        if (todo) openIt('the to-do’s file', orca.plugin.request('todos.openFile', { id: todo.id }))
         break
       case 'problems-show':
         problemsShown = !problemsShown
         render()
         break
       case 'problem-open':
-        if (target.dataset.tag && value) run(orca.plugin.request('files.open', { project: target.dataset.tag, file: value }))
+        if (target.dataset.tag && value) openIt(value, orca.plugin.request('files.open', { project: target.dataset.tag, file: value }))
         break
       case 'conflict-mine':
       case 'conflict-file':
@@ -2061,6 +3345,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         // Gone at once; the storage echo brings the to-do as resolved.
         delete conflicts[todo.id]
         render()
+        // The notice and its buttons are gone: focus goes to the to-do itself, as on opening it, which no redraw replaces.
+        detailsView.focus()
         run(orca.plugin.request('todos.resolveConflict', { id: todo.id, use: target.dataset.action === 'conflict-mine' ? 'mine' : 'file' }))
         break
       case 'file-move':
@@ -2077,6 +3363,15 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         break
       case 'set-notes':
         setSetting(NOTES_SETTING, !notesEnabled)
+        break
+      case 'set-notify':
+        setSetting(NOTIFICATIONS_SETTING, !notifyEnabled)
+        break
+      case 'set-reports':
+        setSetting(REPORTS_SETTING, !reportsEnabled)
+        break
+      case 'set-cli':
+        setSetting(CLI_SETTING, !cliEnabled)
         break
       case 'project-reconnect':
         openPage('connect', target.dataset.tag)
@@ -2120,7 +3415,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         if (current?.ref) void copyText(current.ref).then((ok) => flashCopied('ref', ok))
         break
       case 'copy-brief':
-        void copyText(AGENT_BRIEF).then((ok) => flashCopied('brief', ok))
+        void copyText(agentBrief(cliEnabled ? cliCommand : null)).then((ok) => flashCopied('brief', ok))
         break
       case 'copy-handoff':
         if (current) {
@@ -2133,7 +3428,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   })
 
   addInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') addInput.value = ''
+    if (event.key === 'Escape' && !event.isComposing) addInput.value = ''
     if (event.key !== 'Enter' || event.isComposing) return
     const text = addInput.value
     if (!text.trim()) return
@@ -2143,25 +3438,35 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const project = scope.startsWith('project:') ? scope.slice('project:'.length) : null
     // The Backlog tab adds to the backlog.
     const status = layoutNow() === 'list' && ui.filter === 'backlog' ? 'backlog' : 'ready'
-    run(orca.plugin.request('todos.add', { text, project, status }))
+    run(orca.plugin.request('todos.add', { text, project, status }).then(noteLanded), undefined, () => {
+      if (!addInput.value) addInput.value = text // refused: give the text back, unless typing began again
+    })
   })
 
+  // Keys typed in the same frame (fast typing, a paste) draw once, with the latest text.
   searchInput.addEventListener('input', () => {
     query = searchInput.value
-    render()
+    if (searchFrame) return
+    searchFrame = requestAnimationFrame(() => {
+      searchFrame = 0
+      render(true)
+    })
   })
   searchInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') openSearch(false)
+    if (event.key === 'Escape' && !event.isComposing) openSearch(false)
   })
 
   detailsView.addEventListener('change', (event) => {
     if (event.target instanceof HTMLInputElement && event.target.id === 'd-project') saveProject(event.target)
+    if (event.target instanceof HTMLInputElement && event.target.id === 'd-code-folder') saveCodeFolder(event.target)
+    if (event.target instanceof HTMLInputElement && event.target.id === 'd-wait-for' && ofShown(event.target)) saveWait({ for: event.target.value })
+    if (event.target instanceof HTMLInputElement && event.target.classList.contains('proj-path')) saveProjectFolder(event.target)
     if (event.target instanceof HTMLInputElement && event.target.id === 's-folder') saveDefaultFolder(event.target)
     if (event.target instanceof HTMLInputElement && event.target.classList.contains('proj-prefix-input')) savePrefix(event.target)
   })
   detailsView.addEventListener('focusin', (event) => {
-    if (event.target instanceof HTMLInputElement && (event.target.id === 'd-project' || event.target.id === 'd-parent-find')) {
-      menu = { name: event.target.id === 'd-project' ? 'project' : 'parent', active: -1 }
+    if (event.target instanceof HTMLInputElement && (event.target.id === 'd-project' || Object.hasOwn(TODO_PICKERS, event.target.id))) {
+      menu = { name: TODO_PICKERS[event.target.id] ?? 'project', active: -1 }
       render()
     }
   })
@@ -2172,20 +3477,43 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (field instanceof HTMLInputElement && field.classList.contains('proj-prefix-input')) {
       if (event.key === 'Enter' && !event.isComposing) {
         event.preventDefault()
+        prefixEntered = true
         field.blur()
-      } else if (event.key === 'Escape') {
+        prefixEntered = false
+      } else if (event.key === 'Escape' && !event.isComposing) {
         event.preventDefault()
         event.stopPropagation()
         const name = field.dataset.tag
         prefixing = null
+        // The saved prefix goes back before the field loses focus, so leaving it saves nothing.
+        if (name) field.value = refState.prefixes[name.toLowerCase()] ?? ''
+        field.blur()
         render()
         if (name) focusTrigger(projectMenu(name))
       }
       return
     }
-    // Enter saves the Default folder, through its change on blur.
+    // Enter saves the Default folder, through its change on blur. Esc in it or in a Code folder puts the saved one back.
     if (field instanceof HTMLInputElement && field.id === 's-folder') {
-      if (event.key === 'Enter' && !event.isComposing) field.blur()
+      if (event.isComposing) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        field.value = defaultFolder ?? ''
+        field.blur()
+      } else if (event.key === 'Enter') field.blur()
+      return
+    }
+    if (field instanceof HTMLInputElement && field.classList.contains('proj-path')) {
+      if (event.isComposing) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        field.value = projects.find((p) => p.name === field.dataset.tag)?.codeFolder ?? ''
+        field.blur()
+        // The rows are not redrawn while a path is typed.
+        render()
+      }
       return
     }
     if (field instanceof HTMLInputElement && (field.id === 'c-new' || field.id === 'c-folder')) {
@@ -2223,11 +3551,50 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     }
     const todo = selected()
     if (!todo) return
-    if (field instanceof HTMLInputElement && field.id === 'd-parent-find') {
-      if (menu?.name === 'parent' && menuKey(event)) return
+    if (field instanceof HTMLInputElement && field.id === 'd-wait-for') {
+      if (event.key === 'Escape' && !event.isComposing) {
+        field.value = todo.wait?.for ?? ''
+        field.blur()
+      } else if (event.key === 'Enter' && !event.isComposing) saveWait({ for: field.value })
+      return
+    }
+    if (field instanceof HTMLInputElement && field.id === 'd-repeat-custom') {
+      if (event.key === 'Escape') {
+        field.value = ''
+        element('#d-repeat-error', detailsView).hidden = true
+        field.blur()
+      } else if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault()
+        saveRepeat(field)
+      }
+      return
+    }
+    if (field instanceof HTMLInputElement && field.id === 'd-due') {
+      if (event.key === 'Escape') {
+        field.value = todo.due ?? ''
+        field.blur()
+      } else if (event.key === 'Enter') {
+        event.preventDefault()
+        saveDue(field)
+      }
+      return
+    }
+    if (field instanceof HTMLInputElement && field.id === 'd-wait-until') {
+      if (event.key === 'Escape') {
+        field.value = localInput(todo.wait?.until)
+        field.blur()
+      } else if (event.key === 'Enter') {
+        event.preventDefault()
+        saveWaitUntil(field)
+      }
+      return
+    }
+    if (field instanceof HTMLInputElement && Object.hasOwn(TODO_PICKERS, field.id)) {
+      const name = TODO_PICKERS[field.id]
+      if (menu?.name === name && menuKey(event)) return
       if (event.key === 'ArrowDown') {
         event.preventDefault()
-        menu = { name: 'parent', active: 0 }
+        menu = { name, active: 0 }
         render()
       } else if (event.key === 'Escape') {
         field.value = ''
@@ -2240,7 +3607,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         field.value = ''
         field.blur()
       } else if (event.key === 'Enter' && !event.isComposing && field.value.trim()) {
-        run(orca.plugin.request('todos.add', { text: field.value, parent: todo.id }))
+        const text = field.value
+        run(orca.plugin.request('todos.add', { text, parent: todo.id }), undefined, () => {
+          if (field.isConnected && !field.value) field.value = text
+        })
         field.value = ''
       }
       return
@@ -2266,7 +3636,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         event.preventDefault()
         field.blur()
       }
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.isComposing) {
         event.stopPropagation()
         field.value = todo.title
         field.blur()
@@ -2274,7 +3644,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       return
     }
     if (field instanceof HTMLTextAreaElement) {
-      if (event.key === 'Escape' || (event.key === 'Enter' && (event.metaKey || event.ctrlKey))) {
+      if ((event.key === 'Escape' && !event.isComposing) || (event.key === 'Enter' && (event.metaKey || event.ctrlKey))) {
         event.preventDefault()
         event.stopPropagation()
         closeEditor()
@@ -2321,14 +3691,15 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   })
   detailsView.addEventListener('input', (event) => {
     const field = event.target
-    if (field instanceof HTMLInputElement && (field.id === 'd-project' || field.id === 'd-parent-find')) {
-      menu = { name: field.id === 'd-project' ? 'project' : 'parent', active: -1 }
+    if (field instanceof HTMLInputElement && (field.id === 'd-project' || Object.hasOwn(TODO_PICKERS, field.id))) {
+      menu = { name: TODO_PICKERS[field.id] ?? 'project', active: -1 }
       render()
       return
     }
     if (field instanceof HTMLInputElement && field.classList.contains('proj-prefix-input')) {
       const upper = field.value.toUpperCase()
       if (field.value !== upper) field.value = upper
+      prefixDraft = upper
       const key = (field.dataset.tag ?? '').toLowerCase()
       const stored = refState.prefixes[key]
       const next = field.parentElement?.querySelector('.proj-prefix-next')
@@ -2360,6 +3731,19 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       }
       return
     }
+    if (field instanceof HTMLInputElement && field.id === 'd-repeat-custom') {
+      if (document.hasFocus()) saveRepeat(field)
+      return
+    }
+    if (field instanceof HTMLInputElement && field.id === 'd-due') {
+      if (document.hasFocus()) saveDue(field)
+      return
+    }
+    if (field instanceof HTMLInputElement && field.id === 'd-wait-until') {
+      // The window losing focus (another app, a screenshot) is not leaving the field: a half-typed time stays.
+      if (document.hasFocus()) saveWaitUntil(field)
+      return
+    }
     if (field instanceof HTMLInputElement && field.classList.contains('proj-prefix-input')) {
       if (!document.hasFocus() || !prefixing) return
       const p = projects.find((r) => r.name === field.dataset.tag)
@@ -2369,7 +3753,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       }
       return
     }
-    if (field instanceof HTMLInputElement && (field.id === 'd-project' || field.id === 'd-parent-find') && (menu?.name === 'project' || menu?.name === 'parent')) {
+    if (field instanceof HTMLInputElement && (field.id === 'd-project' || Object.hasOwn(TODO_PICKERS, field.id)) && fieldMenu(menu?.name)) {
       menu = null
       render()
       return
@@ -2397,24 +3781,165 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     document.addEventListener(type, (event) => (lastPane = paneOf(event.target) ?? lastPane), true)
   }
 
+  const announcer = document.querySelector<HTMLElement>('#announce')
+  let announceTimer: ReturnType<typeof setTimeout> | undefined
+
+  /** Says `text` in the polite status region; emptied first, so the same words twice are said twice. */
+  function announce(text: string): void {
+    if (!announcer) return
+    clearTimeout(announceTimer)
+    announcer.textContent = ''
+    announceTimer = setTimeout(() => (announcer.textContent = text), 50)
+  }
+
+  /** Alt+Up and Alt+Down on a focused row or card: the drag's move, one place among its neighbours; focus stays on it. True when the key was used. */
+  function reorderKey(event: KeyboardEvent): boolean {
+    const target = event.target instanceof HTMLElement ? event.target : null
+    const item = target?.closest<HTMLElement>('#list [data-drag-id], #board [data-drag-id]')
+    const zone = item?.parentElement
+    const id = item?.dataset.dragId
+    const status = zone?.dataset.dropStatus
+    const slots =
+      (zone && status ? groupSlots(zone, status) : null) ??
+      [...(zone?.children ?? [])]
+        .filter((el): el is HTMLElement => el instanceof HTMLElement && el.dataset.dragId !== undefined)
+        .map((el) => ({ id: el.dataset.dragId ?? '', child: el.classList.contains('is-child'), leaving: el.classList.contains('is-leaving') }))
+    const step = event.key === 'ArrowUp' ? -1 : 1
+    const key = id && isStatus(status) ? keyMove(slots, id, status, step, findTodo) : null
+    if (!target || !item || !id || !key) return false
+    event.preventDefault()
+    const { move } = key
+    if (!move) {
+      announce(key.said)
+      return true
+    }
+    const mark = target === item ? null : markOf(target)
+    // Taken before the redraw, which may replace the item.
+    const region = item.closest('#board') ? '#board' : '#list'
+    release(id)
+    const moved = moveTodo(todos, id, move.status, move.beforeId, Date.now(), { answer: true })
+    if (moved) {
+      todos = moved.todos
+      uncap(id)
+      render()
+    }
+    retriable(() => own(orca.plugin.request('todos.move', { id, status: move.status, beforeId: move.beforeId })))
+    const again = document.querySelector<HTMLElement>(`${region} [data-drag-id="${CSS.escape(id)}"]`)
+    const focus = mark ? (again?.querySelector<HTMLElement>(focusSelector(mark) ?? '.title') ?? again?.querySelector<HTMLElement>('.title')) : again
+    if (focus && document.activeElement !== focus) focus.focus()
+    announce(key.said)
+    return true
+  }
+
+  /** Arrows, Home and End in a radio group move to another choice and make it, as native radios do; true when the key was used. */
+  function radioKey(event: KeyboardEvent): boolean {
+    const target = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('[role="radio"]') : null
+    const group = target?.closest('[role="radiogroup"]')
+    if (!target || !group || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false
+    const all = [...group.querySelectorAll<HTMLElement>('[role="radio"]')]
+    const at = all.indexOf(target)
+    const pressed = event.key
+    const to = pressed === 'ArrowRight' || pressed === 'ArrowDown' ? at + 1 : pressed === 'ArrowLeft' || pressed === 'ArrowUp' ? at - 1 : pressed === 'Home' ? 0 : pressed === 'End' ? all.length - 1 : null
+    if (to === null) return false
+    event.preventDefault()
+    const next = all[(to + all.length) % all.length]
+    next.focus()
+    // A status is saved as soon as it is chosen, and going back does not restore waits or answers: Space or Enter chooses it.
+    if (next.dataset.action !== 'set-status') next.click()
+    return true
+  }
+
+  /** Left and Right (and Home, End) on a focused status tab choose its neighbour and keep the focus there; true when the key was used. */
+  function tabKey(event: KeyboardEvent): boolean {
+    const target = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('.tab') : null
+    if (!target || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false
+    const all = [...(tabs?.querySelectorAll<HTMLElement>('.tab') ?? [])]
+    const at = all.indexOf(target)
+    const pressed = event.key
+    const to = pressed === 'ArrowRight' ? (at + 1) % all.length : pressed === 'ArrowLeft' ? (at - 1 + all.length) % all.length : pressed === 'Home' ? 0 : pressed === 'End' ? all.length - 1 : -1
+    const value = all[to]?.dataset.value
+    if (at < 0 || !value) return false
+    event.preventDefault()
+    saveUi({ filter: parseUi({ filter: value }).filter })
+    tabs?.querySelector<HTMLElement>(`[data-value="${value}"]`)?.focus()
+    return true
+  }
+
+  /** s and p, for the focused row or card, else the open to-do: its priority menu, else its details with the chosen status or priority focused. */
+  function fieldKey(field: 'status' | 'priority', target: EventTarget | null): boolean {
+    const item = target instanceof Element ? target.closest<HTMLElement>('#list [data-drag-id], #board [data-drag-id]') : null
+    const id = item?.dataset.dragId ?? selectedId
+    if (!id || !findTodo(id)) return false
+    if (field === 'priority' && id !== selectedId && item?.querySelector('.menu.prio > .menu-button:not([disabled])')) {
+      toggleMenu(rowPriorityMenu(id))
+      return true
+    }
+    if (id !== selectedId) openDetails(id)
+    detailsView.querySelector<HTMLElement>(`[data-action="set-${field}"][aria-checked="true"]`)?.focus()
+    return true
+  }
+
   document.addEventListener('keydown', (event) => {
     if (menu && !fieldMenu(menu.name) && menuKey(event)) return
     const typing = isTyping(event.target)
-    if (event.key === '/' && !typing && (mode === 'board' || !selectedId)) {
+    if (radioKey(event)) return
+    if (tabKey(event)) return
+    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && !typing && !picked && reorderKey(event)) return
+    // Ctrl+A (Cmd+A on a Mac) while selecting: all that is shown.
+    if (picked && !typing && (isMac ? event.metaKey : event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'a' && paneOf(document.activeElement) !== 'notes') {
+      event.preventDefault()
+      return pickAll()
+    }
+    const keyPane = navPane('key', { pointer: null, focus: paneOf(document.activeElement), last: lastPane })
+    const busy =
+      typing ||
+      menu !== null ||
+      (event.target instanceof Element && event.target.closest('.menu-list, [role="listbox"], .palette') !== null) ||
+      projectPalette !== null ||
+      confirmingProject !== null ||
+      page() !== null ||
+      keyPane === 'notes'
+    const letter = letterKey(event, busy)
+    if (letter === 'new') {
+      // Without this the n lands in the box.
+      event.preventDefault()
+      addInput.focus()
+      return
+    }
+    if (letter === 'select') {
+      const id = event.target instanceof Element ? event.target.closest<HTMLElement>('#list [data-drag-id]')?.dataset.dragId : undefined
+      if (id && mode === 'panel') {
+        event.preventDefault()
+        if (picked) pick(id, false)
+        else startPicking(id)
+      }
+      return
+    }
+    // s and p are for one to-do: not while selecting.
+    if (letter && !picked && fieldKey(letter, event.target)) return event.preventDefault()
+    // The board's open drawer is modal: the search under it waits until it closes.
+    if (event.key === '/' && !typing && (mode === 'board' ? detailsView.hidden : !selectedId)) {
       event.preventDefault()
       openSearch(true)
     }
     // Esc: an open note goes back when the notes have focus; else open to-do details close.
-    const keyPane = navPane('key', { pointer: null, focus: paneOf(document.activeElement), last: lastPane })
     if (event.key === 'Escape' && !typing && !(keyPane === 'notes' && notes?.close())) {
-      if (projectPalette || confirmingProject) {
+      if (picked) leavePicking()
+      else if (confirmingDeleteAll) {
+        confirmingDeleteAll = false
+        render()
+        document.querySelector<HTMLElement>('[data-action="delete-none"]')?.focus()
+      } else if (projectPalette || confirmingProject) {
         projectPalette = null
         confirmingProject = null
         render()
       } else if (page()) leavePage()
       else if (selectedId) closeDetails()
     }
-    if (event.key === 'Enter' && !typing && event.target instanceof HTMLElement && event.target.matches('.card')) {
+    // A board card stays an article (it holds buttons, so it cannot be role=button): Enter, and Space only on the focused card itself
+    // (never on a button, field or menu inside it), open its details; Space does not scroll the board.
+    if ((event.key === 'Enter' || (event.key === ' ' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey)) && !typing && event.target instanceof HTMLElement && event.target.matches('.card')) {
+      if (event.key === ' ') event.preventDefault()
       const id = event.target.dataset.id
       if (id) openDetails(id)
     }
@@ -2504,6 +4029,14 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   // Drag and drop.
   let dragId: string | null = null
+  /** Whether the dragged item is a nested sub-issue row, read from that item at dragstart (the board tab draws the same to-do again, hidden, in the list). */
+  let dragChild = false
+  /** The dragged item as the page draws it now: a redraw replaces it (`followDrag`), and the browser sends the `dragend` to the one it removed. */
+  let dragNode: HTMLElement | null = null
+  /** Armed when a redraw replaced the dragged item: its `dragend` is never heard then, so the first mouse or key event ends the drag (`followDrag`). */
+  let dragWatch: AbortController | null = null
+  /** Where the pointer took hold of the dragged item, from its top left; a drop lands the item under the pointer by the same offset. */
+  let grab = { x: 0, y: 0 }
 
   /** Hovering a to-do's body this long while dragging makes the drop nest under it. */
   const NEST_MS = 300
@@ -2512,7 +4045,28 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let nestTimer: ReturnType<typeof setTimeout> | undefined
 
   function clearDropMarks(): void {
-    for (const el of document.querySelectorAll('.drop-before, .drop-end')) el.classList.remove('drop-before', 'drop-end')
+    for (const el of document.querySelectorAll('.drop-before, .drop-end, .is-drop-zone')) el.classList.remove('drop-before', 'drop-end', 'is-drop-zone')
+  }
+
+  /**
+   * The picture that follows the pointer: a copy of the item, lifted (shadow, a touch larger, tilted on the board). Chromium takes
+   * the picture as the drag starts, so the copy only lives for that frame.
+   */
+  function liftImage(item: HTMLElement, data: DataTransfer): void {
+    if (reducedMotion.matches) return
+    const box = item.getBoundingClientRect()
+    const copy = item.cloneNode(true) as HTMLElement
+    for (const node of [copy, ...copy.querySelectorAll<HTMLElement>('*')]) {
+      node.removeAttribute('id')
+      // Keys and actions go, so nothing finds or clicks the copy; data-color stays, it paints the dots.
+      for (const name of node.getAttributeNames()) if (name.startsWith('data-') && name !== 'data-color') node.removeAttribute(name)
+    }
+    copy.classList.add('drag-lift', 'flip-ghost')
+    copy.setAttribute('aria-hidden', 'true')
+    copy.style.width = `${box.width}px`
+    item.parentElement?.append(copy)
+    data.setDragImage(copy, grab.x, grab.y)
+    requestAnimationFrame(() => copy.remove())
   }
 
   function clearNest(): void {
@@ -2526,7 +4080,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   function setParent(id: string, parent: string | null): void {
     todos = todos.map((t) => (t.id === id ? { ...t, parentId: parent, updatedAt: Date.now() } : t))
     render()
-    run(orca.plugin.request('todos.update', { id, parent }))
+    retriable(() => own(orca.plugin.request('todos.update', { id, parent })))
   }
 
   /** The item a drop at `y` lands before; null for the end. */
@@ -2545,9 +4099,17 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   document.addEventListener('dragstart', (event) => {
     const item = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-drag-id]') : null
     if (!item || !event.dataTransfer) return
-    dragId = item.dataset.dragId ?? null
+    const held = grabbed(item)
+    dragId = held?.id ?? null
+    dragChild = held?.child ?? false
+    dragNode = item
+    dragWatch?.abort()
+    dragWatch = null
     event.dataTransfer.effectAllowed = 'move'
     event.dataTransfer.setData('text/plain', dragId ?? '')
+    const box = item.getBoundingClientRect()
+    grab = { x: event.clientX - box.left, y: event.clientY - box.top }
+    liftImage(item, event.dataTransfer)
     item.classList.add('is-dragging')
   })
   document.addEventListener('dragover', (event) => {
@@ -2576,11 +4138,42 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (!zone || !dragId) return
     event.preventDefault()
     clearDropMarks()
+    zone.classList.add('is-drop-zone')
     const before = dropTarget(zone, event.clientY)
     if (before) before.classList.add('drop-before')
     else zone.classList.add('drop-end')
   })
-  document.addEventListener('drop', (event) => {
+  /** The drag is over, however it ended (a drop, the browser's `dragend`, or the first mouse or key event after a redraw replaced the dragged item). */
+  function endDrag(): void {
+    dragId = null
+    dragChild = false
+    dragNode = null
+    dragWatch?.abort()
+    dragWatch = null
+    clearNest()
+    clearDropMarks()
+    for (const el of document.querySelectorAll('.is-dragging')) el.classList.remove('is-dragging')
+    liveTools.idle()
+  }
+
+  /**
+   * A redraw replaced the dragged item (an agent's write is enough). Chromium keeps the drag going after its source is removed, so the drop
+   * must still land: the drag follows the redrawn item (or none, when the to-do is not drawn any more). The browser sends the `dragend` to
+   * the removed node, which the document never hears, so a cancelled drag would stay held for good; it sends no mouse or key event while a
+   * drag is on, so the first one (`mousemove`, `pointerdown`, `keydown`) means the drag is over.
+   */
+  function followDrag(): void {
+    if (dragId === null || dragNode?.isConnected) return
+    dragNode = itemOf(dragId)
+    dragNode?.classList.add('is-dragging')
+    if (dragWatch) return
+    const watch = new AbortController()
+    dragWatch = watch
+    for (const type of ['mousemove', 'pointerdown', 'keydown']) document.addEventListener(type, endDrag, { signal: watch.signal })
+  }
+
+  /** The drop's work; the listener ends the drag after it, since the redraw it causes removes the dragged item and with it the `dragend`. */
+  function dropped(event: DragEvent): void {
     if (nestId && dragId) {
       event.preventDefault()
       const child = dragId
@@ -2594,22 +4187,41 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const status: Status | undefined = isStatus(zone?.dataset.dropStatus) ? zone?.dataset.dropStatus : undefined
     if (!zone || !id || !status) return
     event.preventDefault()
-    release(id)
-    const beforeId = dropTarget(zone, event.clientY)?.dataset.dragId ?? null
+    const drawnSlots = [...zone.querySelectorAll<HTMLElement>('[data-drag-id]')].map((el) => ({
+      id: el.dataset.dragId ?? '',
+      child: el.classList.contains('is-child'),
+      leaving: el.classList.contains('is-leaving')
+    }))
+    const slots = groupSlots(zone, status) ?? drawnSlots
+    // Below the last drawn row is above the first hidden one, not after all of them.
+    const drawnIds = new Set(drawnSlots.map((s) => s.id))
+    const hidden = slots.find((s) => !drawnIds.has(s.id) && !s.leaving && s.id !== id)
+    const over = dropTarget(zone, event.clientY)?.dataset.dragId ?? hidden?.id ?? null
+    // A nested sub-issue keeps its own status, whatever its parent's group says, and dropped in another group it stays put.
+    const drop = dragMove(slots, id, dragChild, over, status, (key) => todos.find((t) => t.id === key))
     clearDropMarks()
-    const moved = moveTodo(todos, id, status, beforeId, Date.now())
+    if (!drop) return
+    release(id)
+    const { beforeId } = drop
+    const moved = moveTodo(todos, id, drop.status, beforeId, Date.now(), { answer: true })
     if (moved) {
       todos = moved.todos
+      // It lands where it was let go and glides into its slot, rather than jumping back to where the drag began.
+      landing = { key: `id:${id}`, left: event.clientX - grab.x, top: event.clientY - grab.y }
+      settling.add(`id:${id}`)
+      uncap(id)
       render()
     }
-    run(orca.plugin.request('todos.move', { id, status, beforeId }))
+    retriable(() => own(orca.plugin.request('todos.move', { id, status: drop.status, beforeId })))
+  }
+  document.addEventListener('drop', (event) => {
+    try {
+      dropped(event)
+    } finally {
+      endDrag()
+    }
   })
-  document.addEventListener('dragend', () => {
-    dragId = null
-    clearNest()
-    clearDropMarks()
-    for (const el of document.querySelectorAll('.is-dragging')) el.classList.remove('is-dragging')
-  })
+  document.addEventListener('dragend', endDrag)
 
   // External changes wait for our in-flight writes (see `run`), so nothing flips back.
   orca.storage.onDidChange(({ key }) => {
@@ -2621,10 +4233,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     // A project connected elsewhere is no longer offered.
     if (key === PROJECTS_KEY) loadOffers()
     if (key === TAG_COLORS_KEY) void loadColors()
-    if (key === UI_KEY) void syncFollow()
+    if (key === UI_KEY) void followSettings()
   })
   orca.settings.onDidChange(({ key }) => {
-    if (key === NOTES_SETTING) void readSettings()
+    if (key === NOTES_SETTING || key === NOTIFICATIONS_SETTING || key === REPORTS_SETTING || key === CLI_SETTING) void readSettings()
   })
   // Switching workspaces moves a following list; terminals opened, closed or renamed in the same one do not.
   orca.on('workspace.changed', ({ context }) => {
@@ -2655,13 +4267,24 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       })
   }
 
-  /** Follow workspace picked or left in the other view: this one goes along, with its fixed scope. */
-  async function syncFollow(): Promise<void> {
-    const stored = parseUi(await orca.storage.get(UI_KEY))
-    if (stored.follow === ui.follow) return
-    ui = { ...ui, follow: stored.follow, scope: stored.scope }
-    loadFollow()
-    render()
+  /** Agents now: the tools open right now, then live posts; and the agents that are gone since their last status. */
+  function watchAgents(): void {
+    orca.plugin.on('agents.tools', (payload) => liveTools.post(parseToolsNow(payload)))
+    orca.plugin.request('agents.tools').then(
+      (result) => liveTools.reply(parseToolsNow(result)),
+      () => undefined
+    )
+    // Reconcile once on opening: a session whose terminal no agent list shows has no row. A failed list drops nothing.
+    orca.plugin.request('agents.live').then(
+      (result) => {
+        const live = parseLive(result)
+        if (!live) return
+        staleAgents = staleTerminals(todos, live)
+        staleSince = Date.now()
+        render()
+      },
+      () => undefined
+    )
   }
 
   async function start(): Promise<void> {
@@ -2669,12 +4292,24 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     loadFollow()
     colors = parseTagColors(await orca.storage.get(TAG_COLORS_KEY))
     notesEnabled = (await orca.settings.get(NOTES_SETTING)) !== false
+    notifyEnabled = (await orca.settings.get(NOTIFICATIONS_SETTING)) !== false
+    reportsEnabled = (await orca.settings.get(REPORTS_SETTING)) === true
+    cliEnabled = (await orca.settings.get(CLI_SETTING)) === true
+    void orca.plugin.request('cli.info').then(
+      (result) => {
+        const { command } = fieldsOf(result)
+        cliCommand = typeof command === 'string' ? command : null
+        render()
+      },
+      () => undefined
+    )
     await loadTodos()
+    if (mode === 'panel') watchAgents()
     loadOffers()
     void loadDefaultFolder()
     // A fresh install opens the Guide once; the worker decides and keeps the flag.
     if (mode === 'panel' && fieldsOf(await orca.plugin.request('guide.firstRun').catch(() => null)).show === true) openPage('guide')
   }
 
-  start().catch((error: unknown) => showError(error instanceof Error ? error.message : 'Could not load the to-dos.'))
+  start().catch((error: unknown) => showFailure(error, 'Could not load the to-dos.'))
 }

@@ -50,3 +50,24 @@ test('sub-issues: add by id, address or ^REF; set, clear and refuse; removing a 
   assert.deepEqual(left.map((t) => t.parentId), left.map(() => null))
   assert.equal(left.length, 4)
 })
+
+test('clearing done to-dos frees their open children, which can then take sub-issues', async () => {
+  worker = await mountWorker(workerModule, { host: mockHost() })
+  const parent = (await worker.request('todos.add', { text: 'Parent' })) as Todo
+  const child = (await worker.request('todos.add', { text: 'Child', parent: parent.id })) as Todo
+  await worker.request('todos.update', { id: parent.id, status: 'done' })
+  assert.deepEqual(await worker.request('todos.clearDone'), { removed: 1 })
+  // The stored list itself, not todos.list: that heals a dangling parentId on read, so it would pass without clearDone's own fix.
+  const stored = worker.host.data().storage.todos as Todo[]
+  assert.deepEqual(stored.map((t) => [t.id, t.parentId]), [[child.id, null]])
+  const left = (await worker.request('todos.list')) as Todo[]
+  assert.deepEqual(left.map((t) => [t.id, t.parentId]), [[child.id, null]])
+  const grand = (await worker.request('todos.add', { text: 'Grandchild', parent: child.id })) as Todo
+  assert.equal(grand.parentId, child.id)
+})
+
+test('a stored parentId that names no to-do reads as top-level', async () => {
+  const todo = { id: 'c', ref: 'K-1', title: 'Orphan', status: 'ready', parentId: 'gone', order: 0, createdAt: 1 }
+  worker = await mountWorker(workerModule, { host: mockHost({ storage: { todos: [todo] } }) })
+  assert.equal(((await worker.request('todos.list')) as Todo[])[0].parentId, null)
+})

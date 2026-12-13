@@ -1,4 +1,5 @@
 // Storage in parts: Orca keeps each value under 256 KB per key, so a long list is split by item.
+// From Todo Kanso 0.5.0 (MIT), changed so that whatever fits one value stays stored as it was before.
 import type { JsonValue } from 'orca'
 
 /** The plugin's JSON store: what the worker and panels have. */
@@ -9,8 +10,10 @@ export type Storage = {
   keys(): Promise<string[]>
 }
 
-/** The most one part may take, UTF-8: under Orca's 262144 bytes a key with room for the rest. */
+/** The most a part holds, UTF-8: under `VALUE_BYTES` with room for the rest. */
 export const PART_BYTES = 200_000
+/** What Orca takes under one key; past it a list is split. Only an item too big for a part comes near it in one. */
+const VALUE_BYTES = 262_144
 
 type Index = { chunked: 1; gen: string; parts: number }
 
@@ -20,105 +23,114 @@ const isIndex = (value: JsonValue | null): value is Index => {
 }
 
 const encoder = new TextEncoder()
+const bytesOf = (value: JsonValue): number => encoder.encode(JSON.stringify(value)).length
 
-const partKey = (key: string, gen: string, part: number): string => `${key}.${gen}.${part}`
-
-let last = 0
-/** A generation newer than any before, in this process: its base36 time, then a nonce. */
-function newGen(): string {
-  const now = Math.max(Date.now(), last + 1)
-  last = now
-  return `${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-}
-
-const timeOf = (gen: string): number => {
-  const time = Number.parseInt(gen.slice(0, gen.indexOf('-')), 36)
-  return Number.isFinite(time) ? time : 0
-}
-
-/**
- * Writes `value` as parts of at most `PART_BYTES` each, by item (an item is never split), then the index
- * last, then removes every other generation's parts. A list that fits is one part, so the shape is uniform.
- */
-export async function writeChunked(storage: Storage, key: string, value: JsonValue): Promise<void> {
-  if (!Array.isArray(value)) throw new Error(`${key} must be a list to be stored in parts`)
-  const gen = newGen()
-  const parts: JsonValue[][] = []
-  let part: JsonValue[] = []
+/** `value` in parts of at most `PART_BYTES`; an item is never split, and a bigger one is a part of its own. */
+function split(key: string, value: JsonValue[]): JsonValue[][] {
+  const parts: JsonValue[][] = [[]]
   let size = 2
   for (const item of value) {
-    const itemBytes = encoder.encode(JSON.stringify(item)).length
-    if (itemBytes + 2 > PART_BYTES) {
-      throw new Error(`One ${key} item is ${itemBytes} bytes; at most ${PART_BYTES} fit in a part. Shorten it and try again.`)
-    }
-    if (part.length && size + itemBytes + 2 > PART_BYTES) {
-      parts.push(part)
-      part = []
+    const bytes = bytesOf(item)
+    if (bytes + 2 > VALUE_BYTES) throw new Error(`One ${key} item is ${bytes} bytes; at most ${VALUE_BYTES - 2} fit. Shorten it and try again.`)
+    if (parts[parts.length - 1].length && size + bytes + 1 > PART_BYTES) {
+      parts.push([])
       size = 2
     }
-    size += itemBytes + (part.length ? 2 : 0)
-    part.push(item)
+    size += bytes + 1
+    parts[parts.length - 1].push(item)
   }
-  parts.push(part)
-  for (let i = 0; i < parts.length; i++) await storage.set(partKey(key, gen, i), parts[i])
-  const index: JsonValue = { chunked: 1, gen, parts: parts.length }
-  await storage.set(key, index)
-  const prefix = `${key}.`
-  const kept = `${key}.${gen}.`
-  for (const other of await storage.keys()) if (other.startsWith(prefix) && !other.startsWith(kept)) await storage.delete(other)
+  return parts
 }
 
-/** Reads the parts of `gen`, or null when one is missing. */
-async function readParts(storage: Storage, key: string, gen: string, parts: number): Promise<JsonValue[] | null> {
-  const out: JsonValue[] = []
-  for (let i = 0; i < parts; i++) {
-    const part = await storage.get(partKey(key, gen, i))
-    if (!Array.isArray(part)) return null
-    out.push(...part)
-  }
-  return out
-}
+/** When generation `gen` began: its name is that time in base 36, then a nonce. */
+const timeOf = (gen: string): number => Number.parseInt(gen, 36)
 
-/** The newest complete generation older than `except`, from its parts' keys, or null. */
-async function previousParts(storage: Storage, key: string, except: string): Promise<JsonValue[] | null> {
-  const gens = new Map<string, { count: number; max: number }>()
+/** Removes the parts of `key` whose generation `drop` picks. */
+async function sweep(storage: Storage, key: string, drop: (gen: string) => boolean): Promise<void> {
   const prefix = `${key}.`
   for (const other of await storage.keys()) {
-    if (!other.startsWith(prefix)) continue
-    const rest = other.slice(prefix.length)
-    const at = rest.lastIndexOf('.')
-    if (at <= 0) continue
-    const gen = rest.slice(0, at)
-    const index = Number(rest.slice(at + 1))
-    if (gen === except || !Number.isInteger(index) || index < 0) continue
-    const found = gens.get(gen) ?? { count: 0, max: -1 }
-    found.count++
-    found.max = Math.max(found.max, index)
-    gens.set(gen, found)
+    const part = other.startsWith(prefix) ? /^([0-9a-z]+-[0-9a-z]+)\.\d+$/.exec(other.slice(prefix.length)) : null
+    if (part && drop(part[1])) await storage.delete(other)
   }
-  const time = timeOf(except)
-  const older = [...gens]
-    .filter(([gen, g]) => g.count === g.max + 1 && timeOf(gen) < time)
-    .sort(([a], [b]) => timeOf(b) - timeOf(a))
-  for (const [gen, g] of older) {
-    const parts = await readParts(storage, key, gen, g.max + 1)
-    if (parts) return parts
-  }
-  return null
+}
+
+let last = 0
+/** A generation newer than any made here and than `after`. */
+const newGen = (after?: string): string => {
+  last = Math.max(Date.now(), last + 1, after ? timeOf(after) + 1 : 0)
+  return `${last.toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+/** By key: the save in progress. One at a time, so a save never sweeps another's parts. */
+const saving = new Map<string, Promise<unknown>>()
+function inTurn(key: string, save: () => Promise<void>): Promise<void> {
+  const next = (saving.get(key) ?? Promise.resolve()).then(save, save)
+  saving.set(key, next.catch(() => undefined))
+  return next
 }
 
 /**
- * The list under `key`: a plain array as older versions stored it, or the parts its index names. A missing
- * part falls back to the newest complete generation before it, else throws.
+ * Writes `value` under `key`: as it is when Orca takes it in one value, else `list` in parts. Parts are removed only
+ * of the generation the stored index names and older ones: a newer one may be a save another worker is still writing.
  */
+async function write(storage: Storage, key: string, value: JsonValue, list: () => JsonValue[]): Promise<void> {
+  const stored = await storage.get(key)
+  const current = isIndex(stored) ? stored.gen : undefined
+  const replaced = async (): Promise<void> => {
+    if (current) await sweep(storage, key, (gen) => timeOf(gen) <= timeOf(current))
+  }
+  if (bytesOf(value) <= VALUE_BYTES) {
+    await storage.set(key, value)
+    return replaced()
+  }
+  const parts = split(key, list())
+  // What an interrupted save left behind goes first: it counts towards Orca's total.
+  if (current) await sweep(storage, key, (gen) => gen !== current && timeOf(gen) <= timeOf(current))
+  const gen = newGen(current)
+  try {
+    for (let i = 0; i < parts.length; i++) await storage.set(`${key}.${gen}.${i}`, parts[i])
+    // The index last: until it is written the last list is the stored one.
+    await storage.set(key, { chunked: 1, gen, parts: parts.length })
+  } catch (error) {
+    await sweep(storage, key, (other) => other === gen).catch(() => undefined)
+    throw error
+  }
+  await replaced()
+}
+
+/** Stores a list under `key`: the plain list when it fits one value, else parts and an index naming them. */
+export const writeChunked = (storage: Storage, key: string, value: readonly unknown[]): Promise<void> =>
+  inTurn(key, () => write(storage, key, value as JsonValue[], () => value as JsonValue[]))
+
+/** Stores an object under `key`, as it is when it fits one value, else as its entries in parts. */
+export const writeMap = (storage: Storage, key: string, value: Readonly<Record<string, unknown>>): Promise<void> =>
+  inTurn(key, () => write(storage, key, value as JsonValue, () => Object.entries(value) as JsonValue[]))
+
+/** What `writeChunked` stored under `key`; also a value stored plain. Throws when a part is missing. */
 export async function readChunked(storage: Storage, key: string): Promise<JsonValue | null> {
-  const raw = await storage.get(key)
-  if (!isIndex(raw)) return raw
-  const parts = await readParts(storage, key, raw.gen, raw.parts)
-  if (parts) return parts
-  const previous = await previousParts(storage, key, raw.gen)
-  if (previous) return previous
-  throw new Error(`Could not read ${key}: one of its stored parts is missing`)
+  let raw = await storage.get(key)
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (!isIndex(raw)) return raw
+    const out: JsonValue[] = []
+    let whole = true
+    for (let i = 0; whole && i < raw.parts; i++) {
+      const part = await storage.get(`${key}.${raw.gen}.${i}`)
+      if (Array.isArray(part)) out.push(...part)
+      else whole = false
+    }
+    if (whole) return out
+    // A save may have replaced these parts while they were read.
+    const again = await storage.get(key)
+    if (isIndex(again) && again.gen === raw.gen) break
+    raw = again
+  }
+  throw new Error(`Could not read ${key}: a stored part is missing`)
+}
+
+/** What `writeMap` stored under `key`. */
+export async function readMap(storage: Storage, key: string): Promise<JsonValue | null> {
+  const value = await readChunked(storage, key)
+  return Array.isArray(value) ? (Object.fromEntries(value as [string, JsonValue][]) as JsonValue) : value
 }
 
 /**

@@ -1,4 +1,4 @@
-// Repo-declared folders: a repo's `.kanso/config.json` (or the personal default folder) names where its to-dos live; Kanso offers to connect it.
+// Repo-declared folders: a repo's `.kanso/config.json` (or the personal default folder) names where its to-dos live; Dandori offers to connect it.
 import { PROJECT_MAX } from './model'
 import { cleanFolder, cleanProjectName, findProject, isConnected, repoOwner, type Project } from './projects'
 import { PREFIX_PATTERN } from './refs'

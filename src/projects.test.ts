@@ -83,16 +83,16 @@ test('counts, repos, rename and delete', () => {
   assert.deepEqual([...projectRepos(projects)], [['web', 'acme/web']])
   assert.deepEqual(renameTodos(list, 'WEB', 'Site').map((t) => t.project), ['Site', 'Site', 'API'])
   const removed = removeProject(list, projects, projects[1])
-  assert.deepEqual([removed.moved, removed.deleted], [1, 0])
+  assert.equal(removed.moved, 1)
   assert.deepEqual(removed.todos.map((t) => [t.project, t.ref]), [['Web', ''], ['web', ''], [null, 'API-1']])
   assert.deepEqual(removed.projects.map((p) => p.name), ['Web', 'Docs'])
 
-  // Connected: its to-dos leave Kanso; a sub-issue outside keeps existing without a parent.
+  // Connected or not, none is deleted: its to-dos move to No project, and a sub-issue keeps its parent.
   const web = project('Web', { repo: 'acme/web', folder: 'agent/todos' })
   const withChild = [...list, todo({ id: 'd', project: 'WEB', parentId: 'a' })]
   const gone = removeProject(withChild, [web], web)
-  assert.deepEqual([gone.moved, gone.deleted], [0, 3])
-  assert.deepEqual(gone.todos.map((t) => [t.id, t.project, t.parentId]), [['c', 'API', null]])
+  assert.equal(gone.moved, 3)
+  assert.deepEqual(gone.todos.map((t) => [t.id, t.project, t.parentId]), [['a', null, null], ['b', null, null], ['c', 'API', null], ['d', null, 'a']])
   assert.deepEqual(gone.projects, [])
 })
 
@@ -115,4 +115,31 @@ test('connected folders: cleaned or refused with a reason, read only with a repo
   assert.equal(folderOwner([web, docs], 'acme/web', 'agent/todos', docs), web)
   assert.equal(folderOwner([web, docs], 'acme/web', 'agent/todos', web), docs, 'case-insensitive')
   assert.equal(folderOwner([web], 'acme/web', 'other'), undefined)
+})
+
+test('H1-11: a folder name Windows cannot create is made safe, not refused', () => {
+  assert.equal(cleanFolder('a?b'), 'a-b')
+  assert.equal(cleanFolder('x/a:b|c<d>e"f*g'), 'x/a-b-c-d-e-f-g')
+  assert.equal(cleanFolder('docs/con'), 'docs/con-folder')
+  assert.equal(cleanFolder('NUL/x'), 'NUL-folder/x')
+  assert.equal(cleanFolder('console/com10'), 'console/com10')
+})
+
+test('K-18 N4: a device name with an extension gets -folder before its first dot, where Windows reads the name', () => {
+  assert.equal(cleanFolder('lpt1.txt'), 'lpt1-folder.txt')
+  assert.equal(cleanFolder('x/nul.txt'), 'x/nul-folder.txt')
+  assert.equal(cleanFolder('CON.log'), 'CON-folder.log')
+  assert.equal(cleanFolder('com1.a.b'), 'com1-folder.a.b')
+  assert.equal(cleanFolder('lpt9'), 'lpt9-folder')
+  assert.equal(cleanFolder('prn/aux'), 'prn-folder/aux-folder')
+  assert.equal(cleanFolder('nul-ish.txt'), 'nul-ish.txt')
+})
+
+test('H1-11: a stored folder is read as it was saved, only a typed one is made safe', () => {
+  const stored = (folder: string): string | null => parseProjects([{ name: 'Web', color: 'teal', repo: 'acme/web', folder }])[0].folder
+  assert.equal(stored('a?b'), 'a?b')
+  assert.equal(stored('notes:2026'), 'notes:2026')
+  assert.equal(stored('docs/con'), 'docs/con')
+  assert.equal(stored('./docs//con/'), 'docs/con', 'still tidied as before')
+  assert.equal(stored('../up'), null, 'still refused as before')
 })

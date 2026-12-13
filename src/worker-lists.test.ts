@@ -98,7 +98,24 @@ test('a list file connects as to-dos with their fields and sub-issues; items wit
   assert.deepEqual(worker!.refusals, [])
 })
 
-test('Kanso edits change only their item: an outside edit to another item survives; status moves the line, delete removes it, new to-dos join the list', async () => {
+test('a list line keeps the words for fields a list cannot hold yet, through an edit and a reread', async () => {
+  const list = LIST.replace('- [ ] GEN-9 ', '- [ ] GEN-9 repeat:weekly done_by:sam ')
+  assert.notEqual(list, LIST)
+  const { folder } = await connected({ 'todo-list.md': list })
+  const file = `${folder}/todo-list.md`
+  await worker!.request('todos.update', { id: (await byRef('GEN-2')).id, priority: 'low' })
+  await worker!.request('todos.update', { id: (await byRef('GEN-9')).id, priority: 'low' })
+  const text = await settledText(file, (t) => (t.match(/!low/g) ?? []).length === 2)
+  assert.match(text, /GEN-2 .*due:2026-12-20/)
+  assert.match(text, /GEN-9 .*repeat:weekly/)
+  assert.match(text, /GEN-9 .*done_by:sam/)
+  await worker!.request('todos.refresh')
+  await pastDebounce()
+  assert.equal(await readFile(file, 'utf8'), text)
+  assert.equal((await byRef('GEN-2')).due, '2026-12-20', 'a new item’s due: set the to-do’s date')
+})
+
+test('Dandori edits change only their item: an outside edit to another item survives; status moves the line, delete removes it, new to-dos join the list', async () => {
   const { folder } = await connected({ 'todo-list.md': LIST })
   const file = `${folder}/todo-list.md`
   const outside = ADDRESSED.replace('Follow the theme in every view.', 'Use the system theme.')
@@ -138,8 +155,8 @@ test('Move to its own file takes the item out of its list into <REF>.md with the
   assert.deepEqual(await worker!.request('todos.moveToFile', { id: ship.id }), { file: `${folder}/GEN-2.md` })
   const own = parseTodoFile(await readFile(`${folder}/GEN-2.md`, 'utf8')) as FileTodo
   assert.deepEqual(
-    [own.id, own.ref, own.title, own.status, own.priority, own.tags, own.links.length, own.description, own.extra],
-    [ship.id, 'GEN-2', 'Ship dark mode', 'doing', 'high', ['ui'], 1, 'Follow the theme in every view.', 'due: 2026-12-20']
+    [own.id, own.ref, own.title, own.status, own.priority, own.tags, own.links.length, own.description, own.due, own.extra],
+    [ship.id, 'GEN-2', 'Ship dark mode', 'doing', 'high', ['ui'], 1, 'Follow the theme in every view.', '2026-12-20', undefined]
   )
   assert.equal((await readFile(file, 'utf8')).includes('Ship dark mode'), false)
   const got = (await worker!.request('todos.get', { id: ship.id })) as { file: string; list?: boolean }

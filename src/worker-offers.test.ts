@@ -111,6 +111,8 @@ test('a dismissed offer and the default folder persist; the linked project is of
   assert.deepEqual(await worker.request('folders.default'), { folder: 'agent/todos' })
   assert.deepEqual((await offers()).map((o) => o.repo), ['api'])
   await assert.rejects(worker.request('folders.connectOffers', { repos: ['web'] }), invalid)
+  // Said to a person, in the offers bar's place: the name as sent, and no request names.
+  await assert.rejects(worker.request('folders.connectOffers', { repos: ['Web'] }), /^Error: Web has no to-do folder to connect any more\. It may have been moved or removed\.$/)
   await assert.rejects(worker.request('folders.connectOffers', { repos: 'api' }), invalid)
   await assert.rejects(worker.request('folders.dismissOffer', {}), invalid)
   await assert.rejects(worker.request('folders.setDefault', { folder: '../shared' }), invalid)

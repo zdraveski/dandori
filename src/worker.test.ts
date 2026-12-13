@@ -154,9 +154,26 @@ test('the status bar item follows every change', async () => {
   // The status bar updates after each write; let requests round-trip until it catches up.
   const last = (): { id?: string; text?: string } | undefined =>
     (worker!.host.callsOf('statusBar.update') as { id?: string; text?: string }[]).at(-1)
-  for (let turn = 0; turn < 20 && last()?.text !== '2 open · 1 in progress'; turn++) await worker.request('todos.list')
+  for (let turn = 0; turn < 20 && last()?.text !== '1 in progress · 2 open'; turn++) await worker.request('todos.list')
   assert.equal(last()?.id, 'open-count')
-  assert.equal(last()?.text, '2 open · 1 in progress')
+  assert.equal(last()?.text, '1 in progress · 2 open')
+
+  // A write that leaves the item as it was sends nothing.
+  const sent = worker.host.callsOf('statusBar.update').length
+  await worker.request('todos.update', { id: added.id, notes: 'Still going' })
+  for (let turn = 0; turn < 5; turn++) await worker.request('todos.list')
+  assert.equal(worker.host.callsOf('statusBar.update').length, sent)
+
+  await worker.request('todos.update', { id: added.id, status: 'review', notes: 'Needs you: pick a name' })
+  const warned = (): boolean => (last() as { tone?: string } | undefined)?.tone === 'warning'
+  for (let turn = 0; turn < 20 && !warned(); turn++) await worker.request('todos.list')
+  assert.deepEqual(last(), {
+    id: 'open-count',
+    text: '1 needs you · 2 open',
+    tooltip: 'Needs you: K-2 Two. 1 in review, 2 open. Click to show or hide Dandori.',
+    tone: 'warning',
+    visible: true
+  })
 })
 
 const WORKSPACES = {
@@ -183,11 +200,11 @@ test('starting an agent launches it with the to-do as its prompt, and its status
   const added = (await worker.request('todos.add', { text: 'Fix login acme/web#7' })) as Todo
   const started = (await worker.request('todos.start', { id: added.id, workspaceId: 'wt1', agent: 'claude' })) as Todo
   assert.deepEqual(worker.host.callsOf('agent.launch'), [
-    { workspaceId: 'wt1', agent: 'claude', prompt: 'Fix login\n\nLinks:\n- https://github.com/acme/web/issues/7' }
+    { workspaceId: 'wt1', agent: 'claude', prompt: 'Dandori to-do K-1: Fix login\n\nLinks:\n- https://github.com/acme/web/issues/7' }
   ])
   assert.equal(started.status, 'doing')
   assert.deepEqual(
-    started.sessions.map(({ at: _, ...s }) => s),
+    started.sessions.map(({ at: _, startedAt: _start, ...s }) => s),
     [{ workspaceId: 'wt1', workspace: 'web', branch: 'feat', agent: 'claude', terminalId: 'term_1', sessionId: null, state: 'working' }]
   )
 
@@ -212,7 +229,7 @@ test('an agent already running claims a to-do; its workspace is found even under
   const a = (await worker.request('todos.add', { text: 'A' })) as Todo
   const claimed = (await worker.request('todos.claim', { id: a.id, workspace: 'wt1', terminal: 'term_9' })) as Todo
   assert.deepEqual(
-    claimed.sessions.map(({ at: _, ...s }) => s),
+    claimed.sessions.map(({ at: _, startedAt: _start, ...s }) => s),
     [{ workspaceId: 'wt1', workspace: 'web', branch: 'feat', agent: 'codex', terminalId: 'term_9', sessionId: 's9', state: 'blocked' }]
   )
   const b = (await worker.request('todos.add', { text: 'B' })) as Todo
@@ -281,7 +298,7 @@ test('session requests refuse bad input, and a denied permission says so', async
   }
   await assert.rejects(
     worker.request('todos.start', { id: 'a', workspaceId: 'wt1', agent: 'claude' }),
-    (e: unknown) => e instanceof Error && 'code' in e && e.code === 'capability_denied' && /Could not list workspaces.*Allow Todo Kanso/.test(e.message)
+    (e: unknown) => e instanceof Error && 'code' in e && e.code === 'capability_denied' && /Could not list workspaces.*Allow Dandori/.test(e.message)
   )
 })
 
@@ -344,4 +361,16 @@ test('the Guide opens once, on a fresh install only; an upgrade just sets the fl
     await worker.deactivate()
   }
   worker = undefined
+})
+
+test('todos.update with by records who ticked it done; it is stored and cleared on reopen', async () => {
+  worker = await mountWorker(workerModule, { host: mockHost() })
+  const added = (await worker.request('todos.add', { text: 'Ship it' })) as Todo
+  const done = (await worker.request('todos.update', { id: added.id, status: 'done', by: 'Claude' })) as Todo
+  assert.equal(done.doneBy, 'Claude')
+  const stored = ((await worker.request('todos.list', { filter: 'done' })) as Todo[])[0]
+  assert.equal(stored.doneBy, 'Claude')
+  const reopened = (await worker.request('todos.update', { id: added.id, status: 'ready' })) as Todo
+  assert.equal('doneBy' in reopened, false)
+  await assert.rejects(worker.request('todos.update', { id: added.id, status: 'done', by: 42 }))
 })

@@ -1,15 +1,17 @@
 {
   "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
   "manifestVersion": 2,
-  "id": "todo-kanso",
-  "name": "Todo Kanso",
-  "version": "0.5.0",
-  "description": "To-do list and kanban board for Orca, with projects, labels, priorities, markdown notes and tasks you can hand to your coding agents.",
+  "id": "dandori",
+  "name": "Dandori",
+  "version": "0.7.0",
+  "description": "Mission Control for Agent To-Dos. A to-do list and kanban board for Orca, with projects, labels, priorities, markdown notes and tasks you can hand to your coding agents. Based on Todo Kanso by 0xskars (MIT).",
   "icon": "images/icon.png",
   "author": {
-    "name": "0xskars"
+    "name": "zdraveski"
   },
   "license": "MIT",
+  "repository": "https://github.com/zdraveski/dandori",
+  "homepage": "https://github.com/zdraveski/dandori",
   "engines": {
     "orca": ">=1.4.274"
   },
@@ -19,8 +21,8 @@
   "contributes": {
     "panels": [
       {
-        "id": "todo-kanso",
-        "title": "Todo Kanso",
+        "id": "dandori",
+        "title": "Dandori",
         "icon": {
           "path": "M2.5 18.2 A9.5 3.8 0 1 0 21.5 18.2 A9.5 3.8 0 1 0 2.5 18.2 Z M5.4 10.4 A6.3 2.9 0 1 0 18 10.4 A6.3 2.9 0 1 0 5.4 10.4 Z M8.7 4.6 A3.6 2.1 0 1 0 15.9 4.6 A3.6 2.1 0 1 0 8.7 4.6 Z",
           "mode": "fill"
@@ -51,12 +53,12 @@
     "commands": [
       {
         "id": "kanso.toggleSidebar",
-        "title": "Todo Kanso: Toggle sidebar",
+        "title": "Dandori: Toggle sidebar",
         "action": "sidebar.right.toggle"
       },
       {
         "id": "kanso.refresh",
-        "title": "Todo Kanso: Reload to-dos from connected folders"
+        "title": "Dandori: Reload to-dos from connected folders"
       }
     ],
     "statusBarItems": [
@@ -73,6 +75,14 @@
         "on": "agent.status.changed"
       }
     ],
+    "hooks": [
+      {
+        "event": "agent.tool.before"
+      },
+      {
+        "event": "agent.tool.after"
+      }
+    ],
     "settings": [
       {
         "key": "notes.enabled",
@@ -80,6 +90,27 @@
         "description": "Show temporary notes and .md files under the to-dos in the sidebar.",
         "type": "boolean",
         "default": true
+      },
+      {
+        "key": "notifications.enabled",
+        "title": "Notifications",
+        "description": "Show a desktop notification when an agent on a to-do needs you, or ticks a to-do done.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "reports.enabled",
+        "title": "Agent reports",
+        "description": "Ask agents you start on a to-do to report back when done or stuck, by adding a line to a file in ~/.dandori, which Dandori reads.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "cli.enabled",
+        "title": "Agent CLI",
+        "description": "Let a terminal command (node bin/dandori.mjs) list, add and update to-dos, through request files in ~/.dandori that Dandori reads.",
+        "type": "boolean",
+        "default": false
       }
     ]
   },
@@ -107,11 +138,17 @@
     },
     {
       "kind": "terminal:send"
+    },
+    {
+      "kind": "notifications:show"
+    },
+    {
+      "kind": "workspace:create"
     }
   ],
   "cover": {
     "path": "images/cover.png",
-    "alt": "Todo Kanso: a quiet to-do list, board and notes for Orca, over its board"
+    "alt": "Dandori: a quiet to-do list, board and notes for Orca, over its board"
   },
   "screenshots": [
     {

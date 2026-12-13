@@ -66,7 +66,7 @@ test('both briefs carry the list file rules', () => {
       '`## Backlog`, `## Ready`, `## Doing`, `## Review`, `## Done` set the status',
       'An item is one `- [ ] title` line',
       '`key:value` for any other value',
-      'No address: Todo Kanso adds one on Refresh.',
+      'No address: Dandori adds one on Refresh.',
       'a checkbox indented two spaces is a sub-issue',
       'A list file has `kanso: list` in its front matter'
     ])
@@ -131,7 +131,7 @@ test('every expected conversion parses', () => {
 test('the brief asks to list split files in .kansoignore', () => {
   assert.ok(
     convertBrief(input).includes(
-      "add the original's file name on its own line to `docs/tasks/.kansoignore` (create it if missing) so Todo Kanso stops reading it."
+      "add the original's file name on its own line to `docs/tasks/.kansoignore` (create it if missing) so Dandori stops reading it."
     )
   )
 })
@@ -175,7 +175,7 @@ test('the setup brief names the place, what to look for, and the rules', () => {
   assert.ok(brief.includes('`agent/todos/.kansoignore`'))
   assert.ok(brief.includes('Do not commit, stage, delete or move files.'))
   assert.ok(brief.includes('Never change, move or delete any file outside it'))
-  assert.ok(brief.includes('Todo Kanso reads the files within a few seconds.'))
+  assert.ok(brief.includes('Dandori reads the files within a few seconds.'))
   assert.ok(brief.includes('## Target format') && brief.includes('## Mapping') && brief.includes('## Self-check'))
 })
 

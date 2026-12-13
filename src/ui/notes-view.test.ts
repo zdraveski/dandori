@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { makeNote, updateNote } from '../notes'
-import { noteMetaHtml, notesHeadHtml, notesListHtml, noteViewHtml, undoHtml } from './notes-view'
+import { noteMetaHtml, notesFold, notesHeadHtml, notesListHtml, noteViewHtml, undoHtml } from './notes-view'
 
 const HOUR = 3_600_000
 
@@ -26,4 +26,21 @@ test('an open note: back to the notes, Copy and Delete as labelled buttons, its 
   assert.match(html, /data-note-action="copy-code"/)
   assert.match(noteViewHtml(makeNote({ body: ' ' }, 'b', 1), 1), /md-empty note-md/)
   assert.match(undoHtml(), /Note deleted<\/span><button type="button" data-note-action="undo">Undo/)
+})
+
+test('the pane at rest: empty takes one line with no divider; collapsed hides the body; off hides the divider', () => {
+  const at = { enabled: true, collapsed: false, count: 2, editing: false, undoPending: false, loaded: true }
+  assert.deepEqual(notesFold(at), { collapsed: false, empty: false, dividerHidden: false })
+  assert.deepEqual(notesFold({ ...at, count: 0 }), { collapsed: false, empty: true, dividerHidden: true })
+  assert.deepEqual(notesFold({ ...at, collapsed: true, count: 0 }), { collapsed: true, empty: true, dividerHidden: true })
+  assert.deepEqual(notesFold({ ...at, collapsed: true }), { collapsed: true, empty: false, dividerHidden: true })
+  assert.deepEqual(notesFold({ ...at, enabled: false }), { collapsed: false, empty: false, dividerHidden: true })
+  assert.deepEqual(notesFold({ ...at, count: 0, editing: true }), { collapsed: false, empty: false, dividerHidden: false }, 'a note being written is not empty')
+})
+
+test('the pane holds its height while the last note’s Undo is offered, and until the notes have loaded', () => {
+  const at = { enabled: true, collapsed: false, count: 0, editing: false, undoPending: false, loaded: true }
+  const open = { collapsed: false, empty: false, dividerHidden: false }
+  assert.deepEqual(notesFold({ ...at, undoPending: true }), open, 'the last note deleted, Undo still offered: not empty yet')
+  assert.deepEqual(notesFold({ ...at, loaded: false }), open, 'not loaded yet: not empty, so it does not paint one line and then grow')
 })

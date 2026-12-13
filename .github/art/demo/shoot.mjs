@@ -229,11 +229,10 @@ const SCENES = {
   }
 }
 
-/** The header's folder button; waits for the folder scan of the prefilled repo. */
+/** The header's More › Connect a folder; waits for the folder scan of the prefilled repo. */
 async function openConnect(tab) {
-  // The header button hides at narrow widths; Settings › Projects › Connect folder is the other way in.
-  if (await tab.call(() => document.querySelector('.folder-btn')?.offsetParent)) await tab.click('.folder-btn', '.connect-steps')
-  else (await openProjects(tab), await tab.click('.page-action[data-action="connect"]', '.connect-steps'))
+  await tab.click('.head-more .menu-button', '.head-more .menu-list')
+  await tab.click('.head-more [data-value="connect"]', '.connect-steps')
   await tab.waitFor(() => !document.querySelector('.connect-steps')?.textContent.includes('Scanning'))
 }
 

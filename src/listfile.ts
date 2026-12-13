@@ -36,7 +36,7 @@ export type ListTodo = {
   created?: string | null
 }
 
-/** A line Kanso cannot read (`error`) or may read not as meant (`warning`); `line` 1-based, `ref`: the address on that line. */
+/** A line Dandori cannot read (`error`) or may read not as meant (`warning`); `line` 1-based, `ref`: the address on that line. */
 export type ListProblem = { line: number; level: 'error' | 'warning'; error: string; ref?: string }
 
 /** `key`: the address, or `new-<n>` for the n-th item without one (1-based, file order); `start`/`end`: its own lines (0-based, end exclusive), sub-issues excluded. */
@@ -136,7 +136,10 @@ function badBox(line: string): { ref: string | undefined } | null {
 const STATUS_WORD = /^@(backlog|ready|doing|review)$/i
 const FIELD_WORD = /^([a-z][a-z0-9_-]*):(\S+)$/
 const DATE = /^\d{4}-\d{2}-\d{2}$/
-/** Front-matter keys Kanso reads; such `key:value` words stay in the title. */
+/** One word of a line; a `waiting_for:` or `done_by:` value in quotes is one word, spaces and all. */
+const WORD = /(?<!\S)(?:was_)?(?:waiting_for|done_by):"(?:\\.|[^"\\])*"(?!\S)|\S+/g
+const QUOTED_WORD = /^((?:was_)?(?:waiting_for|done_by)):(".*")$/
+/** Front-matter keys Dandori reads; such `key:value` words stay in the title. */
 const FRONT_KEYS = new Set(['id', 'ref', 'parent', 'title', 'status', 'priority', 'labels', 'links', 'created', 'updated', 'completed'])
 const isField = (key: string, value: string): boolean => !FRONT_KEYS.has(key) && !normalizeLink(value)
 
@@ -151,7 +154,7 @@ function statusHint(word: string): string {
 function readWords(
   text: string
 ): Omit<ListTodo, 'status' | 'description' | 'notes' | 'created'> & { created: string | null; override: Status | null; warnings: string[] } {
-  const words = text.split(/\s+/).filter(Boolean)
+  const words: string[] = text.match(WORD) ?? []
   const ref = words.length && REF_PATTERN.test(words[0]) ? (words.shift() as string) : ''
   const title: string[] = []
   const tags: string[] = []
@@ -164,6 +167,11 @@ function readWords(
   let done: string | null = null
   let created: string | null = null
   for (const word of words) {
+    const quoted = QUOTED_WORD.exec(word)
+    if (quoted) {
+      extra.push(`${quoted[1]}: ${quoted[2]}`)
+      continue
+    }
     const quick = parseQuickAdd(word)
     const field = FIELD_WORD.exec(word)
     const state = STATUS_WORD.exec(word)?.[1]
@@ -359,8 +367,10 @@ const shortLink = (url: string): string => url.replace(/^https:\/\/github\.com\/
 /** `extra` lines that fit in one word as `key:value`. */
 const fieldWords = (extra: string): string[] =>
   extra.split('\n').flatMap((l) => {
-    const m = /^([a-z][a-z0-9_-]*):[ \t]*(\S+)[ \t]*$/.exec(l)
-    return m && isField(m[1], m[2]) ? [`${m[1]}:${m[2]}`] : []
+    const m = /^([a-z][a-z0-9_-]*):[ \t]*(\S+|".*")[ \t]*$/.exec(l)
+    if (!m || !isField(m[1], m[2])) return []
+    const word = `${m[1]}:${m[2]}`
+    return /\s/.test(m[2]) && !QUOTED_WORD.test(word) ? [] : [word]
   })
 
 /** The item's lines in a section with status `section`; a sub-issue's section is its parent's. */
