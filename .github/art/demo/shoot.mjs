@@ -15,6 +15,8 @@ const THEMES = ['dark', 'light']
 const PANEL = [420, 800]
 /** The hero's and the cover's panels, taller than the composites' cards. */
 const TALL = [420, 872]
+/** The hero's three panels: narrower, so their text is larger on the page. */
+const HERO = [360, 1010]
 
 
 /** Each state as the page opens it (`ui`, `notesUi`: stored view state) and the clicks that follow. */
@@ -115,26 +117,21 @@ const SCENES = {
     }
   },
   board: { page: 'board', size: [1280, 800] },
-  list: { page: 'panel', size: TALL, notesUi: { split: 0.35 } },
-  // The cover's panel: the whole Active list, without the demo's line about files it could not read.
-  cover: {
-    page: 'panel',
-    size: TALL,
-    notesUi: { collapsed: true },
-    steps: (tab) => tab.call(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Show')?.parentElement.remove())
-  },
+  list: { page: 'panel', size: HERO, notesUi: { split: 0.24 }, steps: hideUnread },
+  // The cover's panel: the whole Active list.
+  cover: { page: 'panel', size: TALL, notesUi: { collapsed: true }, steps: hideUnread },
   details: {
     page: 'panel',
-    size: TALL,
+    size: HERO,
     notesUi: { collapsed: true },
     steps: async (tab) => {
-      await tab.click('#list [data-action="open"][data-id="web-2"] .title-text', '#d-agent')
+      await tab.click('#list [data-action="open"][data-id="web-7"] .title-text', '#d-agent')
       await tab.waitFor(() => !document.querySelector('#d-agent')?.textContent.includes('Loading'))
-      // Below the fold: a click lands only on what is in view.
-      await tab.call(() => document.querySelector('[data-action="menu"][data-value="send-session"]').scrollIntoView({ block: 'nearest' }))
       await tab.click('[data-action="menu"][data-value="send-session"]')
       await tab.waitFor(() => document.querySelectorAll('.send-pick .menu-list .menu-item').length === 2)
       await tab.fit('.send-pick .menu-list')
+      // The click may have scrolled the page; the header stays level with the other two panels.
+      await tab.call(() => document.querySelectorAll('*').forEach((el) => (el.scrollTop = 0)))
     }
   },
   settings: { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => tab.click('[data-action="settings"]', '.settings') },
@@ -150,13 +147,15 @@ const SCENES = {
   focus: { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => tab.click('[data-action="menu"][data-value="scope"]', '.scope .menu-list') },
   manage: {
     page: 'panel',
-    size: TALL,
-    notesUi: { split: 0.42, selected: 'release' },
+    size: HERO,
+    notesUi: { split: 0.3, selected: 'release' },
     ready: '.note-nav',
     steps: async (tab) => {
       await tab.click('[data-action="settings"]', '.settings')
       await tab.click('[data-action="open-projects"]', '#p-rows .proj-row')
       await tab.click('[data-action="menu"][data-value="proj:Web"]', '.proj-more .menu-list')
+      // The clicks may have scrolled the page itself; the header stays level with the other two panels.
+      await tab.call(() => [document.documentElement, document.body].forEach((el) => (el.scrollTop = 0)))
     }
   },
   'header-300': { page: 'panel', size: [300, 360], notesUi: { collapsed: true } },
@@ -301,6 +300,11 @@ async function followingWeb(tab) {
   await tab.waitFor(() => document.querySelector('.scope-name')?.textContent === 'Web')
 }
 
+/** Takes away the demo's line about the files it could not read. */
+async function hideUnread(tab) {
+  await tab.call(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Show')?.parentElement.remove())
+}
+
 /** The Guide from the header's ? button. */
 async function openGuide(tab) {
   await tab.click('[data-action="guide"]', '.guide')
@@ -390,6 +394,8 @@ async function openChrome() {
     /** A real mouse click in the middle of `selector`; then waits for `ready`, if given. */
     async click(selector, ready) {
       await tab.waitFor((s) => document.querySelector(s), selector)
+      // A click lands only on what is in view.
+      await call((s) => document.querySelector(s).scrollIntoView({ block: 'nearest', inline: 'nearest' }), selector)
       const { x, y } = await center(selector)
       for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
       if (ready) await tab.waitFor((s) => document.querySelector(s), ready)

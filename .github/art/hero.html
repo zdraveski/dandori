@@ -1,32 +1,39 @@
 <!doctype html>
-<!-- The README hero and first catalog screenshot (images/hero-dark.png, hero-light.png): three tall sidebar panels on soft colour, nothing else.
-     make.sh renders it at 1600×1000 ×1.6 (2560×1600, the catalog's largest); the hash picks the theme (#dark or #light). -->
+<!-- The README hero and first catalog screenshot (images/hero-dark.png, hero-light.png): three sidebar panels, one captioned step each.
+     make.sh renders it at 1200×1150 ×1.6 (1920×1840); the hash picks the theme (#dark or #light). Kept narrow so the UI stays readable in a README. -->
 <html>
 <head>
 <meta charset="utf-8" />
 <link rel="stylesheet" href="backdrop.css" />
 <style>
-  html, body { margin: 0; width: 1600px; height: 1000px; overflow: hidden; }
-  body { position: relative; }
+  html, body { margin: 0; width: 1200px; height: 1150px; overflow: hidden; }
+  body { position: relative; font-family: -apple-system, "SF Pro Display", "Segoe UI", system-ui, sans-serif; }
+  .dark { color: #ffffff; }
+  .light { color: #15162b; }
 
-  .panels { position: absolute; inset: 64px 0 0; display: flex; justify-content: center; gap: 40px; }
-  .panel { width: 420px; height: 872px; border-radius: 14px; overflow: hidden; }
-  .dark .panel { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 34px 90px rgba(0, 0, 0, 0.6); }
-  .light .panel { box-shadow: 0 0 0 1px rgba(20, 20, 40, 0.1), 0 26px 70px rgba(40, 40, 80, 0.16); }
+  .panels { position: absolute; inset: 30px 0 0; display: flex; justify-content: center; gap: 30px; }
+  figure { margin: 0; width: 360px; }
+  figcaption { display: flex; align-items: center; justify-content: center; gap: 12px; height: 80px; font-size: 27px; font-weight: 700; letter-spacing: -0.015em; }
+  figcaption i { font-style: normal; font-size: 17px; line-height: 30px; min-width: 46px; border-radius: 999px; text-align: center; }
+  .dark figcaption i { background: #a0a8ff; color: #14153a; }
+  .light figcaption i { background: #4b55c4; color: #ffffff; }
+  .panel { width: 360px; height: 1010px; border-radius: 16px; overflow: hidden; }
+  .dark .panel { box-shadow: 0 0 0 1.5px rgba(190, 196, 255, 0.34), 0 30px 70px rgba(4, 5, 20, 0.7); }
+  .light .panel { box-shadow: 0 0 0 1px rgba(40, 44, 110, 0.16), 0 28px 64px rgba(50, 54, 130, 0.28); }
   .panel img { display: block; width: 100%; }
 </style>
 </head>
 <body>
   <div class="backdrop">
-    <i style="--x: 800px; --y: 1040px; --s: 1100px"></i>
-    <i style="--x: 1450px; --y: 120px; --s: 700px"></i>
-    <i style="--x: 80px; --y: 760px; --s: 620px"></i>
-    <i style="--x: 260px; --y: 40px; --s: 520px"></i>
+    <i style="--x: 600px; --y: 0px; --s: 760px"></i>
+    <i style="--x: 1180px; --y: 520px; --s: 560px"></i>
+    <i style="--x: 20px; --y: 990px; --s: 520px"></i>
+    <i style="--x: 420px; --y: 1170px; --s: 460px"></i>
   </div>
   <div class="panels">
-    <div class="panel"><img data-shot="list" alt="" /></div>
-    <div class="panel"><img data-shot="details" alt="" /></div>
-    <div class="panel"><img data-shot="manage" alt="" /></div>
+    <figure><figcaption><i>1</i>Plan the work</figcaption><div class="panel"><img data-shot="list" alt="" /></div></figure>
+    <figure><figcaption><i>2</i>Hand it to agents</figcaption><div class="panel"><img data-shot="details" alt="" /></div></figure>
+    <figure><figcaption><i>3</i>Keep it in order</figcaption><div class="panel"><img data-shot="manage" alt="" /></div></figure>
   </div>
   <script>
     const theme = location.hash.slice(1) === 'light' ? 'light' : 'dark'

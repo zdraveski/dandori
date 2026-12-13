@@ -1,8 +1,8 @@
 /* The art pages' background: a few large colour fields, blurred into each other, under fine film grain. Put
    <div class="backdrop"><i></i><i></i><i></i><i></i></div> first in <body class="dark|light">, and give each <i> its place with --x, --y, --s. */
 .backdrop { position: absolute; inset: 0; overflow: hidden; }
-.dark .backdrop { background: #0f1012; }
-.light .backdrop { background: #f4f4f7; }
+.dark .backdrop { background: linear-gradient(180deg, #343783 0%, #1b1c44 46%, #0c0d18 100%); }
+.light .backdrop { background: linear-gradient(180deg, #c9cdfb 0%, #e6e8fd 46%, #f7f7fb 100%); }
 
 /* The fields: violet leads, then a second violet, a touch of green and of amber, all muted. */
 .backdrop i {

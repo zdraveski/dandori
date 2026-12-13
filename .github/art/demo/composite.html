@@ -3,26 +3,23 @@
 <html>
 <head>
 <meta charset="utf-8">
+<link rel="stylesheet" href="../backdrop.css">
 <style>
   * { box-sizing: border-box; margin: 0; }
   html, body { width: 1280px; height: 800px; overflow: hidden; }
   body {
-    display: flex; justify-content: center; gap: 40px; padding-top: 54px;
-    background: radial-gradient(900px 420px at 50% 100%, rgba(120,110,200,0.14) 0%, rgba(0,0,0,0) 70%), #0f1012;
-    color: #9a9ba3;
-    font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", system-ui, sans-serif;
+    position: relative; display: flex; justify-content: center; gap: 40px; padding-top: 42px;
+    color: #ffffff;
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   }
-  body.light {
-    background: radial-gradient(900px 420px at 50% 100%, rgba(120,110,200,0.10) 0%, rgba(0,0,0,0) 70%), #f3f3f6;
-    color: #5d616c;
-  }
-  figure { width: 340px; }
+  body.light { color: #15162b; }
+  figure { position: relative; width: 340px; }
   img {
     display: block; width: 340px; height: 648px; border-radius: 14px;
-    box-shadow: 0 0 0 1px rgba(255,255,255,0.10), 0 24px 64px rgba(0,0,0,0.5);
+    box-shadow: 0 0 0 1.5px rgba(190,196,255,0.34), 0 28px 66px rgba(4,5,20,0.7);
   }
-  .light img { box-shadow: 0 0 0 1px rgba(16,17,20,0.08), 0 20px 56px rgba(40,40,70,0.12); }
-  figcaption { margin-top: 22px; text-align: center; font-size: 16px; letter-spacing: -0.01em; }
+  .light img { box-shadow: 0 0 0 1px rgba(40,44,110,0.16), 0 24px 60px rgba(50,54,130,0.26); }
+  figcaption { margin-top: 22px; text-align: center; font-size: 24px; font-weight: 700; letter-spacing: -0.015em; }
 </style>
 </head>
 <body>
@@ -30,7 +27,8 @@
   /** Lays out `cards` ([{ src, caption }]) and resolves once every image has loaded. */
   function layout(theme, cards) {
     document.body.className = theme
-    document.body.innerHTML = cards.map((c) => `<figure><img src="${c.src}" alt=""><figcaption>${c.caption}</figcaption></figure>`).join('')
+    const backdrop = '<div class="backdrop"><i style="--x: 640px; --y: 0px; --s: 720px"></i><i style="--x: 1250px; --y: 430px; --s: 520px"></i><i style="--x: 20px; --y: 720px; --s: 480px"></i><i style="--x: 440px; --y: 860px; --s: 420px"></i></div>'
+    document.body.innerHTML = backdrop + cards.map((c) => `<figure><img src="${c.src}" alt=""><figcaption>${c.caption}</figcaption></figure>`).join('')
     return Promise.all([...document.images].map((img) => img.decode()))
   }
 </script>

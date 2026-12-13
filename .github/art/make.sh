@@ -23,7 +23,7 @@ echo "Writing images"
 node "$art/demo/shoot.mjs" images "$art/demo/captures" "$root/images"
 
 for theme in dark light; do
-  node "$art/demo/shoot.mjs" render "$art/hero.html#$theme" 1600 1000 1.6 "$root/images/hero-$theme.png"
+  node "$art/demo/shoot.mjs" render "$art/hero.html#$theme" 1200 1150 1.6 "$root/images/hero-$theme.png"
 done
 node "$art/demo/shoot.mjs" render "$art/cover.html" 1600 1000 1 "$root/images/cover.png"
 
