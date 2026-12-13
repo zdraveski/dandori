@@ -3310,7 +3310,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       }
       case 'session-split': {
         const workspaceId = startWorkspace()
-        if (!todo || !workspaceId || !reportsEnabled || splittingId) break
+        if (!todo || !workspaceId || !reportsEnabled || startsWorktree(folderInfo?.worktree) || splittingId) break
         const load = agentLoads
         const name = todo.ref || todo.title
         splittingId = todo.id

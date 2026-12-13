@@ -348,6 +348,9 @@ test('the split footer lists the steps there already are and gives one step comm
   assert.ok(footer.includes('- Write the test'))
   assert.ok(!/(done|stuck) AR-1/.test(footer))
   assert.ok(!splitFooter('AR-1', INBOX, []).includes('already'), 'nothing to list')
+  const has = (n: number): string => splitFooter('AR-1', INBOX, Array.from({ length: n }, (_, i) => `s${i}`))
+  assert.match(has(17), /Propose at most 3 steps/)
+  assert.match(has(19), /Propose 1 step /)
 })
 
 test('step lines are read like the other reports: cleaned and cut', () => {

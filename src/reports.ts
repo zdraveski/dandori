@@ -52,10 +52,12 @@ export function reportFooter(ref: string, inbox: string): string {
 
 /** What an agent asked to split a to-do is told: the sub-issues there are (`existing`), and the line that adds one. */
 export function splitFooter(ref: string, inbox: string, existing: readonly string[]): string {
+  const left = STEPS_MAX - existing.length
+  const many = left >= 8 ? '2 to 8 steps' : left === 1 ? '1 step' : `at most ${left} steps`
   return [
     existing.length ? `It has these sub-issues already:\n${existing.map((title) => `- ${title}`).join('\n')}\n` : '',
     'Read the code as needed, change no files.',
-    'Propose 2 to 8 steps that do not repeat existing ones, in order.',
+    `Propose ${many} that do not repeat existing ones, in order.`,
     'Add each step with one command, in order (no single quotes inside titles):',
     `echo 'step ${ref} <title>' >> "${inbox}"`
   ]

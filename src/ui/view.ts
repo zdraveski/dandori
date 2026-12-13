@@ -1972,12 +1972,14 @@ export function detailsAgentHtml(todo: Todo, p: AgentPanel, now: number): string
   const startButton = `<button class="start-btn" type="button" data-action="session-start" data-id="${id}"${p.starting || (!workspace && !fresh) ? ' disabled' : ''}>${PLAY_ICON}${p.starting ? 'Starting…' : fresh ? 'Start in New Worktree' : 'Start in New Session'}</button>`
   const s = p.split
   const splitTitle = `An agent${workspace ? ` in ${workspace.name}` : ''} proposes sub-issues and changes no files`
+  // A split runs in the picked workspace, and New worktree hides that menu.
+  const splitOff = !s ? '' : !s.reports ? 'turn on Agent reports in Settings' : fresh ? 'untick New worktree' : ''
   const split = !s
     ? ''
-    : s.reports
+    : !splitOff
       ? `<button class="split-btn" type="button" data-action="session-split" data-id="${id}" title="${esc(splitTitle)}"${s.busy || !workspace ? ' disabled' : ''}>Split with agent</button>`
       : `<button class="split-btn" type="button" data-action="session-split" data-id="${id}" aria-disabled="true" aria-describedby="split-why">Split with agent</button>`
-  const splitWhy = s && !s.reports ? '<p class="agent-split-why" id="split-why">To split with an agent, turn on Agent reports in Settings.</p>' : ''
+  const splitWhy = splitOff ? `<p class="agent-split-why" id="split-why">To split with an agent, ${splitOff}.</p>` : ''
   const link = menuHtml(
     'link-session',
     `${LINK_ICON}Link a past session`,
