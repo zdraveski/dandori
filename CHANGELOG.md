@@ -4,6 +4,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-13
+
+The first GitHub release. The plugin is the same as 0.7.0, below.
+
+### Fixed
+
+- Two tests that failed on Linux, so the checks pass and a GitHub release can be published.
+
 ## [0.7.0] - 2026-12-13
 
 ### Added
