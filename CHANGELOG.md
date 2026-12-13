@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- **Split with agent** in a to-do’s details: an agent breaks it into sub-issues and changes no files.
+
 ### Changed
 
 - Faster: the panel opens sooner, agent commands answer quicker, and large lists and bulk edits are snappier.

@@ -10,6 +10,7 @@ import {
   asPaste,
   SEND_LEAD,
   handoffText,
+  splitPrompt,
   isStatus,
   isTagColor,
   linkSession,
@@ -84,8 +85,10 @@ import {
   newInstance,
   parseInstance,
   parseReports,
+  STEPS_MAX,
   parseSent,
   reportFooter,
+  splitFooter,
   REPORTS_INSTANCE_KEY,
   REPORTS_SENT_KEY,
   REPORTS_SETTING,
@@ -1214,6 +1217,35 @@ export default function activate(orca: OrcaWorkerApi): void {
       })
     )
     return link(id, { workspaceId, workspace: workspace.name, branch: workspace.branch, agent, terminalId, sessionId: null, state: 'working' })
+  })
+
+  // Asks an agent to split the to-do: it appends a `step` line per sub-issue to the inbox. No session is linked,
+  // the status stays, and no worktree is made. Refused where the agent could not report back.
+  orca.panels.handle('todos.split', async (input) => {
+    const key = idOf(input)
+    const agent = textOf(input, 'agent', 'an agent name, such as "claude" or "codex"')
+    const workspaceId = textOf(input, 'workspaceId', 'a workspace id from workspaces.list')
+    const todo = await todoOf(key)
+    if (todo.parentId) throw invalid('a sub-issue cannot be split; sub-issues go one level deep')
+    if (!(await reportsOn())) throw invalid('Split with agent needs Agent reports: turn it on in Settings')
+    const workspace = (await workspaces()).find((w) => w.id === workspaceId)
+    if (!workspace) throw invalid(`no workspace with id ${workspaceId}; pick one from workspaces.list`)
+    const { folder, localIds, rows } = await codeFolderOf(todo)
+    if (!onThisComputer(rows, workspaceId)) throw invalid(`An agent in ${workspace.name} cannot report back: pick a workspace on this computer`)
+    // Checked before the launch: past the cap every step would be dropped.
+    const titles = childrenOf(await load(), todo.id).map((c) => c.title)
+    if (titles.length >= STEPS_MAX) throw invalid(`this to-do already has ${titles.length} sub-issues; a split adds none past ${STEPS_MAX}`)
+    const inbox = await handOut(todo)
+    if (!inbox) throw invalid('Could not make the agent report folder, so the steps would be lost')
+    await host(
+      `start ${agent} in ${workspace.name}`,
+      orca.host.call('agent.launch', {
+        workspaceId,
+        agent,
+        prompt: splitPrompt(todo, localIds.has(workspaceId) ? folder?.path : null, splitFooter(todo.ref || todo.id, inbox, titles))
+      })
+    )
+    return { id: todo.id }
   })
 
   // For an agent already running in Orca: it passes its ORCA_WORKSPACE_ID and ORCA_TERMINAL_HANDLE.
@@ -2959,7 +2991,12 @@ export default function activate(orca: OrcaWorkerApi): void {
   /** The same, for an agent `here` (on this computer) or not: a new worktree, whose workspace does not exist yet. */
   const footerHere = async (todo: Todo, here: boolean): Promise<string | null> => {
     if (!here || !(await reportsOn())) return null
-    return serial(async () => {
+    const inbox = await handOut(todo)
+    return inbox && reportFooter(todo.ref || todo.id, inbox)
+  }
+  /** Makes the inbox folder, remembers that `todo`'s reports are wanted and starts reading; the inbox, or null when the folder cannot be made. */
+  const handOut = (todo: Todo): Promise<string | null> =>
+    serial(async () => {
       const path = inboxFor(await instanceId())
       try {
         await mkdir(path.slice(0, path.lastIndexOf('/')), { recursive: true })
@@ -2970,9 +3007,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       await orca.storage.set(REPORTS_TODOS_KEY, withSent(parseSent(await orca.storage.get(REPORTS_TODOS_KEY)), todo.id))
       if ((await orca.storage.get(REPORTS_SENT_KEY)) !== true) await orca.storage.set(REPORTS_SENT_KEY, true)
       armReports()
-      return reportFooter(todo.ref || todo.id, path)
+      return path
     })
-  }
   /** This install's random id, made on first use: its report inbox and request folder are under it. Call it inside `serial`. */
   const instanceId = async (): Promise<string> => {
     let id = parseInstance(await orca.storage.get(REPORTS_INSTANCE_KEY))

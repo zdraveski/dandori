@@ -499,6 +499,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** The Send menu's agents, loaded each time it opens; null while loading. */
   let running: RunningAgent[] | null = null
   let sendingId: string | null = null
+  let splittingId: string | null = null
   /** The last send's outcome, a quiet line that fades. */
   let sendNote: SendNote | null = null
   let noteTimer: ReturnType<typeof setTimeout> | undefined
@@ -1227,6 +1228,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
           menu,
           running,
           sending: sendingId === todo.id,
+          split: todo.parentId ? undefined : { reports: reportsEnabled, busy: splittingId === todo.id },
           note: sendNote,
           copied: copied?.what === 'handoff' ? copied.result : null,
           folder: folderInfo?.folder ?? null,
@@ -3303,6 +3305,22 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
             startingId = null
             render()
           })
+        )
+        break
+      }
+      case 'session-split': {
+        const workspaceId = startWorkspace()
+        if (!todo || !workspaceId || !reportsEnabled || splittingId) break
+        const load = agentLoads
+        const name = todo.ref || todo.title
+        splittingId = todo.id
+        render()
+        run(
+          orca.plugin.request('todos.split', { id: todo.id, workspaceId, agent: ui.agent }).finally(() => {
+            splittingId = null
+            render()
+          }),
+          () => load === agentLoads && say(`Agent is splitting ${name}`, false)
         )
         break
       }

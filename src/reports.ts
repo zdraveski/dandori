@@ -1,9 +1,10 @@
 // Agent reports: an agent started on a to-do says by itself that it is done, or stuck on you, with one line
-// appended to an inbox file; the worker reads that file and ticks the to-do or marks it as needing you.
+// appended to an inbox file; the worker reads that file and ticks the to-do or marks it as needing you. An agent
+// asked to split a to-do appends a `step` line per sub-issue the same way.
 // The footer, the report line, the safe read (move the inbox aside, read that, a leftover is read first) and
 // the mixed UTF-8 / UTF-16LE decoding follow csavur/simple-todo (MIT): src/worker/chores.ts (reportFooter,
 // readReports, applyReports) and src/worker/encoding.ts (decodeText). Pure: the panel reads REPORTS_SETTING; the file side is inbox.ts.
-import { ANSWERED_LINE, DONE_BY_MAX, isDone, NEEDS_YOU_LINE, TEXT_MAX, updateTodo, type Todo } from './model'
+import { ANSWERED_LINE, DONE_BY_MAX, edgeOrder, isDone, NEEDS_YOU_LINE, TEXT_MAX, updateTodo, type Todo } from './model'
 import { findByRef } from './refs'
 
 /** The setting that adds the footer and reads the inbox; on by default. */
@@ -21,6 +22,8 @@ export const REPORTS_TODOS_KEY = 'reports.todos'
 export const REPORTS_TODOS_MAX = 500
 /** A report's text is cut to this many characters. */
 export const REPORT_TEXT_MAX = 300
+/** `step` reports add no more once a to-do has this many sub-issues. */
+export const STEPS_MAX = 20
 const REF_LOG_MAX = 40
 
 const INSTANCE = /^[a-z0-9]{16}$/
@@ -47,13 +50,26 @@ export function reportFooter(ref: string, inbox: string): string {
   ].join('\n')
 }
 
-export type Report = { kind: 'done' | 'stuck'; ref: string; text: string }
+/** What an agent asked to split a to-do is told: the sub-issues there are (`existing`), and the line that adds one. */
+export function splitFooter(ref: string, inbox: string, existing: readonly string[]): string {
+  return [
+    existing.length ? `It has these sub-issues already:\n${existing.map((title) => `- ${title}`).join('\n')}\n` : '',
+    'Read the code as needed, change no files.',
+    'Propose 2 to 8 steps that do not repeat existing ones, in order.',
+    'Add each step with one command, in order (no single quotes inside titles):',
+    `echo 'step ${ref} <title>' >> "${inbox}"`
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+export type Report = { kind: 'done' | 'stuck' | 'step'; ref: string; text: string }
 
 /**
- * `done <REF> <text>` or `stuck <REF> <text>`; a list marker before it or a colon after the ref is let pass, and so
+ * `done <REF> <text>`, `stuck <REF> <text>` or `step <REF> <title>`; a list marker before it or a colon after the ref is let pass, and so
  * is a quote around the whole line, which cmd.exe's `echo '…'` writes as it is.
  */
-const REPORT_LINE = /^\s*(?:[-*+]\s+)?(['"]?)(done|stuck)\s+([^\s:'"]+):?(?:\s+(.*?))?(?:\1)?\s*$/i
+const REPORT_LINE = /^\s*(?:[-*+]\s+)?(['"]?)(done|stuck|step)\s+([^\s:'"]+):?(?:\s+(.*?))?(?:\1)?\s*$/i
 /** Control characters (C0, DEL, C1) and the invisible ones that hide or reorder text: zero-width, bidi marks and overrides, byte-order mark. */
 const UNSAFE = /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g
 
@@ -92,8 +108,38 @@ const withLine = (notes: string, line: string): string => {
 }
 
 /**
+ * `todos` with a Backlog sub-issue of `parent` titled `title`, taken as plain text; null when `parent` is itself a
+ * sub-issue, has a sub-issue of that title (in any case, so a line read twice adds one) or has STEPS_MAX of them.
+ */
+const withStep = (todos: readonly Todo[], parent: Todo, title: string, now: number): Todo[] | null => {
+  if (!title || parent.parentId) return null
+  const children = todos.filter((t) => t.parentId === parent.id)
+  const wanted = title.toLowerCase()
+  if (children.length >= STEPS_MAX || children.some((c) => c.title.toLowerCase() === wanted)) return null
+  const step: Todo = {
+    id: `${now.toString(36)}-${newInstance()}`,
+    ref: '',
+    title,
+    status: 'backlog',
+    priority: null,
+    tags: [...parent.tags],
+    description: '',
+    notes: '',
+    links: [],
+    sessions: [],
+    project: parent.project,
+    parentId: parent.id,
+    order: edgeOrder(todos, 'backlog', 'last'),
+    createdAt: now,
+    updatedAt: now,
+    doneAt: null
+  }
+  return [...todos, step]
+}
+
+/**
  * Applies the reports in order: done ticks the to-do done by its agent and adds the text as a note; stuck
- * moves an open to-do to review with a `Needs you:` line. Applying the same report again changes nothing; with `leftover` (lines from a `.taken` a stopped run left), a stuck one whose line you already answered is skipped too.
+ * moves an open to-do to review with a `Needs you:` line; step adds a sub-issue (see withStep). Applying the same report again changes nothing; with `leftover` (lines from a `.taken` a stopped run left), a stuck one whose line you already answered is skipped too.
  * `from.moved` (RefState.moved) lets the address a to-do had before it changed project still find it.
  * A report naming no to-do (by address or id), or one not in `sent` (the to-dos this install handed a
  * footer), changes nothing; its ref comes back in `unknown`.
@@ -114,7 +160,12 @@ export function applyReports(
       unknown.push(report.ref.slice(0, REF_LOG_MAX))
       continue
     }
-    if (report.kind === 'done') {
+    if (report.kind === 'step') {
+      const added = withStep(next, todo, report.text, now)
+      if (!added) continue
+      next = added
+      changed = true
+    } else if (report.kind === 'done') {
       const by = agentOf(todo)
       const notes = report.text ? withLine(todo.notes, `Done by ${by}: ${report.text}`) : todo.notes
       if (isDone(todo) && notes === todo.notes) continue

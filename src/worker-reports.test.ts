@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { afterEach, assert, mockHost, mountWorker, test, type MockHostOptions, type TestWorker } from 'orca/testing'
 import type { Todo } from './model'
-import { inboxOf, reportFooter } from './reports'
+import { inboxOf, reportFooter, splitFooter } from './reports'
 import { REFS_KEY } from './refs'
 import * as workerModule from './worker'
 
@@ -278,4 +278,65 @@ test('a done report on a recurring to-do creates the next one', async () => {
   const all = (await worker.request('todos.list', { filter: 'all' })) as Todo[]
   const next = all.find((t) => t.id !== 'a1')!
   assert.deepEqual([next.status, next.repeat, next.notes, next.doneBy], ['ready', 'daily', '', undefined])
+})
+
+const splitHost = (over: MockHostOptions = {}) =>
+  mockHost({ settings: ON, results: { 'workspace.list': WORKSPACES, 'agent.launch': { terminalId: 'term_1' } }, ...over })
+
+test('Split with agent asks for steps only: no session, no status change, no new worktree; the steps become sub-issues once', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-reports-`)
+  workerModule.reportInbox.home = dir
+  workerModule.reportInbox.ms = 20
+  worker = await mountWorker(workerModule, { host: splitHost() })
+  const parent = (await worker.request('todos.add', { text: 'Fix login +web' })) as Todo
+  await worker.request('todos.add', { text: 'Write the test', parent: parent.id })
+  await worker.request('todos.split', { id: parent.id, workspaceId: 'wt1', agent: 'claude' })
+  const inbox = inboxOf(dir, worker.host.data().storage['reports.instance'] as string)
+  const [launch] = worker.host.callsOf('agent.launch') as { prompt: string; workspaceId: string }[]
+  assert.equal(launch.workspaceId, 'wt1')
+  assert.match(launch.prompt, /do not do it/)
+  assert.ok(launch.prompt.includes(`Dandori to-do ${parent.ref}: Fix login`))
+  assert.ok(launch.prompt.endsWith(splitFooter(parent.ref, inbox, ['Write the test'])), launch.prompt)
+  assert.equal(worker.host.callsOf('workspace.create').length, 0)
+  let [now] = await listed()
+  assert.deepEqual([now.status, now.sessions], [parent.status, []])
+  await writeFile(inbox, `step ${parent.ref} Add the form\nstep ${parent.ref} write the TEST\nstep ${parent.ref} Wire it up\n`)
+  assert.ok(await until(async () => (await listed()).length === 4))
+  const all = await listed()
+  const made = all.filter((t) => ['Add the form', 'Wire it up'].includes(t.title)).sort((a, b) => a.order - b.order)
+  assert.deepEqual(made.map((t) => [t.title, t.parentId, t.status, t.project]), [
+    ['Add the form', parent.id, 'backlog', 'web'],
+    ['Wire it up', parent.id, 'backlog', 'web']
+  ])
+  assert.ok(made.every((t) => /^.+-\d+$/.test(t.ref)), 'each gets an address')
+  ;[now] = all.filter((t) => t.id === parent.id)
+  assert.deepEqual([now.status, now.sessions], [parent.status, []])
+})
+
+test('Split is refused for a sub-issue, with reports off, and in a workspace that cannot report back', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-reports-`)
+  workerModule.reportInbox.home = dir
+  const ssh = { workspaces: [{ ...WORKSPACES.workspaces[0], hostId: 'ssh-1' }], truncated: false }
+  worker = await mountWorker(workerModule, { host: splitHost({ results: { 'workspace.list': ssh, 'agent.launch': { terminalId: 't' } } }) })
+  const parent = (await worker.request('todos.add', { text: 'Parent' })) as Todo
+  const child = (await worker.request('todos.add', { text: 'Child', parent: parent.id })) as Todo
+  const split = (id: string): Promise<unknown> => worker!.request('todos.split', { id, workspaceId: 'wt1', agent: 'claude' })
+  await assert.rejects(split(child.id), /sub-issue/)
+  await assert.rejects(split(parent.id), /this computer/)
+  assert.equal(worker.host.callsOf('agent.launch').length, 0)
+  await worker.deactivate()
+  worker = await mountWorker(workerModule, { host: splitHost({ settings: { 'reports.enabled': false } }) })
+  const other = (await worker.request('todos.add', { text: 'Other' })) as Todo
+  await assert.rejects(split(other.id), /Agent reports/)
+  assert.equal(worker.host.callsOf('agent.launch').length, 0)
+})
+
+test('Split is refused once the to-do has as many sub-issues as a split can fill', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-reports-`)
+  workerModule.reportInbox.home = dir
+  worker = await mountWorker(workerModule, { host: splitHost() })
+  const parent = (await worker.request('todos.add', { text: 'Parent' })) as Todo
+  for (let i = 0; i < 20; i++) await worker.request('todos.add', { text: `Step ${i}`, parent: parent.id })
+  await assert.rejects(worker.request('todos.split', { id: parent.id, workspaceId: 'wt1', agent: 'claude' }), /already has 20/)
+  assert.equal(worker.host.callsOf('agent.launch').length, 0)
 })

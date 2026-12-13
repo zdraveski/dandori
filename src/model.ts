@@ -781,6 +781,11 @@ export function agentPrompt(todo: Todo, folder?: string | null, footer?: string 
   return [folder ? folderLine(folder) : '', todoLine(todo), ...promptDetails(todo), footer ?? ''].filter(Boolean).join('\n\n')
 }
 
+/** What an agent asked to split a to-do is told: not to do it, the to-do as Start gives it, then `footer` (reports.ts splitFooter). */
+export function splitPrompt(todo: Todo, folder: string | null | undefined, footer: string): string {
+  return `Split this Dandori to-do into sub-issues; do not do it.\n\n${agentPrompt(todo, folder, footer)}`
+}
+
 // No `orca plugin dev request` line: a plugin cannot learn its own key or whether it is a development load.
 // So the agent reports back by appending a line to an inbox file the worker reads instead (the `footer`, reports.ts).
 /** What an agent is handed: the address and title, the file in file mode, the description, notes and links, then with `all` its parent or sub-issues; last the report `footer`, when given. */

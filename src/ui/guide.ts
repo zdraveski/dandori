@@ -142,6 +142,7 @@ export const GUIDE_SECTIONS: readonly Section[] = [
     lead: 'Every to-do has an address such as `WEB-12`; click it in the details to copy it. Under **Agent** in the details:',
     items: [
       '**Start in New Session** opens an agent in a workspace with the to-do as its prompt, first its address and title (“Dandori to-do WEB-12: Fix login”).',
+      '**Split with agent** (on a to-do that is not a sub-issue, with **Agent reports** on) has an agent read the code, change no files, and add the steps as sub-issues. It links no session.',
       '**New worktree** (when Orca can create workspaces) starts it instead in a new branch and worktree of the to-do’s Git project, named from the to-do (`web-12-fix-login`), off its default branch. The choice is kept per project.',
       '**Link a past session** ties in one you already ran.',
       '**Send to running agent** types “Work on this to-do:” and pastes the to-do into a running agent’s prompt, so the agent starts on it. An agent in another workspace is shown first.',

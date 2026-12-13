@@ -53,6 +53,7 @@ For agents that read and tick to-dos from a terminal, turn on **Agent CLI** in D
 ### Hand it to agents
 
 - **Agent sessions**: start an agent on a to-do, or let one claim it. The to-do's status follows the agent, and one click takes you back to it.
+- **Split with agent**: an agent reads the code and breaks a to-do into sub-issues, changing no files.
 - **New worktree**: start the agent in a fresh branch and worktree of the to-do's project, named after the to-do.
 - **Notifications**: your desktop tells you when an agent on a to-do needs you, or ticks a to-do done.
 - **Agent reports**: an agent you start on a to-do reports by itself when it is done or stuck, with a one-line summary. Dandori ticks the to-do or marks it as needing you.

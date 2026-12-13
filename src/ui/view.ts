@@ -1902,6 +1902,8 @@ export type AgentPanel = {
   folder?: CodeFolder | null
   /** Start in a new worktree of `project`; absent or null hides it (no `workspace.create`); `reason`: why it is off. */
   worktree?: StartWorktree | null
+  /** Split with agent; absent hides it (a sub-issue). Off while agent reports are (`reports`), `busy` while asking. */
+  split?: { reports: boolean; busy: boolean }
 }
 
 /** The New worktree choice of Start: the Orca project it creates in, or why it cannot, and whether it is chosen. */
@@ -1968,6 +1970,14 @@ export function detailsAgentHtml(todo: Todo, p: AgentPanel, now: number): string
     : `<span class="agent-in">in</span>${menuHtml('workspace', workspaceLabel, items, p.workspaceId ?? '', open('workspace'), active('workspace'), 'workspace-pick', 'Workspace', p.workspaces === null ? 'Loading…' : 'No workspaces open in Orca')}`
   const start = `<div class="agent-start">${menuHtml('agent', esc(agentName(p.agent)), agentItems(), p.agent, open('agent'), active('agent'), 'agent-pick', 'Agent')}${place}</div>${worktreeBox ? `<div class="agent-worktree-row">${worktreeBox}</div>` : ''}`
   const startButton = `<button class="start-btn" type="button" data-action="session-start" data-id="${id}"${p.starting || (!workspace && !fresh) ? ' disabled' : ''}>${PLAY_ICON}${p.starting ? 'Starting…' : fresh ? 'Start in New Worktree' : 'Start in New Session'}</button>`
+  const s = p.split
+  const splitTitle = `An agent${workspace ? ` in ${workspace.name}` : ''} proposes sub-issues and changes no files`
+  const split = !s
+    ? ''
+    : s.reports
+      ? `<button class="split-btn" type="button" data-action="session-split" data-id="${id}" title="${esc(splitTitle)}"${s.busy || !workspace ? ' disabled' : ''}>Split with agent</button>`
+      : `<button class="split-btn" type="button" data-action="session-split" data-id="${id}" aria-disabled="true" aria-describedby="split-why">Split with agent</button>`
+  const splitWhy = s && !s.reports ? '<p class="agent-split-why" id="split-why">To split with an agent, turn on Agent reports in Settings.</p>' : ''
   const link = menuHtml(
     'link-session',
     `${LINK_ICON}Link a past session`,
@@ -1997,5 +2007,5 @@ export function detailsAgentHtml(todo: Todo, p: AgentPanel, now: number): string
   const where = p.folder && !fresh
     ? `<p class="agent-folder" title="${esc(p.folder.path)}"><span class="agent-folder-label">${workspace ? `Opens in ${esc(workspace.name)} · works in` : 'Works in'}</span> <span class="agent-folder-path" dir="rtl"><bdi>${esc(shortPath(p.folder.path))}</bdi></span></p>`
     : ''
-  return `${sessions}${start}<div class="agent-actions">${startButton}${link}</div>${where}<div class="agent-handoff">${send}${copy}</div>${note}`
+  return `${sessions}${start}<div class="agent-actions">${startButton}${split}${link}</div>${splitWhy}${where}<div class="agent-handoff">${send}${copy}</div>${note}`
 }

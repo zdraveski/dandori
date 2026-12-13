@@ -1,10 +1,13 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { assert, test } from 'orca/testing'
-import { agentPrompt, handoffText, NEEDS_YOU_LINE, needsYou, TEXT_MAX, type Session, type Todo } from './model'
+import { addTodo, agentPrompt, handoffText, NEEDS_YOU_LINE, needsYou, TEXT_MAX, type Session, type Todo } from './model'
 import { INBOX_READ_MAX, inboxFiles, readInbox } from './inbox'
 import {
   applyReports,
+  splitFooter,
+  STEPS_MAX,
+  type Report,
   decodeText,
   inboxOf,
   newInstance,
@@ -334,4 +337,59 @@ test('an inbox past INBOX_READ_MAX: only its whole lines in the first INBOX_READ
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('the split footer lists the steps there already are and gives one step command, with no done or stuck line', () => {
+  const footer = splitFooter('AR-1', INBOX, ['Write the test'])
+  assert.ok(footer.includes(`echo 'step AR-1 <title>' >> "${INBOX}"`))
+  assert.match(footer, /change no files/)
+  assert.match(footer, /2 to 8 steps/)
+  assert.match(footer, /no single quotes/)
+  assert.ok(footer.includes('- Write the test'))
+  assert.ok(!/(done|stuck) AR-1/.test(footer))
+  assert.ok(!splitFooter('AR-1', INBOX, []).includes('already'), 'nothing to list')
+})
+
+test('step lines are read like the other reports: cleaned and cut', () => {
+  assert.deepEqual(parseReports(`step AR-1 Add‮ the\x07 form\n'step AR-1 quoted' \r\n`), [
+    { kind: 'step', ref: 'AR-1', text: 'Add the form' },
+    { kind: 'step', ref: 'AR-1', text: 'quoted' }
+  ])
+  assert.equal(parseReports(`step AR-1 ${'a'.repeat(2000)}`)[0].text.length, REPORT_TEXT_MAX)
+})
+
+const parentTodo = (over: Partial<Todo> = {}): Todo => ({ ...addTodo([], 'Parent', 1, 'p')!, ref: 'AR-1', project: 'web', tags: ['ui'], ...over })
+const steps = (...titles: string[]): Report[] => titles.map((text) => ({ kind: 'step', ref: 'AR-1', text }))
+
+test('a step makes a Backlog sub-issue in the parent’s project, in file order, its title as plain text', () => {
+  const parent = parentTodo()
+  const { todos, changed } = applyReports([parent], steps('Fix #auth !high +nova due:fri', 'Second', ''), 9, new Set(['p']))
+  assert.equal(changed, true)
+  const made = todos.slice(1)
+  assert.deepEqual(made.map((t) => t.title), ['Fix #auth !high +nova due:fri', 'Second'])
+  for (const t of made) {
+    assert.deepEqual([t.parentId, t.status, t.project, t.priority, t.due, t.tags], ['p', 'backlog', 'web', null, undefined, ['ui']])
+  }
+  assert.ok(made[0].order < made[1].order)
+  assert.notEqual(made[0].id, made[1].id)
+  assert.deepEqual(todos[0], parent, 'the parent is left alone')
+})
+
+test('a step read again, or one the parent already has in any case, adds nothing', () => {
+  const sent = new Set(['p'])
+  const once = applyReports([parentTodo()], steps('Second', 'SECOND'), 9, sent)
+  assert.equal(once.todos.length, 2)
+  const twice = applyReports(once.todos, steps('second'), 20, sent)
+  assert.deepEqual([twice.changed, twice.todos.length], [false, 2])
+})
+
+test('no step for a to-do not handed a footer, for a sub-issue, or past 20 sub-issues', () => {
+  const parent = parentTodo()
+  const none = applyReports([parent], steps('One'), 9, new Set())
+  assert.deepEqual([none.changed, none.unknown], [false, ['AR-1']])
+  const child = parentTodo({ id: 'c', ref: 'AR-1', parentId: 'x' })
+  assert.equal(applyReports([child], steps('One'), 9, new Set(['c'])).changed, false)
+  const many = applyReports([parent], steps(...Array.from({ length: 25 }, (_, i) => `Step ${i}`)), 9, new Set(['p']))
+  assert.equal(many.todos.length, 1 + STEPS_MAX)
+  assert.equal(STEPS_MAX, 20)
 })

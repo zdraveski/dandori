@@ -1657,3 +1657,15 @@ test('the details have a Waiting on property with named fields and Clear', () =>
   assert.match(html, /data-action="wait-clear"[^>]*>Clear wait<\/button>/)
   assert.match(html, /<p id="d-wait-error" class="error" role="alert" hidden><\/p>/)
 })
+
+test('details: Split with agent sits after Start, is off with a reason when agent reports are off, and busy while it runs', () => {
+  const t = todo({ id: 'a' })
+  assert.ok(!detailsAgentHtml(t, panel({}), 0).includes('session-split'), 'not asked for: a sub-issue shows none')
+  const on = detailsAgentHtml(t, panel({ split: { reports: true, busy: false } }), 0)
+  assert.match(on, /Start in New Session<\/button><button class="split-btn" type="button" data-action="session-split" data-id="a" title="[^"]*web[^"]*">Split with agent<\/button>/)
+  const off = detailsAgentHtml(t, panel({ split: { reports: false, busy: false } }), 0)
+  assert.match(off, /data-action="session-split" data-id="a" aria-disabled="true" aria-describedby="split-why"/)
+  assert.match(off, /id="split-why">[^<]*Agent reports[^<]*</)
+  assert.match(detailsAgentHtml(t, panel({ split: { reports: true, busy: true } }), 0), /data-action="session-split"[^>]* disabled>/)
+  assert.match(detailsAgentHtml(t, panel({ workspaceId: null, split: { reports: true, busy: false } }), 0), /data-action="session-split"[^>]* disabled>/)
+})

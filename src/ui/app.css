@@ -3302,6 +3302,31 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   stroke: none;
 }
 
+.split-btn {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.split-btn:hover:not(:disabled, [aria-disabled='true']) {
+  background: var(--hover);
+}
+
+.split-btn:disabled,
+.split-btn[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.agent-split-why {
+  color: var(--text-3);
+  font-size: 12px;
+}
+
 .link-pick .menu-button-label {
   display: inline-flex;
   align-items: center;
