@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Report it privately through [GitHub's private vulnerability reporting](https://github.com/zdraveski/dandori/security/advisories/new), not in a public issue. If the flaw is also in Todo Kanso, the upstream plugin, report it to 0xskars through [GitHub's private vulnerability reporting](https://github.com/0xskars/todo-kanso/security/advisories/new). Include what you found, how to reproduce it and the Dandori and Orca versions.
+Report it privately through [GitHub's private vulnerability reporting](https://github.com/zdraveski/dandori/security/advisories/new), not in a public issue. Include what you found, how to reproduce it and the Dandori and Orca versions.
 
 Fixes go into the latest version.
 

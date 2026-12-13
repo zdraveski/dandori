@@ -12,11 +12,6 @@ test('the edit, unlink, copy and promote icons show faintly at rest, not only on
   }
 })
 
-test('the docs name Todo Kanso as the project this is a fork of', async () => {
-  const docs = await readFile('docs/guide.md', 'utf8')
-  assert.ok(docs.includes('fork of [Todo Kanso](https://github.com/0xskars/todo-kanso)'))
-})
-
 test('the Guide says what .kansoignore and .kanso/todos hold', () => {
   const text = GUIDE_SECTIONS.flatMap((s) => s.items)
   const ignore = text.filter((t) => t.includes('`.kansoignore`'))

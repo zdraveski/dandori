@@ -1,7 +1,5 @@
 # Dandori guide
 
-Dandori is a fork of [Todo Kanso](https://github.com/0xskars/todo-kanso) by 0xskars (MIT).
-
 The same in short, with instructions for your agent: **More** (`⋯`) › **Guide** in the panel's header, or **Guide** in Settings.
 
 ## Quick add

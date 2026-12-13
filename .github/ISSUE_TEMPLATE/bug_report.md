@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Something in Todo Kanso does not work as expected
+about: Something in Dandori does not work as expected
 labels: bug
 ---
 
@@ -14,7 +14,7 @@ labels: bug
 
 
 **Versions**
-- Todo Kanso:
+- Dandori:
 - Orca (`orca --version`):
 - OS:
 

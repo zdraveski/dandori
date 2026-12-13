@@ -79,7 +79,7 @@ For collaborators:
 
 ## Forks
 
-Todo Kanso is MIT licensed: you may fork it, change it and publish your own version. A fork cannot change this repository. If you publish a fork as an Orca plugin, give it its own name and `id` so it is not mistaken for Todo Kanso.
+Dandori is MIT licensed: you may fork it, change it and publish your own version. A fork cannot change this repository. If you publish a fork as an Orca plugin, give it its own name and `id` so it is not mistaken for Dandori.
 
 ## Releases
 

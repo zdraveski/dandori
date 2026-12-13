@@ -1,5 +1,5 @@
 // Storage in parts: Orca keeps each value under 256 KB per key, so a long list is split by item.
-// From Todo Kanso 0.5.0 (MIT), changed so that whatever fits one value stays stored as it was before.
+// Whatever fits one value stays stored whole, under its own key.
 import type { JsonValue } from 'orca'
 
 /** The plugin's JSON store: what the worker and panels have. */

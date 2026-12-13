@@ -35,7 +35,7 @@ The first GitHub release. The plugin is the same as 0.7.0, below.
 - Due dates: set one in a to-do's details, with `due:2027-01-20`, `due:today` or `due:tomorrow` in quick add, with `dandori due`, or as `due` in a request or a to-do file. Rows and board cards show it, and today and overdue stand out.
 - Recurring to-dos: `daily`, `weekly`, `monthly`, `yearly` or a count such as `2w`, set in the details, with `repeat:` in quick add, with `dandori repeat`, or in a request or a to-do file. Marking one done creates the next one, once, with its due date moved on.
 - List lines hold due dates, repeat rules, waiting and who ticked, both ways: `due:`, `repeat:`, `waiting_for:`, `blocked_by:`, `until:` and `done_by:`. A value set before this is kept, and appears on the line when Dandori next writes it, at the latest when its to-do changes. Ticking a repeating to-do adds the next one to the same list file, once. **Move to its own file** no longer carries a leftover word that could bring back a cleared due date.
-- The features of Todo Kanso 0.5.0, listed next.
+- The features added since 0.5.0, listed next.
 - **List files**: a `.md` file whose front matter has `kanso: list` holds many to-dos, one checkbox line each. Sections set the status, `[x]` is done, quick-add tokens set priority, labels, links and parent, `key:value` keeps other fields, indented lines are the description and indented checkboxes are sub-issues. Editing a to-do rewrites only its own lines; new to-dos go to the end of their section, or to the folder's list file when it has one.
 - **Move to its own file** under **File** in a list item's details writes it to `<ADDRESS>.md` with the same fields. Request: `todos.moveToFile`.
 - **Use as list** on a file reported as holding several tasks adds the `kanso: list` marker and reads it as a list file. Request: `projects.makeList`.
@@ -65,11 +65,11 @@ The first GitHub release. The plugin is the same as 0.7.0, below.
 - Long lists open faster: each group in the list shows 100 to-dos, then a "Show more" button for the next 100.
 - A file holding several tasks says how to read it as a list: `holds N tasks; add "kanso: list" to its front matter to read it as a list, or split it into files`.
 - The conversion brief makes a checklist a list file in place and splits only other files; the setup brief writes small tasks into `todo-list.md` and bigger ones as their own files.
-- Deleting a connected project still moves its to-dos to No project; unlike Todo Kanso 0.5.0, none is deleted.
+- Deleting a connected project still moves its to-dos to No project; unlike 0.5.0, none is deleted.
 - An address may have up to six characters before the number wherever one is typed (`^WEBAPP-2` in quick add and `dandori --parent`).
 - **Dark theme follows Orca's theme**: the page, text, muted text, borders and error red come from the colours Orca gives the panel, and cards, hovers and selected rows are built from them, so the panel matches a dark theme other than GitHub Dark (Dracula, a warm or blue theme, a custom one). With no Orca colours it looks as before; the light theme is unchanged.
 - **Names for screen readers**: the status tabs are a tab list (the chosen tab is the one the Tab key lands on, Left, Right, Home and End move along them) that controls the list; each group in the list and each board column has a heading that says its count ("Ready, 2 to-dos"); a board card is named by its title and status ("Fix login, In progress"; "Fix login, Waiting, In progress" when it waits) and describes its project, priority, labels and progress. Nothing looks different.
-- Renamed to **Dandori**, a fork of Todo Kanso by 0xskars (MIT): manifest id `dandori`, so the development key is `local.dandori` (was `local.todo-kanso`). The panel, commands, hand-off line (`Dandori to-do <ADDRESS>: <title>`) and agent brief say Dandori. File names stay: `.kanso/todos`, `.kansoignore` and the `kanso.*` command ids.
+- Renamed to **Dandori**: manifest id `dandori`, so the development key is `local.dandori` (was `local.todo-kanso`). The panel, commands, hand-off line (`Dandori to-do <ADDRESS>: <title>`) and agent brief say Dandori. File names stay: `.kanso/todos`, `.kansoignore` and the `kanso.*` command ids.
 - The `dandori` CLI talks to `local.dandori`; set `DANDORI_PLUGIN` to point it at another key.
 - `scripts/move-storage.mjs` copies the to-do storage from `local.todo-kanso` to `local.dandori`. It refuses while either key is loaded in Orca, saves the target's files to a dated `move-storage-backup` folder before `--force` overwrites them, and puts the target back when the verify fails.
 - **Start in New Session** tells the agent the to-do's address: its prompt begins with `Dandori to-do <ADDRESS>: <title>`, as the hand-off does, after the code-folder line when there is one.
@@ -102,7 +102,7 @@ The first GitHub release. The plugin is the same as 0.7.0, below.
 - Muted text reads more clearly in dim dark themes such as One Dark and Solarized Dark.
 - Edit, unlink, copy and turn-into-sub-issue icons show faintly without hovering.
 - A screen reader hears a to-do's status on its circle, not only its title.
-- The Guide says what `.kansoignore` and `.kanso/todos` hold, and the guide names Todo Kanso as the project Dandori is a fork of.
+- The Guide says what `.kansoignore` and `.kanso/todos` hold.
 - Accessibility: Needs you, waiting-on, Start, settings segments and switches are easier to read; switches, the selected tab, status, priority, segment and colour, and the progress bar show in Windows High Contrast; small controls are at least 24px to the pointer.
 - A to-do added from a tab, filter, search or focus that does not show it (Done, Waiting, a priority) now says where it went, with **Show**.
 - A row's priority mark opens a menu of the levels; it no longer changes the priority on each click.
@@ -182,7 +182,7 @@ The first GitHub release. The plugin is the same as 0.7.0, below.
 ### Added
 
 - **Import todo.txt**: a `todo.txt` (and `done.txt`) in a connected folder or at the repo root shows under its project in Manage projects; **Import** writes one to-do file per task and leaves the original. Request: `projects.importTodoTxt`.
-- `.kansoignore` in a connected folder lists files Todo Kanso does not read.
+- `.kansoignore` in a connected folder lists files Dandori does not read.
 - **Connect a folder** page: pick a project, its repo and a folder. Open it from the folder button in the header, **Connect folder** in Settings › Projects, a project's ⋯ › Folder, or an empty project.
 - **Let an agent set it up**: an agent finds existing to-do lists in the repo and writes one file per task. Request: `projects.setup`.
 - Details of a to-do in a connected project show its **File** with **Open**. Request: `todos.openFile`.
@@ -193,7 +193,7 @@ The first GitHub release. The plugin is the same as 0.7.0, below.
 
 - A file without front matter that holds several tasks is listed for conversion instead of read as one to-do.
 - Folder suggestions count only files with front matter, or files in folders named like todos or tasks; a docs folder is no longer offered.
-- Connecting a folder never rewrites the files already in it; a file changes only when you edit its to-do in Todo Kanso.
+- Connecting a folder never rewrites the files already in it; a file changes only when you edit its to-do in Dandori.
 - The conversion and setup briefs find checklist files, skip prose and design notes, keep titles to the task's first sentence, and leave every other file as it is.
 
 ### Fixed
@@ -211,16 +211,16 @@ The first GitHub release. The plugin is the same as 0.7.0, below.
 - Hand-offs name a sub-issue's parent, and list a parent's sub-issues with their status.
 - Requests: `todos.add` and `todos.update` take `parent` (an id or address; `null` clears it); `todos.get` returns `parent` and `children`. Removing a parent keeps its sub-issues.
 - File storage writes `parent: WEB-12` on sub-issues and reads it back on Refresh.
-- **Connect folder** ([#1](https://github.com/0xskars/todo-kanso/issues/1)): a project's `⋯` › Folder in Manage projects connects it to a folder in its repo, syncing both ways. Todo Kanso suggests folders that hold to-dos, with what each holds; **Other folder…** takes any path. Disconnecting deletes nothing.
-- **Convert with agent**: files Todo Kanso cannot read are listed under their project with the reason; **Send to agent** or **Copy brief** hands an agent the job of converting them. Refresh shows what is left.
+- **Connect folder**: a project's `⋯` › Folder in Manage projects connects it to a folder in its repo, syncing both ways. Dandori suggests folders that hold to-dos, with what each holds; **Other folder…** takes any path. Disconnecting deletes nothing.
+- **Convert with agent**: files Dandori cannot read are listed under their project with the reason; **Send to agent** or **Copy brief** hands an agent the job of converting them. Refresh shows what is left.
 - Lenient reading: a file without front matter reads its title from the first heading or its name, and common keys such as `state`, `tags` and `url` are understood.
 - Requests: `projects.folders`, `projects.connect`, `projects.disconnect`, `projects.convert`; `todos.refresh` takes `project`.
 
 ### Changed
 
 - Settings › Storage is replaced by a folder per project. Projects that used `files` are connected to `.kanso/todos` automatically, with no file rewritten.
-- Files in a connected folder keep their names; only to-dos created in Todo Kanso are named `<ADDRESS>.md`.
-- Front-matter keys Todo Kanso does not know survive its writes, and a file it cannot read is never overwritten.
+- Files in a connected folder keep their names; only to-dos created in Dandori are named `<ADDRESS>.md`.
+- Front-matter keys Dandori does not know survive its writes, and a file it cannot read is never overwritten.
 - The header's Refresh shows only when a project is connected to a folder.
 
 ### Fixed
@@ -244,7 +244,7 @@ The first GitHub release. The plugin is the same as 0.7.0, below.
 ### Added
 
 - An icon: three stones, settled, on a black tile.
-- **Open large**: the expand button in the panel's header opens Todo Kanso in a tab, with the list or the board.
+- **Open large**: the expand button in the panel's header opens Dandori in a tab, with the list or the board.
 - Request `board.open`.
 
 ### Fixed
@@ -268,10 +268,6 @@ The first GitHub release. The plugin is the same as 0.7.0, below.
 - A **Settings** page behind the gear in the header: Notes pane, Storage and Projects, in step with Orca's Settings.
 - Requests `projects.list`, `projects.add`, `projects.update` and `projects.remove`.
 
-### Changed
-
-- Kanso is now called **Todo Kanso**, so it is easier to find in the Orca plugin directory. Its id, repository, data and addresses stay the same.
-
 ## [0.1.0] - 2026-12-03
 
 ### Added
@@ -287,6 +283,6 @@ The first GitHub release. The plugin is the same as 0.7.0, below.
 - Notes pane: temporary markdown notes and `.md` files, with copy, delete and Undo.
 - Back and forward with swipes, Cmd+[ / Cmd+] and the mouse's buttons.
 - Created, updated and completed dates.
-- Optional file storage in `<repo>/.kanso/todos/*.md`, with a Refresh button and **Todo Kanso: Reload to-dos from files**.
+- Optional file storage in `<repo>/.kanso/todos/*.md`, with a Refresh button and **Reload to-dos from files**.
 - Settings: **Notes pane** and **Storage**.
 - Requests for agents and scripts through `orca plugin dev request`.

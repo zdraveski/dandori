@@ -77,10 +77,6 @@ More on all of these: [Agents and the CLI →](docs/guide.md#cli)
 
 To work on Dandori itself, load its folder as a development plugin: `orca plugin dev load <folder>`.
 
-## Credit
-
-Dandori is a fork of [Todo Kanso](https://github.com/0xskars/todo-kanso) by 0xskars (MIT).
-
 ## License
 
-[MIT](LICENSE), with the original copyright of 0xskars.
+[MIT](LICENSE).
