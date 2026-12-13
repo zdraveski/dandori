@@ -202,7 +202,7 @@ Object.assign(globalThis, {
       set: async (key: string, value: unknown) => void (settings[key] = value),
       onDidChange: () => quiet
     },
-    plugin: { request: async (name: string, input: Record<string, unknown> = {}) => structuredClone(replies[name] ? await replies[name](input) : (requests[name] ?? null)) },
+    plugin: { on: () => quiet, request: async (name: string, input: Record<string, unknown> = {}) => structuredClone(replies[name] ? await replies[name](input) : (requests[name] ?? null)) },
     // Orca names the focused workspace to each new subscriber: web, on its feature branch.
     on: (event: string, handler: (payload: unknown) => void) => {
       if (event === 'workspace.changed') setTimeout(() => handler({ context: { workspaceId: 'ws-web', branch: 'feat/login', displayName: 'web', terminals: [{ id: 'term-claude' }] } }))

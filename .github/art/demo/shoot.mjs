@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+const CHROME = process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../../..')
 const THEMES = ['dark', 'light']
@@ -116,6 +116,13 @@ const SCENES = {
   },
   board: { page: 'board', size: [1280, 800] },
   list: { page: 'panel', size: TALL, notesUi: { split: 0.35 } },
+  // The cover's panel: the whole Active list, without the demo's line about files it could not read.
+  cover: {
+    page: 'panel',
+    size: TALL,
+    notesUi: { collapsed: true },
+    steps: (tab) => tab.call(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Show')?.parentElement.remove())
+  },
   details: {
     page: 'panel',
     size: TALL,
@@ -123,6 +130,8 @@ const SCENES = {
     steps: async (tab) => {
       await tab.click('#list [data-action="open"][data-id="web-2"] .title-text', '#d-agent')
       await tab.waitFor(() => !document.querySelector('#d-agent')?.textContent.includes('Loading'))
+      // Below the fold: a click lands only on what is in view.
+      await tab.call(() => document.querySelector('[data-action="menu"][data-value="send-session"]').scrollIntoView({ block: 'nearest' }))
       await tab.click('[data-action="menu"][data-value="send-session"]')
       await tab.waitFor(() => document.querySelectorAll('.send-pick .menu-list .menu-item').length === 2)
       await tab.fit('.send-pick .menu-list')

@@ -1,4 +1,4 @@
-<!-- The plugin icon (images/icon.png): three stones, settled: a wide charcoal base, porcelain, and a small charcoal stone on top. Kanso, and a short list. make.sh renders it. -->
+<!-- The plugin icon (images/icon.png): three staggered bars, a plan in order: charcoal, porcelain, charcoal. The sidebar icon in orca-plugin.json has the same shape. make.sh renders it. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
     <radialGradient id="tile" cx="0.5" cy="0.08" r="1.05">
@@ -14,39 +14,14 @@
       <feFlood flood-color="#000" flood-opacity="0.7" /><feComposite in2="b" operator="in" result="s" />
       <feMerge><feMergeNode in="s" /><feMergeNode in="SourceGraphic" /></feMerge>
     </filter>
-    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="22" /></filter>
-    <filter id="inner" x="-10%" y="-10%" width="120%" height="120%">
-      <feGaussianBlur in="SourceAlpha" stdDeviation="10" /><feOffset dy="-14" />
-      <feComposite in2="SourceAlpha" operator="arithmetic" k2="-1" k3="1" result="cut" />
-      <feFlood flood-color="#000" flood-opacity="0.45" /><feComposite in2="cut" operator="in" result="shade" />
-      <feMerge><feMergeNode in="SourceGraphic" /><feMergeNode in="shade" /></feMerge>
-    </filter>
-    <filter id="soft"><feGaussianBlur stdDeviation="6" /></filter>
-    <radialGradient id="eG" cx="0.32" cy="0.22" r="0.95">
-      <stop offset="0" stop-color="#9be3b4" /><stop offset="0.5" stop-color="#4fa877" /><stop offset="1" stop-color="#1f5a37" /></radialGradient><radialGradient id="eY" cx="0.32" cy="0.22" r="0.95">
-      <stop offset="0" stop-color="#ffe7a0" /><stop offset="0.5" stop-color="#e2b84a" /><stop offset="1" stop-color="#8a6414" /></radialGradient><radialGradient id="eA" cx="0.32" cy="0.22" r="0.95">
-      <stop offset="0" stop-color="#c9cdff" /><stop offset="0.5" stop-color="#7c85e8" /><stop offset="1" stop-color="#3a3f9c" /></radialGradient><linearGradient id="silver" x1="0" y1="0" x2="0.3" y2="1">
-      <stop offset="0" stop-color="#ffffff" /><stop offset="0.35" stop-color="#d9dbe0" /><stop offset="0.7" stop-color="#9a9ca4" /><stop offset="1" stop-color="#e8e9ec" /></linearGradient>
-    <linearGradient id="spec" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#fff" stop-opacity="0.75" /><stop offset="1" stop-color="#fff" stop-opacity="0" /></linearGradient>
-    <clipPath id="cL"><circle cx="430" cy="512" r="236" /></clipPath>
-    <clipPath id="cR"><circle cx="594" cy="512" r="236" /></clipPath>
-    <linearGradient id="satinG" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#5fb985" /><stop offset="1" stop-color="#245c3b" /></linearGradient>
-    <linearGradient id="satinGd" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#2f6b48" /><stop offset="1" stop-color="#0f2a1b" /></linearGradient>
-    <linearGradient id="satinY" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#f1d27a" /><stop offset="1" stop-color="#b88a1c" /></linearGradient>
-    <linearGradient id="gold" x1="0" y1="0" x2="0.4" y2="1">
-      <stop offset="0" stop-color="#fff1c4" /><stop offset="0.3" stop-color="#e2b84a" /><stop offset="0.65" stop-color="#9a7116" /><stop offset="1" stop-color="#f0d690" /></linearGradient>
-    <linearGradient id="pearl" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#f4f4f6" /><stop offset="1" stop-color="#9c9ea6" /></linearGradient>
-    <linearGradient id="char" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#4a4c53" /><stop offset="1" stop-color="#1b1c20" /></linearGradient>
-    <radialGradient id="goldGlow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#f6d887" stop-opacity="0.9" /><stop offset="1" stop-color="#e2b84a" stop-opacity="0.25" /></radialGradient>
-    <clipPath id="eL"><circle cx="446" cy="512" r="196" /></clipPath>
-    <clipPath id="eR"><circle cx="578" cy="512" r="196" /></clipPath>
     <linearGradient id="charS" x1="0.15" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#55575f" /><stop offset="0.45" stop-color="#2a2b31" /><stop offset="1" stop-color="#121316" /></linearGradient>
     <linearGradient id="pearlS" x1="0.2" y1="0" x2="0.65" y2="1"><stop offset="0" stop-color="#fbfbfc" /><stop offset="0.55" stop-color="#d6d7dc" /><stop offset="1" stop-color="#8f9199" /></linearGradient>
-    <radialGradient id="contact" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#000" stop-opacity="0.75" /><stop offset="1" stop-color="#000" stop-opacity="0" /></radialGradient>
-    <linearGradient id="sheenS" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.55" /><stop offset="1" stop-color="#fff" stop-opacity="0" /></linearGradient>
   </defs>
   <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)" />
-  <g clip-path="url(#tileclip)"><g filter="url(#drop)"><defs><clipPath id="sb"><path d="M237.0 683.7 C237.0 598.9 325.0 573.6 490.0 573.6 C677.0 573.6 787.0 609.7 787.0 678.3 C787.0 736.0 655.0 754.0 523.0 754.0 C347.0 754.0 237.0 739.6 237.0 683.7 Z" /></clipPath></defs><path d="M237.0 683.7 C237.0 598.9 325.0 573.6 490.0 573.6 C677.0 573.6 787.0 609.7 787.0 678.3 C787.0 736.0 655.0 754.0 523.0 754.0 C347.0 754.0 237.0 739.6 237.0 683.7 Z" fill="url(#charS)" /><g clip-path="url(#sb)"><ellipse cx="480" cy="609.6958944834404" rx="220.0" ry="48.71084894711086" fill="url(#sheenS)" opacity="0.28" filter="url(#soft)" /></g><path d="M237.0 683.7 C237.0 598.9 325.0 573.6 490.0 573.6 C677.0 573.6 787.0 609.7 787.0 678.3 C787.0 736.0 655.0 754.0 523.0 754.0 C347.0 754.0 237.0 739.6 237.0 683.7 Z" fill="none" stroke="#fff" stroke-opacity="0.2" stroke-width="1.5" /><ellipse cx="505" cy="588" rx="150" ry="22" fill="url(#contact)" opacity="1.0" /><defs><clipPath id="sm"><path d="M350.0 537.6 C350.0 485.0 431.0 469.3 521.0 469.3 C623.0 469.3 650.0 491.7 650.0 534.2 C650.0 570.1 578.0 581.3 489.5 581.3 C410.0 581.3 350.0 572.3 350.0 537.6 Z" /></clipPath></defs><path d="M350.0 537.6 C350.0 485.0 431.0 469.3 521.0 469.3 C623.0 469.3 650.0 491.7 650.0 534.2 C650.0 570.1 578.0 581.3 489.5 581.3 C410.0 581.3 350.0 572.3 350.0 537.6 Z" fill="url(#pearlS)" /><g clip-path="url(#sm)"><ellipse cx="470" cy="494" rx="120" ry="30" fill="url(#sheenS)" opacity="0.5" filter="url(#soft)" /></g><path d="M350.0 537.6 C350.0 485.0 431.0 469.3 521.0 469.3 C623.0 469.3 650.0 491.7 650.0 534.2 C650.0 570.1 578.0 581.3 489.5 581.3 C410.0 581.3 350.0 572.3 350.0 537.6 Z" fill="none" stroke="#fff" stroke-opacity="0.35" stroke-width="1.5" /><ellipse cx="515" cy="468" rx="92" ry="14" fill="url(#contact)" opacity="0.8" /><defs><clipPath id="st"><path d="M430.0 431.7 C430.0 396.9 456.4 386.6 509.2 386.6 C569.0 386.6 606.0 401.4 606.0 429.5 C606.0 453.2 563.8 460.6 522.4 460.6 C465.2 460.6 430.0 454.6 430.0 431.7 Z" /></clipPath></defs><path d="M430.0 431.7 C430.0 396.9 456.4 386.6 509.2 386.6 C569.0 386.6 606.0 401.4 606.0 429.5 C606.0 453.2 563.8 460.6 522.4 460.6 C465.2 460.6 430.0 454.6 430.0 431.7 Z" fill="url(#charS)" /><g clip-path="url(#st)"><ellipse cx="506" cy="404" rx="70" ry="18" fill="url(#sheenS)" opacity="0.3" filter="url(#soft)" /></g><path d="M430.0 431.7 C430.0 396.9 456.4 386.6 509.2 386.6 C569.0 386.6 606.0 401.4 606.0 429.5 C606.0 453.2 563.8 460.6 522.4 460.6 C465.2 460.6 430.0 454.6 430.0 431.7 Z" fill="none" stroke="#fff" stroke-opacity="0.25" stroke-width="1.5" /></g></g>
+  <g clip-path="url(#tileclip)"><g filter="url(#drop)">
+    <rect x="212" y="608" width="360" height="112" rx="56" fill="url(#charS)" stroke="#fff" stroke-opacity="0.2" stroke-width="1.5" />
+    <rect x="332" y="456" width="360" height="112" rx="56" fill="url(#pearlS)" stroke="#fff" stroke-opacity="0.35" stroke-width="1.5" />
+    <rect x="452" y="304" width="360" height="112" rx="56" fill="url(#charS)" stroke="#fff" stroke-opacity="0.25" stroke-width="1.5" />
+  </g></g>
   <rect x="101" y="101" width="822" height="822" rx="184" fill="none" stroke="url(#rim)" stroke-width="2" />
 </svg>

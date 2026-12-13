@@ -4,6 +4,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-13
+
+### Changed
+
+- A new icon, three staggered bars, in the sidebar and the plugin listing.
+- The listing cover shows Dandori, not the name and icon of the plugin it was forked from.
+
 ## [0.7.1] - 2026-12-13
 
 The first GitHub release. The plugin is the same as 0.7.0, below.
