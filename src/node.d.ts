@@ -27,6 +27,7 @@ declare module 'node:url' {
 }
 
 declare module 'node:os' {
+  export function platform(): string
   export function tmpdir(): string
   export function homedir(): string
 }

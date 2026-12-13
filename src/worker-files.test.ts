@@ -604,7 +604,7 @@ async function unreadOf(host: TestWorker): Promise<string[] | undefined> {
   return got
 }
 
-const copiesIn = async (folder: string): Promise<string[]> => (await readdir(folder)).filter((name) => name.startsWith('_'))
+const copiesIn = async (folder: string): Promise<string[]> => (await readdir(folder)).filter((name) => name.startsWith('_') && name.endsWith('.md'))
 
 /** The file's text once a write pass made it match (or as it is after 5 s). */
 async function written(path: string, pattern: RegExp): Promise<string> {

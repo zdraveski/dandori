@@ -1,6 +1,6 @@
 // An edit made in Dandori and not yet in its file survives a failure at any point of a read or a write.
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { platform, tmpdir } from 'node:os'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import type { Todo } from './model'
 import type { Conflict, RefreshSummary } from './todofile'
@@ -111,6 +111,12 @@ async function connected(kind: 'file' | 'list', poll = 600_000): Promise<Project
 const get = async (id: string): Promise<Todo> => (await worker!.request('todos.get', { id })) as Todo
 const conflicts = (): Record<string, Conflict> => (worker!.host.data().storage['folders.conflicts'] as Record<string, Conflict> | undefined) ?? {}
 const refresh = async (): Promise<RefreshSummary> => (await worker!.request('todos.refresh')) as RefreshSummary
+/**
+ * A Refresh while `lock` holds. Outside Windows the folder is what refuses, so a list's copy cannot be written either
+ * and the Refresh fails: there the list cases cover a failed Refresh, not a merge that could not be written.
+ */
+const refreshLocked = (kind: 'file' | 'list'): Promise<unknown> =>
+  kind === 'list' && platform() !== 'win32' ? refresh().catch((error: unknown) => assert.match(String(error), /EACCES/)) : refresh()
 const update = (id: string, fields: Record<string, unknown>): Promise<unknown> => worker!.request('todos.update', { id, ...fields })
 const change = async (file: string, from: string, to: string): Promise<void> => {
   const text = await readFile(file, 'utf8')
@@ -276,7 +282,7 @@ for (const kind of ['file', 'list'] as const) {
     await change(file, 'Fix login', 'Fix login on Safari')
     await update(id, { priority: 'low' })
     await lock(folder, file)
-    await refresh()
+    await refreshLocked(kind)
     await writePass()
     assert.ok(!PRIORITY[kind].test(await readFile(file, 'utf8')), 'the write failed')
     await unlock()
@@ -296,7 +302,7 @@ for (const kind of ['file', 'list'] as const) {
     await change(file, 'Fix login', 'Fix login on Safari')
     await update(id, { priority: 'low' })
     await lock(folder, file)
-    await refresh()
+    await refreshLocked(kind)
     await writePass()
     await unlock()
     await change(file, 'on Safari', 'on Firefox')
