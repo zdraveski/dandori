@@ -35,7 +35,7 @@ If Orca says plugins are off, run `orca plugin system on` first.
 
 1. Open Dandori in the sidebar.
 2. Type a to-do in **Add a to-do**.
-3. Open the to-do and press **Start in New Session**, or **Send to running agent** if one is already running.
+3. Open the to-do, pick the agent and workspace, and press **Start in New Session**, or **Send to running agent** if one is already running.
 
 For agents that read and tick to-dos from a terminal, turn on **Agent CLI** in Dandori's Settings (off by default). Settings then shows the command they run.
 
