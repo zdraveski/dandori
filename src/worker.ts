@@ -458,8 +458,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   /** The file fields `after` holds differently from `before`. */
   const changedFields = (before: Todo, after: Todo): EditField[] =>
     EDIT_FIELDS.filter((f) => (f === 'parent' ? before.parentId !== after.parentId : JSON.stringify(before[f]) !== JSON.stringify(after[f])))
-  /** Notes the fields a Dandori edit took each to-do from `before` to `after`, and what they held before its first edit. */
-  const noteEdits = (before: readonly Todo[], after: readonly Todo[]): void => {
+  /**
+   * Notes the fields a Dandori edit took each to-do from `before` to `after`, and what they held before its first edit.
+   * `stored`: the save of `after`; a waiting conflict takes the newer values only once it landed.
+   */
+  const noteEdits = (before: readonly Todo[], after: readonly Todo[], stored: Promise<unknown> = Promise.resolve()): void => {
     const old = new Map(before.map((t) => [t.id, t]))
     for (const t of after) {
       const prev = old.get(t.id)
@@ -473,7 +476,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
       edited.set(t.id, values)
       editedAt.set(t.id, new Map([...(editedAt.get(t.id) ?? []), ...changed.map((f): [EditField, number] => [f, t.updatedAt])]))
-      keepNewest(after, t, changed)
+      void stored.then(() => keepNewest(after, t, changed), () => undefined)
     }
   }
 
@@ -499,8 +502,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     serial(async () => {
       const before = await load()
       const { todos, result } = fn(before)
-      noteEdits(before, todos)
-      const saved = await save(todos, undefined, now)
+      const saving = save(todos, undefined, now)
+      noteEdits(before, todos, saving)
+      const saved = await saving
       const id = typeof result === 'object' && result !== null && 'ref' in result && 'id' in result ? result.id : undefined
       return (saved.find((t) => t.id === id) ?? result) as T
     })
@@ -1667,10 +1671,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     const { tag, color } = fields(input)
     const name = typeof tag === 'string' ? tag.replace(/^#+/, '').trim().toLowerCase() : ''
     if (!name) throw invalid('tag must be a tag name, such as "auth"')
-    if (!isTagColor(color)) throw invalid(`color must be one of ${TAG_COLORS.join(', ')}`)
+    // `null` or an empty string clears the picked colour: the tag goes back to its colour from its name.
+    const clear = color === null || color === ''
+    if (!clear && !isTagColor(color)) throw invalid(`color must be one of ${TAG_COLORS.join(', ')}, or null to clear it`)
     return serial(async () => {
-      const colors = { ...parseTagColors(await orca.storage.get(TAG_COLORS_KEY)), [name]: color }
-      await orca.storage.set(TAG_COLORS_KEY, colors)
+      const { [name]: had, ...rest } = parseTagColors(await orca.storage.get(TAG_COLORS_KEY))
+      if (clear) {
+        // A tag with no picked colour has nothing to clear: no write.
+        if (had) await orca.storage.set(TAG_COLORS_KEY, rest)
+        return { tag: name, color: null }
+      }
+      await orca.storage.set(TAG_COLORS_KEY, { ...rest, [name]: color })
       return { tag: name, color }
     })
   })
@@ -2953,7 +2964,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return agent
   }
 
-  // Told to do more: a `done` still waiting on its check no longer holds.
+  // Told to do more: a `done` still waiting on its check no longer holds. Called after the paste worked.
   const dropCheck = async (todo: Todo): Promise<void> => {
     if (!checks.has(todo.id)) return
     orca.log(`The held done of ${todo.ref} was dropped: its agent got more to do`)
@@ -2967,8 +2978,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     const todo = await todoOf(key)
     const id = todo.id
     const agent = await agentIn(terminalId)
-    await dropCheck(todo)
     await pasteInto(agent, SEND_LEAD + asPaste(handoffText(todo, await fileOf(todo), await load(), await footerFor(todo, agent.workspaceId))), 'the to-do')
+    await dropCheck(todo)
     return link(id, {
       workspaceId: agent.workspaceId,
       workspace: agent.workspace,
@@ -2994,8 +3005,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!agent) throw invalid('no agent of this to-do still runs: start one')
     if (agent.state !== 'done') throw invalid(agent.state === 'working' ? 'its agent is still working: send this when its turn is over' : 'its agent waits for you: answer it in its terminal')
     const footer = await footerFor(todo, agent.workspaceId)
-    await dropCheck(todo)
     await pasteInto(agent, `About the Dandori to-do ${todo.ref || todo.id}: ` + asPaste([text, footer].filter(Boolean).join('\n\n')), 'your reply')
+    // After the paste: when the terminal did not take the text, nothing was told, and the held done stays.
+    await dropCheck(todo)
     await link(todo.id, { workspaceId: agent.workspaceId, workspace: agent.workspace, branch: agent.branch, agent: agent.agent, terminalId: agent.terminalId, sessionId: agent.sessionId, state: 'working' })
     return changeOne((todos) => {
       const current = todos.find((t) => t.id === todo.id)

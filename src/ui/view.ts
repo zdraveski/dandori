@@ -51,6 +51,7 @@ import { folderOwner, isConnected, projectColors, type Project, type ProjectInfo
 import { TODO_DIR, type FileTodo, type FolderStatus, type RefreshSummary } from '../todofile'
 import { linkIcon, linkChip } from './links'
 import { esc, renderMarkdown } from './markdown'
+import { connectReady } from './connect-folder'
 
 export { esc }
 
@@ -959,6 +960,18 @@ export function boardGroups(todos: readonly Todo[], query: string, priority: Nar
   return STATUSES.map((status) => ({ key: `col-${status}`, items: shown.filter((t) => t.status === status).map((t) => ({ t, child: false })) }))
 }
 
+/** One line above a board with no card to show, which says why, as the list's empty state does; empty when a card shows. */
+export function boardHintHtml(todos: readonly Todo[], query: string, priority: Narrow): string {
+  if (boardGroups(todos, query, priority).some((g) => g.items.length)) return ''
+  const q = query.trim()
+  const text = todos.length === 0
+    ? 'No to-dos yet. Add one above — try “Fix login #auth !high +project”.'
+    : q
+      ? `Nothing matches “${q}”.`
+      : 'No to-dos match this filter. Clear it to see the rest.'
+  return `<span>${esc(text)}</span>`
+}
+
 export function boardHtml(
   todos: readonly Todo[],
   query: string,
@@ -1348,7 +1361,9 @@ export function paletteHtml(tag: string, current: TagColor, action = 'tag-color'
     (c) =>
       `<button class="swatch${c === current ? ' is-on' : ''}" type="button" data-color="${c}" data-action="${action}" data-tag="${esc(tag)}" data-value="${c}" aria-label="${c}" title="${c}"></button>`
   ).join('')
-  return `<div class="palette" role="group" aria-label="Colour for ${esc(tag)}">${swatches}</div>`
+  // Only a label's colour can be cleared; a project always has one.
+  const clear = action === 'tag-color' ? `<button class="text-btn palette-clear" type="button" data-action="${action}" data-tag="${esc(tag)}" data-value="">Clear colour</button>` : ''
+  return `<div class="palette" role="group" aria-label="Colour for ${esc(tag)}">${swatches}${clear}</div>`
 }
 
 const BACK_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>'
@@ -1735,7 +1750,7 @@ export function connectPageHtml(v: ConnectView, nav: string): string {
       )
   const folderText = v.repo && v.scanError ? v.scanError : 'Each .md file here is one to-do.'
   // An open Other folder… field is checked when used, so an empty one says why rather than greying the button.
-  const ready = Boolean((p || v.newProject) && v.repo && (v.otherField ? v.folder !== null : v.folder)) && !v.busy
+  const ready = connectReady({ hasProject: Boolean(p || v.newProject), repo: v.repo, folder: v.folder, otherField: v.otherField, busy: v.busy })
   const go = `<button class="start-btn connect-go" type="button" data-action="connect-go"${ready ? '' : ' disabled'}>${v.busy === 'connect' ? 'Connecting…' : 'Connect'}</button>`
   const agents = connectAgentItems(v.running ?? [])
   const agent = ready || v.busy === 'setup'

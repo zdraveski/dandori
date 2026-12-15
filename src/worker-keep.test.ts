@@ -458,6 +458,18 @@ for (const kind of ['file', 'list'] as const) {
   })
 }
 
+test('an edit whose storage write failed leaves the conflict as it was; one that was stored updates it', async () => {
+  const { id } = await titleConflict('list')
+  failing = (key) => key === 'todos'
+  await assert.rejects(update(id, { title: 'Never stored' }))
+  failing = null
+  await writePass()
+  assert.equal(conflicts()[id]?.mine.title, 'Renamed in Dandori', 'nothing was stored: the conflict keeps its version')
+  await update(id, { title: 'Newest' })
+  await writePass()
+  assert.equal(conflicts()[id]?.mine.title, 'Newest')
+})
+
 test('Use mine after a restart keeps a title edited again since the conflict', async () => {
   const { file, id } = await titleConflict('list')
   await update(id, { title: 'Newest' })

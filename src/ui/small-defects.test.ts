@@ -74,28 +74,12 @@ test('app: focus is put somewhere after a conflict is settled and after the offe
   assert.match(source.slice(source.indexOf('function dismissOffers('), source.indexOf('async function loadDefaultFolder(')), /addInput\.focus\(\)/)
 })
 
-test('app: a path typed in Other folder… is kept when the field is left, and Connect never swaps an unusable one for the default', async () => {
+// What these do is tested in connect-folder.test.ts and announcer.test.ts; this only checks app.ts and view.ts use them.
+test('app: the Connect folder field and the status region go through their modules', async () => {
   const source = await app()
-  const input = source.slice(source.indexOf("detailsView.addEventListener('input'"), source.indexOf("detailsView.addEventListener('focusout'"))
-  assert.match(input, /field\.id === 'c-folder'[\s\S]{0,120}folder: field\.value/)
-  const left = source.slice(source.indexOf("detailsView.addEventListener('focusout'"), source.indexOf("field.id === 'p-rename' || field.id === 'p-new'", source.indexOf("detailsView.addEventListener('focusout'")))
-  assert.ok(!left.includes('otherField: false') || !left.includes("'c-folder'"), 'leaving the folder field drops nothing')
-  for (const name of ['function connectGo(', 'function setup(']) {
-    const body = source.slice(source.indexOf(name), source.indexOf(name) + 700)
-    assert.match(body, /typedFolder\(/, name)
-  }
-  assert.match(source.slice(source.indexOf('function typedFolder('), source.indexOf('function typedFolder(') + 500), /cleanFolder[\s\S]*showError/)
-})
-
-test('app: the “Undo is available” message goes when the Undo window ends', async () => {
-  const source = await app()
-  const made = source.slice(source.indexOf('const deletion = pendingDelete('), source.indexOf('let deletedFrom'))
-  // Also while the words still wait on announce()'s timer.
-  assert.match(made, /said\.endsWith\('Undo is available\.'\)[\s\S]*clearTimeout\(announceTimer\)[\s\S]*announcer\.textContent = ''/)
-})
-
-test('app: Escape in the new project field leaves an open folder field to be checked', async () => {
-  assert.match(await app(), /\? \{ \.\.\.connectPage, naming: false, otherField: false, folder: connectPage\.folderBefore \?\? null \}\s*: \{ \.\.\.connectPage, naming: false \}/)
+  for (const call of ['openFolderField(', 'typeFolder(', 'escapeField(', 'commitFolder(', 'folderToConnect(', 'createAnnouncer(', "announcer.unsay('Undo is available.')"]) assert.ok(source.includes(call), call)
+  for (const name of ['function connectGo(', 'function setup(']) assert.match(source.slice(source.indexOf(name), source.indexOf(name) + 700), /typedFolder\(/, name)
+  assert.match(await readFile('src/ui/view.ts', 'utf8'), /connectReady\(/)
 })
 
 test('the CLI command keeps its double spaces when selected and copied', async () => {

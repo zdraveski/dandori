@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { afterEach, assert, hostError, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import type { Todo } from './model'
-import { QUEUE_KEY, type Queue } from './queue-state'
+import { parseQueue, QUEUE_KEY, type Queue } from './queue-state'
 import { inboxOf } from './reports'
 import { queueHtml } from './ui/view'
 import * as workerModule from './worker'
@@ -115,6 +115,20 @@ test('an agent that finishes without reporting leaves its slot to the next', asy
   assert.equal(creates(), 1)
   agents.term_1 = 'done'
   await until(() => creates() === 2, 'the second')
+})
+
+test('a start asking for more than two at once runs two, and a stored limit of 4 reads as 2', async () => {
+  refuse = false
+  agents = {}
+  await mount()
+  const [a, b, c] = await addTodos('One', 'Two', 'Three')
+  for (const todo of [a, b, c]) await worker!.request('queue.add', { id: todo.id, agent: 'claude' })
+  await worker!.request('queue.start', { limit: 4 })
+  assert.equal(queue().limit, 2)
+  await until(() => creates() === 2, 'two agents')
+  await pause()
+  assert.equal(creates(), 2)
+  assert.equal(parseQueue({ limit: 4 }).limit, 2)
 })
 
 test('a failed launch pauses the queue', async () => {

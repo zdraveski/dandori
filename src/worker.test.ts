@@ -96,6 +96,20 @@ test('an AI can pick a pastel colour for a label', async () => {
   assert.deepEqual(await worker.request('tags.colors'), { auth: 'green', web: 'pink' })
 })
 
+test('a label colour can be cleared with null or an empty string; clearing a label with none is no error', async () => {
+  worker = await mountWorker(workerModule, { host: mockHost() })
+  await worker.request('tags.setColor', { tag: 'auth', color: 'green' })
+  await worker.request('tags.setColor', { tag: 'web', color: 'pink' })
+  assert.deepEqual(await worker.request('tags.setColor', { tag: '#Auth', color: null }), { tag: 'auth', color: null })
+  assert.deepEqual(await worker.request('tags.colors'), { web: 'pink' })
+  assert.deepEqual(await worker.request('tags.setColor', { tag: 'web', color: '' }), { tag: 'web', color: null })
+  assert.deepEqual(await worker.request('tags.colors'), {})
+  const writes = worker.host.callsOf('storage.set').length
+  assert.deepEqual(await worker.request('tags.setColor', { tag: 'never', color: null }), { tag: 'never', color: null })
+  assert.equal(worker.host.callsOf('storage.set').length, writes, 'nothing to clear: nothing written')
+  await assert.rejects(worker.request('tags.setColor', { tag: 'web', color: 'plaid' }))
+})
+
 test('dragging through todos.move reorders and changes status', async () => {
   worker = await mountWorker(workerModule, { host: mockHost() })
   const a = (await worker.request('todos.add', { text: 'A' })) as Todo

@@ -4,7 +4,6 @@ export const QUEUE_KEY = 'queue'
 /** The most agents one press of Start launches, and how many work at once. */
 export const QUEUE_STARTS_MAX = 8
 export const QUEUE_PARALLEL = 2
-export const QUEUE_PARALLEL_MAX = 4
 export const QUEUE_ITEMS_MAX = 100
 
 /** `base`: the branch its new worktree starts from; absent, the project's default. */
@@ -29,7 +28,7 @@ export type Queue = {
 export const emptyQueue = (): Queue => ({ on: false, why: null, limit: QUEUE_PARALLEL, started: 0, items: [], active: [], after: [] })
 
 export const queueLimit = (asked: unknown): number =>
-  typeof asked === 'number' && Number.isInteger(asked) && asked >= 1 ? Math.min(asked, QUEUE_PARALLEL_MAX) : QUEUE_PARALLEL
+  typeof asked === 'number' && Number.isInteger(asked) && asked >= 1 ? Math.min(asked, QUEUE_PARALLEL) : QUEUE_PARALLEL
 
 const record = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {})
 const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.map(record).filter((r) => typeof r.id === 'string' && typeof r.agent === 'string') : [])

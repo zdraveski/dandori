@@ -55,7 +55,6 @@ import { convertBrief, setupBrief } from '../convert'
 import type { FolderSuggestion } from '../folders'
 import {
   checkProjectName,
-  cleanFolder,
   cleanProjectName,
   folderOwner,
   isConnected,
@@ -81,6 +80,7 @@ import {
   agentItems,
   agentName,
   boardGroups,
+  boardHintHtml,
   boardHtml,
   detailsAgentHtml,
   detailsDatesHtml,
@@ -202,6 +202,8 @@ import type { NotesNav } from './notes'
 import { morphTo, repaint } from './paint'
 import { navPane, type Pane } from './panes'
 import { pendingDelete } from './pending-delete'
+import { createAnnouncer } from './announcer'
+import { commitFolder, escapeField, folderToConnect, openFolderField, typeFolder } from './connect-folder'
 import { bulkItems, bulkPatchOf, bulkText, leftText, pickBarHtml, rangeOf } from './bulk'
 import { viewSettings } from './view-settings'
 import { startSections } from './sections'
@@ -441,6 +443,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   const filterNote = element('#filter-note')
   const addNote = element('#add-note')
   const board = element('#board')
+  const boardHint = element('#board-hint')
   const undoBar = element('#todo-undo')
   const undoButton = undoBar.querySelector<HTMLButtonElement>('[data-undo-delete]')
   // Panel only.
@@ -925,6 +928,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     paint(addNote, added)
     addNote.hidden = added === ''
     board.hidden = !asBoard
+    const hint = asBoard ? boardHintHtml(inScope, query, narrow()) : ''
+    paint(boardHint, hint)
+    boardHint.hidden = hint === ''
     if (asBoard) {
       // A focused card an edit or a sync pushed past its column's limit stays drawn.
       const focusedCard = document.activeElement?.closest<HTMLElement>('#board [data-drag-id]:not(.is-leaving)')?.dataset.dragId
@@ -1845,7 +1851,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (!c) return render()
     if (name === CONNECT_AGENT) return value === COPY_PROMPT ? copySetup() : setup(value)
     if (value === NEW_PROJECT || value === OTHER_FOLDER) {
-      connectPage = value === NEW_PROJECT ? { ...c, naming: true } : { ...c, otherField: true, folderBefore: c.folder }
+      connectPage = value === NEW_PROJECT ? { ...c, naming: true } : openFolderField(c)
       render()
       const field = detailsView.querySelector<HTMLInputElement>(value === NEW_PROJECT ? '#c-new' : '#c-folder')
       field?.focus()
@@ -1870,10 +1876,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   /** Enter in Other folder…: a folder inside the repo. */
   function commitConnectFolder(field: HTMLInputElement): void {
-    const folder = cleanFolder(field.value)
-    if (typeof folder === 'object') return showError(`${folder.error[0].toUpperCase()}${folder.error.slice(1)}.`)
     if (!connectPage) return
-    connectPage = { ...connectPage, otherField: false, folder }
+    const done = commitFolder(connectPage, field.value)
+    if ('error' in done) return showError(done.error)
+    connectPage = done.page
     showError(null)
     render()
     focusTrigger(CONNECT_FOLDER)
@@ -1882,14 +1888,14 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** The folder to connect: one still in Other folder… is checked first; an empty or unusable one says why, and nothing connects. */
   function typedFolder(folder: string): string | null {
     if (!connectPage?.otherField) return folder
-    const cleaned = cleanFolder(folder)
-    if (typeof cleaned === 'object') {
-      showError(`${cleaned.error[0].toUpperCase()}${cleaned.error.slice(1)}.`)
+    const done = folderToConnect(connectPage, folder)
+    if ('error' in done) {
+      showError(done.error)
       return null
     }
-    connectPage = { ...connectPage, otherField: false, folder: cleaned }
+    connectPage = done.page
     showError(null)
-    return cleaned
+    return done.folder
   }
 
   /** Connect: links the repo, then reads and writes the folder; the page then shows what it read. */
@@ -2456,10 +2462,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       if (undoBar.contains(document.activeElement)) addInput.focus()
       undoBar.hidden = true
       // Not left behind for a screen reader to find once there is no Undo.
-      if (announcer && said.endsWith('Undo is available.')) {
-        clearTimeout(announceTimer)
-        announcer.textContent = ''
-      }
+      announcer.unsay('Undo is available.')
     },
     undefined,
     // A run of steps starts no agent on a to-do whose delete is held.
@@ -3320,6 +3323,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         if (tag && isTagColor(value)) {
           colors = { ...colors, [tag]: value }
           retriable(() => orca.plugin.request('tags.setColor', { tag, color: value }), undefined, () => void loadColors()) // refused: show the saved colours again
+        } else if (tag && value === '') {
+          // Clear colour: the label goes back to the colour its name gives it.
+          colors = Object.fromEntries(Object.entries(colors).filter(([name]) => name !== tag))
+          retriable(() => orca.plugin.request('tags.setColor', { tag, color: null }), undefined, () => void loadColors())
         }
         render()
         break
@@ -3838,9 +3845,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         event.stopPropagation()
         // Escape in the name field leaves an open folder field open, so its text is still checked at Connect.
         connectPage =
-          field.id === 'c-folder'
-            ? { ...connectPage, naming: false, otherField: false, folder: connectPage.folderBefore ?? null }
-            : { ...connectPage, naming: false }
+          escapeField(connectPage, field.id === 'c-folder' ? 'c-folder' : 'c-new')
         render()
         focusTrigger(field.id === 'c-new' ? CONNECT_PROJECT : CONNECT_FOLDER)
       }
@@ -4023,7 +4028,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     }
     // Kept as typed, so leaving the field or a redraw loses nothing; checked on Enter, Connect or setup.
     if (field instanceof HTMLInputElement && field.id === 'c-folder') {
-      if (connectPage) connectPage = { ...connectPage, folder: field.value }
+      if (connectPage) connectPage = typeFolder(connectPage, field.value)
       return
     }
     if (!(field instanceof HTMLTextAreaElement)) return
@@ -4107,18 +4112,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     document.addEventListener(type, (event) => (lastPane = paneOf(event.target) ?? lastPane), true)
   }
 
-  const announcer = document.querySelector<HTMLElement>('#announce')
-  let announceTimer: ReturnType<typeof setTimeout> | undefined
-  // The last words asked for, written or still waiting on the timer.
-  let said = ''
+  const announcer = createAnnouncer(document.querySelector<HTMLElement>('#announce'), { set: (run, ms) => setTimeout(run, ms), clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>) })
 
   /** Says `text` in the polite status region; emptied first, so the same words twice are said twice. */
   function announce(text: string): void {
-    if (!announcer) return
-    said = text
-    clearTimeout(announceTimer)
-    announcer.textContent = ''
-    announceTimer =setTimeout(() => (announcer.textContent = text), 50)
+    announcer.say(text)
   }
 
   /** Alt+Up and Alt+Down on a focused row or card: the drag's move, one place among its neighbours; focus stays on it. True when the key was used. */

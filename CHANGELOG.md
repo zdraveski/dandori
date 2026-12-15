@@ -4,6 +4,19 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-15
+
+### Added
+
+- A label's colour can be cleared: **Clear colour** in the colour picker, or `tags.setColor` with `color: null` (or an empty string). The label goes back to the colour its name gives it; clearing one with no colour is no error.
+- An empty board says why, in one line: no to-dos yet, nothing matches the search, or nothing matches the filter.
+
+### Fixed
+
+- A queue **Start** request that asked for more than 2 agents at once now runs 2, as the README says.
+- A held `done` (waiting on its check) is dropped only once the text sent to its agent was taken; when **Send** or **Reply** fails, it stays.
+- A conflict's saved version takes a newer edit only after that edit was stored; an edit whose save failed no longer changes it.
+
 ## [0.8.0] - 2026-12-15
 
 ### Fixed

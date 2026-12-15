@@ -159,3 +159,38 @@ test('a reply drops the done that waits on its check', async () => {
   await new Promise((resolve) => setTimeout(resolve, 2500))
   assert.equal((await one()).status, 'doing')
 })
+
+/** The to-do's `done` waits on a slow check while its agent sits at `done`; `accepted` is what the terminal answers a paste. */
+async function heldWithAgent(accepted: boolean): Promise<void> {
+  const inbox = await start('node -e "setTimeout(()=>{},4000)"', { todos: [{ ...todo, sessions: [session('wt1', 'term_1', 1)] }] }, {
+    'workspace.list': { workspaces: [row('wt1', tmpdir())], truncated: false },
+    'agents.list': { agents: [{ terminalId: 'term_1', state: 'done', title: 'Claude', agent: 'claude', stateStartedAt: 1 }] },
+    'terminal.sendText': { accepted },
+    'terminal.focus': {}
+  })
+  await writeFile(inbox, 'done K-1 fixed\n')
+  assert.ok(await until(async () => held()), 'the check is held')
+}
+const held = (): boolean => ((worker!.host.data().storage.checks as { id: string }[] | undefined) ?? []).some((c) => c.id === 'a1')
+
+test('a reply the terminal did not take keeps the held done; one it took drops it', async () => {
+  await heldWithAgent(false)
+  await assert.rejects(worker!.request('todos.reply', { id: 'a1', text: 'use the other one' }))
+  assert.ok(held(), 'nothing reached the agent: the done still waits on its check')
+  await worker!.deactivate()
+  worker = undefined
+  await heldWithAgent(true)
+  await worker!.request('todos.reply', { id: 'a1', text: 'use the other one' })
+  assert.ok(!held(), 'the agent was told more to do: the done is dropped')
+})
+
+test('a send the terminal did not take keeps the held done; one it took drops it', async () => {
+  await heldWithAgent(false)
+  await assert.rejects(worker!.request('todos.send', { id: 'a1', terminalId: 'term_1' }))
+  assert.ok(held(), 'nothing reached the agent: the done still waits on its check')
+  await worker!.deactivate()
+  worker = undefined
+  await heldWithAgent(true)
+  await worker!.request('todos.send', { id: 'a1', terminalId: 'term_1' })
+  assert.ok(!held(), 'the agent was told more to do: the done is dropped')
+})

@@ -238,6 +238,8 @@ test('details: status and priority pills, description, notes, labels, palette an
   assert.match(detailsPriorityHtml(t), /aria-checked="true" tabindex="0" data-color="blue"[^>]*>Low</)
   assert.deepEqual(actions(detailsLabelsHtml(t, {}, null)), ['tag-palette', 'tag-remove'])
   assert.deepEqual(colorsIn(paletteHtml('auth', 'teal')), [...TAG_COLORS])
+  assert.match(paletteHtml('auth', 'teal'), /<button class="text-btn palette-clear" type="button" data-action="tag-color" data-tag="auth" data-value="">Clear colour<\/button>/)
+  assert.ok(!paletteHtml('web', 'teal', 'project-color').includes('Clear colour'), 'a project always has a colour')
   assert.match(detailsHtml(t, 'board'), /data-action="close" aria-label="Close"/)
 })
 
