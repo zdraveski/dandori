@@ -1,5 +1,6 @@
 // Projects as records: each to-do names its project; a project also has a colour and may link a repo and connect a folder in it.
 import { isDone, isTagColor, PROJECT_MAX, TAG_COLORS, tagColor, type TagColor, type Todo } from './model'
+import { cleanCheck } from './check-command'
 import { storedCodeFolder } from './codefolder'
 import type { FolderStatus } from './todofile'
 
@@ -7,9 +8,10 @@ export const PROJECTS_KEY = 'projects'
 
 /**
  * `repo`: an Orca workspace's repository, as `workspaces.list` names it; null guesses it from the name. `folder`: repo-relative, `/`-separated; null keeps the project in Dandori only; a folder implies a repo.
+ * `check`: a command an agent's `done` must pass (check.ts).
  * `codeFolder`: where its code is on this computer, a full path; absent uses its repo's folder. Agents started on its to-dos work there.
  */
-export type Project = { name: string; color: TagColor; repo: string | null; folder: string | null; createdAt: number; codeFolder?: string }
+export type Project = { name: string; color: TagColor; repo: string | null; folder: string | null; createdAt: number; codeFolder?: string; check?: string }
 /** `sync`: the connected folder's last status, null when not connected. `codeFolderFound`: with a code folder, whether the worker sees it; absent when it did not answer in time. */
 export type ProjectInfo = Project & { open: number; total: number; sync: FolderStatus | null; codeFolderFound?: boolean }
 
@@ -35,7 +37,8 @@ export function parseProjects(value: unknown): Project[] {
     const folder = typeof cleaned === 'string' ? cleaned : null
     const createdAt = typeof r.createdAt === 'number' && Number.isFinite(r.createdAt) ? r.createdAt : 0
     const codeFolder = storedCodeFolder(r.codeFolder)
-    return [{ name, color: isTagColor(r.color) ? r.color : defaultProjectColor(name), repo, folder, createdAt, ...(codeFolder ? { codeFolder } : {}) }]
+    const check = cleanCheck(r.check)
+    return [{ name, color: isTagColor(r.color) ? r.color : defaultProjectColor(name), repo, folder, createdAt, ...(codeFolder ? { codeFolder } : {}), ...(typeof check === 'string' ? { check } : {}) }]
   })
 }
 

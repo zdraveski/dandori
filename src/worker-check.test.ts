@@ -1,0 +1,161 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { afterEach, assert, mockHost, mountWorker, test, type MockHostOptions, type TestWorker } from 'orca/testing'
+import { cleanCheck, runCheck, tailOf } from './check'
+import type { Todo } from './model'
+import { inboxOf } from './reports'
+import * as workerModule from './worker'
+
+let worker: TestWorker | undefined
+let dir: string | undefined
+afterEach(async () => {
+  await worker?.deactivate()
+  worker = undefined
+  workerModule.reportInbox.home = null
+  workerModule.reportInbox.ms = 5000
+  workerModule.checkTiming.ms = 600_000
+  if (dir) await rm(dir, { recursive: true, force: true })
+  dir = undefined
+})
+
+const ID = 'install0000000a1'
+const PASS = 'node -e "process.exit(0)"'
+const FAIL = 'node -e "console.log(\'2 tests failed\');process.exit(1)"'
+
+const todo: Todo = {
+  id: 'a1', ref: 'K-1', title: 'Fix login', status: 'doing', priority: null, tags: [], description: '', notes: '', links: [], sessions: [],
+  project: 'web', order: 0, createdAt: 1, updatedAt: 1, doneAt: null, parentId: null
+}
+
+async function until(done: () => Promise<boolean>, ms = 8000): Promise<boolean> {
+  const deadline = Date.now() + ms
+  while (!(await done())) {
+    if (Date.now() > deadline) return false
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  return true
+}
+
+const one = async (): Promise<Todo> => ((await worker!.request('todos.list', { filter: 'all' })) as Todo[])[0]
+
+/** A worker whose one to-do is in a project with `check`, run in the temp folder; returns the report inbox. */
+async function start(check: string | undefined, over: Record<string, unknown> = {}, results: Record<string, unknown> = {}): Promise<string> {
+  dir = await mkdtemp(`${tmpdir()}/dandori-check-`)
+  workerModule.reportInbox.home = dir
+  workerModule.reportInbox.ms = 30
+  await mkdir(`${dir}/.dandori/${ID}`, { recursive: true })
+  const projects = [{ name: 'web', color: 'blue', repo: null, folder: null, createdAt: 1, codeFolder: dir, ...(check ? { check } : {}) }]
+  const storage = { todos: [todo], projects, 'reports.sent': true, 'reports.instance': ID, 'reports.todos': ['a1'], ...over } as MockHostOptions['storage']
+  worker = await mountWorker(workerModule, { host: mockHost({ settings: { 'reports.enabled': true }, results: { 'workspace.list': { workspaces: [], truncated: false }, ...results } as never, storage }) })
+  return inboxOf(dir, ID)
+}
+
+test('cleanCheck takes one line, and an empty one clears it', () => {
+  assert.equal(cleanCheck('  npm test '), 'npm test')
+  assert.equal(cleanCheck('  '), null)
+  assert.ok(typeof cleanCheck('a\nb') === 'object')
+  assert.ok(typeof cleanCheck(5) === 'object')
+  assert.equal(tailOf('a\n\nb\r\n\u001b[31mc\u001b[0m\nd\n'), 'b | c | d')
+})
+
+test('runCheck passes on exit 0 and fails on another exit or a timeout', async () => {
+  assert.deepEqual(await runCheck(PASS, tmpdir(), 30_000), { ok: true })
+  assert.deepEqual(await runCheck(FAIL, tmpdir(), 30_000), { ok: false, why: 'exit 1: 2 tests failed' })
+  const slow = await runCheck('node -e "setTimeout(()=>{},20000)"', tmpdir(), 300)
+  assert.ok(!slow.ok && /ran over/.test(slow.why))
+})
+
+test('a done line ticks only after the check passes', async () => {
+  const inbox = await start(PASS)
+  await writeFile(inbox, 'done K-1 fixed it\n')
+  assert.ok(await until(async () => (await one()).status === 'done'))
+  assert.match((await one()).notes, /Done by .*: fixed it/)
+})
+
+test('a failed check moves the to-do to review with the reason', async () => {
+  const inbox = await start(FAIL)
+  await writeFile(inbox, 'done K-1\n')
+  assert.ok(await until(async () => (await one()).status === 'review'))
+  assert.match((await one()).notes, /Needs you: the check failed \(exit 1: 2 tests failed\)/)
+})
+
+test('the agent CLI’s done waits for the check; a tick in the panel does not', async () => {
+  await start(FAIL)
+  const ticked = (await worker!.request('todos.update', { id: 'a1', status: 'done' })) as Todo
+  assert.equal(ticked.status, 'done')
+})
+
+test('a dev request from a terminal waits for the check too', async () => {
+  await start(FAIL)
+  await worker!.request('todos.update', { id: 'a1', status: 'done' }, { panel: 'orca-cli' })
+  assert.ok(await until(async () => (await one()).status === 'review'))
+})
+
+test('a check cut off by a restart is not run again: the to-do says so', async () => {
+  await start(PASS, { checks: [{ id: 'a1', cli: false, by: null, text: '', status: 'doing', project: 'web' }] })
+  assert.ok(await until(async () => (await one()).status === 'review'))
+  assert.match((await one()).notes, /restarted during it/)
+})
+
+test('only the panel sets a check command', async () => {
+  await start(undefined)
+  await worker!.request('projects.update', { name: 'web', check: 'npm test' })
+  const [web] = (await worker!.request('projects.list')) as { check?: string }[]
+  assert.equal(web.check, 'npm test')
+  await worker!.request('projects.update', { name: 'web', check: '' })
+  const [cleared] = (await worker!.request('projects.list')) as { check?: string }[]
+  assert.equal(cleared.check, undefined)
+})
+
+const SLOW = 'node -e "setTimeout(()=>{},700)"'
+
+test('a to-do you move back while its check runs is not ticked', async () => {
+  const inbox = await start(SLOW)
+  await writeFile(inbox, 'done K-1\n')
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  await worker!.request('todos.update', { id: 'a1', status: 'backlog' })
+  await new Promise((resolve) => setTimeout(resolve, 1500))
+  assert.equal((await one()).status, 'backlog')
+})
+
+test('a stuck line takes a held done back', async () => {
+  const inbox = await start(SLOW)
+  await writeFile(inbox, 'done K-1\nstuck K-1 not yet\n')
+  await new Promise((resolve) => setTimeout(resolve, 1500))
+  assert.equal((await one()).status, 'review')
+})
+
+test('a command that leaves a child holding its output still passes', async () => {
+  const holds = 'node -e "require(\'child_process\').spawn(process.execPath,[\'-e\',\'setTimeout(()=>{},4000)\'],{stdio:\'inherit\'});process.exit(0)"'
+  assert.deepEqual(await runCheck(holds, tmpdir(), 30_000), { ok: true })
+})
+
+const session = (workspaceId: string, terminalId: string, at: number): Todo['sessions'][number] => ({ workspaceId, workspace: workspaceId, branch: null, agent: 'claude', terminalId, sessionId: null, state: 'done', at, startedAt: at })
+const row = (id: string, path: string) => ({ id, kind: 'worktree', name: id, project: 'web', projectId: 'p1', path, branch: id, hostId: 'local' })
+
+test('the check runs where the newest linked session worked', async () => {
+  const made = await mkdtemp(`${tmpdir()}/dandori-newest-`)
+  await writeFile(`${made}/here`, '')
+  const inbox = await start('node -e "process.exit(require(\'fs\').existsSync(\'here\')?0:1)"', { todos: [{ ...todo, sessions: [session('new', 'term_2', 2), session('old', 'term_1', 1)] }] }, {
+    'workspace.list': { workspaces: [row('old', tmpdir()), row('new', made)], truncated: false }
+  })
+  await writeFile(inbox, 'done K-1 fixed\n')
+  assert.ok(await until(async () => (await one()).status !== 'doing'))
+  assert.equal((await one()).status, 'done')
+  await rm(made, { recursive: true, force: true })
+})
+
+test('a reply drops the done that waits on its check', async () => {
+  const inbox = await start('node -e "setTimeout(()=>{},1500)"', { todos: [{ ...todo, sessions: [session('wt1', 'term_1', 1)] }] }, {
+    'workspace.list': { workspaces: [row('wt1', tmpdir())], truncated: false },
+    'agents.list': { agents: [{ terminalId: 'term_1', state: 'done', title: 'Claude', agent: 'claude', stateStartedAt: 1 }] },
+    'terminal.sendText': { accepted: true },
+    'terminal.focus': {}
+  })
+  await writeFile(inbox, 'done K-1 fixed\n')
+  // The check is registered, and its command still runs.
+  assert.ok(await until(async () => worker!.host.callsOf('storage.set').some((c) => JSON.stringify(c).includes('"checks"'))), 'the check is held')
+  await worker!.request('todos.reply', { id: 'a1', text: 'use the other one' })
+  await new Promise((resolve) => setTimeout(resolve, 2500))
+  assert.equal((await one()).status, 'doing')
+})

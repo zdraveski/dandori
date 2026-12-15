@@ -4,13 +4,40 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-15
+
+### Fixed
+
+- The status bar tooltip says it shows or hides the right sidebar; Orca cannot select Dandori’s tab for a plugin.
+- Panel: the queue folds, a paused reason and long send errors show whole, the Due menu stays on screen, Prompt and reply fields match the others, and contrast, screen reader, forced-colors and labelling fixes.
+- Connect a folder keeps a path typed in **Other folder…** when you leave the field or press **Connect**; an empty or unusable one says why instead of connecting another folder.
+- Claude Code’s model limit, extra usage and monthly spend limit messages count as a usage limit.
+- **Send to running agent** shows each terminal’s title.
+- To-do details warn when the code folder is not on this computer.
+- **Use mine** after a restart keeps a field edited again since the conflict.
+- A waiting card on the board says what it waits for; the focus menu lists a repo once and tells two of one name apart; the CLI command keeps its double spaces when copied; forced colors tell the progress segments apart; the Undo message leaves with Undo.
+- Lines added to a description or note while you were typing in its editor (an agent’s report, say) are kept after your text instead of being overwritten when it saves.
+
 ### Added
 
+- A desktop alert when a to-do is due, a **Due** filter and an overdue count in the status bar, **Sort** by due date, priority or age, search by `#label`, `!priority` and `+project`, and weekday names in due dates.
+- A failed agent turn shows **Usage limit** with its reset time, or **Stopped with an error**. This needs a new permission, `terminal:read`, so Orca asks you to approve Dandori again.
+- A **queue**: **Add to queue** on to-dos, then **Start** gives each an agent in a new worktree, 2 at once.
+- **Start when … is done** on a waiting to-do: it joins the queue once its blocker is ticked.
+- Agents check off a to-do’s checklist items as they finish them.
+- **Prompt** in a to-do’s details: see and edit what Start says, and save templates.
+- **Send to its agent**: answer an agent or ask for a change from the to-do’s details.
+- A **check command** per project: an agent’s `done` ticks the to-do only after it passes.
 - **Split with agent** in a to-do’s details: an agent breaks it into sub-issues and changes no files.
+- **Review with agent** on a to-do In review: an agent reviews the work and adds its findings to the notes, changing no files.
+- **Flesh out with agent** in a to-do’s details: an agent turns the title, and what is there, into a description and a checklist. It adds only, changes no files and leaves the status alone.
+- **Run steps** on a to-do with open sub-issues: after one confirmation it starts an agent on the next step, and on the one after when that step is reported done, without asking again. At most 8 steps in a run, one agent at a time, one run in a workspace. It ends on `stuck`, on your change to the step or its parent, on **Stop** (which leaves the working agent running) and on a restart, among others, and says why.
+- A split agent can report only steps and a review agent only findings, each in its own file; a `done` or `stuck` line there is refused and logged. This stops mistakes and simple prompt injection, nothing more: an agent has a shell, so it can write another file on purpose, or use the `dandori` CLI when you turned it on. A to-do split or reviewed by an earlier build can still be ticked through `inbox.md`.
 
 ### Changed
 
 - Faster: the panel opens sooner, agent commands answer quicker, and large lists and bulk edits are snappier.
+- The workspace picker shows every workspace’s branch, also in its closed button.
 - A board column draws 100 cards, with **Show more** for the rest, so a large board opens and responds much faster.
 
 ## [0.7.2] - 2026-12-13

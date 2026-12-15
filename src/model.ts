@@ -1,6 +1,6 @@
 // Pure to-do rules, shared by the worker and the UI.
 import { cleanCodeFolder, folderLine, storedCodeFolder } from './codefolder'
-import { dueInput, isDate } from './due'
+import { dueInput, isDate, localDay } from './due'
 import { isRepeat, nextDue, nextId, repeatInput } from './repeat'
 
 export type Priority = 'high' | 'med' | 'low'
@@ -55,6 +55,9 @@ export type AgentState = 'working' | 'blocked' | 'waiting' | 'done'
 export const AGENT_STATES: readonly AgentState[] = ['working', 'blocked', 'waiting', 'done']
 export const isAgentState = (v: unknown): v is AgentState => AGENT_STATES.some((s) => s === v)
 
+/** A turn that failed: at a usage limit or not, when that limit resets, and whether the reset was told. */
+export type Stopped = { limit: boolean; resetsAt?: number; told?: true }
+
 /** Where an agent works on a to-do. `workspaceId` is a `workspace.list` id. */
 export type Session = {
   workspaceId: string
@@ -68,6 +71,8 @@ export type Session = {
   state: AgentState | null
   /** Last change. */
   at: number
+  /** Its last turn failed (limit.ts); gone once it works again. */
+  stopped?: Stopped
   /** When this run began (time on task): its link, kept on later updates, until a link or agent event after `done` or no state starts a new run. */
   startedAt: number
 }
@@ -100,6 +105,14 @@ export const TEXT_MAX = 20_000
 export type Filter = 'active' | 'backlog' | 'done' | 'all' | 'waiting'
 
 export type PriorityFilter = 'any' | Priority | 'none'
+/** By due date: past; today and past; the next 7 days and past. */
+export type DueFilter = 'any' | 'overdue' | 'today' | 'week'
+/** How a view orders its to-dos; `manual` is the order they were put in, and breaks every tie. */
+export type Sort = 'manual' | 'due' | 'priority' | 'newest' | 'oldest'
+export const SORTS: readonly Sort[] = ['manual', 'due', 'priority', 'newest', 'oldest']
+/** What narrows and orders a view besides the search: a priority filter alone, or with a due filter and a sort. */
+export type Narrow = PriorityFilter | { priority: PriorityFilter; due: DueFilter; sort?: Sort }
+export const narrowed = (n: Narrow): { priority: PriorityFilter; due: DueFilter; sort?: Sort } => (typeof n === 'string' ? { priority: n, due: 'any' } : n)
 
 const PRIORITY_WORDS: Record<string, Priority> = {
   high: 'high',
@@ -257,7 +270,7 @@ export function normalizeLink(text: string): string | null {
 export const LINKS_MAX = 20
 const LINK_MAX_LENGTH = 2000
 
-/** Pulls `#tag`, `!priority`, `+project`, `^REF` (parent), `due:`, `repeat:` and links out of quick-add text; `now` dates `today` and `tomorrow`. */
+/** Pulls `#tag`, `!priority`, `+project`, `^REF` (parent), `due:`, `repeat:` and links out of quick-add text; `now` dates `today`, `tomorrow` and weekdays. */
 export function parseQuickAdd(
   text: string,
   now: number = Date.now()
@@ -325,6 +338,16 @@ export function parseQuickAdd(
 }
 
 const byOrder = (a: Todo, b: Todo): number => a.order - b.order
+const RANK = { high: 0, med: 1, low: 2 } as const
+const rank = (t: Todo): number => (t.priority ? RANK[t.priority] : 3)
+const BY_SORT: Record<Sort, (a: Todo, b: Todo) => number> = {
+  manual: () => 0,
+  // Code units, not a locale: '~' sorts after every date.
+  due: (a, b) => ((a.due ?? '~') < (b.due ?? '~') ? -1 : (a.due ?? '~') > (b.due ?? '~') ? 1 : 0),
+  priority: (a, b) => rank(a) - rank(b),
+  newest: (a, b) => b.createdAt - a.createdAt,
+  oldest: (a, b) => a.createdAt - b.createdAt
+}
 
 export function edgeOrder(todos: readonly Todo[], status: Status, edge: 'first' | 'last', except?: string): number {
   const orders = todos.filter((t) => t.status === status && t.id !== except).map((t) => t.order)
@@ -382,7 +405,7 @@ export type TodoPatch = {
   doneBy?: string
   /** A full path; null clears it. */
   codeFolder?: string | null
-  /** `YYYY-MM-DD`; null clears it. A request may also say `today` or `tomorrow`. */
+  /** `YYYY-MM-DD`; null clears it. A request may also say `today`, `tomorrow` or a weekday. */
   due?: string | null
   /** A repeat rule; null clears it. */
   repeat?: string | null
@@ -455,7 +478,7 @@ export function parsePatch(input: unknown): TodoPatch | string {
   }
   if ('due' in r) {
     const due = typeof r.due === 'string' ? dueInput(r.due.trim(), Date.now()) : null
-    if (r.due !== null && !due) return 'due must be a date such as "2027-01-20", "today", "tomorrow", or null'
+    if (r.due !== null && !due) return 'due must be a date such as "2027-01-20", "today", "tomorrow", a weekday such as "friday", or null'
     patch.due = due
   }
   if ('repeat' in r) {
@@ -693,6 +716,32 @@ export function linkSession(
   return { todos: moved.todos.map((t) => (t.id === id ? todo : t)), todo }
 }
 
+/** Marks why the turn of the agent in `terminalId` failed, on the open to-dos it is linked to; null when none waits for that. */
+export function markStopped(todos: readonly Todo[], terminalId: string, stopped: Stopped): Todo[] | null {
+  let changed = false
+  const next = todos.map((t) => {
+    // Working again since the read began: the failure is old news.
+    const hit = (s: Session): boolean => s.terminalId === terminalId && s.state === 'done' && !s.stopped
+    if (isDone(t) || !t.sessions.some(hit)) return t
+    changed = true
+    return { ...t, sessions: t.sessions.map((s) => (hit(s) ? { ...s, stopped } : s)) }
+  })
+  return changed ? next : null
+}
+
+/** The limit resets now due and not yet told, with the list that marks them told; null when there is none. */
+export function takeResets(todos: readonly Todo[], now: number): { todos: Todo[]; reset: Todo[] } | null {
+  const reset: Todo[] = []
+  const due = (s: Session): boolean => !!s.stopped?.resetsAt && s.stopped.resetsAt <= now && !s.stopped.told
+  const next = todos.map((t) => {
+    if (isDone(t) || !t.sessions.some(due)) return t
+    const changed = { ...t, sessions: t.sessions.map((s) => (due(s) ? { ...s, stopped: { ...s.stopped!, told: true as const } } : s)) }
+    reset.push(changed)
+    return changed
+  })
+  return reset.length ? { todos: next, reset } : null
+}
+
 /** Null when the to-do or the session (by `sessionKey`) is missing. */
 export function unlinkSession(
   todos: readonly Todo[],
@@ -726,12 +775,15 @@ export function applyAgentEvent(todos: readonly Todo[], event: AgentEvent, now: 
   let next: Todo[] = [...todos]
   let changed = false
   for (const old of todos) {
-    if (isDone(old) || !old.sessions.some(matches)) continue
+    // A done to-do is left alone, but for its agent's turn ending: ticked mid-turn, it would read `working` for good.
+    const ticked = isDone(old)
+    if ((ticked && event.state !== 'done') || !old.sessions.some(matches)) continue
     let touched = false
     const sessions = old.sessions.map((s) => {
-      if (!matches(s)) return s
-      const updated = {
-        ...s,
+      if (!matches(s) || (ticked && (s.state === 'done' || s.state === null))) return s
+      const { stopped, ...kept } = s
+      const updated: Session = {
+        ...(event.state === 'done' ? s : kept),
         state: event.state,
         terminalId: event.terminalId ?? s.terminalId,
         sessionId: event.sessionId ?? s.sessionId
@@ -777,13 +829,24 @@ function promptDetails(todo: Todo): string[] {
 const todoLine = (todo: Todo): string => `Dandori to-do ${todo.ref || todo.id}: ${todo.title}`
 
 /** What a new agent is told: with `folder`, first to work there; then the address and title, description, notes and links; last the report `footer` (reports.ts), when given. */
-export function agentPrompt(todo: Todo, folder?: string | null, footer?: string | null): string {
-  return [folder ? folderLine(folder) : '', todoLine(todo), ...promptDetails(todo), footer ?? ''].filter(Boolean).join('\n\n')
+/** `typed`: your own words in place of the to-do's lines. */
+export function agentPrompt(todo: Todo, folder?: string | null, footer?: string | null, typed?: string): string {
+  return [folder ? folderLine(folder) : '', ...(typed === undefined ? [todoLine(todo), ...promptDetails(todo)] : [typed]), footer ?? ''].filter(Boolean).join('\n\n')
 }
 
 /** What an agent asked to split a to-do is told: not to do it, the to-do as Start gives it, then `footer` (reports.ts splitFooter). */
 export function splitPrompt(todo: Todo, folder: string | null | undefined, footer: string): string {
   return `Split this Dandori to-do into sub-issues; do not do it.\n\n${agentPrompt(todo, folder, footer)}`
+}
+
+/** What an agent asked to review a to-do is told: not to carry it on, the to-do as Start gives it, then `footer` (reports.ts reviewFooter). */
+export function reviewPrompt(todo: Todo, folder: string | null | undefined, footer: string): string {
+  return `Review the work done for this Dandori to-do; do not do more work on it.\n\n${agentPrompt(todo, folder, footer)}`
+}
+
+/** What an agent asked to flesh a to-do out is told: not to do it, the to-do as Start gives it, then `footer` (reports.ts fleshFooter). */
+export function fleshPrompt(todo: Todo, folder: string | null | undefined, footer: string): string {
+  return `Flesh out this Dandori to-do with a description and a checklist; do not do it.\n\n${agentPrompt(todo, folder, footer)}`
 }
 
 // No `orca plugin dev request` line: a plugin cannot learn its own key or whether it is a development load.
@@ -824,6 +887,15 @@ export function matchesPriority(todo: Todo, priority: PriorityFilter): boolean {
   return (todo.priority ?? 'none') === priority
 }
 
+/** An open to-do due within the filter; any to-do with no filter. */
+export function matchesDue(todo: Todo, due: DueFilter, now: number): boolean {
+  if (due === 'any') return true
+  if (isDone(todo) || !todo.due) return false
+  if (due === 'overdue') return todo.due < localDay(now)
+  const d = new Date(now)
+  return todo.due <= localDay(new Date(d.getFullYear(), d.getMonth(), d.getDate() + (due === 'week' ? 6 : 0)).getTime())
+}
+
 export function matchesStatus(todo: Todo, filter: Filter): boolean {
   if (filter === 'all') return true
   if (filter === 'active') return ACTIVE.includes(todo.status)
@@ -831,27 +903,39 @@ export function matchesStatus(todo: Todo, filter: Filter): boolean {
   return todo.status === filter
 }
 
+/** One lower-case search word: `#label`, `!priority` and `+project` (a name's start) read that field alone; any other word, the text. */
+function matchesTerm(t: Todo, term: string): boolean {
+  // A number after # is an issue number in a title or link.
+  if (/^#\D/.test(term)) return t.tags.some((tag) => tag.includes(term.slice(1)))
+  if (term === '!high' || term === '!med' || term === '!low') return t.priority === term.slice(1)
+  if (term.startsWith('+')) return !!t.project?.toLowerCase().startsWith(term.slice(1))
+  return (
+    t.ref.toLowerCase().includes(term) ||
+    t.title.toLowerCase().includes(term) ||
+    t.tags.some((tag) => tag.includes(term)) ||
+    t.description.toLowerCase().includes(term) ||
+    t.notes.toLowerCase().includes(term) ||
+    t.links.some((url) => url.toLowerCase().includes(term)) ||
+    t.sessions.some((s) => s.workspace.toLowerCase().includes(term) || !!s.agent?.toLowerCase().includes(term))
+  )
+}
+
 export function visibleTodos(
   todos: readonly Todo[],
   filter: Filter,
   query: string,
-  priority: PriorityFilter = 'any'
+  narrow: Narrow = 'any'
 ): Todo[] {
-  const q = query.trim().toLowerCase().replace(/^#/, '')
+  const { priority, due, sort = 'manual' } = narrowed(narrow)
+  const now = Date.now()
+  const terms = query.toLowerCase().split(/\s+/).filter((w) => w && w !== '#' && w !== '+')
   return todos
     .filter((t) => {
-      if (!matchesStatus(t, filter) || !matchesPriority(t, priority)) return false
-      if (!q) return true
-      return (
-        t.title.toLowerCase().includes(q) ||
-        t.tags.some((tag) => tag.includes(q)) ||
-        t.description.toLowerCase().includes(q) ||
-        t.notes.toLowerCase().includes(q) ||
-        t.links.some((url) => url.toLowerCase().includes(q)) ||
-        t.sessions.some((s) => s.workspace.toLowerCase().includes(q) || !!s.agent?.toLowerCase().includes(q))
-      )
+      if (!matchesStatus(t, filter) || !matchesPriority(t, priority) || !matchesDue(t, due, now)) return false
+      return terms.every((term) => matchesTerm(t, term))
     })
     .sort(byOrder)
+    .sort(BY_SORT[sort])
 }
 
 /** `all`, `none`, `project:<name>`, `repo:<owner/repo>` or `workspace:<id>`. */
@@ -888,6 +972,12 @@ export function repoLabel(repo: string): string {
   return repo.split(/[\\/]/).filter(Boolean).pop() ?? repo
 }
 
+/** What makes two spellings one repo: a path's case, separators and trailing slash do not; `owner/name` only its case. */
+export function repoKey(repo: string): string {
+  const path = /^(\/|~|[A-Za-z]:[\\/])/.test(repo)
+  return (path ? repo.replace(/\\/g, '/').replace(/(.)\/+$/, '$1') : repo).toLowerCase()
+}
+
 /** `repos`: lower-case project → the repo it is linked to, which a repo focus also matches. */
 export function matchesScope(todo: Todo, scope: Scope, repos: ReadonlyMap<string, string> = new Map()): boolean {
   if (scope === 'all') return true
@@ -896,8 +986,10 @@ export function matchesScope(todo: Todo, scope: Scope, repos: ReadonlyMap<string
   if (kind === 'workspace') return todo.sessions.some((s) => s.workspaceId === rest.join(':'))
   const name = rest.join(':').toLowerCase()
   if (kind === 'project') return todo.project?.toLowerCase() === name
-  if (todo.project && repos.get(todo.project.toLowerCase())?.toLowerCase() === name) return true
-  return todo.links.some((href) => repoOf(href)?.toLowerCase() === name)
+  const repo = repoKey(rest.join(':'))
+  const own = todo.project ? repos.get(todo.project.toLowerCase()) : undefined
+  if (own !== undefined && repoKey(own) === repo) return true
+  return todo.links.some((href) => repoKey(repoOf(href) ?? '') === repo)
 }
 
 /** The focused workspace as the list follows it: its id, else its name and branch; terminal changes keep it. */
@@ -918,7 +1010,7 @@ export function followScope(
   const key = row?.project?.toLowerCase()
   if (!key) return 'all'
   const linked = projects
-    .filter((p) => p.repo?.toLowerCase() === key)
+    .filter((p) => p.repo && repoKey(p.repo) === repoKey(key))
     .sort((a, b) => Number(b.folder !== null) - Number(a.folder !== null) || a.name.localeCompare(b.name))
   if (linked.length) return `project:${linked[0].name}`
   for (const t of todos) {
@@ -949,7 +1041,8 @@ export function scopesOf(
     projects.set(p.name.toLowerCase(), { name: p.name, open: 0 })
     if (p.repo) {
       linked.set(p.name.toLowerCase(), p.repo)
-      repos.set(p.repo.toLowerCase(), { name: p.repo, open: 0 })
+      const id = repoKey(p.repo)
+      if (!repos.has(id)) repos.set(id, { name: p.repo, open: 0 })
     }
   }
   let noProject = 0
@@ -961,7 +1054,7 @@ export function scopesOf(
       projects.set(t.project.toLowerCase(), entry)
     } else noProject += open
     const own = t.project ? linked.get(t.project.toLowerCase()) : undefined
-    const named = new Map([...t.links.flatMap((href) => repoOf(href) ?? []), ...(own ? [own] : [])].map((r) => [r.toLowerCase(), r]))
+    const named = new Map([...t.links.flatMap((href) => repoOf(href) ?? []), ...(own ? [own] : [])].map((r) => [repoKey(r), r]))
     for (const [key, repo] of named) {
       const entry = repos.get(key) ?? { name: repo, open: 0 }
       entry.open += open
@@ -1053,21 +1146,24 @@ export const STATUS_TOOLTIP_MAX = 256
 const clipTo = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
 
 /** The status bar item: what needs you first, then waiting, in progress and open; `warning` while anything needs you. */
-export function statusBarText(todos: readonly Todo[]): { text: string; tooltip: string; tone: 'neutral' | 'warning' } {
+export function statusBarText(todos: readonly Todo[], now: number = Date.now()): { text: string; tooltip: string; tone: 'neutral' | 'warning' } {
   const n = counts(todos)
   const needs = todos.filter(needsYou)
+  const late = todos.filter((t) => matchesDue(t, 'overdue', now)).length
+  const overdue = late ? `${late} overdue` : ''
   const open = n.open ? `${n.open} open` : 'No open to-dos'
   const text = [
     needs.length ? `${needs.length} ${needs.length === 1 ? 'needs' : 'need'} you` : '',
+    overdue,
     n.waiting ? `${n.waiting} waiting` : '',
     n.doing ? `${n.doing} in progress` : '',
     open
   ]
-  const breakdown = [n.waiting ? `${n.waiting} waiting` : '', n.doing ? `${n.doing} in progress` : '', n.review ? `${n.review} in review` : '', open]
+  const breakdown = [overdue, n.waiting ? `${n.waiting} waiting` : '', n.doing ? `${n.doing} in progress` : '', n.review ? `${n.review} in review` : '', open]
   const tooltip = [
     needs.length ? `Needs you: ${needs.map((t) => `${t.ref || t.id} ${t.title}`).join(', ')}` : '',
     breakdown.filter(Boolean).join(', '),
-    'Click to show or hide Dandori.'
+    'Click to show or hide the right sidebar.'
   ]
   return {
     text: clipTo(text.filter(Boolean).join(' · '), STATUS_TEXT_MAX),
@@ -1142,6 +1238,33 @@ export function removeChecklistItem(markdown: string, index: number): { markdown
   return { markdown: lines.join('\n'), text }
 }
 
+/** Text without its leading blank lines and trailing space, with `\n` ends. */
+const bare = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/^(?:[ \t]*\n)+/, '').trimEnd()
+/** Whether `text` goes on from `head` on a new line, or is `head`. */
+const goesOn = (text: string, head: string): boolean => text.startsWith(head) && /^[ \t]*(?:\n|$)/.test(text.slice(head.length))
+
+/**
+ * The text to save for an editor that started from `base` and now holds `typed`, over `stored`: lines added after `base`
+ * meanwhile (an agent's) stay, after what was typed. Stored text changed any other way is replaced by what was typed.
+ * The result stays within `TEXT_MAX`: an added line with no room is left out and given to `dropped`.
+ */
+export function mergeEdit(typed: string, base: string, stored: string, dropped?: (line: string) => void): string {
+  const [old, now, mine] = [bare(base), bare(stored), bare(typed)]
+  const added = old ? (goesOn(now, old) ? now.slice(old.length) : '') : now
+  if (!added) return typed
+  // Sent twice: the stored text already holds what was typed.
+  if (mine && mine.startsWith(old) && goesOn(now, mine)) return stored
+  const [gap] = /^(?:[ \t]*\n)*/.exec(added)!
+  const body = added.slice(gap.length)
+  const head = mine ? `${typed}${'\n'.repeat(old ? Math.min(2, gap.split('\n').length - 1) : 2)}` : ''
+  const lines = body.split('\n')
+  const left: string[] = []
+  while (lines.length && `${head}${lines.join('\n')}`.length > TEXT_MAX) left.unshift(lines.pop()!)
+  for (const line of left) if (line.trim()) dropped?.(line)
+  const kept = lines.join('\n').trimEnd()
+  return kept ? `${head}${kept}` : mine ? typed : ''
+}
+
 export function todoChecklist(todo: Todo): { done: number; total: number } {
   const a = checklist(todo.description)
   const b = checklist(todo.notes)
@@ -1201,6 +1324,13 @@ export const REF_PATTERN = /^([A-Z0-9]{1,6})-([1-9]\d*)$/
 
 const stringOrNull = (v: unknown): string | null => (typeof v === 'string' && v ? v : null)
 
+const parseStop = (value: unknown): { stopped?: Stopped } => {
+  if (typeof value !== 'object' || value === null) return {}
+  const v = value as Record<string, unknown>
+  const resetsAt = typeof v.resetsAt === 'number' && Number.isFinite(v.resetsAt) ? { resetsAt: v.resetsAt } : {}
+  return { stopped: { limit: v.limit === true, ...resetsAt, ...(v.told === true ? { told: true as const } : {}) } }
+}
+
 function parseSessions(value: unknown): Session[] {
   if (!Array.isArray(value)) return []
   return value
@@ -1224,7 +1354,8 @@ function parseSessions(value: unknown): Session[] {
               ? r.startedAt
               : typeof r.at === 'number' && Number.isFinite(r.at)
                 ? r.at
-                : 0
+                : 0,
+          ...parseStop(r.stopped)
         }
       ]
     })

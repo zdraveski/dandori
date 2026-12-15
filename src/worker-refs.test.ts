@@ -130,7 +130,7 @@ test('todos.start, todos.claim and todos.linkSession take a ref and link the ses
 })
 
 test('todos.send takes a ref and links the agent to the to-do it names', async () => {
-  const agents = { agents: [{ terminalId: 'term_1', title: 'Claude', agent: 'claude', state: 'waiting', stateStartedAt: 1, sessionId: 's1' }] }
+  const agents = { agents: [{ terminalId: 'term_1', title: 'Claude', agent: 'claude', state: 'done', stateStartedAt: 1, sessionId: 's1' }] }
   worker = await mountWorker(workerModule, {
     host: mockHost({
       results: {

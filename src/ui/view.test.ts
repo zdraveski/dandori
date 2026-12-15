@@ -1,4 +1,5 @@
 import { assert, test } from 'orca/testing'
+import type { Scope } from '../model'
 import { TAG_COLORS, parseQuickAdd, tagColor, type Session, type Status, type Todo } from '../model'
 import type { FileTodo } from '../todofile'
 import { linkIcon } from './links'
@@ -571,7 +572,7 @@ test('details: the Agent section lists sessions with Open and unlink, then Start
   assert.match(html, /agent-dot is-waiting.*Codex<\/span><span class="session-state">Needs you<\/span><\/span><span class="session-sub">web · 5m ago</)
   assert.match(html, /data-action="session-unlink" data-id="a" data-key="s2"/)
   assert.match(html, /class="menu agent-pick" data-menu="agent">.*<span class="menu-button-label">omp<\/span>/)
-  assert.match(html, /class="menu workspace-pick" data-menu="workspace">.*<span class="menu-button-label">web<\/span>/)
+  assert.match(html, /class="menu workspace-pick" data-menu="workspace">.*<span class="menu-button-label"><span class="workspace-name">web<\/span> <span class="workspace-branch">· feat\/login<\/span><\/span>/)
   assert.match(html, /data-action="session-start" data-id="a">.*Start in New Session<\/button>/)
   assert.match(html, /class="menu link-pick" data-menu="link-session">.*Link a past session/)
   assert.ok(!html.includes('menu-list'), 'menus closed')
@@ -594,6 +595,23 @@ test('details: the Agent section lists sessions with Open and unlink, then Start
   assert.match(linkMenu, /Untitled session<\/span><span class="menu-hint">omp · running<\/span>/)
   assert.match(detailsAgentHtml(t, panel({ menu: { name: 'link-session', active: -1 } }), 0), /<div class="menu-empty">Loading…<\/div>/)
   assert.match(detailsAgentHtml(t, panel({ recent: [], menu: { name: 'link-session', active: -1 } }), 0), /<div class="menu-empty">No past sessions here<\/div>/)
+})
+
+test('details: the workspace picker names each branch, also one named like its project', () => {
+  const t = todo({ id: 'a' })
+  const workspaces = [
+    { id: 'ws1', name: 'app', branch: 'app' },
+    { id: 'ws2', name: 'app', branch: 'fix/login' },
+    { id: 'ws3', name: 'notes', branch: null }
+  ]
+  const html = detailsAgentHtml(t, panel({ workspaces, menu: { name: 'workspace', active: 0 } }), 0)
+  assert.match(html, /<span class="menu-label">app<\/span><span class="menu-hint">app<\/span>/)
+  assert.match(html, /<span class="menu-label">app<\/span><span class="menu-hint">fix\/login<\/span>/)
+  assert.match(html, /<span class="menu-label">notes<\/span><\/button>/)
+  assert.match(html, /<span class="menu-button-label"><span class="workspace-name">app<\/span> <span class="workspace-branch">· app<\/span><\/span>/)
+  // Either part may be cut short on screen, so the button and each row say both whole on hover.
+  assert.match(html, /aria-label="Workspace" title="app · app"/)
+  assert.match(html, /data-value="ws2" title="app · fix\/login"/)
 })
 
 test('details: Start waits for a workspace and is disabled while starting; no sessions is a quiet line', () => {
@@ -625,8 +643,8 @@ test('details: Send to running agent lists running agents with their state and p
   assert.match(detailsAgentHtml(t, panel({ menu: { name: 'send-session', active: -1 } }), 0), /<div class="menu-empty">Loading…<\/div>/)
   assert.match(detailsAgentHtml(t, panel({ sending: true }), 0), /Sending…<\/span>/)
 
-  assert.match(detailsAgentHtml(t, panel({ note: { text: 'Sent to Claude', error: false, leaving: false } }), 0), /<p class="send-note" role="status">Sent to Claude<\/p>$/)
-  assert.match(detailsAgentHtml(t, panel({ note: { text: '<b>no</b>', error: true, leaving: true } }), 0), /<p class="send-note is-error is-leaving" role="status">&lt;b&gt;no/)
+  assert.match(detailsAgentHtml(t, panel({ note: { text: 'Sent to Claude', error: false, leaving: false } }), 0), /<p class="send-note">Sent to Claude<\/p>$/)
+  assert.match(detailsAgentHtml(t, panel({ note: { text: '<b>no</b>', error: true, leaving: true } }), 0), /<p class="send-note is-error is-leaving">&lt;b&gt;no/)
   assert.match(detailsAgentHtml(t, panel({ copied: 'ok' }), 0), /class="text-btn copy-handoff copy-btn is-copied"[^>]*>.*<span class="copy-done" aria-hidden="true"><svg[^>]*>.*<\/svg>Copied<\/span>/)
   assert.match(detailsAgentHtml(t, panel({ copied: 'failed' }), 0), /copy-btn is-failed"[^>]*>.*Copy failed<\/span>/)
   assert.deepEqual(runningItems([]), [])
@@ -1114,7 +1132,7 @@ test('todo.txt import: one line per file with its count and Import; busy while r
   const busy = projectStatusHtml(web, null, { busy: 'todo.txt', note: null })
   assert.match(busy, /data-value="todo.txt" disabled>Importing…</)
   assert.match(busy, /data-value="agent\/todos\/done.txt" disabled>Import</)
-  assert.match(projectStatusHtml({ ...base, sync: sync('ok') }, null, { busy: null, note: { text: 'Imported 3 to-dos', error: false, leaving: false } }), /role="status">Imported 3 to-dos</)
+  assert.match(projectStatusHtml({ ...base, sync: sync('ok') }, null, { busy: null, note: { text: 'Imported 3 to-dos', error: false, leaving: false } }), /send-note">Imported 3 to-dos</)
   assert.ok(!projectStatusHtml({ ...base, sync: sync('ok') }, null).includes('project-import'), 'hidden without imports')
   assert.match(projectStatusHtml({ ...web, sync: { ...web.sync, problems: [{ file: 'todo.md', error: 'holds 4 tasks; Dandori reads one to-do per file', level: 'error' as const }] } }, null), /project-import[^]*proj-problems/)
 })
@@ -1671,4 +1689,100 @@ test('details: Split with agent sits after Start, is off with a reason when agen
   assert.match(fresh, /id="split-why">[^<]*New worktree[^<]*</)
   assert.match(detailsAgentHtml(t, panel({ split: { reports: true, busy: true } }), 0), /data-action="session-split"[^>]* disabled>/)
   assert.match(detailsAgentHtml(t, panel({ workspaceId: null, split: { reports: true, busy: false } }), 0), /data-action="session-split"[^>]* disabled>/)
+})
+
+test('details: Review with agent shows only in review, is off with a reason like Split, and busy while it runs', () => {
+  const t = todo({ id: 'a', status: 'review' })
+  const on = { reports: true, busy: false }
+  assert.ok(!detailsAgentHtml(todo({ id: 'a', status: 'doing' }), panel({ review: on }), 0).includes('session-review'))
+  assert.match(detailsAgentHtml(t, panel({ review: on }), 0), /<button class="split-btn" type="button" data-action="session-review" data-id="a" title="[^"]*web[^"]*">Review with agent<\/button>/)
+  const off = detailsAgentHtml(t, panel({ review: { reports: false, busy: false } }), 0)
+  assert.match(off, /data-action="session-review" data-id="a" aria-disabled="true" aria-describedby="review-why"/)
+  assert.match(off, /id="review-why">[^<]*Agent reports[^<]*</)
+  const fresh = detailsAgentHtml(t, panel({ worktree: { projectId: 'p1', project: 'web', reason: null, on: true }, review: on }), 0)
+  assert.match(fresh, /id="review-why">[^<]*New worktree[^<]*</)
+  assert.match(detailsAgentHtml(t, panel({ review: { reports: true, busy: true } }), 0), /data-action="session-review"[^>]* disabled>/)
+  assert.match(detailsAgentHtml(t, panel({ workspaceId: null, review: on }), 0), /data-action="session-review"[^>]* disabled>/)
+})
+
+test('details: Run steps shows with open sub-issues, is off with a reason, confirms in the line, and shows the run', () => {
+  const t = todo({ id: 'a' })
+  const run = (over: Partial<NonNullable<AgentPanel['run']>> = {}): string =>
+    detailsAgentHtml(t, panel({ run: { reports: true, busy: false, open: 3, view: null, confirming: null, ...over } }), 0)
+  const view = { state: 'on' as const, agent: 'codex', workspaceId: 'ws2', workspace: 'api', limit: 5, started: 2, step: { id: 's2', ref: 'K-3' }, why: null, at: 0 }
+
+  assert.ok(!detailsAgentHtml(t, panel({}), 0).includes('run-ask'), 'no sub-issues: no button')
+  assert.ok(!run({ open: 0 }).includes('run-ask'), 'nothing open: no button')
+  assert.match(run(), /data-action="run-ask" data-id="a"[^>]*>Run steps<\/button>/)
+
+  assert.match(run({ reports: false }), /data-action="run-ask" data-id="a" aria-disabled="true" aria-describedby="run-why">/)
+  assert.match(run({ reports: false }), /id="run-why">[^<]*Agent reports[^<]*</)
+  const fresh = detailsAgentHtml(t, panel({ worktree: { projectId: 'p1', project: 'web', reason: null, on: true }, run: { reports: true, busy: false, open: 3, view: null, confirming: null } }), 0)
+  assert.match(fresh, /data-action="run-ask" data-id="a" aria-disabled="true"/)
+  assert.match(fresh, /id="run-why">[^<]*New worktree[^<]*</)
+
+  const asked = run({ confirming: { agent: 'codex', workspaceId: 'ws2', limit: 3 } })
+  assert.match(asked, /class="confirm-text">[^<]*Codex[^<]*api[^<]*at most 3 steps[^<]*</, 'which agent, which workspace, how many')
+  assert.match(asked, /data-action="run-cancel"/)
+  assert.match(asked, /data-action="run-confirm" data-id="a"/)
+  assert.ok(!asked.includes('run-ask'))
+
+  const on = run({ view })
+  assert.match(on, /K-3[^<]*step 2 of at most 5[^<]*Codex[^<]*api/)
+  assert.match(on, /data-action="run-stop" data-id="a">Stop<\/button>/)
+  assert.match(on, /does not stop the agent/)
+  assert.ok(!on.includes('run-ask'))
+
+  const over = run({ view: { ...view, state: 'ended', why: 'K-3 is <stuck>' } })
+  assert.match(over, /Run ended: K-3 is &lt;stuck&gt;/)
+  assert.match(over, /data-action="run-ask"/, 'and it can be run again')
+})
+
+test('details: Flesh out with agent shows for any to-do, is off with a reason like Split, and busy while it runs', () => {
+  const t = todo({ id: 'a' })
+  const on = { reports: true, busy: false }
+  assert.match(detailsAgentHtml(t, panel({ flesh: on }), 0), /<button class="split-btn" type="button" data-action="session-flesh" data-id="a" title="[^"]*web[^"]*">Flesh out with agent<\/button>/)
+  const off = detailsAgentHtml(t, panel({ flesh: { reports: false, busy: false } }), 0)
+  assert.match(off, /data-action="session-flesh" data-id="a" aria-disabled="true" aria-describedby="flesh-why"/)
+  assert.match(off, /id="flesh-why">To flesh it out with an agent, turn on Agent reports[^<]*</)
+  assert.match(detailsAgentHtml(t, panel({ flesh: { reports: true, busy: true } }), 0), /data-action="session-flesh"[^>]* disabled>/)
+  assert.match(detailsAgentHtml(t, panel({ workspaceId: null, flesh: on }), 0), /data-action="session-flesh"[^>]* disabled>/)
+})
+
+test('connect page: an open Other folder… field keeps what was typed, even nothing, and Connect stays to say why', () => {
+  const html = connectPageHtml(connectView({ otherField: true, folder: '' }), '')
+  assert.match(html, /<input id="c-folder"[^>]*value=""/)
+  assert.match(html, /data-action="connect-go">Connect</)
+})
+
+test('running agents are told apart by their terminal titles', () => {
+  const one = { terminalId: 't1', agent: 'claude', title: 'Fix <login>', state: 'working' as const, workspace: 'dandori', branch: null }
+  const items = runningItems([one, { ...one, terminalId: 't2', title: null }])
+  assert.equal(items[0].hint, 'Fix <login> · dandori')
+  assert.equal(items[0].title, 'Fix <login> · dandori')
+  assert.equal(items[1].hint, 'dandori')
+})
+
+test('details: a code folder this computer does not have says so', () => {
+  const t = todo({ id: 'a' })
+  const path = 'C:\\zz-none\\nope'
+  assert.match(detailsAgentHtml(t, panel({ folder: { path, from: 'todo', found: false } }), 0), /<p class="proj-warn">This folder is not on this computer\. Check the path\.<\/p>/)
+  assert.ok(!detailsAgentHtml(t, panel({ folder: { path, from: 'todo' } }), 0).includes('proj-warn'))
+})
+
+test('board: a waiting card says what it waits for, as its row does', () => {
+  const html = boardHtml([todo({ id: 'a', wait: { for: 'legal sign off' } })], '', 'any', {})
+  assert.match(html, /<span class="row-wait" id="card-wait-a"[^>]*>.*legal sign off/s)
+  assert.match(html, /aria-describedby="[^"]*card-wait-a/)
+  assert.ok(!boardHtml([todo({ id: 'b' })], '', 'any', {}).includes('row-wait'))
+})
+
+test('focus menu: one repo spelled two ways is listed once; two repos of one name are told apart', () => {
+  const rec = (name: string, repo: string) => ({ name, color: 'blue' as const, repo, folder: null, createdAt: 0 })
+  const repos = (records: ReturnType<typeof rec>[], scope: Scope = 'all') => scopeItems([], scope, records).filter((i) => i.group === 'Repositories')
+  const same = [rec('A', 'C:/x/dandori'), rec('B', 'C:\\x\\Dandori\\')]
+  assert.equal(repos(same).length, 1)
+  const kept: Scope = 'repo:C:\\x\\dandori'
+  assert.deepEqual(repos(same, kept).map((i) => i.value), [kept])
+  assert.deepEqual(repos([rec('A', 'C:/x/dandori'), rec('B', 'C:/y/dandori')]).map((i) => i.label), ['x/dandori', 'y/dandori'])
 })

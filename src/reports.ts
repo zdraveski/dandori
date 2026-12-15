@@ -1,10 +1,12 @@
 // Agent reports: an agent started on a to-do says by itself that it is done, or stuck on you, with one line
 // appended to an inbox file; the worker reads that file and ticks the to-do or marks it as needing you. An agent
-// asked to split a to-do appends a `step` line per sub-issue the same way.
+// asked to split a to-do appends a `step` line per sub-issue the same way, and one asked to review it a `note`
+// line per finding, and one asked to flesh it out `desc` and `item` lines. Each kind of hand-out has its own inbox file that takes only its own lines (INBOXES).
 // The footer, the report line, the safe read (move the inbox aside, read that, a leftover is read first) and
 // the mixed UTF-8 / UTF-16LE decoding follow csavur/simple-todo (MIT): src/worker/chores.ts (reportFooter,
 // readReports, applyReports) and src/worker/encoding.ts (decodeText). Pure: the panel reads REPORTS_SETTING; the file side is inbox.ts.
-import { ANSWERED_LINE, DONE_BY_MAX, edgeOrder, isDone, NEEDS_YOU_LINE, TEXT_MAX, updateTodo, type Todo } from './model'
+import { ANSWERED_LINE, CHECK_LINE, checklist, DONE_BY_MAX, edgeOrder, isDone, NEEDS_YOU_LINE, TEXT_MAX, updateTodo, type Todo, fencedLines, toggleChecklistItem } from './model'
+import { BAD_BOX } from './listfile'
 import { findByRef } from './refs'
 
 /** The setting that adds the footer and reads the inbox; on by default. */
@@ -12,18 +14,23 @@ export const REPORTS_SETTING = 'reports.enabled'
 /** Storage flag set once a footer was handed out: the worker leaves the inbox alone until then. */
 export const REPORTS_SENT_KEY = 'reports.sent'
 /**
- * Storage key of this install's random id, made with its first footer. Its inbox is `~/.dandori/<id>/inbox.md`, so a
+ * Storage key of this install's random id, made with its first footer. Its inboxes are in `~/.dandori/<id>/`, so a
  * development load and the installed plugin, which keep separate storage, never take each other's reports.
  */
 export const REPORTS_INSTANCE_KEY = 'reports.instance'
-/** Storage key of the ids of the to-dos handed a footer, newest last: only their reports are applied. */
+/**
+ * Storage key of the ids of the to-dos handed the done/stuck footer (Start, Send), newest last. Before split and
+ * review had their own keys, it held those to-dos too.
+ */
 export const REPORTS_TODOS_KEY = 'reports.todos'
-/** The most to-do ids REPORTS_TODOS_KEY keeps; the oldest go first. */
+/** The most to-do ids each list of handed to-dos keeps; the oldest go first. */
 export const REPORTS_TODOS_MAX = 500
 /** A report's text is cut to this many characters. */
 export const REPORT_TEXT_MAX = 300
 /** `step` reports add no more once a to-do has this many sub-issues. */
 export const STEPS_MAX = 20
+/** `item` reports add no more once a to-do's description has this many checklist lines. */
+export const CHECKS_MAX = 30
 const REF_LOG_MAX = 40
 
 const INSTANCE = /^[a-z0-9]{16}$/
@@ -32,8 +39,23 @@ export const newInstance = (): string => Array.from(crypto.getRandomValues(new U
 /** The stored install id, or null when none (or anything else) is stored. */
 export const parseInstance = (value: unknown): string | null => (typeof value === 'string' && INSTANCE.test(value) ? value : null)
 
-/** Install `id`'s inbox under the user's home, with forward slashes, which Git Bash and PowerShell both take. */
-export const inboxOf = (home: string, id: string): string => `${home.replace(/\\/g, '/').replace(/\/+$/, '')}/.dandori/${id}/inbox.md`
+export type Handout = 'work' | 'split' | 'review' | 'flesh'
+
+/**
+ * Per kind of hand-out: its inbox file, the storage key of the to-dos handed it, and the lines the file takes, for
+ * those to-dos only. `inbox.md` also takes step and note lines, for split and review prompts handed out when it was
+ * the only file. This stops mistakes and simple injection, no more: an agent has a shell and can write another file.
+ */
+export const INBOXES: Readonly<Record<Handout, { file: string; key: string; takes: readonly Report['kind'][] }>> = {
+  work: { file: 'inbox.md', key: REPORTS_TODOS_KEY, takes: ['done', 'stuck', 'step', 'note', 'tick'] },
+  split: { file: 'split.md', key: 'reports.split', takes: ['step'] },
+  review: { file: 'review.md', key: 'reports.review', takes: ['note'] },
+  flesh: { file: 'flesh.md', key: 'reports.flesh', takes: ['desc', 'item'] }
+}
+
+/** Install `id`'s inbox for `handout` under the user's home, with forward slashes, which Git Bash and PowerShell both take. */
+export const inboxOf = (home: string, id: string, handout: Handout = 'work'): string =>
+  `${home.replace(/\\/g, '/').replace(/\/+$/, '')}/.dandori/${id}/${INBOXES[handout].file}`
 
 /** The stored ids of the to-dos handed a footer. */
 export const parseSent = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [])
@@ -41,12 +63,14 @@ export const parseSent = (value: unknown): string[] => (Array.isArray(value) ? v
 export const withSent = (ids: readonly string[], id: string): string[] => [...ids.filter((i) => i !== id), id].slice(-REPORTS_TODOS_MAX)
 
 /** What an agent is told after the to-do: the line to append when it is done, or stuck on the user. */
-export function reportFooter(ref: string, inbox: string): string {
+/** `tick`: the description has unchecked items, so also say how to check one off. */
+export function reportFooter(ref: string, inbox: string, tick = false): string {
   return [
     'When you finish, report back with one line (no single quotes inside):',
     `echo 'done ${ref} <one line: what you did>' >> "${inbox}"`,
     'If you are blocked and need the user, send this instead:',
-    `echo 'stuck ${ref} <one line: what you need>' >> "${inbox}"`
+    `echo 'stuck ${ref} <one line: what you need>' >> "${inbox}"`,
+    ...(tick ? ['Each time you finish an unchecked checklist item above, send its text (leave out any single quotes):', `echo 'tick ${ref} <the item>' >> "${inbox}"`] : [])
   ].join('\n')
 }
 
@@ -65,13 +89,38 @@ export function splitFooter(ref: string, inbox: string, existing: readonly strin
     .join('\n')
 }
 
-export type Report = { kind: 'done' | 'stuck' | 'step'; ref: string; text: string }
+/** What an agent asked to review a to-do is told: the branches its sessions worked on, and the line that adds one finding. */
+export function reviewFooter(ref: string, inbox: string, branches: readonly string[]): string {
+  return [
+    branches.length ? `Its linked sessions worked on these branches:\n${branches.map((b) => `- ${b}`).join('\n')}\n` : 'No branch is recorded for it: find the work from the to-do and the git history.\n',
+    'Review the work done for this to-do and change no files; read another branch with git log and git diff, without checking it out.',
+    'Do not report this to-do done or stuck.',
+    'Report each finding with one command, under 300 characters (no single quotes inside):',
+    `echo 'note ${ref} <one finding>' >> "${inbox}"`,
+    'If you find nothing, say so with this one instead:',
+    `echo 'note ${ref} Found nothing.' >> "${inbox}"`
+  ].join('\n')
+}
+
+/** What an agent asked to flesh a to-do out is told: the lines that add to its description and its checklist. */
+export function fleshFooter(ref: string, inbox: string): string {
+  return [
+    'Read the code as needed, change no files. Do not report this to-do done or stuck.',
+    'Write a short description and a checklist, adding to what is there without repeating it.',
+    'Add each description line with one command, under 300 characters, plain text (no single quotes inside):',
+    `echo 'desc ${ref} <one line>' >> "${inbox}"`,
+    'Then each checklist item, in order:',
+    `echo 'item ${ref} <one item>' >> "${inbox}"`
+  ].join('\n')
+}
+
+export type Report = { kind: 'done' | 'stuck' | 'step' | 'note' | 'desc' | 'item' | 'tick'; ref: string; text: string }
 
 /**
- * `done <REF> <text>`, `stuck <REF> <text>` or `step <REF> <title>`; a list marker before it or a colon after the ref is let pass, and so
+ * `done <REF> <text>`, `stuck <REF> <text>`, `step <REF> <title>` or `note <REF> <text>`; a list marker before it or a colon after the ref is let pass, and so
  * is a quote around the whole line, which cmd.exe's `echo '…'` writes as it is.
  */
-const REPORT_LINE = /^\s*(?:[-*+]\s+)?(['"]?)(done|stuck|step)\s+([^\s:'"]+):?(?:\s+(.*?))?(?:\1)?\s*$/i
+const REPORT_LINE = /^\s*(?:[-*+]\s+)?(['"]?)(done|stuck|step|note|desc|item|tick)\s+([^\s:'"]+):?(?:\s+(.*?))?(?:\1)?\s*$/i
 /** Control characters (C0, DEL, C1) and the invisible ones that hide or reorder text: zero-width, bidi marks and overrides, byte-order mark. */
 const UNSAFE = /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g
 
@@ -97,6 +146,39 @@ export function parseReports(text: string): Report[] {
 const agentOf = (todo: Todo): string => {
   const latest = [...todo.sessions].filter((s) => s.agent).sort((a, b) => b.at - a.at)[0]
   return (latest?.agent ?? 'agent').slice(0, DONE_BY_MAX)
+}
+
+/** Orca cuts a plugin log entry at this many characters and keeps the last 200, so findings share entries. */
+const LOG_ENTRY_MAX = 8192
+
+/** The log entries holding every finding in `texts` that `ref`'s full notes had no room for, each whole on its own line. */
+export function unsavedLog(ref: string, texts: readonly string[]): string[] {
+  return logEntries(`The notes of ${ref} are full, review findings not saved:`, texts)
+}
+
+/** The log entries holding every `desc` and `item` line a to-do had no room for. */
+export function droppedLog(reports: readonly Report[]): string[] {
+  return logEntries('No room in the to-do, not added:', reports.map((r) => `${r.kind} ${r.ref.slice(0, REF_LOG_MAX)} ${r.text}`))
+}
+
+/** The log entries holding every report line that `file` does not take. */
+export function refusedLog(file: string, reports: readonly Report[]): string[] {
+  return logEntries(`Refused agent reports, ${file} does not take these lines:`, reports.map((r) => `${r.kind} ${r.ref.slice(0, REF_LOG_MAX)} ${r.text}`))
+}
+
+/** `head`, then each of `lines` whole on its own line, in as many log entries as they need. */
+function logEntries(head: string, lines: readonly string[]): string[] {
+  const entries: string[] = []
+  let entry = head
+  for (const text of lines) {
+    const line = `\n- ${text}`
+    if (entry !== head && entry.length + line.length > LOG_ENTRY_MAX) {
+      entries.push(entry)
+      entry = head
+    }
+    entry += line
+  }
+  return [...entries, entry]
 }
 
 /**
@@ -139,20 +221,94 @@ const withStep = (todos: readonly Todo[], parent: Todo, title: string, now: numb
   return [...todos, step]
 }
 
+/** A line's leading marks that would make it a heading, quote, list item, box, fence, rule or table row. */
+const BLOCK_MARK = /^(?:#{1,6}(?=\s|$)|>|[-*+](?=\s|$)|\d{1,9}[.)](?=\s|$)|\[[ xX]?\]|\||={3,}|-{3,}|\*{3,}|_{3,}|~{3,})\s*/
+/** A table's rule line, which would make a table of the line above. */
+const RULE_LINE = /^[\s|:-]*-[\s|:-]*$/
+/** A word a viewer of the panel or of a to-do file would turn into a link, an image or HTML. */
+const LIVE_WORD = /<|:\/\/|mailto:|www\.|\]\(|\]\[|!\[|\[\[/i
+/** The `[label]:` that starts a reference link's or a footnote's definition, which some viewers hide and link to. */
+const LINK_DEF = /^\[(?:\\.|[^[\]\\])*\]:/
+
+/**
+ * Agent text as one line that shows and saves as plain text: no leading block mark or anything a list file takes for a
+ * box, no stray backtick, and a link definition or a word that would be live in code marks. Empty when nothing is left.
+ */
+function asText(said: string): string {
+  let text = said.trim()
+  while (BLOCK_MARK.test(text) || BAD_BOX.test(text)) text = text.replace(BLOCK_MARK, '').replace(BAD_BOX, '').trim()
+  if (RULE_LINE.test(text)) return ''
+  // `Notes:` alone starts the notes of a list item.
+  if (/^notes:$/i.test(text)) return 'Notes'
+  return text
+    .replace(LINK_DEF, (def) => `\`${def.replace(/`/g, "'")}\``)
+    .split(/(`[^`]+`)/)
+    .map((part, i) => (i % 2 ? part : part.replace(/`/g, "'").replace(/\S+/g, (word) => (LIVE_WORD.test(word) ? `\`${word}\`` : word))))
+    .join('')
+    .replace(/``/g, '` `')
+}
+
+/** A checklist line's words, to tell a repeat. */
+const itemText = (line: string): string => line.replace(CHECK_LINE, '').trim().toLowerCase()
+
+/** `description` with the first unchecked item of that text checked, quotes and case aside; as it was when none is. Never unchecks. */
+function withTick(description: string, said: string): string {
+  const plain = (text: string): string => text.replace(/['’]/g, '').trim().toLowerCase()
+  const wanted = plain(said)
+  const lines = description.split('\n')
+  const fenced = fencedLines(lines)
+  let index = -1
+  for (const [i, line] of lines.entries()) {
+    const match = CHECK_LINE.exec(line)
+    if (!match) continue
+    index++
+    if (!fenced[i] && match[2] === ' ' && plain(itemText(line)) === wanted) return toggleChecklistItem(description, index)
+  }
+  return description
+}
+
+/**
+ * `todo`'s description with the `desc` or `item` report added at its end; as it was when it says so already, or
+ * null when there is no room for it. `listed`: a list file holds the to-do, where a box indented under 5 columns is a
+ * sub-issue.
+ */
+function withFlesh(todo: Todo, kind: 'desc' | 'item', said: string, listed: boolean): string | null {
+  const { description, notes } = todo
+  const text = asText(said)
+  if (!text) return description
+  const lines = description.split(/\r?\n/)
+  const item = kind === 'item'
+  if (item) {
+    const wanted = text.toLowerCase()
+    if ([...lines, ...notes.split(/\r?\n/)].some((l) => CHECK_LINE.test(l) && itemText(l) === wanted)) return description
+    if (checklist(description).total >= CHECKS_MAX) return null
+  } else if (lines.some((l) => l.trim() === text)) return description
+  const line = item ? `${listed ? '   ' : ''}- [ ] ${text}` : text
+  const kept = description.trimEnd()
+  // Items run on from a checklist; anything else is its own paragraph.
+  const joint = item && CHECK_LINE.test(lines.filter((l) => l.trim()).pop() ?? '') ? '\n' : '\n\n'
+  const next = kept.trim() ? `${kept}${joint}${line}` : line
+  return next.length > TEXT_MAX ? null : next
+}
+
 /**
  * Applies the reports in order: done ticks the to-do done by its agent and adds the text as a note; stuck
- * moves an open to-do to review with a `Needs you:` line; step adds a sub-issue (see withStep). Applying the same report again changes nothing; with `leftover` (lines from a `.taken` a stopped run left), a stuck one whose line you already answered is skipped too.
+ * moves an open to-do to review with a `Needs you:` line; step adds a sub-issue (see withStep); note adds a `Review:` line to the notes and nothing else, and one the notes have no room for comes back in `full`; desc and item add text and unchecked items to the description and nothing else; tick checks one item off (see withTick; see withFlesh; `from.listed`: the ids held in list files), and one with no room comes back in `dropped`. Applying the same report again changes nothing; with `leftover` (lines from a `.taken` a stopped run left), a stuck one whose line you already answered is skipped too.
  * `from.moved` (RefState.moved) lets the address a to-do had before it changed project still find it.
  * A report naming no to-do (by address or id), or one not in `sent` (the to-dos this install handed a
- * footer), changes nothing; its ref comes back in `unknown`.
+ * footer), changes nothing; its ref comes back in `unknown`. With `from.takes` (the lines the inbox read takes), a
+ * report of another kind changes nothing and comes back in `refused`.
  */
 export function applyReports(
   todos: readonly Todo[],
   reports: readonly Report[],
   now: number,
   sent: ReadonlySet<string>,
-  from: { leftover?: boolean; moved?: Readonly<Record<string, string>> } = {}
-): { todos: Todo[]; changed: boolean; unknown: string[] } {
+  from: { leftover?: boolean; moved?: Readonly<Record<string, string>>; takes?: readonly Report['kind'][]; listed?: ReadonlySet<string> } = {}
+): { todos: Todo[]; changed: boolean; unknown: string[]; full: { ref: string; text: string }[]; refused: Report[]; dropped: Report[] } {
+  const refused: Report[] = []
+  const dropped: Report[] = []
+  const full: { ref: string; text: string }[] = []
   let next = [...todos]
   let changed = false
   const unknown: string[] = []
@@ -162,10 +318,42 @@ export function applyReports(
       unknown.push(report.ref.slice(0, REF_LOG_MAX))
       continue
     }
+    // After the list check, so only a to-do handed this file has its refused text logged.
+    if (from.takes && !from.takes.includes(report.kind)) {
+      refused.push(report)
+      continue
+    }
     if (report.kind === 'step') {
       const added = withStep(next, todo, report.text, now)
       if (!added) continue
       next = added
+      changed = true
+    } else if (report.kind === 'note') {
+      if (!report.text) continue
+      const line = `Review: ${report.text}`
+      const notes = withLine(todo.notes, line)
+      if (notes === todo.notes) {
+        if (!notes.split(/\r?\n/).includes(line)) full.push({ ref: todo.ref || todo.id, text: report.text })
+        continue
+      }
+      const updated = updateTodo(next, todo.id, { notes }, now)
+      if (!updated) continue
+      next = updated.todos
+      changed = true
+    } else if (report.kind === 'desc' || report.kind === 'item') {
+      const description = withFlesh(todo, report.kind, report.text, !!from.listed?.has(todo.id))
+      if (description === null) dropped.push(report)
+      if (description === null || description === todo.description) continue
+      const updated = updateTodo(next, todo.id, { description }, now)
+      if (!updated) continue
+      next = updated.todos
+      changed = true
+    } else if (report.kind === 'tick') {
+      const description = withTick(todo.description, report.text)
+      if (description === todo.description) continue
+      const updated = updateTodo(next, todo.id, { description }, now)
+      if (!updated) continue
+      next = updated.todos
       changed = true
     } else if (report.kind === 'done') {
       const by = agentOf(todo)
@@ -189,7 +377,7 @@ export function applyReports(
       changed = true
     }
   }
-  return { todos: changed ? next : (todos as Todo[]), changed, unknown }
+  return { todos: changed ? next : (todos as Todo[]), changed, unknown, full, refused, dropped }
 }
 
 // Agents append from any shell: bash writes UTF-8, but Windows PowerShell 5 `>>` writes UTF-16LE whatever the

@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { dueInput, dueText, dueTone, isDate, localDay } from './due'
-import { addTodo, parsePatch, parseQuickAdd, parseTodos, updateTodo } from './model'
+import { addTodo, matchesDue, parsePatch, parseQuickAdd, parseTodos, statusBarText, updateTodo } from './model'
 
 const NOW = new Date(2026, 11, 13, 15, 0).getTime()
 
@@ -12,6 +12,15 @@ test('a due date is a real calendar date, nothing more', () => {
   assert.equal(dueInput('Tomorrow', new Date(2026, 11, 31).getTime()), '2027-01-01')
   assert.equal(dueInput('2027-01-20', NOW), '2027-01-20')
   assert.equal(dueInput('next week', NOW), null)
+})
+
+test('a weekday name means the next such day after today', () => {
+  // NOW is Sunday 13 December 2026.
+  assert.equal(dueInput('monday', NOW), '2026-12-14')
+  assert.equal(dueInput('Fri', NOW), '2026-12-18')
+  assert.equal(dueInput('sunday', NOW), '2026-12-20', 'today\'s name is a week ahead')
+  assert.equal(dueInput('thu', new Date(2026, 11, 31).getTime()), '2027-01-07')
+  for (const bad of ['fr', 'frid', 'fridays', 'next', '']) assert.equal(dueInput(bad, NOW), null, bad)
 })
 
 test('today and overdue stand out until the to-do is done', () => {
@@ -27,9 +36,11 @@ test('quick add reads due:, and keeps a word it cannot read in the title', () =>
   assert.equal(parseQuickAdd('Pay rent due:2027-01-20', NOW).due, '2027-01-20')
   assert.equal(parseQuickAdd('Pay rent DUE:today', NOW).due, '2026-12-13')
   assert.equal(parseQuickAdd('Pay rent due:tomorrow', NOW).due, '2026-12-14')
-  const kept = parseQuickAdd('Pay rent due:friday', NOW)
+  assert.equal(parseQuickAdd('Pay rent due:friday', NOW).due, '2026-12-18')
+  assert.equal(parseQuickAdd('Call friday', NOW).title, 'Call friday')
+  const kept = parseQuickAdd('Pay rent due:someday', NOW)
   assert.equal(kept.due, undefined)
-  assert.equal(kept.title, 'Pay rent due:friday')
+  assert.equal(kept.title, 'Pay rent due:someday')
   assert.equal(addTodo([], 'Pay rent due:today', NOW, 'a')?.due, '2026-12-13')
   assert.equal(addTodo([], 'due:today', NOW, 'a'), null)
   assert.equal('due' in addTodo([], 'Pay rent', NOW, 'a')!, false)
@@ -55,4 +66,23 @@ test('stored data from before has no due; a malformed one is dropped', () => {
   assert.equal('due' in parseTodos([old])[0], false)
   assert.equal('due' in parseTodos([{ ...old, due: 'friday' }])[0], false)
   assert.equal(parseTodos([{ ...old, due: '2027-01-20' }])[0].due, '2027-01-20')
+})
+
+test('the due filter: overdue is past, today and the next 7 days take the overdue along; done and undated never match', () => {
+  const at = (due: string, done = false) => ({ ...addTodo([], 'x', NOW, 'a')!, due, ...(done ? { status: 'done' as const } : {}) })
+  const got = (filter: 'overdue' | 'today' | 'week') =>
+    ['2026-12-12', '2026-12-13', '2026-12-19', '2026-12-20'].filter((due) => matchesDue(at(due), filter, NOW))
+  assert.deepEqual(got('overdue'), ['2026-12-12'])
+  assert.deepEqual(got('today'), ['2026-12-12', '2026-12-13'])
+  assert.deepEqual(got('week'), ['2026-12-12', '2026-12-13', '2026-12-19'])
+  assert.equal(matchesDue(at('2026-12-12', true), 'overdue', NOW), false)
+  assert.equal(matchesDue(addTodo([], 'x', NOW, 'a')!, 'week', NOW), false)
+  assert.equal(matchesDue(addTodo([], 'x', NOW, 'a')!, 'any', NOW), true)
+})
+
+test('the status bar counts what is overdue', () => {
+  const todos = [{ ...addTodo([], 'x', NOW, 'a')!, due: '2026-12-12' }, { ...addTodo([], 'y', NOW, 'b')!, due: '2026-12-13' }]
+  assert.equal(statusBarText(todos, NOW).text, '1 overdue · 2 open')
+  assert.ok(statusBarText(todos, NOW).tooltip.startsWith('1 overdue, 2 open'))
+  assert.equal(statusBarText(todos.slice(1), NOW).text, '1 open')
 })

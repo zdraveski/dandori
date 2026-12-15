@@ -26,8 +26,11 @@ type Held = {
   send: () => Promise<unknown> | void
 }
 
+/** Told of the deletes held for Undo: `freed`, the ids of one that will not be sent after all. */
+type Told = { held: (ids: string[]) => void; freed: (ids: string[]) => void }
+
 /** `send`: tell the worker of a single delete, with the stamps that keep it off a to-do changed meanwhile. `ended`: the window is over, sent or not, without an undo. One action is held at a time. */
-export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unknown> | void, ended: () => void, timers: Timers = REAL) {
+export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unknown> | void, ended: () => void, timers: Timers = REAL, told?: Told) {
   let held: Held | null = null
   /** Sent and not answered yet: still shown as held, or a list read before the worker saved would undo it on screen. */
   const sending = new Set<Held>()
@@ -72,10 +75,15 @@ export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unkn
     stop()
     if (held !== null) timer = timers.set(commit, UNDO_MS)
   }
+  /** Says that these ids of a held delete will not be sent. */
+  const free = (action: Held, ids: string[]): void => {
+    if (!action.edits && ids.length) told?.freed(ids)
+  }
   const keep = (todos: readonly Todo[], action: Held): Todo[] => {
     commit()
     held = action
     start()
+    if (!action.edits) told?.held([...action.ids])
     return action.apply(todos)
   }
 
@@ -128,7 +136,9 @@ export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unkn
       if (action === null) return shown
       const here = new Set(shown.map((t) => t.id))
       const stale = new Set(action.ids.filter((id) => changed(action, id)))
-      action.ids = action.ids.filter((id) => here.has(id) && !stale.has(id))
+      const before = action.ids
+      action.ids = before.filter((id) => here.has(id) && !stale.has(id))
+      free(action, before.filter((id) => !action.ids.includes(id)))
       if (stale.size) action.leftAlone?.((action.left += stale.size), action.ids.length)
       if (action.ids.length) return action.apply(shown)
       take()
@@ -149,7 +159,11 @@ export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unkn
       if (held?.edits) commit()
     },
     /** Drops the held action; its first id, to show again from storage. */
-    undo: (): string | null => take()?.ids[0] ?? null,
+    undo: (): string | null => {
+      const action = take()
+      if (action) free(action, action.ids)
+      return action?.ids[0] ?? null
+    },
     commit,
     pause: stop,
     resume: start

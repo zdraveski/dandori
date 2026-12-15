@@ -4,7 +4,8 @@
 // without a notification, and more than NOTIFY_MAX_SEPARATE at once share one notification.
 // The record, the 12-hour grace and the shared notification follow the due reminders of orca-todos
 // by uttam-gelot (MIT), src/worker/reminders.ts.
-import { agentNeedsYou, isDone, NEEDS_YOU_LINE, sessionKey, type Todo } from './model'
+import { localDay } from './due'
+import { agentNeedsYou, isDone, isWaiting, NEEDS_YOU_LINE, sessionKey, type Todo } from './model'
 
 export const NOTIFIED_KEY = 'notified'
 export const NOTIFICATIONS_SETTING = 'notifications.enabled'
@@ -23,6 +24,20 @@ export type Notice = { title: string; body: string }
 type Event = { kind: keyof Notified; key: string; at: number; text: string; id: string; line?: true; held?: true }
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : [])
+
+/**
+ * What is shown when review findings did not fit a to-do's notes: one for the to-do, whatever their number. The
+ * plugin log has their whole text (unsavedLog), so a notice that cannot carry it says so, before any of it.
+ */
+export function notesFullNotice(ref: string, texts: readonly string[]): Notice {
+  const head = `${ref} notes are full`
+  if (texts.length > 1) return { title: TITLE, body: clip(`${head}, ${texts.length} review findings not saved. Their text is in the plugin log.`) }
+  const whole = `${head}, review finding not saved: ${texts[0]}`
+  const body = whole.length > BODY_MAX ? `${head}, review finding not saved (whole text in the plugin log): ${texts[0]}` : whole
+  return { title: TITLE, body: clip(body) }
+}
+
+export const resetNotice = (ref: string, title: string): Notice => ({ title: TITLE, body: clip(`The usage limit has reset. ${ref} can be resumed: ${title}`) })
 
 /** The stored record; null when there is none yet (the first run). */
 export function parseNotified(value: unknown): Notified | null {
@@ -43,6 +58,10 @@ function events(todos: readonly Todo[]): Event[] {
       continue
     }
     for (const s of todo.sessions) {
+      if (s.stopped) {
+        const why = s.stopped.limit ? 'stopped at the usage limit' : 'stopped with an error'
+        out.push({ kind: 'need', key: `${todo.id} ${sessionKey(s)} stopped ${s.at}`, at: s.at, text: `${ref} ${why}: ${todo.title}`, id: todo.id })
+      }
       if (agentNeedsYou(s)) out.push({ kind: 'need', key: `${todo.id} ${sessionKey(s)}`, at: s.at, text: `${ref} needs you: ${todo.title}`, id: todo.id })
     }
     // An agent reported stuck (or `dandori needs` wrote it): in review with a "Needs you:" line; keyed by that line, so a new one
@@ -98,3 +117,36 @@ export function planNotices(
 /** Whether storing `next` would change nothing; no record and an empty one are the same. */
 export const sameNotified = (before: Notified | null, next: Notified): boolean =>
   (before?.need ?? []).join('\n') === next.need.join('\n') && (before?.done ?? []).join('\n') === next.done.join('\n')
+
+/** The due dates already told (`<id> <date>`): its own storage key, so an older version leaves it alone. */
+export const DUE_TOLD_KEY = 'notifiedDue'
+
+/**
+ * The due notifications to show now and the record to store. A date is told once, from `hour` on its day, or later if
+ * that day was missed; a waiting to-do is told once it stops waiting. With no record yet (`told` null), what is already
+ * overdue is recorded without a notification.
+ */
+export function planDue(todos: readonly Todo[], told: readonly string[] | null, now: number, hour: number): { notices: Notice[]; record: string[] } {
+  const today = localDay(now)
+  const early = new Date(now).getHours() < hour
+  const seen = new Set(told)
+  const record: string[] = []
+  const fresh: string[] = []
+  for (const todo of todos) {
+    if (!todo.due) continue
+    const key = `${todo.id} ${todo.due}`
+    // Told stays told: a to-do ticked and reopened is not news.
+    if (seen.has(key)) record.push(key)
+    else if (isDone(todo) || todo.due > today) continue
+    else if (told === null && todo.due < today) record.push(key)
+    else if (!(early && todo.due === today) && !isWaiting(todo)) {
+      record.push(key)
+      fresh.push(`${todo.ref || todo.id} is ${todo.due === today ? 'due today' : 'overdue'}: ${todo.title}`)
+    }
+  }
+  const notices =
+    fresh.length > NOTIFY_MAX_SEPARATE
+      ? [{ title: `${TITLE}: ${fresh.length} to-dos due`, body: clip(fresh.join('\n')) }]
+      : fresh.map((text) => ({ title: TITLE, body: clip(text) }))
+  return { notices, record }
+}

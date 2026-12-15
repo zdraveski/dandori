@@ -258,6 +258,23 @@ test('the CLI’s commands run against the worker over the files, without orca',
   assert.deepEqual(await files(), [], 'the CLI removes its answers')
 })
 
+test('dandori done on a checked project is held, then ticks and makes the next step ready', async () => {
+  await mount()
+  await ready()
+  const out: string[] = []
+  const io = { request: fileRequest(dir, { timeout: 3000, poll: 5 }), env: {}, out: (s: string) => out.push(s), err: (s: string) => out.push(s) }
+  assert.equal(await run(['add', 'Parent +web'], io), 0)
+  const parent = (await listed())[0].ref
+  assert.equal(await run(['add', `One +web ^${parent}`], io), 0)
+  assert.equal(await run(['add', `Two +web ^${parent}`], io), 0)
+  await worker!.request('projects.update', { name: 'web', check: 'node -e "process.exit(0)"', codeFolder: dir! })
+  const one = (await listed()).find((t) => t.title === 'One')!
+  assert.equal(await run(['done', one.ref], io), 0)
+  assert.ok(out.some((l) => l.startsWith('Not ticked yet')))
+  assert.ok(await until(async () => (await listed()).find((t) => t.title === 'Two')!.status === 'ready', 8000))
+  assert.equal((await listed()).find((t) => t.title === 'One')!.status, 'done')
+})
+
 const locked = (code: string): Error => Object.assign(new Error(code), { code })
 
 test('an answer held by another program for a moment is still delivered', async () => {

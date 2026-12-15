@@ -50,3 +50,9 @@ test('app: a refused project rename puts the focus back on the old name, if the 
   const r = app.indexOf('function changeProject(')
   assert.match(app.slice(r, r + 1400), /ui\.scope === `project:\$\{patch\.rename\}`\) saveUi\(\{ scope: `project:\$\{p\.name\}` \}\)/)
 })
+
+test('app: the arrow keys walk each toolbar menu’s own items', async () => {
+  const app = await readFile('src/ui/app.ts', 'utf8')
+  const of = app.slice(app.indexOf('function menuOf('), app.indexOf('// Project suggestions, narrowed by what is typed.'))
+  for (const [name, items] of [['priority', 'priorityItems'], ['due-filter', 'dueItems'], ['sort', 'sortItems']]) assert.ok(of.includes(`name === '${name}') return { items: ${items}(`), name)
+})

@@ -122,7 +122,7 @@ function refOf(text: string): string | undefined {
 }
 
 /** `- []`, `-[ ]`, `- [ x]`, `- [y]`, `- [ ]text`, or `[ ] text` without a bullet. */
-const BAD_BOX = /^[-*+][ \t]*\[[ \t]*[^\]\s]?[ \t]*\](?![(:[])|^\[[ \t]*[xX]?[ \t]*\](?=[ \t]+\S)/
+export const BAD_BOX = /^[-*+][ \t]*\[[ \t]*[^\]\s]?[ \t]*\](?![(:[])|^\[[ \t]*[xX]?[ \t]*\](?=[ \t]+\S)/
 const BAD_BOX_HINT = 'looks like a to-do but is not read; write `- [ ] ` (or `- [x] `) then the title'
 
 /** A line that looks like a to-do but is no checkbox: the address on it, else null. */

@@ -1,4 +1,5 @@
 import { afterEach, assert, hostError, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
+import { localDay } from './due'
 import type { Session, Todo } from './model'
 import * as workerModule from './worker'
 
@@ -284,4 +285,20 @@ test('todos.update and todos.move out of review answer its Needs you line; a rep
   const d4 = (worker.host.data().storage.todos as Todo[]).find((t) => t.id === 'd4')!
   assert.equal(d4.status, 'doing')
   assert.equal(d4.notes, 'Answered: pick a db')
+})
+
+test('a to-do due today notifies when its time comes, with no change to the list', async () => {
+  const hour = workerModule.dueTiming.hour
+  const ms = workerModule.dueTiming.ms
+  Object.assign(workerModule.dueTiming, { hour: 24, ms: 20 })
+  try {
+    worker = await mountWorker(workerModule, { host: mockHost({ storage: { todos: [stored({ due: localDay(Date.now()) })], notifiedDue: [] } }) })
+    await settle()
+    assert.deepEqual(shown(), [], 'not yet the hour')
+    workerModule.dueTiming.hour = 0
+    for (let turn = 0; turn < 100 && !shown().length; turn++) await new Promise((r) => setTimeout(r, 20))
+    assert.deepEqual(shown(), [{ title: 'Dandori', body: 'K-1 is due today: Fix login' }])
+  } finally {
+    Object.assign(workerModule.dueTiming, { hour, ms })
+  }
 })

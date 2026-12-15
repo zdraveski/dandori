@@ -1,7 +1,8 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
+import { afterEach, assert, mockHost, mountWorker, test, type MockHostOptions, type TestWorker } from 'orca/testing'
 import { listPath } from './listfile'
+import { inboxOf } from './reports'
 import type { Todo } from './model'
 import type { ProjectInfo } from './projects'
 import { parseTodoFile, type FileTodo, type RefreshSummary, type Synced } from './todofile'
@@ -52,7 +53,7 @@ const todos = async (): Promise<Todo[]> => (await worker!.request('todos.list'))
 const byRef = async (ref: string): Promise<Todo> => (await todos()).find((t) => t.ref === ref)!
 
 /** A repo `gen` whose `agent/todos` holds `files`, and a worker with the project `gen` connected to it. */
-async function connected(files: Record<string, string>): Promise<{ folder: string; read: RefreshSummary; project: ProjectInfo }> {
+async function connected(files: Record<string, string>, host: MockHostOptions = {}): Promise<{ folder: string; read: RefreshSummary; project: ProjectInfo }> {
   dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
   const folder = `${dir}/gen/agent/todos`
   await mkdir(folder, { recursive: true })
@@ -61,7 +62,7 @@ async function connected(files: Record<string, string>): Promise<{ folder: strin
     workspaces: [{ id: 'w0', kind: 'worktree', name: 'main', project: 'gen', projectId: 'p0', path: `${dir}/gen`, branch: 'main', hostId: 'local' }],
     truncated: false
   }
-  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing } }) })
+  worker = await mountWorker(workerModule, { host: mockHost({ ...host, results: { 'workspace.list': listing, ...host.results } }) })
   await worker.request('projects.add', { name: 'gen' })
   const { read, project } = (await worker.request('projects.connect', { name: 'gen', folder: 'agent/todos' })) as Connected
   return { folder, read, project }
@@ -202,4 +203,38 @@ test('with two list files, new to-dos go to todo-list.md', async () => {
   assert.equal(await readFile(`${folder}/a-list.md`, 'utf8'), other)
   assert.deepEqual((await readdir(folder)).sort(), ['a-list.md', 'todo-list.md'])
   assert.deepEqual(worker!.refusals, [])
+})
+
+test('fleshing a to-do of a list file adds checklist lines that stay its checklist, not sub-issues', async () => {
+  const home = await mkdtemp(`${tmpdir()}/dandori-flesh-`)
+  workerModule.reportInbox.home = home
+  workerModule.reportInbox.ms = 20
+  try {
+    const { folder } = await connected({ 'todo-list.md': LIST }, { settings: { 'reports.enabled': true }, results: { 'agent.launch': { terminalId: 't' } } })
+    const file = `${folder}/todo-list.md`
+    const todo = await byRef('GEN-9')
+    const count = (await todos()).length
+    await worker!.request('todos.flesh', { id: todo.id, workspaceId: 'w0', agent: 'claude' })
+    const id = worker!.host.data().storage['reports.instance'] as string
+    await writeFile(inboxOf(home, id, 'flesh'), 'desc GEN-9 [  ] Notes:\nitem GEN-9 Make a new token\n')
+    const text = await settledText(file, (t) => t.includes('Make a new token'))
+    assert.match(text, /\n  Notes\n\n     - \[ \] Make a new token\n/)
+    await worker!.request('todos.refresh')
+    assert.equal((await todos()).length, count)
+    assert.equal((await byRef('GEN-9')).description, 'Notes\n\n   - [ ] Make a new token')
+    assert.equal((await byRef('GEN-9')).notes, '')
+    // What is typed after the agent's lines is still the to-do's when the file is read again.
+    const typed = 'Notes\n\n   - [ ] Make a new token\n\nTyped after.'
+    await worker!.request('todos.update', { id: todo.id, description: typed })
+    await settledText(file, (t) => t.includes('Typed after.'))
+    await worker!.request('todos.refresh')
+    assert.equal((await byRef('GEN-9')).description, typed)
+    assert.equal((await todos()).length, count)
+  } finally {
+    await worker?.deactivate()
+    worker = undefined
+    workerModule.reportInbox.home = null
+    workerModule.reportInbox.ms = 5000
+    await rm(home, { recursive: true, force: true })
+  }
 })

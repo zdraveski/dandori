@@ -1,8 +1,9 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { afterEach, assert, mockHost, mountWorker, test, type MockHostOptions, type TestWorker } from 'orca/testing'
+import { inboxFiles } from './inbox'
 import type { Todo } from './model'
-import { inboxOf, reportFooter, splitFooter } from './reports'
+import { fleshFooter, inboxOf, reportFooter, reviewFooter, splitFooter } from './reports'
 import { REFS_KEY } from './refs'
 import * as workerModule from './worker'
 
@@ -125,7 +126,7 @@ test('Start in Current Session pastes the hand-off with the footer', async () =>
       storage: { 'reports.instance': ID },
       results: {
         'workspace.list': WORKSPACES,
-        'agents.list': { agents: [{ terminalId: 'term_1', title: 'Claude', agent: 'claude', state: 'waiting', stateStartedAt: 1, sessionId: 's1' }] },
+        'agents.list': { agents: [{ terminalId: 'term_1', title: 'Claude', agent: 'claude', state: 'done', stateStartedAt: 1, sessionId: 's1' }] },
         'workspace.readContext': () => ({ workspaceId: 'wt1', branch: 'feat', displayName: 'web', terminals: [{ id: 'term_1' }] }),
         'terminal.sendText': { accepted: true }
       }
@@ -154,7 +155,7 @@ test('a workspace on another host (SSH) or in WSL gets no footer: this computer�
         'agent.launch': { terminalId: 'term_1' },
         'agents.list': (params: { workspaceId?: string }) =>
           params?.workspaceId === 'ssh1'
-            ? { agents: [{ terminalId: 'term_9', title: 'Claude', agent: 'claude', state: 'waiting', stateStartedAt: 1, sessionId: 's9' }] }
+            ? { agents: [{ terminalId: 'term_9', title: 'Claude', agent: 'claude', state: 'done', stateStartedAt: 1, sessionId: 's9' }] }
             : { agents: [] },
         'workspace.readContext': () => ({ workspaceId: 'ssh1', branch: 'feat', displayName: 'api', terminals: [{ id: 'term_9' }] }),
         'terminal.sendText': { accepted: true }
@@ -291,7 +292,8 @@ test('Split with agent asks for steps only: no session, no status change, no new
   const parent = (await worker.request('todos.add', { text: 'Fix login +web' })) as Todo
   await worker.request('todos.add', { text: 'Write the test', parent: parent.id })
   await worker.request('todos.split', { id: parent.id, workspaceId: 'wt1', agent: 'claude' })
-  const inbox = inboxOf(dir, worker.host.data().storage['reports.instance'] as string)
+  const inbox = inboxOf(dir, worker.host.data().storage['reports.instance'] as string, 'split')
+  assert.match(inbox, /\/split\.md$/)
   const [launch] = worker.host.callsOf('agent.launch') as { prompt: string; workspaceId: string }[]
   assert.equal(launch.workspaceId, 'wt1')
   assert.match(launch.prompt, /do not do it/)
@@ -338,5 +340,234 @@ test('Split is refused once the to-do has as many sub-issues as a split can fill
   const parent = (await worker.request('todos.add', { text: 'Parent' })) as Todo
   for (let i = 0; i < 20; i++) await worker.request('todos.add', { text: `Step ${i}`, parent: parent.id })
   await assert.rejects(worker.request('todos.split', { id: parent.id, workspaceId: 'wt1', agent: 'claude' }), /already has 20/)
+  assert.equal(worker.host.callsOf('agent.launch').length, 0)
+})
+
+const reviewed = (over: Partial<Todo> = {}): Todo => {
+  const session = { workspaceId: 'w0', workspace: 'old', branch: 'feat/login', agent: 'codex', terminalId: null, sessionId: 's', state: 'done' as const, at: 1, startedAt: 1 }
+  return stored({ status: 'review', notes: '- [x] form', sessions: [session, { ...session, sessionId: 's2' }, { ...session, sessionId: 's3', branch: null }], ...over })
+}
+
+test('Review with agent hands over the to-do and its branches, links nothing, and adds the findings as notes', async () => {
+  const inbox = await home()
+  workerModule.reportInbox.ms = 20
+  worker = await mountWorker(workerModule, { host: splitHost({ storage: { todos: [reviewed()], ...SENT, 'reports.todos': [] } }) })
+  await worker.request('todos.review', { id: 'a1', workspaceId: 'wt1', agent: 'claude' })
+  const [launch] = worker.host.callsOf('agent.launch') as { prompt: string; workspaceId: string }[]
+  assert.equal(launch.workspaceId, 'wt1')
+  assert.match(launch.prompt, /^Review the work done for this Dandori to-do/)
+  assert.ok(launch.prompt.includes('Dandori to-do K-1: Fix login\n\nNotes:\n- [x] form'), launch.prompt)
+  const findings = inboxOf(dir!, ID, 'review')
+  assert.match(findings, /\/review\.md$/)
+  assert.ok(launch.prompt.endsWith(reviewFooter('K-1', findings, ['feat/login'])), launch.prompt)
+  assert.ok(!launch.prompt.includes(inbox), 'not the file that ticks')
+  assert.equal(worker.host.callsOf('workspace.create').length, 0)
+  await writeFile(findings, 'note K-1 No test for a blank name\n')
+  assert.ok(await until(async () => (await listed())[0].notes.includes('Review:')))
+  const [now] = await listed()
+  assert.deepEqual([now.status, now.notes, now.sessions.length], ['review', '- [x] form\n\nReview: No test for a blank name', 3])
+})
+
+test('a review finding that does not fit the notes shows a notification', async () => {
+  const inbox = await home()
+  workerModule.reportInbox.ms = 20
+  const todos = [reviewed({ notes: 'x'.repeat(19_999), sessions: [] })]
+  worker = await mountWorker(workerModule, { host: splitHost({ storage: { todos, ...SENT } }) })
+  await writeFile(inbox, 'note K-1 lost finding\n')
+  const shown = (): { body: string }[] => worker!.host.callsOf('notifications.show') as { body: string }[]
+  assert.ok(await until(() => shown().length > 0), 'told')
+  assert.match(shown()[0].body, /K-1.*full.*lost finding/)
+})
+
+/** Notes with no room left for a finding, on two to-dos the install handed a footer. */
+const fullTodos = (): Todo[] => [reviewed({ notes: 'x'.repeat(19_999), sessions: [] }), reviewed({ id: 'b2', ref: 'K-2', notes: 'x'.repeat(19_999), sessions: [] })]
+/** A finding as long as a report may be. */
+const finding = (i: number): string => `finding ${i} `.padEnd(300, '.')
+const bodies = (): string[] => (worker!.host.callsOf('notifications.show') as { body: string }[]).map((n) => n.body)
+const logged = (text: string): boolean => worker!.logs.some((l) => l.includes(text))
+
+test('with notifications off, every finding that does not fit is written whole to the plugin log, within Orca’s limits', async () => {
+  const inbox = await home()
+  workerModule.reportInbox.ms = 20
+  await writeFile(inbox, Array.from({ length: 250 }, (_, i) => `note K-1 ${finding(i)}\n`).join(''))
+  const settings = { ...ON, 'notifications.enabled': false }
+  worker = await mountWorker(workerModule, { host: splitHost({ settings, storage: { todos: fullTodos(), ...SENT } }) })
+  assert.ok(await until(() => logged(finding(249))), 'logged')
+  for (let i = 0; i < 250; i++) assert.ok(logged(finding(i)), `finding ${i} is in the log`)
+  // Orca cuts an entry at 8192 characters and keeps the last 200.
+  assert.ok(worker.logs.every((l) => l.length <= 8192), 'no entry is cut')
+  assert.ok(worker.logs.length < 20, `${worker.logs.length} entries`)
+  assert.deepEqual(bodies(), [])
+})
+
+test('one notification for each to-do per inbox read, with the count, a leftover included', async () => {
+  const inbox = await home()
+  workerModule.reportInbox.ms = 20
+  await writeFile(`${inbox}.taken`, 'note K-1 first\n')
+  await writeFile(inbox, 'note K-1 second\nnote K-1 third\nnote K-1 third\nnote K-2 other\n')
+  worker = await mountWorker(workerModule, { host: splitHost({ storage: { todos: fullTodos(), ...SENT } }) })
+  assert.ok(await until(() => bodies().length >= 2), 'told')
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.deepEqual(bodies(), [
+    'K-1 notes are full, 3 review findings not saved. Their text is in the plugin log.',
+    'K-2 notes are full, review finding not saved: other'
+  ])
+  for (const text of ['first', 'second', 'third', 'other']) assert.ok(logged(`- ${text}`), text)
+})
+
+test('a finding too long for the notification is said to be whole in the plugin log', async () => {
+  const inbox = await home()
+  workerModule.reportInbox.ms = 20
+  await writeFile(inbox, `note K-1 ${finding(1)}\n`)
+  worker = await mountWorker(workerModule, { host: splitHost({ storage: { todos: fullTodos(), ...SENT } }) })
+  assert.ok(await until(() => bodies().length > 0), 'told')
+  assert.ok(bodies()[0].length <= 200, bodies()[0])
+  assert.match(bodies()[0], /^K-1 notes are full, review finding not saved \(whole text in the plugin log\): finding 1 /)
+  assert.ok(logged(finding(1)))
+})
+
+test('the notification for an applied leftover still shows when the inbox after it cannot be read', async () => {
+  const inbox = await home()
+  workerModule.reportInbox.ms = 20
+  await writeFile(`${inbox}.taken`, 'note K-1 first\n')
+  await writeFile(inbox, 'note K-1 second\n')
+  const read = inboxFiles.read
+  let reads = 0
+  inboxFiles.read = (path, max) => (++reads === 2 ? Promise.reject(new Error('locked')) : read(path, max))
+  try {
+    worker = await mountWorker(workerModule, { host: splitHost({ storage: { todos: fullTodos(), ...SENT } }) })
+    assert.ok(await until(() => bodies().some((b) => b.includes('not saved: first'))), bodies().join('\n'))
+  } finally {
+    inboxFiles.read = read
+  }
+})
+
+test('Review is refused out of review, with reports off, and in a workspace that cannot report back', async () => {
+  await home()
+  const ssh = { workspaces: [{ ...WORKSPACES.workspaces[0], hostId: 'ssh-1' }], truncated: false }
+  const todos = [reviewed(), reviewed({ id: 'b2', ref: 'K-2', status: 'doing' })]
+  worker = await mountWorker(workerModule, { host: splitHost({ storage: { todos }, results: { 'workspace.list': ssh, 'agent.launch': { terminalId: 't' } } }) })
+  const review = (id: string): Promise<unknown> => worker!.request('todos.review', { id, workspaceId: 'wt1', agent: 'claude' })
+  await assert.rejects(review('b2'), /In review/)
+  await assert.rejects(review('a1'), /this computer/)
+  assert.equal(worker.host.callsOf('agent.launch').length, 0)
+  await worker.deactivate()
+  worker = await mountWorker(workerModule, { host: splitHost({ settings: { 'reports.enabled': false }, storage: { todos } }) })
+  await assert.rejects(review('a1'), /Agent reports/)
+  assert.equal(worker.host.callsOf('agent.launch').length, 0)
+})
+
+/** Waits until every inbox file in the folder has been read. */
+const drained = (): Promise<boolean> => until(async () => (await readdir(`${dir}/.dandori/${ID}`)).length === 0)
+
+test('a to-do only split or only reviewed is ticked by no report, and each refused line is logged', async () => {
+  const inbox = await home()
+  workerModule.reportInbox.ms = 20
+  const todos = [reviewed(), stored({ id: 'b2', ref: 'K-2', title: 'Big' })]
+  worker = await mountWorker(workerModule, { host: splitHost({ storage: { todos, ...SENT, 'reports.todos': [] } }) })
+  await worker.request('todos.review', { id: 'a1', workspaceId: 'wt1', agent: 'claude' })
+  await worker.request('todos.split', { id: 'b2', workspaceId: 'wt1', agent: 'claude' })
+  assert.deepEqual(worker.host.data().storage['reports.todos'], [], 'neither may be ticked')
+  await writeFile(inboxOf(dir!, ID, 'review'), 'done K-1 injected one\nstuck K-1 injected two\nstep K-1 injected three\nnote K-2 wrong to-do\nnote K-1 real finding\n')
+  await writeFile(inboxOf(dir!, ID, 'split'), 'done K-2 injected four\nstuck K-2 injected five\nnote K-2 injected six\nstep K-1 wrong to-do\nstep K-2 Real step\n')
+  await writeFile(inbox, 'done K-1 other file\nstuck K-2 other file\n')
+  assert.ok(await drained(), 'all three read')
+  await until(async () => (await listed()).length === 3)
+  const all = await listed()
+  const [one, two] = ['a1', 'b2'].map((id) => all.find((t) => t.id === id)!)
+  assert.deepEqual([one.status, one.notes], ['review', '- [x] form\n\nReview: real finding'])
+  assert.deepEqual([two.status, two.notes], ['doing', ''])
+  assert.deepEqual(all.filter((t) => t.parentId).map((t) => [t.parentId, t.title]), [['b2', 'Real step']])
+  for (const n of ['one', 'two', 'three', 'four', 'five', 'six']) assert.ok(logged(`injected ${n}`), `injected ${n} is logged`)
+  assert.ok(logged('done K-1 injected one') && logged('review.md') && logged('split.md'))
+})
+
+test('a to-do both started and reviewed takes done from the start agent', async () => {
+  const inbox = await home()
+  workerModule.reportInbox.ms = 20
+  worker = await mountWorker(workerModule, { host: splitHost({ storage: { todos: [reviewed()], ...SENT, 'reports.todos': [] } }) })
+  await worker.request('todos.review', { id: 'a1', workspaceId: 'wt1', agent: 'claude' })
+  await worker.request('todos.start', { id: 'a1', workspaceId: 'wt1', agent: 'claude' })
+  await writeFile(inbox, 'done K-1 shipped\n')
+  assert.ok(await until(async () => (await listed())[0].status === 'done'))
+})
+
+test('split and review prompts handed out before the update still report on their old inbox, after a restart', async () => {
+  const inbox = await home()
+  workerModule.reportInbox.ms = 20
+  await writeFile(inbox, 'note K-1 old review\nstep K-2 Old step\n')
+  const todos = [reviewed(), stored({ id: 'b2', ref: 'K-2', title: 'Big' })]
+  worker = await mountWorker(workerModule, { host: splitHost({ storage: { todos, ...SENT } }) })
+  assert.ok(await until(async () => (await listed()).length === 3))
+  assert.match((await listed()).find((t) => t.id === 'a1')!.notes, /Review: old review/)
+})
+
+test('a review inbox that cannot be read does not hold up the others', async () => {
+  const inbox = await home()
+  workerModule.reportInbox.ms = 20
+  await mkdir(`${inboxOf(dir!, ID, 'review')}.taken`, { recursive: true })
+  await writeFile(inboxOf(dir!, ID, 'split'), 'step K-1 Still added\n')
+  await writeFile(inbox, 'done K-1 x\n')
+  worker = await mountWorker(workerModule, { host: splitHost({ storage: { todos: [stored({})], ...SENT, 'reports.split': ['a1'] } }) })
+  assert.ok(await until(async () => (await listed()).length === 2 && (await listed()).find((t) => t.id === 'a1')!.status === 'done'))
+  assert.ok(await until(() => logged('Could not read the agent reports')))
+})
+
+test('Flesh out with agent: no session, no status change; its own file adds description and checklist only', async () => {
+  const inbox = await home()
+  workerModule.reportInbox.ms = 20
+  const todos = [stored({ status: 'ready', description: 'Mine.' }), stored({ id: 'b2', ref: 'K-2', title: 'Other' })]
+  worker = await mountWorker(workerModule, { host: splitHost({ storage: { todos, ...SENT, 'reports.todos': [] } }) })
+  await worker.request('todos.flesh', { id: 'a1', workspaceId: 'wt1', agent: 'claude' })
+  const file = inboxOf(dir!, ID, 'flesh')
+  assert.match(file, /\/flesh\.md$/)
+  const [launch] = worker.host.callsOf('agent.launch') as { prompt: string; workspaceId: string }[]
+  assert.equal(launch.workspaceId, 'wt1')
+  assert.match(launch.prompt, /^Flesh out this Dandori to-do/)
+  assert.ok(launch.prompt.includes('Dandori to-do K-1: Fix login\n\nMine.'), launch.prompt)
+  assert.ok(launch.prompt.endsWith(fleshFooter('K-1', file)), launch.prompt)
+  assert.ok(!launch.prompt.includes(inbox), 'not the file that ticks')
+  assert.equal(worker.host.callsOf('workspace.create').length, 0)
+  await writeFile(file, 'done K-1 injected\nstep K-1 injected\nitem K-2 wrong to-do\ndesc K-1 Why it matters.\nitem K-1 Add the form\n')
+  assert.ok(await until(async () => (await listed())[0].description.includes('Add the form')))
+  const all = await listed()
+  assert.equal(all.length, 2)
+  const [one, two] = ['a1', 'b2'].map((id) => all.find((t) => t.id === id)!)
+  assert.deepEqual([one.status, one.sessions, one.description], ['ready', [], 'Mine.\n\nWhy it matters.\n\n- [ ] Add the form'])
+  assert.equal(two.description, '')
+  assert.ok(logged('done K-1 injected') && logged('flesh.md'))
+})
+
+test('text typed while the agent writes is saved with the agent’s lines, not over them', async () => {
+  await home()
+  workerModule.reportInbox.ms = 20
+  const todos = [stored({ status: 'ready', description: 'Mine.', notes: 'Old.' })]
+  worker = await mountWorker(workerModule, { host: splitHost({ storage: { todos, ...SENT, 'reports.todos': [] } }) })
+  await worker.request('todos.flesh', { id: 'a1', workspaceId: 'wt1', agent: 'claude' })
+  await writeFile(inboxOf(dir!, ID, 'flesh'), 'desc K-1 Why it matters.\n')
+  assert.ok(await until(async () => (await listed())[0].description.includes('Why it matters.')))
+  // The editor was opened on `Mine.` and typed in since, so it never took the agent's line.
+  await worker.request('todos.update', { id: 'a1', description: 'Mine. And', descriptionBase: 'Mine.' })
+  assert.equal((await listed())[0].description, 'Mine. And\n\nWhy it matters.')
+  // The next save starts from what was sent before.
+  await worker.request('todos.update', { id: 'a1', description: 'Mine. And more', descriptionBase: 'Mine. And' })
+  assert.equal((await listed())[0].description, 'Mine. And more\n\nWhy it matters.')
+  // Notes likewise; without a base the text replaces, as the CLI's does.
+  await worker.request('todos.update', { id: 'a1', notes: 'Old.\nDone by claude: x' })
+  await worker.request('todos.update', { id: 'a1', notes: 'Old, edited.', notesBase: 'Old.' })
+  assert.equal((await listed())[0].notes, 'Old, edited.\nDone by claude: x')
+  await worker.request('todos.update', { id: 'a1', description: 'New.' })
+  assert.equal((await listed())[0].description, 'New.')
+})
+
+test('Flesh is refused with reports off and in a workspace that cannot report back', async () => {
+  await home()
+  const ssh = { workspaces: [{ ...WORKSPACES.workspaces[0], hostId: 'ssh-1' }], truncated: false }
+  worker = await mountWorker(workerModule, { host: splitHost({ storage: { todos: [stored({})] }, results: { 'workspace.list': ssh, 'agent.launch': { terminalId: 't' } } }) })
+  const flesh = (): Promise<unknown> => worker!.request('todos.flesh', { id: 'a1', workspaceId: 'wt1', agent: 'claude' })
+  await assert.rejects(flesh(), /this computer/)
+  await worker.deactivate()
+  worker = await mountWorker(workerModule, { host: splitHost({ settings: { 'reports.enabled': false }, storage: { todos: [stored({})] } }) })
+  await assert.rejects(flesh(), /Agent reports/)
   assert.equal(worker.host.callsOf('agent.launch').length, 0)
 })

@@ -70,7 +70,7 @@ test('a waiting card says it waits; the meta and foot lines are described, and o
   assert.ok(!/aria-describedby/.test(plain), 'nothing to describe: no description')
   const rich = boardHtml([todo({ id: 'w', title: 'Hold on', priority: 'high', tags: ['api'], project: 'proj', wait: { for: 'Sam' } })], '', 'any', {})
   assert.match(rich, /<span class="sr-only" id="card-status-w">, Waiting, Ready<\/span>/)
-  assert.match(rich, /data-id="w" tabindex="0" aria-labelledby="card-title-w card-status-w" aria-describedby="card-meta-w">/)
+  assert.match(rich, /data-id="w" tabindex="0" aria-labelledby="card-title-w card-status-w" aria-describedby="card-wait-w card-meta-w">/)
   assert.match(rich, /<div class="card-meta" id="card-meta-w">/)
   const foot = boardHtml([todo({ id: 'f', notes: '- [x] a\n- [ ] b' })], '', 'any', {})
   assert.match(foot, /data-id="f" tabindex="0" aria-labelledby="card-title-f card-status-f" aria-describedby="card-foot-f">/)
@@ -103,7 +103,7 @@ test('a narrow list gives a row title the whole line: it wraps, the chips and re
   assert.ok(/\.row > \.prio \{[^}]*position: static/.test(rows), 'the menu is placed against the row')
   assert.ok(/\.prio \.menu-list \{[^}]*right: auto[^}]*left: 30px/.test(rows), 'from the title’s edge')
   const app = await readFile('src/ui/app.ts', 'utf8')
-  assert.match(app, /name\.startsWith\('prio:'\)\) document\.querySelector\('\.menu-list:not\(\.is-closing\)'\)\?\.scrollIntoView\(\{ block: 'nearest' \}\)/, 'a menu under the last row scrolls into sight')
+  assert.match(app, /if \(menu\) document\.querySelector\('\.menu-list:not\(\.is-closing\)'\)\?\.scrollIntoView\(\{ block: 'nearest' \}\)/, 'a menu under the last row scrolls into sight')
 })
 
 test('at any width a row’s chips wrap under the title when they do not fit beside it: nothing is clipped', async () => {

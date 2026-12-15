@@ -30,11 +30,15 @@ import {
   workspaceKey,
   type Filter,
   type PriorityFilter,
+  type DueFilter,
+  type Narrow,
   type Scope,
   type Status,
   type TagColor,
   type TextField,
-  type Todo
+  type Todo,
+  needsYou,
+  agentPrompt
 } from '../model'
 import { cleanCodeFolder, type CodeFolder } from '../codefolder'
 import { isDate } from '../due'
@@ -42,6 +46,9 @@ import { repeatInput } from '../repeat'
 import { NOTES_SETTING } from '../notes'
 import { NOTIFICATIONS_SETTING } from '../notify'
 import { REPORTS_SETTING } from '../reports'
+import { parseRuns, runLimit, RUNS_KEY, type Runs } from '../run-state'
+import { fillTemplate, parseTemplates, TEMPLATES_KEY, TEMPLATES_MAX, type Template } from '../templates'
+import { emptyQueue, parseQueue, QUEUE_KEY, type Queue } from '../queue-state'
 import { CLI_SETTING } from '../cli-setting'
 import { CONFIG_FILE } from '../offers'
 import { convertBrief, setupBrief } from '../convert'
@@ -86,6 +93,7 @@ import {
   detailsStatusHtml,
   footHtml,
   pinnedSectionsHtml,
+  queueHtml,
   staleTerminals,
   stillStale,
   toolChangeShows,
@@ -131,6 +139,11 @@ import {
   menuOptionId,
   priorityItems,
   priorityMenuHtml,
+  dueMenuHtml,
+  dueItems,
+  sortItems,
+  sortMenuHtml,
+  SORT_NAME,
   addedNoteHtml,
   reveal,
   rowPriorityItems,
@@ -174,6 +187,7 @@ import {
   type Ui,
   type WorkspaceOption,
   type StartWorktree,
+  type RunPanel,
   startsWorktree
 } from './view'
 import { back, canBack, canForward, current, currentId, forward, LIST, previous, prune, push, startHistory, type Entry, type History, type Page } from './history'
@@ -264,7 +278,7 @@ function parseRecent(value: unknown): PastSession[] {
   })
 }
 
-type FolderInfo = { folder: CodeFolder | null; workspaceId: string | null; worktree: StartWorktree | null }
+type FolderInfo = { folder: (CodeFolder & { found?: boolean }) | null; workspaceId: string | null; worktree: StartWorktree | null }
 
 const FOLDER_FROM = ['todo', 'parent', 'project', 'repo'] as const
 const textOrNull = (value: unknown): string | null => (typeof value === 'string' && value ? value : null)
@@ -275,7 +289,7 @@ function parseFolder(value: unknown): FolderInfo {
   const from = FOLDER_FROM.find((f) => f === r.from)
   const w = r.worktree === null || typeof r.worktree !== 'object' ? null : fieldsOf(r.worktree)
   return {
-    folder: typeof r.folder === 'string' && from ? { path: r.folder, from } : null,
+    folder: typeof r.folder === 'string' && from ? { path: r.folder, from, ...(r.found === false ? { found: false } : {}) } : null,
     workspaceId: typeof r.workspaceId === 'string' ? r.workspaceId : null,
     worktree: w ? { projectId: textOrNull(w.projectId), project: textOrNull(w.project), reason: textOrNull(w.reason), on: w.on === true } : null
   }
@@ -454,6 +468,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let query = ''
   /** Not persisted; resets on a new focus. */
   let priority: PriorityFilter = 'any'
+  /** Not persisted either. */
+  let due: DueFilter = 'any'
+  const narrow = (): Narrow => ({ priority, due, sort: ui.sort })
+  const sortedSaid = (): string => `Sorted by ${SORT_NAME[ui.sort].toLowerCase()}. Choose Manual order under Sort to reorder.`
   /** A new to-do that landed out of view, until it shows. */
   let landed: Todo | null = null
   /** The open menu and its keyboard-highlighted item. */
@@ -500,8 +518,19 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let running: RunningAgent[] | null = null
   let sendingId: string | null = null
   let splittingId: string | null = null
+  let reviewingId: string | null = null
+  let fleshingId: string | null = null
   /** The last send's outcome, a quiet line that fades. */
   let sendNote: SendNote | null = null
+  /** Each parent's latest run of steps, as the worker stored it. */
+  let runs: Runs = {}
+  /** The queue as the worker stored it. */
+  let queue: Queue = emptyQueue()
+  /** Your saved prompt templates. */
+  let templates: Template[] = []
+  /** What the Run steps confirm line asks for; it goes when what it names changes. */
+  let confirmingRun: { id: string; agent: string; workspaceId: string; limit: number } | null = null
+  let runningAsk: string | null = null
   let noteTimer: ReturnType<typeof setTimeout> | undefined
   /** The project (lower-case) whose todo.txt import runs or just finished; `importFile` while running. */
   let importFor: string | null = null
@@ -551,6 +580,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     repo: string | null
     folder: string | null
     otherField: boolean
+    /** The pick before Other folder… opened, which Escape puts back. */
+    folderBefore?: string | null
     busy: 'connect' | 'setup' | null
     result: { read: RefreshSummary; written: number } | null
   } | null = null
@@ -627,7 +658,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   const projectInput = (): HTMLInputElement | null => detailsView.querySelector<HTMLInputElement>('#d-project')
 
   /** What to change so `todo` shows in the list or board; null when it shows. */
-  const hiddenBy = (todo: Todo): Partial<Viewing> | null => reveal(todo, { scope: ui.scope, filter: listFilter(), query, priority }, projectRepos(projects))
+  const hiddenBy = (todo: Todo): Partial<Viewing> | null => reveal(todo, { scope: ui.scope, filter: listFilter(), query, priority, due }, projectRepos(projects))
 
   /** A to-do just added that this view does not show gets the note above the list. */
   function noteLanded(result: unknown): void {
@@ -644,6 +675,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const change = todo && hiddenBy(todo)
     landed = null
     if (change?.priority) priority = change.priority
+    if (change?.due) due = change.due
     if (change?.query !== undefined) openSearch(false)
     const next: Partial<Ui> = {}
     if (change?.scope) next.scope = change.scope
@@ -659,6 +691,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (name === 'scope') return { items: scopeItems(todos, scopeNow(), projects), current: ui.follow ? FOLLOW_WORKSPACE : ui.scope }
     // The same items the menu draws, so the arrow keys walk them.
     if (name === 'priority') return { items: priorityItems(scoped(), listFilter()), current: priority }
+    if (name === 'due-filter') return { items: dueItems(scoped(), listFilter()), current: due }
+    if (name === 'sort') return { items: sortItems(), current: ui.sort }
     if (name === HEAD_MENU) return { items: headItems(ui.appearance), current: '' }
     if (name.startsWith('prio:')) return { items: rowPriorityItems(), current: findTodo(name.slice('prio:'.length))?.priority ?? 'none' }
     if (name === 'link-session') {
@@ -796,7 +830,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** The to-do whose row was drawn when its details opened, so Back still draws it. */
   let backRow: string | null = null
   const groupsNow = (all: readonly Todo[] = scoped()) =>
-    layoutNow() === 'board' ? boardGroups(all, query, priority, leaving) : listGroups(all, listFilter(), query, priority, leaving, ui.subs === 'parent')
+    layoutNow() === 'board' ? boardGroups(all, query, narrow(), leaving) : listGroups(all, listFilter(), query, narrow(), leaving, ui.subs === 'parent')
   /** Whether the list or board holds `todo` behind a "Show more" (it may not be loaded yet). */
   const capped = (todo: Todo): boolean => capLimit(groupsNow(findTodo(todo.id) ? scoped() : [...scoped(), todo]), limits, todo.id) !== null
   /** Raises its group's limit so the list or board draws `id`; true when the next render has to. */
@@ -875,11 +909,13 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const marks = projectColors(projects)
     const filter = listFilter()
     const priorityActive = menu?.name === 'priority' ? menu.active : null
-    paint(priorityMenu, priorityMenuHtml(inScope, filter, priority, priorityActive !== null, priorityActive ?? -1))
+    const dueActive = menu?.name === 'due-filter' ? menu.active : null
+    paint(priorityMenu, dueMenuHtml(inScope, filter, due, dueActive !== null, dueActive ?? -1) + priorityMenuHtml(inScope, filter, priority, priorityActive !== null, priorityActive ?? -1) + sortMenuHtml(ui.sort, menu?.name === 'sort', menu?.name === 'sort' ? menu.active : -1))
     const note = filterNoteHtml(
-      visibleTodos(inScope, filter, query, priority).length,
+      visibleTodos(inScope, filter, query, narrow()).length,
       visibleTodos(inScope, filter, query, 'any').length,
-      priority
+      priority,
+      due
     )
     paint(filterNote, note)
     filterNote.hidden = note === ''
@@ -893,7 +929,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       // A focused card an edit or a sync pushed past its column's limit stays drawn.
       const focusedCard = document.activeElement?.closest<HTMLElement>('#board [data-drag-id]:not(.is-leaving)')?.dataset.dragId
       if (focusedCard) uncap(focusedCard)
-      paintHeld(board, (l) => boardHtml(inScope, query, priority, colors, showProject, l, marks, todos, Date.now(), limits))
+      paintHeld(board, (l) => boardHtml(inScope, query, narrow(), colors, showProject, l, marks, todos, Date.now(), limits))
     }
     if (listView && tabs && list && foot) {
       // The panel swaps the list for the details; the board tab's details are a drawer over it.
@@ -911,7 +947,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       if (focusedRow) uncap(focusedRow)
       // A list change from elsewhere redraws the rows: the one being selected keeps the focus.
       const focusedPick = document.activeElement?.closest<HTMLElement>('#list [data-action="pick"]')?.dataset.id
-      paintHeld(list, (l) => offersBarHtml(offers, offersBusy) + problemsBarHtml(scopedProblems(scope), problemsShown) + listHtml(inScope, ui.filter, query, priority, colors, showProject, l, marks, ui.subs === 'parent', todos, offer, undefined, menu, limits, picked))
+      paintHeld(list, (l) => offersBarHtml(offers, offersBusy) + problemsBarHtml(scopedProblems(scope), problemsShown) + listHtml(inScope, ui.filter, query, narrow(), colors, showProject, l, marks, ui.subs === 'parent', todos, offer, undefined, menu, limits, picked))
       if (focusedPick && picked && document.activeElement === document.body) focusPick(focusedPick)
       drawPicks()
       const footer = asBoard ? '' : footHtml({ done: inScope.filter((t) => t.status === 'done').length, clearing: confirmingClear, none: scope === 'none' ? inScope.length : 0, confirmingNone: confirmingDeleteAll })
@@ -1018,7 +1054,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** The pinned sections, top to bottom Agents now then Done today, each empty when it has nothing to show; none on the board. */
   function drawSections(inScope: readonly Todo[] = scoped()): void {
     if (!sectionsBox || !sections || !listView || listView.hidden) return
-    const html = layoutNow() === 'board' ? '' : pinnedSectionsHtml(inScope, { tools: liveTools.now(), stale: stale() }, Date.now(), sections.isShut)
+    // The queue is shown on the board too: it is where Start and Pause are.
+    const html = queueHtml(queue, todos, sections.isShut) + (layoutNow() === 'board' ? '' : pinnedSectionsHtml(inScope, { tools: liveTools.now(), stale: stale() }, Date.now(), sections.isShut))
     paint(sectionsBox, html)
     sectionsBox.hidden = html === ''
     enterAgentRows(sectionsBox)
@@ -1215,6 +1252,15 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     pointTo(project, 'project', suggestions.length > 0, suggesting !== null && suggesting < suggestions.length ? suggesting : -1)
     paint(element('#d-palette', detailsView), paletteTag ? paletteHtml(paletteTag, tagColor(paletteTag, colors)) : '')
     paint(element('#d-dates', detailsView), detailsDatesHtml(todo, Date.now()))
+    renderPrompt(todo)
+    // To its own agent, once that one has something to answer or to change.
+    const gone = stale()
+    const target = [...todo.sessions].sort((a, b) => b.at - a.at).find((s) => s.terminalId && !gone.has(s.terminalId))
+    element('#d-reply', detailsView).hidden = !(target && (todo.status === 'review' || todo.status === 'done' || needsYou(todo)))
+    // Named, so you see where the text goes: any program of yours can link a terminal to a to-do through the CLI.
+    const send = element('#d-reply [data-action="reply-send"]', detailsView)
+    send.dataset.terminal = target?.terminalId ?? ''
+    send.textContent = target ? `Send to ${agentName(target.agent)} in ${target.workspace}` : 'Send to its agent'
     paint(
       element('#d-agent', detailsView),
       detailsAgentHtml(
@@ -1229,6 +1275,15 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
           running,
           sending: sendingId === todo.id,
           split: todo.parentId ? undefined : { reports: reportsEnabled, busy: splittingId === todo.id },
+          review: { reports: reportsEnabled, busy: reviewingId === todo.id },
+          flesh: { reports: reportsEnabled, busy: fleshingId === todo.id },
+          run: runPanelOf(todo),
+          after:
+            folderInfo?.worktree && !folderInfo.worktree.reason && todo.wait?.by
+              ? { ref: findTodo(todo.wait.by)?.ref ?? 'its blocker', on: queue.after.some((i) => i.id === todo.id && i.by === todo.wait?.by), reports: reportsEnabled }
+              : undefined,
+          queue:
+            folderInfo?.worktree && !folderInfo.worktree.reason ? { reports: reportsEnabled, queued: queue.items.some((i) => i.id === todo.id) || queue.active.some((a) => a.id === todo.id) } : undefined,
           note: sendNote,
           copied: copied?.what === 'handoff' ? copied.result : null,
           folder: folderInfo?.folder ?? null,
@@ -1501,6 +1556,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         if (load !== agentLoads || workspaceId !== startWorkspace()) return
         recent = parseRecent(result)
         render()
+        revealMenu()
       },
       (error: unknown) => {
         if (load !== agentLoads) return
@@ -1520,6 +1576,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         if (load !== agentLoads) return
         running = parseRunning(result)
         render()
+        revealMenu()
       },
       (error: unknown) => {
         if (load !== agentLoads) return
@@ -1554,6 +1611,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     clearTimeout(noteTimer)
     sendNote = { text, error, leaving: false }
     render()
+    // The line is inserted already filled, which a live region of its own may not say.
+    announce(text)
     noteTimer = setTimeout(
       () => {
         if (sendNote) sendNote = { ...sendNote, leaving: true }
@@ -1786,7 +1845,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (!c) return render()
     if (name === CONNECT_AGENT) return value === COPY_PROMPT ? copySetup() : setup(value)
     if (value === NEW_PROJECT || value === OTHER_FOLDER) {
-      connectPage = value === NEW_PROJECT ? { ...c, naming: true } : { ...c, otherField: true }
+      connectPage = value === NEW_PROJECT ? { ...c, naming: true } : { ...c, otherField: true, folderBefore: c.folder }
       render()
       const field = detailsView.querySelector<HTMLInputElement>(value === NEW_PROJECT ? '#c-new' : '#c-folder')
       field?.focus()
@@ -1794,7 +1853,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       return
     }
     if (name === CONNECT_PROJECT) connectPage = { ...c, project: value }
-    else if (name === CONNECT_REPO) connectPage = { ...c, repo: value, folder: null }
+    else if (name === CONNECT_REPO) connectPage = { ...c, repo: value, folder: null, otherField: false }
     else connectPage = { ...c, folder: value }
     render()
     focusTrigger(name)
@@ -1820,10 +1879,25 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     focusTrigger(CONNECT_FOLDER)
   }
 
+  /** The folder to connect: one still in Other folder… is checked first; an empty or unusable one says why, and nothing connects. */
+  function typedFolder(folder: string): string | null {
+    if (!connectPage?.otherField) return folder
+    const cleaned = cleanFolder(folder)
+    if (typeof cleaned === 'object') {
+      showError(`${cleaned.error[0].toUpperCase()}${cleaned.error.slice(1)}.`)
+      return null
+    }
+    connectPage = { ...connectPage, otherField: false, folder: cleaned }
+    showError(null)
+    return cleaned
+  }
+
   /** Connect: links the repo, then reads and writes the folder; the page then shows what it read. */
   function connectGo(): void {
-    const { p, name, repo, folder } = connectPicks()
-    if (!connectPage || connectPage.busy || !repo || !folder || !(p || name)) return
+    const { p, name, repo, folder: picked } = connectPicks()
+    if (!connectPage || connectPage.busy || !repo || picked === null || !(p || name)) return
+    const folder = typedFolder(picked)
+    if (!folder) return
     const owner = folderOwner(projects, repo, folder, p ?? undefined)
     if (owner) return showError(`${folder} is already connected to ${owner.name}.`)
     connectPage = { ...connectPage, busy: 'connect' }
@@ -1848,12 +1922,14 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   /** Let an agent set it up: connects like Connect, then pastes the setup prompt into the agent. */
   function setup(terminalId: string): void {
-    const { p, name, repo, folder } = connectPicks()
+    const { p, name, repo, folder: picked } = connectPicks()
     if (!connectPage || connectPage.busy) return render()
-    if (!repo || !folder || !(p || name)) {
+    if (!repo || picked === null || !(p || name)) {
       showError('Choose a repo and a folder first.')
       return render()
     }
+    const folder = typedFolder(picked)
+    if (!folder) return render()
     const agent = agentName(running?.find((a) => a.terminalId === terminalId)?.agent ?? null)
     connectPage = { ...connectPage, busy: 'setup' }
     render()
@@ -2310,7 +2386,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (!item || !zone) return finish()
     // This view shows done to-dos (the board's Done column, the list's All or Done): the row glides there and settles, by
     // render's layout motion, instead of folding away. Without motion it just shows there.
-    const stays = visibleTodos(scoped(), listFilter(), query, priority).some((t) => t.id === id)
+    const stays = visibleTodos(scoped(), listFilter(), query, narrow()).some((t) => t.id === id)
     if (stays) {
       settling.add(`id:${id}`)
       return finish(false)
@@ -2357,6 +2433,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   }
 
   const KEPT = 'The to-do was not deleted: it changed after you chose this.'
+  /** Tells a run of steps which to-dos a held delete names. Only a failure shows: a success clears no message. */
+  const tellRunner = (type: 'runs.deleting' | 'runs.kept', ids: string[]): void => {
+    void orca.plugin.request(type, { ids }).catch((error: unknown) => showFailure(error, 'Run steps could not be told of the delete.'))
+  }
   /** A deleted to-do leaves the view at once; the worker is told only when its Undo window ends. */
   const deletion = pendingDelete(
     (id, stamps) => {
@@ -2375,6 +2455,17 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     () => {
       if (undoBar.contains(document.activeElement)) addInput.focus()
       undoBar.hidden = true
+      // Not left behind for a screen reader to find once there is no Undo.
+      if (announcer && said.endsWith('Undo is available.')) {
+        clearTimeout(announceTimer)
+        announcer.textContent = ''
+      }
+    },
+    undefined,
+    // A run of steps starts no agent on a to-do whose delete is held.
+    {
+      held: (ids) => tellRunner('runs.deleting', ids),
+      freed: (ids) => tellRunner('runs.kept', ids)
     }
   )
   settle = () => deletion.settle()
@@ -2539,6 +2630,51 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   /** One reload at a time: a save's burst of storage changes queues just one more, and none rejects uncaught. */
   const reloadTodos = coalesceReload(loadTodos)
+
+  async function loadQueue(): Promise<void> {
+    queue = parseQueue(await orca.storage.get(QUEUE_KEY))
+    render()
+  }
+
+  async function loadTemplates(): Promise<void> {
+    templates = parseTemplates(await orca.storage.get(TEMPLATES_KEY))
+    render()
+  }
+
+  function saveTemplates(next: Template[]): void {
+    templates = next
+    render()
+    run(orca.storage.set(TEMPLATES_KEY, next))
+  }
+
+  /** The prompt box follows the to-do until you type in it; your text goes with the next Start only. */
+  function renderPrompt(todo: Todo): void {
+    const box = element<HTMLTextAreaElement>('#d-prompt-text', detailsView)
+    if (!box.dataset.edited) box.value = agentPrompt(todo)
+    element('#d-prompt summary', detailsView).textContent = box.dataset.edited ? 'Prompt (edited: Start sends this)' : 'Prompt'
+    const select = element<HTMLSelectElement>('#d-template', detailsView)
+    const names = JSON.stringify(templates.map((t) => t.name))
+    if (select.dataset.names !== names) {
+      select.dataset.names = names
+      select.replaceChildren(new Option(templates.length ? 'Use a template…' : 'No templates yet', ''), ...templates.map((t) => new Option(t.name, t.name)))
+    }
+  }
+
+  async function loadRuns(): Promise<void> {
+    runs = parseRuns(await orca.storage.get(RUNS_KEY))
+    render()
+  }
+
+  const openSteps = (id: string): number => childrenOf(todos, id).filter((t) => t.status !== 'done').length
+
+  /** Run steps in `todo`'s details; absent for a to-do with no sub-issues. */
+  function runPanelOf(todo: Todo): RunPanel | undefined {
+    if (todo.parentId || isDone(todo) || !childrenOf(todos, todo.id).length) return undefined
+    const c = confirmingRun
+    const same = c?.id === todo.id && c.agent === ui.agent && c.workspaceId === startWorkspace() && c.limit === runLimit(openSteps(todo.id))
+    const check = projects.find((p) => p.name.toLowerCase() === todo.project?.toLowerCase())?.check
+    return { reports: reportsEnabled, busy: runningAsk === todo.id, open: openSteps(todo.id), view: runs[todo.id] ?? null, check, confirming: same ? c : null }
+  }
 
   async function loadColors(): Promise<void> {
     colors = parseTagColors(await orca.storage.get(TAG_COLORS_KEY))
@@ -2739,8 +2875,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const area = element(`#d-${field}`, detailsView).querySelector('textarea')
     const typed = area ? typedEdit({ typed: area.value, base: editBase }) : null
     if (typed === null) return
+    const base = editBase
     editBase = typed
-    update(todo.id, { [field]: typed })
+    update(todo.id, { [field]: typed, [`${field}Base`]: base })
   }
 
   function closeEditor(): void {
@@ -2796,6 +2933,16 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     field.value = selected()?.codeFolder ?? ''
   }
 
+  function saveProjectCheck(input: HTMLInputElement): void {
+    const p = projects.find((r) => r.name === input.dataset.tag)
+    const check = input.value.trim()
+    if (!p || check === (p.check ?? '')) return
+    const { check: _old, ...rest } = p
+    projects = projects.map((r) => (r === p ? { ...rest, ...(check ? { check } : {}) } : r))
+    render()
+    run(orca.plugin.request('projects.update', { name: p.name, check }))
+  }
+
   /** A project's code folder from the Projects page; the worker says whether it finds it. */
   function saveProjectFolder(field: HTMLInputElement): void {
     const p = projects.find((r) => r.name === field.dataset.tag)
@@ -2841,8 +2988,12 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     }
     render()
     focusTrigger(name)
-    // Under a last row the menu starts below the fold.
-    if (menu && name.startsWith('prio:')) document.querySelector('.menu-list:not(.is-closing)')?.scrollIntoView({ block: 'nearest' })
+    revealMenu()
+  }
+
+  /** Under a last row the menu starts below the fold; its rows may arrive later. */
+  function revealMenu(): void {
+    if (menu) document.querySelector('.menu-list:not(.is-closing)')?.scrollIntoView({ block: 'nearest' })
   }
 
   function pickMenu(name: string, value: string, byKey = false): void {
@@ -2893,11 +3044,16 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       confirmingDeleteAll = false
       // A new focus starts unfiltered.
       priority = 'any'
+      due = 'any'
       saveUi(pickScope(value))
       loadFollow()
       loadOffers()
     } else if (name === 'priority') {
       priority = parsePriority(value)
+    } else if (name === 'sort') {
+      saveUi({ sort: parseUi({ sort: value }).sort })
+    } else if (name === 'due-filter') {
+      due = value === 'overdue' || value === 'today' || value === 'week' ? value : 'any'
     } else if (name === 'agent') {
       saveUi({ agent: parseUi({ agent: value, agentPicked: true }).agent, agentPicked: true })
     } else if (name === 'workspace' && value !== startWorkspace()) {
@@ -3228,6 +3384,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         break
       case 'clear-priority':
         priority = 'any'
+        due = 'any'
         render()
         break
       case 'menu':
@@ -3296,10 +3453,13 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         if (!todo || (!workspaceId && !fresh) || startingId) break
         startingId = todo.id
         render()
-        const started = orca.plugin.request(
-          'todos.start',
-          fresh ? { id: todo.id, agent: ui.agent, newWorktree: true } : { id: todo.id, workspaceId, agent: ui.agent }
-        )
+        const box = detailsView.querySelector<HTMLTextAreaElement>('#d-prompt-text')
+        const prompt: Record<string, string> = box?.dataset.edited && box.value.trim() ? { prompt: box.value } : {}
+        const started = orca.plugin
+          .request('todos.start', fresh ? { id: todo.id, agent: ui.agent, newWorktree: true, ...prompt } : { id: todo.id, workspaceId, agent: ui.agent, ...prompt })
+          .then(() => {
+            if (box) delete box.dataset.edited
+          })
         run(
           started.finally(() => {
             startingId = null
@@ -3324,6 +3484,113 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         )
         break
       }
+      case 'session-review': {
+        const workspaceId = startWorkspace()
+        if (!todo || !workspaceId || !reportsEnabled || startsWorktree(folderInfo?.worktree) || reviewingId) break
+        const load = agentLoads
+        const name = todo.ref || todo.title
+        reviewingId = todo.id
+        render()
+        run(
+          orca.plugin.request('todos.review', { id: todo.id, workspaceId, agent: ui.agent }).finally(() => {
+            reviewingId = null
+            render()
+          }),
+          () => load === agentLoads && say(`Agent is reviewing ${name}`, false)
+        )
+        break
+      }
+      case 'session-flesh': {
+        const workspaceId = startWorkspace()
+        if (!todo || !workspaceId || !reportsEnabled || startsWorktree(folderInfo?.worktree) || fleshingId) break
+        const load = agentLoads
+        const name = todo.ref || todo.title
+        fleshingId = todo.id
+        render()
+        run(
+          orca.plugin.request('todos.flesh', { id: todo.id, workspaceId, agent: ui.agent }).finally(() => {
+            fleshingId = null
+            render()
+          }),
+          () => load === agentLoads && say(`Agent is fleshing out ${name}`, false)
+        )
+        break
+      }
+      case 'run-ask': {
+        const workspaceId = startWorkspace()
+        if (!todo || !workspaceId || !reportsEnabled || startsWorktree(folderInfo?.worktree) || runningAsk) break
+        confirmingRun = { id: todo.id, agent: ui.agent, workspaceId, limit: runLimit(openSteps(todo.id)) }
+        render()
+        detailsView.querySelector<HTMLElement>('[data-action="run-confirm"]')?.focus()
+        break
+      }
+      case 'run-cancel':
+        confirmingRun = null
+        render()
+        detailsView.querySelector<HTMLElement>('[data-action="run-ask"]')?.focus()
+        break
+      case 'run-confirm': {
+        const asked = confirmingRun
+        if (!todo || asked?.id !== todo.id || runningAsk) break
+        confirmingRun = null
+        runningAsk = todo.id
+        render()
+        run(
+          orca.plugin.request('runs.start', { ...asked }).finally(() => {
+            runningAsk = null
+            render()
+          })
+        )
+        break
+      }
+      case 'prompt-reset': {
+        const box = detailsView.querySelector<HTMLTextAreaElement>('#d-prompt-text')
+        if (box) delete box.dataset.edited
+        render()
+        break
+      }
+      case 'template-save': {
+        const name = detailsView.querySelector<HTMLInputElement>('#d-template-name')?.value.trim()
+        const text = detailsView.querySelector<HTMLTextAreaElement>('#d-prompt-text')?.value.trim()
+        if (!name || !text) break
+        const others = templates.filter((t) => t.name !== name)
+        if (others.length < TEMPLATES_MAX) saveTemplates([...others, { name, text }])
+        break
+      }
+      case 'template-delete': {
+        const name = detailsView.querySelector<HTMLInputElement>('#d-template-name')?.value.trim() || detailsView.querySelector<HTMLSelectElement>('#d-template')?.value
+        if (name) saveTemplates(templates.filter((t) => t.name !== name))
+        break
+      }
+      case 'reply-send': {
+        const box = detailsView.querySelector<HTMLTextAreaElement>('#d-reply-text')
+        const text = box?.value.trim()
+        if (!todo || !box || !text) break
+        run(
+          orca.plugin.request('todos.reply', { id: todo.id, text, terminalId: detailsView.querySelector<HTMLElement>('#d-reply [data-action="reply-send"]')?.dataset.terminal ?? '' }).then(() => {
+            if (box.value.trim() === text) box.value = ''
+          })
+        )
+        break
+      }
+      case 'queue-add':
+        if (todo) run(orca.plugin.request('queue.add', { id: todo.id, agent: ui.agent }))
+        break
+      case 'queue-remove':
+        if (target.dataset.id) run(orca.plugin.request('queue.remove', { id: target.dataset.id }))
+        break
+      case 'queue-after':
+        if (todo) run(orca.plugin.request('queue.after', { id: todo.id, agent: value === 'off' ? null : ui.agent }))
+        break
+      case 'queue-start':
+        run(orca.plugin.request('queue.start', {}))
+        break
+      case 'queue-pause':
+        run(orca.plugin.request('queue.pause', {}))
+        break
+      case 'run-stop':
+        if (todo) run(orca.plugin.request('runs.stop', { id: todo.id }))
+        break
       case 'layout': {
         const next: Layout = value === 'board' ? 'board' : 'list'
         saveUi(mode === 'panel' ? { layout: next } : { tabLayout: next })
@@ -3488,10 +3755,23 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   })
 
   detailsView.addEventListener('change', (event) => {
+    if (event.target instanceof HTMLSelectElement && event.target.id === 'd-template') {
+      const name = event.target.value
+      const template = templates.find((t) => t.name === name)
+      const todo = selected()
+      const box = detailsView.querySelector<HTMLTextAreaElement>('#d-prompt-text')
+      if (!template || !todo || !box) return
+      box.value = fillTemplate(template.text, todo)
+      box.dataset.edited = '1'
+      const field = detailsView.querySelector<HTMLInputElement>('#d-template-name')
+      if (field) field.value = template.name
+      render()
+      return
+    }
     if (event.target instanceof HTMLInputElement && event.target.id === 'd-project') saveProject(event.target)
     if (event.target instanceof HTMLInputElement && event.target.id === 'd-code-folder') saveCodeFolder(event.target)
     if (event.target instanceof HTMLInputElement && event.target.id === 'd-wait-for' && ofShown(event.target)) saveWait({ for: event.target.value })
-    if (event.target instanceof HTMLInputElement && event.target.classList.contains('proj-path')) saveProjectFolder(event.target)
+    if (event.target instanceof HTMLInputElement && event.target.classList.contains('proj-path')) event.target.classList.contains('proj-check') ? saveProjectCheck(event.target) : saveProjectFolder(event.target)
     if (event.target instanceof HTMLInputElement && event.target.id === 's-folder') saveDefaultFolder(event.target)
     if (event.target instanceof HTMLInputElement && event.target.classList.contains('proj-prefix-input')) savePrefix(event.target)
   })
@@ -3540,7 +3820,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
-        field.value = projects.find((p) => p.name === field.dataset.tag)?.codeFolder ?? ''
+        field.value = projects.find((p) => p.name === field.dataset.tag)?.[field.classList.contains('proj-check') ? 'check' : 'codeFolder'] ?? ''
         field.blur()
         // The rows are not redrawn while a path is typed.
         render()
@@ -3556,7 +3836,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       } else if (event.key === 'Escape' && connectPage) {
         event.preventDefault()
         event.stopPropagation()
-        connectPage = { ...connectPage, naming: false, otherField: false }
+        // Escape in the name field leaves an open folder field open, so its text is still checked at Connect.
+        connectPage =
+          field.id === 'c-folder'
+            ? { ...connectPage, naming: false, otherField: false, folder: connectPage.folderBefore ?? null }
+            : { ...connectPage, naming: false }
         render()
         focusTrigger(field.id === 'c-new' ? CONNECT_PROJECT : CONNECT_FOLDER)
       }
@@ -3737,7 +4021,17 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       if (next) next.textContent = upper ? `Next: ${upper}-${upper === stored ? (refState.next[upper] ?? 1) : 1}` : ''
       return
     }
+    // Kept as typed, so leaving the field or a redraw loses nothing; checked on Enter, Connect or setup.
+    if (field instanceof HTMLInputElement && field.id === 'c-folder') {
+      if (connectPage) connectPage = { ...connectPage, folder: field.value }
+      return
+    }
     if (!(field instanceof HTMLTextAreaElement)) return
+    if (field.id === 'd-prompt-text') {
+      field.dataset.edited = '1'
+      element('#d-prompt summary', detailsView).textContent = 'Prompt (edited: Start sends this)'
+      return
+    }
     autosize(field)
     if (field.classList.contains('md-editor')) {
       clearTimeout(saveTimer)
@@ -3747,9 +4041,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   detailsView.addEventListener('focusout', (event) => {
     const field = event.target
     // Leaving the app keeps a rename or a new name open.
-    if (field instanceof HTMLInputElement && (field.id === 'c-new' || field.id === 'c-folder')) {
+    // The folder field stays open with what was typed; a redraw here would also swallow the click on Connect.
+    if (field instanceof HTMLInputElement && field.id === 'c-new') {
       if (!document.hasFocus() || !connectPage) return
-      connectPage = { ...connectPage, naming: false, otherField: false }
+      connectPage = { ...connectPage, naming: false }
       render()
       return
     }
@@ -3814,13 +4109,16 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   const announcer = document.querySelector<HTMLElement>('#announce')
   let announceTimer: ReturnType<typeof setTimeout> | undefined
+  // The last words asked for, written or still waiting on the timer.
+  let said = ''
 
   /** Says `text` in the polite status region; emptied first, so the same words twice are said twice. */
   function announce(text: string): void {
     if (!announcer) return
+    said = text
     clearTimeout(announceTimer)
     announcer.textContent = ''
-    announceTimer = setTimeout(() => (announcer.textContent = text), 50)
+    announceTimer =setTimeout(() => (announcer.textContent = text), 50)
   }
 
   /** Alt+Up and Alt+Down on a focused row or card: the drag's move, one place among its neighbours; focus stays on it. True when the key was used. */
@@ -3839,6 +4137,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const key = id && isStatus(status) ? keyMove(slots, id, status, step, findTodo) : null
     if (!target || !item || !id || !key) return false
     event.preventDefault()
+    if (ui.sort !== 'manual') {
+      announce(sortedSaid())
+      return true
+    }
     const { move } = key
     if (!move) {
       announce(key.said)
@@ -3960,6 +4262,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         confirmingDeleteAll = false
         render()
         document.querySelector<HTMLElement>('[data-action="delete-none"]')?.focus()
+      } else if (confirmingRun && confirmingRun.id === selectedId) {
+        confirmingRun = null
+        render()
+        detailsView.querySelector<HTMLElement>('[data-action="run-ask"]')?.focus()
       } else if (projectPalette || confirmingProject) {
         projectPalette = null
         confirmingProject = null
@@ -4232,8 +4538,13 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const drop = dragMove(slots, id, dragChild, over, status, (key) => todos.find((t) => t.id === key))
     clearDropMarks()
     if (!drop) return
+    // A sorted view draws its own order: a drop changes the status only, and leaves the manual order alone.
+    if (ui.sort !== 'manual' && drop.status === todos.find((t) => t.id === id)?.status) {
+      announce(sortedSaid())
+      return
+    }
     release(id)
-    const { beforeId } = drop
+    const beforeId = ui.sort === 'manual' ? drop.beforeId : null
     const moved = moveTodo(todos, id, drop.status, beforeId, Date.now(), { answer: true })
     if (moved) {
       todos = moved.todos
@@ -4264,6 +4575,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     // A project connected elsewhere is no longer offered.
     if (key === PROJECTS_KEY) loadOffers()
     if (key === TAG_COLORS_KEY) void loadColors()
+    if (key === RUNS_KEY) void loadRuns()
+    if (key === QUEUE_KEY) void loadQueue()
+    if (key === TEMPLATES_KEY) void loadTemplates()
     if (key === UI_KEY) void followSettings()
   })
   orca.settings.onDidChange(({ key }) => {
@@ -4291,6 +4605,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         // A new focus starts unfiltered.
         if (scopeNow() !== before) {
           priority = 'any'
+          due = 'any'
           confirmingClear = false
           confirmingDeleteAll = false
         }
@@ -4359,6 +4674,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       () => undefined
     )
     await started
+    void loadRuns()
+    void loadQueue()
+    void loadTemplates()
     if (mode === 'panel') watchAgents()
     loadOffers()
     void loadDefaultFolder()

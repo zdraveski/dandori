@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import type { Todo } from '../model'
-import { boardHtml, detailsHtml, detailsRepeatHtml, dueHtml, listHtml } from './view'
+import { boardHtml, detailsHtml, detailsRepeatHtml, dueHtml, dueMenuHtml, filterNoteHtml, listHtml, reveal } from './view'
 
 const NOW = new Date(2026, 11, 13, 12, 0).getTime()
 
@@ -57,4 +57,15 @@ test('a row and a board card show the date; the details have a field to set and 
   const details = detailsHtml(dated, 'panel')
   assert.ok(details.includes('id="d-due" class="tag-add folder-input" type="date" aria-label="Due date"'))
   assert.ok(details.includes('data-action="due-clear"'))
+})
+
+test('the Due filter narrows the list, is named in the note and lets go to show a new to-do', () => {
+  const all = [todo({ id: 'a', title: 'Past', due: '2000-01-01' }), todo({ id: 'b', title: 'Undated' })]
+  const list = listHtml(all, 'all', '', { priority: 'any', due: 'overdue' }, {}, false)
+  assert.ok(list.includes('Past') && !list.includes('Undated'))
+  assert.ok(listHtml(all.slice(1), 'all', '', { priority: 'any', due: 'overdue' }, {}, false).includes('Nothing overdue'))
+  assert.equal(filterNoteHtml(1, 2, 'any'), '')
+  assert.ok(filterNoteHtml(1, 2, 'high', 'overdue').includes('<strong>High</strong> · <strong>Overdue</strong> · 1 of 2'))
+  assert.ok(dueMenuHtml(all, 'all', 'any', false, -1).includes('data-value="due-filter"'))
+  assert.deepEqual(reveal(all[1], { scope: 'all', filter: 'all', query: '', priority: 'any', due: 'overdue' }), { due: 'any' })
 })

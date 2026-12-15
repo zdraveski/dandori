@@ -1,4 +1,5 @@
 // The list's only writer: panels, the board and AI agents all go through these requests.
+import { localDay } from './due'
 import type { HostParams, HostResult } from 'orca/host'
 import type { HostCallError, OrcaWorkerApi } from 'orca/worker'
 import {
@@ -11,10 +12,13 @@ import {
   SEND_LEAD,
   handoffText,
   splitPrompt,
+  reviewPrompt,
+  fleshPrompt,
   isStatus,
   isTagColor,
   linkSession,
   matchesScope,
+  mergeEdit,
   moveTodo,
   nextWaitDelay,
   parentOf,
@@ -26,6 +30,7 @@ import {
   parseTodos,
   PROJECT_MAX,
   releaseWaits,
+  answeredNotes,
   WAIT_TIMER_MAX_MS,
   scopesOf,
   sessionKey,
@@ -34,6 +39,7 @@ import {
   STORAGE_KEY,
   TAG_COLORS,
   TAG_COLORS_KEY,
+  TEXT_FIELDS,
   unlinkSession,
   updateTodo,
   visibleTodos,
@@ -46,12 +52,23 @@ import {
   type Scope,
   type Session,
   type TagColor,
-  type Todo
+  type Todo,
+  isDone,
+  markStopped,
+  takeResets,
+  checklist
 } from './model'
 import { ToolTracker } from './tools'
-import { NOTIFICATIONS_SETTING, NOTIFIED_KEY, parseNotified, planNotices, sameNotified } from './notify'
+import { DUE_TOLD_KEY, NOTIFICATIONS_SETTING, NOTIFIED_KEY, notesFullNotice, parseNotified, planDue, planNotices, resetNotice, sameNotified, type Notice } from './notify'
 import { makeNote, NOTE_MAX, NOTES_KEY, readNotes, updateNote, type Note } from './notes'
 import { CONFIG_FILE, decideOffers, declaredFolder, DEFAULT_FOLDER_KEY, DISMISSED_KEY, parseConfig, parseDefaultFolder, parseDismissed, type RepoFolder } from './offers'
+import { nextStep } from '../bin/next.mjs'
+import { createRunner, runLimit, RUNS_KEY } from './run'
+import { createQueue } from './queue'
+import { cleanPrompt, PROMPT_MAX } from './templates'
+import { QUEUE_KEY } from './queue-state'
+import { CHECKS_KEY, cleanCheck, createChecks, overtaken, type Pending } from './check'
+import { LIMIT_READ_LINES, parseStopped } from './limit'
 import { findByRef, parseRefState, REFS_KEY, renamePrefix, retirePrefix, setPrefix, withRefs, type RefState } from './refs'
 import {
   checkProjectName,
@@ -81,19 +98,26 @@ import { CLI_SETTING } from './cli-setting'
 import { INBOX_READ_MAX, readInbox } from './inbox'
 import {
   applyReports,
+  droppedLog,
+  fleshFooter,
+  INBOXES,
   inboxOf,
+  refusedLog,
+  type Handout,
   newInstance,
   parseInstance,
   parseReports,
   STEPS_MAX,
   parseSent,
   reportFooter,
+  reviewFooter,
   splitFooter,
   REPORTS_INSTANCE_KEY,
   REPORTS_SENT_KEY,
   REPORTS_SETTING,
-  REPORTS_TODOS_KEY,
-  withSent
+  unsavedLog,
+  withSent,
+  type Report
 } from './reports'
 import { readChunked, readMap, writeChunked, writeMap } from './store'
 import { cleanCodeFolder, resolveCodeFolder, workspaceFor, type CodeFolder } from './codefolder'
@@ -267,16 +291,24 @@ const message = (error: unknown): string => (error instanceof Error ? error.mess
 
 let stopFiles: (() => Promise<void>) | undefined
 let stopWaits: (() => void) | undefined
+let stopDue: (() => void) | undefined
 let stopTools: (() => void) | undefined
 let stopReports: (() => void) | undefined
 let stopCli: (() => Promise<void>) | undefined
 let stopPoll: (() => void) | undefined
+let stopRuns: (() => void) | undefined
+let stopQueue: (() => void) | undefined
 
 /** One workspace in Orca's `workspace.list`. */
 type WorkspaceRow = HostResult<'workspace.list'>['workspaces'][number]
 
 /** A workspace path in a WSL distribution, as Windows reaches it (`\\wsl$\…`, `\\wsl.localhost\…`). */
 const WSL_PATH = /^[\\/]{2}wsl(?:\$|\.localhost)[\\/]/i
+
+/** How long a check command may run. Tests shorten it. */
+export const checkTiming = { ms: 10 * 60_000 }
+const checkOf = (projects: readonly Project[], todo: Todo): string | undefined => (todo.project ? findProject(projects, todo.project)?.check : undefined)
+let stopChecks: (() => void) | undefined
 
 /** The home folder the agent-report inbox is under (`<home>/.dandori/<id>/inbox.md`; null is the user's) and how often it is read. Tests point `home` at a temp folder, never the real one. */
 export const reportInbox: { home: string | null; ms: number } = { home: null, ms: 5000 }
@@ -287,8 +319,14 @@ export const cliTiming = { ms: 150, retryMs: 5000, fastMs: 25, fastForMs: 2000 }
 /** The wait timer's longest step; tests shorten it to see a capped timer re-arm. */
 export const waitTiming = { maxMs: WAIT_TIMER_MAX_MS }
 
+/** The most text one reply to an agent takes. */
+const REPLY_MAX = 4000
+
 /** How long the status bar and notification calls may take before they count as failed, so a hung one cannot block the next; tests shorten it. */
 export const hostTiming = { ms: 10_000 }
+
+/** The local hour from which a due date is told, and how often the clock is looked at; tests change both. */
+export const dueTiming = { hour: 9, ms: 60_000 }
 
 /** `call`, or a rejection with code `timeout` after `ms`. */
 export function within<T>(call: Promise<T>, ms: number, what: string): Promise<T> {
@@ -329,9 +367,19 @@ export const toolPostTiming = { ms: 250 }
  */
 export const folderCheck: { stat: (path: string) => Promise<{ isDirectory(): boolean }>; timeoutMs: number } = { stat, timeoutMs: 1000 }
 
+/**
+ * How often a run of steps is looked at; how long its agent may stay unlisted or idle before that counts as gone; and how
+ * long it must stay done, with nothing reported, to count as finished. Tests shorten all three.
+ */
+export const runTiming = { ms: 5000, graceMs: 5 * 60 * 1000, quietMs: 30_000 }
+
 /** Stops looking at the folders and its wait timer, and writes pending files before the worker stops. */
 export async function deactivate(): Promise<void> {
+  stopRuns?.()
+  stopQueue?.()
+  stopChecks?.()
   stopWaits?.()
+  stopDue?.()
   stopTools?.()
   stopReports?.()
   await stopCli?.()
@@ -425,7 +473,25 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
       edited.set(t.id, values)
       editedAt.set(t.id, new Map([...(editedAt.get(t.id) ?? []), ...changed.map((f): [EditField, number] => [f, t.updatedAt])]))
+      keepNewest(after, t, changed)
     }
+  }
+
+  /**
+   * A field edited again while its conflict waits: the conflict's version takes the newer value, so Use mine does not put
+   * the older one back after a restart, when `editedAt` is gone. Queued, as every storage write is.
+   */
+  const keepNewest = (todos: readonly Todo[], todo: Todo, changed: readonly EditField[]): void => {
+    serial(async () => {
+      const conflicts = await loadConflicts()
+      const conflict = Object.hasOwn(conflicts, todo.id) ? conflicts[todo.id] : undefined
+      if (!conflict) return
+      const now = fileView(todos, todo)
+      const stale = changed.filter((f) => (conflict.fields?.includes(f) ?? true) && JSON.stringify(conflict.mine[f]) !== JSON.stringify(now[f]))
+      if (!stale.length) return
+      const mine = { ...conflict.mine, ...Object.fromEntries(stale.map((f) => [f, now[f]])) }
+      await orca.storage.set(CONFLICTS_KEY, { ...conflicts, [todo.id]: { ...conflict, mine } })
+    }).catch((error: unknown) => orca.log(`Could not update the conflict of ${todo.ref}: ${message(error)}`))
   }
 
   /** Runs `fn` on the stored list, queued behind other writes, and stores the result; a to-do result comes back with its ref. */
@@ -523,6 +589,15 @@ export default function activate(orca: OrcaWorkerApi): void {
     const f = fields(input)
     if (!('codeFolder' in f)) return undefined
     const cleaned = cleanCodeFolder(f.codeFolder)
+    if (cleaned !== null && typeof cleaned === 'object') throw invalid(cleaned.error)
+    return cleaned
+  }
+
+  /** A project's check command in `input`: undefined when not sent, null to clear it. Panel requests only. */
+  const checkIn = (input: unknown): string | null | undefined => {
+    const f = fields(input)
+    if (!('check' in f)) return undefined
+    const cleaned = cleanCheck(f.check)
     if (cleaned !== null && typeof cleaned === 'object') throw invalid(cleaned.error)
     return cleaned
   }
@@ -637,6 +712,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (rename !== undefined && typeof rename !== 'string') throw invalid('rename must be the new name')
     if ('folder' in fields(input)) throw invalid('use projects.connect to change the folder')
     const codeFolder = codeFolderIn(input)
+    const check = checkIn(input)
     return serial(async () => {
       const projects = await loadProjects()
       const project = projectIn(projects, input)
@@ -659,6 +735,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
       if (codeFolder) updated.codeFolder = codeFolder
       else if (codeFolder === null) delete updated.codeFolder
+      if (check) updated.check = check
+      else if (check === null) delete updated.check
       const next = projects.map((p) => (p === project ? updated : p))
       if (relink) {
         await flush()
@@ -875,7 +953,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  shared('todos.update', (input) => {
+  /** `seen` is given the list as it was before the change. */
+  const updateOne = (input: unknown, seen?: (before: readonly Todo[]) => void) => {
     const key = idOf(input)
     const patch = parsePatch(input)
     if (typeof patch === 'string') throw invalid(patch)
@@ -885,6 +964,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       throw invalid('parent must be a to-do id or address, such as "WEB-12", or null')
     }
     return changeOne((todos) => {
+      seen?.(todos)
       const id = idIn(todos, key)
       const now = Date.now()
       if (patch.wait?.by) {
@@ -894,6 +974,15 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (problem) throw invalid(`wait.by: ${problem}`)
         patch.wait = { ...patch.wait, by: blocker.id }
       }
+      // The panel's editor says what its text was typed over (`descriptionBase`, `notesBase`): lines added since stay.
+      const current = todos.find((t) => t.id === id)
+      for (const field of TEXT_FIELDS) {
+        const base = fieldsIn[`${field}Base`]
+        const typed = patch[field]
+        if (current && typed !== undefined && typeof base === 'string') {
+          patch[field] = mergeEdit(typed, base, current[field], (line) => orca.log(`No room in the ${field} of ${current.ref} for an added line: ${line}`))
+        }
+      }
       const updated = updateTodo(todos, id, patch, now, { answer: true })
       if (!updated) throw invalid(`no to-do with id ${key}`)
       if (!('parent' in fieldsIn)) return { todos: updated.todos, result: updated.todo }
@@ -902,6 +991,25 @@ export default function activate(orca: OrcaWorkerApi): void {
       const todo: Todo = { ...updated.todo, parentId, updatedAt: now }
       return { todos: updated.todos.map((t) => (t.id === id ? todo : t)), result: todo }
     })
+  }
+  /** A change ticked to-dos done: what you set to start after one is queued, when `start`. */
+  let unblocked: (before: readonly Todo[], next: readonly Todo[], start: boolean) => void = () => undefined
+  /** `before` with the one changed to-do in place. */
+  const withOne = (before: readonly Todo[], one: Todo): Todo[] => before.map((t) => (t.id === one.id ? one : t))
+  forCli.set('todos.update', async (input) => {
+    let before: readonly Todo[] = []
+    const done = await updateOne(input, (todos) => (before = todos))
+    unblocked(before, withOne(before, done), false)
+    return done
+  })
+  // A tick in the panel is yours.
+  orca.panels.handle('todos.update', async (input, context) => {
+    // A development load: the agent CLI's `orca plugin dev request` lands here, not in the request folder.
+    if (context?.panel.id === 'orca-cli' || context?.panel.contributionId === 'orca-cli') return forCli.get('todos.update')!(input)
+    let before: readonly Todo[] = []
+    const done = await updateOne(input, (todos) => (before = todos))
+    unblocked(before, withOne(before, done), true)
+    return done
   })
 
   orca.panels.handle('todos.move', (input) => {
@@ -911,13 +1019,18 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (beforeId !== undefined && beforeId !== null && typeof beforeId !== 'string') {
       throw invalid('beforeId must be a to-do id, or null for the end')
     }
+    let before: readonly Todo[] = []
     return changeOne((todos) => {
+      before = todos
       const id = idIn(todos, key)
       const current = todos.find((t) => t.id === id)
       if (!current) throw invalid(`no to-do with id ${key}`)
       const moved = moveTodo(todos, id, status ?? current.status, beforeId ?? null, Date.now(), { answer: true })
       if (!moved) throw invalid(`no to-do with id ${key}`)
       return { todos: moved.todos, result: moved.todo }
+    }).then((done) => {
+      unblocked(before, withOne(before, done), true)
+      return done
     })
   })
 
@@ -950,15 +1063,26 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (at !== undefined && !(typeof at === 'number' && Number.isFinite(at) && at > 0)) throw invalid('at must be a time in milliseconds')
     const known = (seen ?? {}) as Record<string, unknown[]>
     const now = at ?? Date.now()
-    return change((todos) => {
+    let before: readonly Todo[] = []
+    let after: readonly Todo[] = []
+    const saved = change((todos) => {
+      before = todos
       const named = namedIn(todos, ids)
       const stale = named.filter((n) => n.todo && Object.hasOwn(known, n.key) && !known[n.key].includes(n.todo.updatedAt))
       const kept = new Set(stale.map((n) => n.todo!.id))
       const found = named.flatMap((n) => (n.todo && !kept.has(n.todo.id) ? [n.todo.id] : []))
       const done = bulkTodos(todos, found, remove === true ? { delete: true } : { patch }, now)
+      after = done.todos
       const missing = named.flatMap((n) => (n.todo ? [] : [n.key]))
       return { todos: done.todos, result: { changed: done.found.length, missing, ...(stale.length ? { skipped: stale.map((n) => n.key) } : {}) } }
     }, now)
+    // A held delete is over once it reached the list, whatever became of each to-do (see runs.deleting).
+    return remove === true
+      ? saved.finally(() => runner.release(ids))
+      : saved.then((result) => {
+          unblocked(before, after, true)
+          return result
+        })
   })
 
   // `none`: deletes every to-do without a project; sub-issues of a deleted one keep theirs as plain to-dos.
@@ -1134,7 +1258,7 @@ export default function activate(orca: OrcaWorkerApi): void {
    * becomes its path inside the worktree when it is below the holding workspace's folder, else it is left out.
    * A failed create leaves the to-do alone; an agent that fails after the workspace exists names it, and it is kept.
    */
-  const startInWorktree = async (todo: Todo, agent: string): Promise<Todo> => {
+  const startInWorktree = async (todo: Todo, agent: string, baseBranch?: string, typed?: string): Promise<Todo> => {
     const place = await codeFolderOf(todo)
     const target = await worktreeFor(todo, place)
     if (target === null) throw invalid('This Orca cannot create workspaces: Start in a new worktree needs Orca with host API 1.8')
@@ -1143,9 +1267,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     const here = (project.hostId === null || project.hostId === 'local') && !WSL_PATH.test(project.path)
     const holder = place.rows.find((w) => w.id === place.workspaceId)
     const sub = place.folder && holder ? subfolderOf(holder.path, place.folder.path) : null
-    const prompt = [sub ? subfolderLine(sub) : '', agentPrompt(todo, null, await footerHere(todo, here))].filter(Boolean).join('\n\n')
+    const prompt = [sub ? subfolderLine(sub) : '', agentPrompt(todo, null, await footerHere(todo, here, typed), typed)].filter(Boolean).join('\n\n')
     const create = (name: string): Promise<HostResult<'workspace.create'>> =>
-      orca.host.call('workspace.create', { projectId: project.id, ...(project.hostId ? { hostId: project.hostId } : {}), name, agent, prompt })
+      orca.host.call('workspace.create', { projectId: project.id, ...(project.hostId ? { hostId: project.hostId } : {}), name, agent, prompt, ...(baseBranch ? { baseBranch } : {}) })
     const listNow = (): Promise<WorkspaceRow[]> => orca.host.call('workspace.list').then((r) => r.workspaces, () => [])
     const known = new Set(place.rows.map((w) => w.id))
     let name = worktreeName(todo)
@@ -1195,31 +1319,83 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   }
 
+  type Listed = Awaited<ReturnType<typeof workspaces>>[number]
+  const startedIn = (workspace: Listed, agent: string, terminalId: string): Omit<Session, 'at' | 'startedAt'> => ({
+    workspaceId: workspace.id,
+    workspace: workspace.name,
+    branch: workspace.branch,
+    agent,
+    terminalId,
+    sessionId: null,
+    state: 'working'
+  })
   // The prompt starts with the to-do's code folder, when it has one: Orca opens the agent at the workspace's folder.
   // Not in a workspace on another computer, where this computer's path means nothing.
+  /**
+   * Start's launch of `agent` on `todo` in `workspace`; its terminal. For a run of steps, which passes `wanted`: refused
+   * when the agent could not report back, and null when `wanted` says no just before the launch.
+   */
+  function launchOn(todo: Todo, workspace: Listed, agent: string, wanted?: undefined, typed?: string): Promise<string>
+  function launchOn(todo: Todo, workspace: Listed, agent: string, wanted: () => Promise<boolean>): Promise<string | null>
+  async function launchOn(todo: Todo, workspace: Listed, agent: string, wanted?: () => Promise<boolean>, typed?: string): Promise<string | null> {
+    const { folder, localIds, rows } = await codeFolderOf(todo)
+    const footer = await footerFor(todo, workspace.id, rows, typed)
+    if (wanted && !footer) throw new Error(`An agent in ${workspace.name} could not report back`)
+    if (wanted && !(await wanted())) return null
+    const { terminalId } = await host(
+      `start ${agent} in ${workspace.name}`,
+      orca.host.call('agent.launch', {
+        workspaceId: workspace.id,
+        agent,
+        prompt: agentPrompt(todo, localIds.has(workspace.id) ? folder?.path : null, footer, typed)
+      })
+    )
+    return terminalId
+  }
+
   // With `newWorktree: true`, in a new branch and worktree of the to-do's Git project instead (no `workspaceId`).
   orca.panels.handle('todos.start', async (input) => {
     const key = idOf(input)
     const agent = textOf(input, 'agent', 'an agent name, such as "claude" or "codex"')
-    if (fields(input).newWorktree === true) return startInWorktree(await todoOf(key), agent)
-    const workspaceId = textOf(input, 'workspaceId', 'a workspace id from workspaces.list')
+    const fresh = fields(input).newWorktree === true
+    const workspaceId = fresh ? '' : textOf(input, 'workspaceId', 'a workspace id from workspaces.list')
+    // What you typed over the prompt, for this Start only; the folder line and the report footer are still added.
+    const edited = fields(input).prompt
+    const typed = edited === undefined ? undefined : cleanPrompt(edited)
+    if (typed === null) throw invalid(`prompt must be 1 to ${PROMPT_MAX} characters`)
     const todo = await todoOf(key)
-    const id = todo.id
-    const workspace = (await workspaces()).find((w) => w.id === workspaceId)
-    if (!workspace) throw invalid(`no workspace with id ${workspaceId}; pick one from workspaces.list`)
-    const { folder, localIds, rows } = await codeFolderOf(todo)
-    const { terminalId } = await host(
-      `start ${agent} in ${workspace.name}`,
-      orca.host.call('agent.launch', {
-        workspaceId,
-        agent,
-        prompt: agentPrompt(todo, localIds.has(workspaceId) ? folder?.path : null, await footerFor(todo, workspaceId, rows))
-      })
-    )
-    return link(id, { workspaceId, workspace: workspace.name, branch: workspace.branch, agent, terminalId, sessionId: null, state: 'working' })
+    const workspace = fresh ? null : (await workspaces()).find((w) => w.id === workspaceId)
+    if (workspace === undefined) throw invalid(`no workspace with id ${workspaceId}; pick one from workspaces.list`)
+    // A second agent on a run's step is yours, not the run's: the run ends before it starts.
+    await runner.interrupt(todo.id, (ref) => `another agent was started on ${ref}`)
+    if (workspace === null) return startInWorktree(todo, agent, undefined, typed)
+    return link(todo.id, startedIn(workspace, agent, await launchOn(todo, workspace, agent, undefined, typed)))
   })
 
-  // Asks an agent to split the to-do: it appends a `step` line per sub-issue to the inbox. No session is linked,
+  orca.panels.handle('runs.start', async (input) => {
+    const key = idOf(input)
+    const agent = textOf(input, 'agent', 'an agent name, such as "claude" or "codex"')
+    const workspaceId = textOf(input, 'workspaceId', 'a workspace id from workspaces.list')
+    return runner.start((await todoOf(key)).id, workspaceId, agent, runLimit(fields(input).limit))
+  })
+  orca.panels.handle('runs.stop', async (input) => runner.stop(idOf(input), 'you stopped it'))
+  // A panel's delete reaches the list only when its Undo window ends: a run starts no agent on those to-dos meanwhile.
+  // `kept`: the delete will not be sent (undone, or changed elsewhere); a sent one is over in `todos.bulk`.
+  const heldIds = (input: unknown): string[] => {
+    const { ids } = fields(input)
+    if (!Array.isArray(ids) || !ids.every((id): id is string => typeof id === 'string' && !!id)) throw invalid('ids must be a list of to-do ids')
+    return ids
+  }
+  orca.panels.handle('runs.deleting', async (input) => {
+    await runner.hold(heldIds(input))
+    return null
+  })
+  orca.panels.handle('runs.kept', async (input) => {
+    runner.release(heldIds(input))
+    return null
+  })
+
+  // Asks an agent to split the to-do: it appends a `step` line per sub-issue to the split inbox. No session is linked,
   // the status stays, and no worktree is made. Refused where the agent could not report back.
   orca.panels.handle('todos.split', async (input) => {
     const key = idOf(input)
@@ -1235,7 +1411,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     // Checked before the launch: past the cap every step would be dropped.
     const titles = childrenOf(await load(), todo.id).map((c) => c.title)
     if (titles.length >= STEPS_MAX) throw invalid(`this to-do already has ${titles.length} sub-issues; a split adds none past ${STEPS_MAX}`)
-    const inbox = await handOut(todo)
+    const inbox = await handOut(todo, 'split')
     if (!inbox) throw invalid('Could not make the agent report folder, so the steps would be lost')
     await host(
       `start ${agent} in ${workspace.name}`,
@@ -1243,6 +1419,58 @@ export default function activate(orca: OrcaWorkerApi): void {
         workspaceId,
         agent,
         prompt: splitPrompt(todo, localIds.has(workspaceId) ? folder?.path : null, splitFooter(todo.ref || todo.id, inbox, titles))
+      })
+    )
+    return { id: todo.id }
+  })
+
+  // Asks an agent to review the work done: it appends a `note` line per finding to the review inbox. Like a split, it
+  // links no session, leaves the status alone and makes no worktree.
+  orca.panels.handle('todos.review', async (input) => {
+    const key = idOf(input)
+    const agent = textOf(input, 'agent', 'an agent name, such as "claude" or "codex"')
+    const workspaceId = textOf(input, 'workspaceId', 'a workspace id from workspaces.list')
+    const todo = await todoOf(key)
+    if (todo.status !== 'review') throw invalid('Review with agent is for a to-do In review')
+    if (!(await reportsOn())) throw invalid('Review with agent needs Agent reports: turn it on in Settings')
+    const workspace = (await workspaces()).find((w) => w.id === workspaceId)
+    if (!workspace) throw invalid(`no workspace with id ${workspaceId}; pick one from workspaces.list`)
+    const { folder, localIds, rows } = await codeFolderOf(todo)
+    if (!onThisComputer(rows, workspaceId)) throw invalid(`An agent in ${workspace.name} cannot report back: pick a workspace on this computer`)
+    const inbox = await handOut(todo, 'review')
+    if (!inbox) throw invalid('Could not make the agent report folder, so the findings would be lost')
+    const branches = [...new Set(todo.sessions.flatMap((s) => (s.branch ? [s.branch] : [])))]
+    await host(
+      `start ${agent} in ${workspace.name}`,
+      orca.host.call('agent.launch', {
+        workspaceId,
+        agent,
+        prompt: reviewPrompt(todo, localIds.has(workspaceId) ? folder?.path : null, reviewFooter(todo.ref || todo.id, inbox, branches))
+      })
+    )
+    return { id: todo.id }
+  })
+
+  // Asks an agent to flesh the to-do out: it appends `desc` and `item` lines to the flesh inbox. Like a split, it links
+  // no session, leaves the status alone and makes no worktree.
+  orca.panels.handle('todos.flesh', async (input) => {
+    const key = idOf(input)
+    const agent = textOf(input, 'agent', 'an agent name, such as "claude" or "codex"')
+    const workspaceId = textOf(input, 'workspaceId', 'a workspace id from workspaces.list')
+    const todo = await todoOf(key)
+    if (!(await reportsOn())) throw invalid('Flesh out with agent needs Agent reports: turn it on in Settings')
+    const workspace = (await workspaces()).find((w) => w.id === workspaceId)
+    if (!workspace) throw invalid(`no workspace with id ${workspaceId}; pick one from workspaces.list`)
+    const { folder, localIds, rows } = await codeFolderOf(todo)
+    if (!onThisComputer(rows, workspaceId)) throw invalid(`An agent in ${workspace.name} cannot report back: pick a workspace on this computer`)
+    const inbox = await handOut(todo, 'flesh')
+    if (!inbox) throw invalid('Could not make the agent report folder, so the text would be lost')
+    await host(
+      `start ${agent} in ${workspace.name}`,
+      orca.host.call('agent.launch', {
+        workspaceId,
+        agent,
+        prompt: fleshPrompt(todo, localIds.has(workspaceId) ? folder?.path : null, fleshFooter(todo.ref || todo.id, inbox))
       })
     )
     return { id: todo.id }
@@ -1374,6 +1602,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.events.on('agent.status.changed', (event) => {
     if ((event.mainAgent?.state ?? event.state) === 'done' && event.terminalId && tools.clear(event.terminalId)) postTools()
+    const state = event.mainAgent?.state ?? event.state
     return serial(async () => {
       const before = await load()
       const next = applyAgentEvent(
@@ -1381,21 +1610,56 @@ export default function activate(orca: OrcaWorkerApi): void {
         {
           terminalId: event.terminalId,
           sessionId: event.sessionId,
-          state: event.mainAgent?.state ?? event.state,
+          state,
           outcome: event.mainAgent?.outcome
         },
         Date.now()
       )
       if (!next) return
+      // Told to do more after its `done`: that `done` waits on no check now.
+      if (state === 'working')
+        for (const t of before)
+          if (checks.has(t.id) && t.sessions.some((s) => s.terminalId === event.terminalId && s.state === 'done')) {
+            orca.log(`The held done of ${t.ref} was dropped: its agent started a new turn`)
+            await checks.drop(t.id)
+          }
+      await runner.verify(before)
       noteEdits(before, next)
-      await save(next)
+      runner.remark(await save(next))
     })
       .catch((error: unknown) => orca.log(`Could not record an agent status: ${error instanceof Error ? error.message : 'failed'}`))
       // An agent that stops has likely just reported: read now rather than on the next tick.
-      .then(() => {
-        void readReports()
+      .then(async () => {
+        const reading = readReports()
+        if (state === 'done' && event.mainAgent?.outcome === 'failure' && event.terminalId) {
+          await reading
+          // Its failure must not cost the run the status.
+          await noteStopped(event.terminalId).catch((error: unknown) => orca.log(`Could not see why an agent stopped (${message(error)})`))
+        }
+        return runner.status({ terminalId: event.terminalId, sessionId: event.sessionId, state })
       })
   })
+
+  /** After a failed turn: reads the end of a linked agent's terminal for a usage limit, and ends a run on those to-dos. */
+  const noteStopped = async (terminalId: string): Promise<void> => {
+    const linked = (await load()).some((t) => !isDone(t) && t.sessions.some((s) => s.terminalId === terminalId))
+    if (!linked) return
+    // Refused or gone: the failure is still shown, with no reason.
+    const lines = await within(orca.host.call('terminal.read', { terminalId, maxLines: LIMIT_READ_LINES }), hostTiming.ms, 'a terminal read').then(
+      (read) => read.lines,
+      () => []
+    )
+    const stopped = parseStopped(lines, Date.now())
+    const ids = await serial(async () => {
+      const before = await load()
+      const next = markStopped(before, terminalId, stopped)
+      if (!next) return []
+      await runner.verify(before)
+      runner.remark(await save(next))
+      return next.filter((t, i) => t !== before[i]).map((t) => t.id)
+    })
+    for (const id of ids) await runner.interrupt(id, (ref) => `the agent on ${ref} ${stopped.limit ? 'hit its usage limit' : 'stopped with an error'}`)
+  }
 
   orca.panels.handle('tags.colors', async () => parseTagColors(await orca.storage.get(TAG_COLORS_KEY)))
 
@@ -2684,7 +2948,16 @@ export default function activate(orca: OrcaWorkerApi): void {
   const agentIn = async (terminalId: string): Promise<Running> => {
     const agent = (await runningAgents()).find((a) => a.terminalId === terminalId)
     if (!agent) throw invalid(`no agent runs in terminal ${terminalId}; pick one from agents.running`)
+    // A pasted hand-off ends with Enter, which would answer the agent's permission prompt or question.
+    if (agent.state === 'blocked' || agent.state === 'waiting') throw invalid('that agent waits for you: answer it in its terminal, then send again')
     return agent
+  }
+
+  // Told to do more: a `done` still waiting on its check no longer holds.
+  const dropCheck = async (todo: Todo): Promise<void> => {
+    if (!checks.has(todo.id)) return
+    orca.log(`The held done of ${todo.ref} was dropped: its agent got more to do`)
+    await serial(() => checks.drop(todo.id))
   }
 
   // Pastes the hand-off into an agent already running in a terminal, submits it, then links that session.
@@ -2694,6 +2967,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const todo = await todoOf(key)
     const id = todo.id
     const agent = await agentIn(terminalId)
+    await dropCheck(todo)
     await pasteInto(agent, SEND_LEAD + asPaste(handoffText(todo, await fileOf(todo), await load(), await footerFor(todo, agent.workspaceId))), 'the to-do')
     return link(id, {
       workspaceId: agent.workspaceId,
@@ -2703,6 +2977,31 @@ export default function activate(orca: OrcaWorkerApi): void {
       terminalId,
       sessionId: agent.sessionId,
       state: 'working'
+    })
+  })
+
+  // A few words to the to-do's own agent: an answer to its `Needs you:`, or a change to ask for. A done to-do reopens.
+  orca.panels.handle('todos.reply', async (input) => {
+    const text = textOf(input, 'text', 'the text to send').trim()
+    if (!text || text.length > REPLY_MAX) throw invalid(`text must be 1 to ${REPLY_MAX} characters`)
+    const todo = await todoOf(idOf(input))
+    // The panel names the terminal it shows; without one, the latest of this to-do that still runs.
+    const named = fields(input).terminalId
+    const own = [...todo.sessions].sort((a, b) => b.at - a.at).flatMap((s) => (s.terminalId && (!named || s.terminalId === named) ? [s.terminalId] : []))
+    // Read just before the paste: it ends with Enter, which would answer a permission prompt.
+    const running = await runningAgents()
+    const agent = own.map((id) => running.find((a) => a.terminalId === id)).find((a) => a !== undefined)
+    if (!agent) throw invalid('no agent of this to-do still runs: start one')
+    if (agent.state !== 'done') throw invalid(agent.state === 'working' ? 'its agent is still working: send this when its turn is over' : 'its agent waits for you: answer it in its terminal')
+    const footer = await footerFor(todo, agent.workspaceId)
+    await dropCheck(todo)
+    await pasteInto(agent, `About the Dandori to-do ${todo.ref || todo.id}: ` + asPaste([text, footer].filter(Boolean).join('\n\n')), 'your reply')
+    await link(todo.id, { workspaceId: agent.workspaceId, workspace: agent.workspace, branch: agent.branch, agent: agent.agent, terminalId: agent.terminalId, sessionId: agent.sessionId, state: 'working' })
+    return changeOne((todos) => {
+      const current = todos.find((t) => t.id === todo.id)
+      const next = current && updateTodo(todos, todo.id, { status: 'doing', notes: answeredNotes(current.notes) }, Date.now())
+      if (!next) throw invalid('the to-do is gone')
+      return { todos: next.todos, result: next.todo }
     })
   })
 
@@ -2912,10 +3211,12 @@ export default function activate(orca: OrcaWorkerApi): void {
   // reportInbox.ms and when an agent's status changes, and applied through the write queue. Only after a footer was
   // handed out (REPORTS_SENT_KEY), and only while the setting is on, so Dandori touches no file it never asked for.
   // Each install has its own inbox folder (REPORTS_INSTANCE_KEY), and applies reports only for the to-dos it handed a
-  // footer (REPORTS_TODOS_KEY).
-  const inboxFor = (id: string): string => inboxOf(reportInbox.home ?? homedir(), id)
+  // footer. Split, review and flesh have their own inbox file and list of to-dos (INBOXES), so their lines cannot tick one.
+  const inboxFor = (id: string, handout: Handout): string => inboxOf(reportInbox.home ?? homedir(), id, handout)
   // Declared settings read as their default (on) in Orca; a missing value counts as off, so a test host never reaches the real home.
   const reportsOn = async (): Promise<boolean> => (await orca.settings.get(REPORTS_SETTING)) === true
+  /** On unless turned off. */
+  const ticksOn = async (): Promise<boolean> => (await orca.settings.get('reports.tick')) !== false
   let reportTimer: ReturnType<typeof setTimeout> | undefined
   let reportsStopped = false
   stopReports = () => {
@@ -2923,33 +3224,97 @@ export default function activate(orca: OrcaWorkerApi): void {
     clearTimeout(reportTimer)
     reportTimer = undefined
   }
-  const applyText = (text: string, leftover: boolean): Promise<void> =>
+  /** Review findings one inbox read found no room for in a to-do's full notes, by address. */
+  type Unsaved = Map<string, Set<string>>
+  const applyText = (handout: Handout, text: string, leftover: boolean, unsaved: Unsaved): Promise<void> =>
     serial(async () => {
       const reports = parseReports(text)
       if (!reports.length) return
-      const sent = new Set(parseSent(await orca.storage.get(REPORTS_TODOS_KEY)))
+      const { file, key, takes: all } = INBOXES[handout]
+      const takes = (await ticksOn()) ? all : all.filter((kind) => kind !== 'tick')
+      const sent = new Set(parseSent(await orca.storage.get(key)))
       const before = await load()
-      const { todos, changed, unknown } = applyReports(before, reports, Date.now(), sent, { leftover, moved: (await loadRefs()).moved })
-      for (const ref of unknown) orca.log(`An agent report names no to-do Dandori asked to report: ${ref}`)
-      if (!changed) return
-      noteEdits(before, todos)
-      await save(todos)
+      await runner.verify(before)
+      const moved = (await loadRefs()).moved
+      // A list file reads a box indented under its item as a sub-issue, so those to-dos get their items indented further.
+      const listed = new Set(Object.entries(await loadSynced()).flatMap(([path, rec]) => (splitListPath(path) ? [rec.id] : [])))
+      // A `done` whose project has a check waits for it; a later `stuck` takes it back.
+      const projects = await loadProjects()
+      const rest: Report[] = []
+      const gated: Pending[] = []
+      for (const report of reports) {
+        const todo = before.find((t) => t.id === report.ref) ?? findByRef(before, report.ref, { moved })
+        if (todo && sent.has(todo.id) && takes.includes(report.kind)) {
+          if (report.kind === 'done' && !isDone(todo) && checkOf(projects, todo)) {
+            gated.push({ id: todo.id, cli: false, by: null, text: report.text, status: todo.status, project: todo.project ?? '' })
+            continue
+          }
+          if (report.kind === 'stuck') {
+            const at = gated.findIndex((p) => p.id === todo.id)
+            if (at >= 0) gated.splice(at, 1)
+            await checks.drop(todo.id)
+          }
+        }
+        rest.push(report)
+      }
+      // Stored before the inbox copy is deleted.
+      await checks.add(gated)
+      const { todos, changed, unknown, full, refused, dropped } = applyReports(before, rest, Date.now(), sent, { leftover, takes, moved, listed })
+      if (dropped.length) for (const entry of droppedLog(dropped)) orca.log(entry)
+      // Only the lines of a to-do this file was handed, and of a kind it takes, move a run.
+      const heard = rest.filter((r) => takes.includes(r.kind) && (r.kind === 'done' || r.kind === 'stuck') && sent.has((before.find((t) => t.id === r.ref) ?? findByRef(before, r.ref, { moved }))?.id ?? ''))
+      for (const ref of unknown) orca.log(`An agent report in ${file} names no to-do Dandori asked to report there: ${ref}`)
+      if (refused.length) for (const entry of refusedLog(file, refused)) orca.log(entry)
+      // Full notes take no more: their whole text goes to the log here, before the inbox copy is deleted.
+      const found: Unsaved = new Map()
+      for (const { ref, text } of full) found.set(ref, (found.get(ref) ?? new Set()).add(text))
+      for (const [ref, texts] of found) {
+        for (const entry of unsavedLog(ref, [...texts])) orca.log(entry)
+        unsaved.set(ref, new Set([...(unsaved.get(ref) ?? []), ...texts]))
+      }
+      if (changed) noteEdits(before, todos)
+      await runner.reported(heard, before, changed ? await save(todos) : before, moved)
+      if (changed) unblocked(before, todos, true)
     })
+  const sayNotesFull = async (unsaved: Unsaved): Promise<void> => {
+    if (!unsaved.size || (await orca.settings.get(NOTIFICATIONS_SETTING)) === false || !orca.host.has('notifications.show')) return
+    for (const [ref, texts] of unsaved) {
+      await within(orca.host.call('notifications.show', notesFullNotice(ref, [...texts])), hostTiming.ms, 'a notification').catch((error: unknown) =>
+        orca.log(`Could not show a notification (${(error as Partial<HostCallError>)?.code ?? 'failed'})`)
+      )
+    }
+  }
   let reading: Promise<boolean> | null = null
   // A failure that repeats on every read is logged once, and again only once it changes or reads work again.
   let failing = ''
-  let cutLogged = false
+  const cutLogged = new Set<Handout>()
   /** Reads and applies the inbox once; whether to keep reading on the timer. */
   const readReports = (): Promise<boolean> =>
     (reading ??= (async () => {
       if (reportsStopped || !(await reportsOn()) || (await orca.storage.get(REPORTS_SENT_KEY)) !== true) return false
       const id = parseInstance(await orca.storage.get(REPORTS_INSTANCE_KEY))
       if (!id) return false
-      const { cut } = await readInbox(inboxFor(id), applyText)
-      if (cut && !cutLogged) {
-        cutLogged = true
-        orca.log(`The agent report inbox was over ${INBOX_READ_MAX / 1024} KiB: only its first lines were read`)
+      const unsaved: Unsaved = new Map()
+      // One notification per to-do for the whole read, also when its second half fails.
+      let failed: { error: unknown } | null = null
+      try {
+        // One that cannot be read does not hold up the others.
+        for (const handout of Object.keys(INBOXES) as Handout[]) {
+          try {
+            const { cut } = await readInbox(inboxFor(id, handout), (text, leftover) => applyText(handout, text, leftover, unsaved))
+            if (cut && !cutLogged.has(handout)) {
+              cutLogged.add(handout)
+              orca.log(`The agent report file ${INBOXES[handout].file} was over ${INBOX_READ_MAX / 1024} KiB: only its first lines were read`)
+            }
+          } catch (error) {
+            failed ??= { error }
+          }
+        }
+      } finally {
+        await sayNotesFull(unsaved)
       }
+      runner.afterRead()
+      if (failed) throw failed.error
       failing = ''
       return true
     })()
@@ -2983,28 +3348,31 @@ export default function activate(orca: OrcaWorkerApi): void {
    * The first one gives this install its id; each remembers its to-do, so only that to-do's reports are applied.
    * `rows`: Orca's workspace list, when the caller has just read it.
    */
-  const footerFor = async (todo: Todo, workspaceId: string, rows?: readonly WorkspaceRow[]): Promise<string | null> => {
+  const footerFor = async (todo: Todo, workspaceId: string, rows?: readonly WorkspaceRow[], typed?: string): Promise<string | null> => {
     if (!(await reportsOn())) return null
     const list = rows ?? (await orca.host.call('workspace.list').then((r) => r.workspaces, () => []))
-    return onThisComputer(list, workspaceId) ? footerHere(todo, true) : null
+    return onThisComputer(list, workspaceId) ? footerHere(todo, true, typed) : null
   }
   /** The same, for an agent `here` (on this computer) or not: a new worktree, whose workspace does not exist yet. */
-  const footerHere = async (todo: Todo, here: boolean): Promise<string | null> => {
+  const footerHere = async (todo: Todo, here: boolean, typed?: string): Promise<string | null> => {
     if (!here || !(await reportsOn())) return null
-    const inbox = await handOut(todo)
-    return inbox && reportFooter(todo.ref || todo.id, inbox)
+    const inbox = await handOut(todo, 'work')
+    if (!inbox) return inbox
+    const { done, total } = checklist(todo.description)
+    return reportFooter(todo.ref || todo.id, inbox, total > done && (typed === undefined || typed.includes('- [ ]')) && (await ticksOn()))
   }
-  /** Makes the inbox folder, remembers that `todo`'s reports are wanted and starts reading; the inbox, or null when the folder cannot be made. */
-  const handOut = (todo: Todo): Promise<string | null> =>
+  /** Makes the inbox folder, remembers that `todo` was handed `handout` and starts reading; that inbox, or null when the folder cannot be made. */
+  const handOut = (todo: Todo, handout: Handout): Promise<string | null> =>
     serial(async () => {
-      const path = inboxFor(await instanceId())
+      const path = inboxFor(await instanceId(), handout)
       try {
         await mkdir(path.slice(0, path.lastIndexOf('/')), { recursive: true })
       } catch (error) {
         orca.log(`Could not make the agent report folder: ${message(error)}`)
         return null
       }
-      await orca.storage.set(REPORTS_TODOS_KEY, withSent(parseSent(await orca.storage.get(REPORTS_TODOS_KEY)), todo.id))
+      const { key } = INBOXES[handout]
+      await orca.storage.set(key, withSent(parseSent(await orca.storage.get(key)), todo.id))
       if ((await orca.storage.get(REPORTS_SENT_KEY)) !== true) await orca.storage.set(REPORTS_SENT_KEY, true)
       armReports()
       return path
@@ -3018,6 +3386,197 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     return id
   }
+  // Run steps (run.ts): Start's launch for each step, moved on by the reports and the agent's status. Its handlers are
+  // the panel's only: the agent CLI cannot start a run.
+  const showNotice = async (notice: Notice): Promise<void> => {
+    if ((await orca.settings.get(NOTIFICATIONS_SETTING)) === false || !orca.host.has('notifications.show')) return
+    await within(orca.host.call('notifications.show', notice), hostTiming.ms, 'a notification')
+  }
+  const runner = createRunner({
+    load,
+    serial,
+    read: () => orca.storage.get(RUNS_KEY),
+    write: (runs) => orca.storage.set(RUNS_KEY, runs),
+    reportsOn,
+    checking: (id) => checks.has(id),
+    freshRead: async () => {
+      await reading
+      await readReports()
+    },
+    workspace: async (workspaceId) => {
+      const { workspaces: rows } = await host('list workspaces', orca.host.call('workspace.list'))
+      const found = rows.find((w) => w.id === workspaceId)
+      if (!found) return { why: `no workspace with id ${workspaceId}; pick one from workspaces.list` }
+      const name = found.project ?? found.name
+      return onThisComputer(rows, workspaceId) ? { name } : { why: `An agent in ${name} cannot report back: pick a workspace on this computer` }
+    },
+    agents: (workspaceId) =>
+      orca.host.call('agents.list', { workspaceId }).then(
+        (r) => r.agents,
+        () => null
+      ),
+    launch: async (step, workspaceId, agent, wanted) => {
+      const workspace = (await workspaces()).find((w) => w.id === workspaceId)
+      if (!workspace) throw new Error('its workspace is not open in Orca')
+      return launchOn(step, workspace, agent, wanted)
+    },
+    // A file deleted or a list line taken out, before the poll read it: the list still has the to-do.
+    inFile: async (todo) => {
+      const project = todo.project ? findProject(await loadProjects(), todo.project) : undefined
+      if (!project || !isConnected(project)) return true
+      const path = Object.entries(await loadSynced()).find(([, record]) => record.id === todo.id && !record.left)?.[0]
+      if (!path) return true
+      const list = splitListPath(path)
+      const text = await readText(list?.file ?? path)
+      return text !== null && (!list || parseList(text).items.some((item) => item.key === list.key))
+    },
+    link: async (stepId, workspaceId, agent, terminalId) => {
+      const workspace = (await workspaces()).find((w) => w.id === workspaceId) ?? { id: workspaceId, name: workspaceId, branch: null, project: null }
+      const before = await load()
+      const linked = linkSession(before, stepId, startedIn(workspace, agent, terminalId), Date.now())
+      if (!linked) throw new Error('the step is gone')
+      noteEdits(before, linked.todos)
+      await save(linked.todos)
+    },
+    notify: showNotice,
+    log: (line) => orca.log(line),
+    timing: runTiming
+  })
+  stopRuns = runner.deactivate
+
+  const agentQueue = createQueue({
+    serial,
+    load,
+    read: () => orca.storage.get(QUEUE_KEY),
+    write: (state) => orca.storage.set(QUEUE_KEY, state),
+    refusal: async () => {
+      if (!orca.host.has('workspace.create') || !(orca.grantedCapabilities ?? []).includes('workspace:create')) return 'This Orca cannot create workspaces: the queue needs Orca with host API 1.8'
+      return (await reportsOn()) ? null : 'turn on Agent reports in Settings'
+    },
+    // Each in a worktree of its own, so two never write into one folder.
+    launch: async (todo, agent, base) => {
+      const target = await worktreeFor(todo, await codeFolderOf(todo))
+      if (target && !('reason' in target) && !((target.project.hostId === null || target.project.hostId === 'local') && !WSL_PATH.test(target.project.path)))
+        throw new Error(`an agent in ${target.project.name} cannot report back: it is not on this computer`)
+      await runner.interrupt(todo.id, (ref) => `another agent was started on ${ref}`)
+      const after = await startInWorktree(todo, agent, base)
+      const session = after.sessions.reduce((latest, s) => (s.startedAt >= latest.startedAt ? s : latest))
+      return { workspaceId: session.workspaceId, terminalId: session.terminalId }
+    },
+    agents: (workspaceId) =>
+      orca.host.call('agents.list', { workspaceId }).then(
+        (r) => r.agents,
+        () => null
+      ),
+    checking: (id) => checks.has(id),
+    held: (id) => runner.isHeld(id),
+    notify: (body) => showNotice({ title: 'To-do queue', body }),
+    log: (line) => orca.log(line),
+    timing: runTiming
+  })
+  stopQueue = agentQueue.stop
+  // Not awaited: a caller may be in the write queue, which the queue takes too.
+  unblocked = (before, next, start) => {
+    void orca.host
+      .call('workspace.list')
+      .then((w) => w.workspaces, () => [])
+      .then((rows) => agentQueue.released(before, next, start, rows.flatMap((row) => (row.branch ? [row.branch] : []))))
+      .catch((error: unknown) => orca.log(`Could not queue what stopped waiting (${message(error)})`))
+  }
+  orca.panels.handle('queue.after', async (input) => {
+    const { agent } = fields(input)
+    const name = agent === null ? null : textOf(input, 'agent', 'an agent name, such as "claude" or "codex", or null')
+    await agentQueue.after((await todoOf(idOf(input))).id, name)
+    return null
+  })
+  void agentQueue.restore().catch((error: unknown) => orca.log(`Could not read the queue (${message(error)})`))
+  orca.panels.handle('queue.add', async (input) => {
+    const agent = textOf(input, 'agent', 'an agent name, such as "claude" or "codex"')
+    await agentQueue.add((await todoOf(idOf(input))).id, agent)
+    return null
+  })
+  orca.panels.handle('queue.remove', async (input) => {
+    await agentQueue.remove(idOf(input))
+    return null
+  })
+  orca.panels.handle('queue.start', async (input) => {
+    await agentQueue.start(fields(input).limit)
+    return null
+  })
+  orca.panels.handle('queue.pause', async () => {
+    await agentQueue.pause()
+    return null
+  })
+  // First in the write queue, so a run left by the last worker is over before anything else moves.
+  void runner.restore().catch((error: unknown) => orca.log(`Could not end the runs left over: ${message(error)}`))
+
+  // Check commands (check.ts): a `done` for a project with one is held until the command passes.
+  const checks = createChecks({
+    serial,
+    read: () => orca.storage.get(CHECKS_KEY),
+    write: (pending) => orca.storage.set(CHECKS_KEY, pending),
+    target: async (pending) => {
+      const todo = (await load()).find((t) => t.id === pending.id)
+      if (!todo || isDone(todo) || overtaken(pending, todo)) return null
+      const projects = await loadProjects()
+      const command = checkOf(projects, todo)
+      // The command was cleared while this waited: nothing to pass.
+      if (!command) return { command: 'exit 0', cwd: homedir() }
+      const { workspaces: rows } = await host('list workspaces', orca.host.call('workspace.list'))
+      // Where its latest agent worked, else the project's code folder.
+      // Newest first, as `linkSession` puts them.
+      const linked = todo.sessions.flatMap((s) => (onThisComputer(rows, s.workspaceId) ? rows.filter((w) => w.id === s.workspaceId) : []))[0]
+      const cwd = linked?.path ?? findProject(projects, todo.project!)?.codeFolder
+      return cwd ? { command, cwd } : { why: 'there is no workspace on this computer to run it in: link a session, or set the project’s code folder' }
+    },
+    settle: async (pending, outcome) => {
+      const before = await load()
+      await runner.verify(before)
+      const todo = before.find((t) => t.id === pending.id)
+      if (!todo || isDone(todo) || overtaken(pending, todo)) return
+      const report: Report = outcome.ok
+        ? { kind: 'done', ref: todo.id, text: pending.text }
+        : { kind: 'stuck', ref: todo.id, text: `the check failed (${outcome.why})` }
+      // A CLI tick ends a run, as it does with no check: it is saved as a change, not heard as the run's report.
+      if (outcome.ok && pending.cli) {
+        const ticked = updateTodo(before, todo.id, { status: 'done', doneBy: pending.by ?? undefined }, Date.now())
+        if (!ticked) return
+        // And the next step is made ready, as `dandori done` does with no check.
+        const free = todo.parentId ? nextStep(childrenOf(ticked.todos, todo.parentId), ticked.todos).free : undefined
+        const next = free?.status === 'backlog' ? (updateTodo(ticked.todos, free.id, { status: 'ready' }, Date.now())?.todos ?? ticked.todos) : ticked.todos
+        noteEdits(before, next)
+        await runner.verify(await save(next))
+        // Passed its check, but ticked by the CLI: nothing starts from it.
+        unblocked(before, next, false)
+        return
+      }
+      const next = applyReports(before, [report], Date.now(), new Set([todo.id])).todos
+      if (next === before) return
+      noteEdits(before, next)
+      await runner.reported([report], before, await save(next), (await loadRefs()).moved)
+      unblocked(before, next, true)
+    },
+    log: (line) => orca.log(line),
+    timing: checkTiming
+  })
+  stopChecks = checks.stop
+  void checks.restore().catch((error: unknown) => orca.log(`Could not end the checks left over: ${message(error)}`))
+
+  // The CLI's `done` passes the same check; a tick in the panel is yours and passes none.
+  const update = forCli.get('todos.update')!
+  forCli.set('todos.update', async (input) => {
+    const { status, by, ...others } = fields(input)
+    if (status !== 'done') return update(input)
+    const key = idOf(input)
+    const patch = parsePatch(input)
+    if (typeof patch === 'string') throw invalid(patch)
+    const todo = byIdOrRef(await load(), key)
+    if (!todo || isDone(todo) || !checkOf(await loadProjects(), todo)) return update(input)
+    if (Object.keys(others).some((k) => k !== 'id')) await update(others)
+    await serial(() => checks.add([{ id: todo.id, cli: true, by: patch.doneBy ?? null, text: '', status: todo.status, project: todo.project ?? '' }]))
+    return { ...todo, checking: true }
+  })
+
   // The agent CLI (cli.ts): while its setting is on, the request folder is read every cliTiming.ms and each request
   // is answered by the panel's own handler. Off (the default): no timer, no file.
   const home = (): string => reportInbox.home ?? homedir()
@@ -3163,24 +3722,68 @@ export default function activate(orca: OrcaWorkerApi): void {
     const before = parseNotified(await orca.storage.get(NOTIFIED_KEY))
     const { todos, shown } = await forNotices()
     const { notices, record } = planNotices(todos, before, Date.now(), shown)
-    const on = notices.length > 0 && (await orca.settings.get(NOTIFICATIONS_SETTING)) !== false && orca.host.has('notifications.show')
     if (before === null || !sameNotified(before, record)) await orca.storage.set(NOTIFIED_KEY, record)
-    if (!on) return
+    await show(notices)
+  }
+  const show = async (notices: readonly Notice[]): Promise<void> => {
+    if (!notices.length || (await orca.settings.get(NOTIFICATIONS_SETTING)) === false || !orca.host.has('notifications.show')) return
     for (const notice of notices) {
       await within(orca.host.call('notifications.show', notice), hostTiming.ms, 'a notification').catch((error: unknown) =>
         orca.log(`Could not show a notification (${errorCode(error)})`)
       )
     }
   }
+  /** Told once, when a usage limit's reset time has come. Nothing is resumed. */
+  const notifyResets = async (): Promise<void> => {
+    const reset = await serial(async () => {
+      const before = await load()
+      const taken = takeResets(before, Date.now())
+      if (!taken) return []
+      await runner.verify(before)
+      runner.remark(await save(taken.todos))
+      return taken.reset
+    })
+    await show(reset.map((t) => resetNotice(t.ref || t.id, t.title)))
+  }
+  const notifyDue = async (): Promise<void> => {
+    await notifyResets()
+    const stored = await readChunked(orca.storage, DUE_TOLD_KEY)
+    const before = Array.isArray(stored) ? stored.filter((key): key is string => typeof key === 'string') : null
+    const { notices, record } = planDue(await load(), before, Date.now(), dueTiming.hour)
+    if (before === null || before.join('\n') !== record.join('\n')) await writeChunked(orca.storage, DUE_TOLD_KEY, record)
+    await show(notices)
+  }
   let notifying = Promise.resolve()
   const checkNotices = (): void => {
     notifying = notifying.then(notify).catch((error: unknown) => orca.log(`Could not check notifications (${errorCode(error)})`))
+    checkDue()
   }
+  const checkDue = (): void => {
+    notifying = notifying.then(notifyDue).catch((error: unknown) => orca.log(`Could not check the due dates (${errorCode(error)})`))
+  }
+  // A day can turn with no change to the list: the clock is looked at too.
+  let dueTimer: number | undefined
+  let day = localDay(Date.now())
+  const armDue = (): void => {
+    dueTimer = setTimeout(() => {
+      checkDue()
+      // The overdue count changes with the day.
+      if (localDay(Date.now()) !== day) {
+        day = localDay(Date.now())
+        refreshStatus()
+      }
+      armDue()
+    }, dueTiming.ms)
+  }
+  stopDue = () => clearTimeout(dueTimer)
+  armDue()
 
   orca.storage.onDidChange(({ key }) => {
     if (key !== STORAGE_KEY) return
     refreshStatus()
     checkNotices()
+    // A person's change to a run's step or parent ends it.
+    if (runner.running()) void serial(async () => runner.verify(await load())).catch((error: unknown) => orca.log(`Could not check the runs: ${message(error)}`))
   })
   refreshStatus()
   checkNotices()

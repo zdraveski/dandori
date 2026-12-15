@@ -315,7 +315,7 @@ test('projects.convert pastes the brief for the files that need converting into 
   await mkdir(folder, { recursive: true })
   await writeFile(`${folder}/broken.md`, BROKEN)
   const agents = (p: { workspaceId: string }) => ({
-    agents: p.workspaceId === 'w0' ? [{ terminalId: 'term_1', title: 'Claude', agent: 'claude', state: 'waiting', stateStartedAt: 1, sessionId: 's1' }] : []
+    agents: p.workspaceId === 'w0' ? [{ terminalId: 'term_1', title: 'Claude', agent: 'claude', state: 'done', stateStartedAt: 1, sessionId: 's1' }] : []
   })
   worker = await mountWorker(workerModule, {
     host: mockHost({
@@ -419,7 +419,7 @@ test('projects.setup connects an empty repo folder and pastes the setup brief in
     host: mockHost({
       results: {
         'workspace.list': listing('web'),
-        'agents.list': { agents: [{ terminalId: 'term_1', title: 'Claude', agent: 'claude', state: 'waiting', stateStartedAt: 1, sessionId: 's1' }] },
+        'agents.list': { agents: [{ terminalId: 'term_1', title: 'Claude', agent: 'claude', state: 'done', stateStartedAt: 1, sessionId: 's1' }] },
         'workspace.readContext': () => ({ workspaceId: 'w0', branch: 'main', displayName: 'web', terminals: [{ id: 'term_1' }] }),
         'terminal.sendText': { accepted: true }
       }

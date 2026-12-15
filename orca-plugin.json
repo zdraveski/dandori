@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "dandori",
   "name": "Dandori",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "description": "Mission Control for Agent To-Dos. A to-do list and kanban board for Orca, with projects, labels, priorities, markdown notes and tasks you can hand to your coding agents.",
   "icon": "images/icon.png",
   "author": {
@@ -94,7 +94,7 @@
       {
         "key": "notifications.enabled",
         "title": "Notifications",
-        "description": "Show a desktop notification when an agent on a to-do needs you, or ticks a to-do done.",
+        "description": "Show a desktop notification when an agent on a to-do needs you, ticks a to-do done, or a to-do is due.",
         "type": "boolean",
         "default": true
       },
@@ -102,6 +102,13 @@
         "key": "reports.enabled",
         "title": "Agent reports",
         "description": "Ask agents you start on a to-do to report when they are done or stuck. They add a line to a file in ~/.dandori that Dandori reads.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "reports.tick",
+        "title": "Agents check off items",
+        "description": "With Agent reports on, an agent may check off items of a to-do’s checklist as it finishes them. It never unchecks one.",
         "type": "boolean",
         "default": true
       },
@@ -138,6 +145,9 @@
     },
     {
       "kind": "terminal:send"
+    },
+    {
+      "kind": "terminal:read"
     },
     {
       "kind": "notifications:show"

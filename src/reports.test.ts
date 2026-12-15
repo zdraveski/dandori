@@ -6,6 +6,7 @@ import { INBOX_READ_MAX, inboxFiles, readInbox } from './inbox'
 import {
   applyReports,
   splitFooter,
+  reviewFooter,
   STEPS_MAX,
   type Report,
   decodeText,
@@ -17,6 +18,7 @@ import {
   REPORT_TEXT_MAX,
   reportFooter,
   REPORTS_TODOS_MAX,
+  unsavedLog,
   withSent
 } from './reports'
 
@@ -198,6 +200,22 @@ test('only a to-do this install handed the report lines to takes a report; anoth
   assert.equal(result.todos[1].status, 'doing')
   assert.equal(result.todos[1].notes, '')
   assert.deepEqual(result.unknown, ['AR-2'])
+})
+
+test('a line of the wrong kind that names a to-do not handed out is returned by its ref only, not its text', () => {
+  const todos = [todo({ id: 'a', ref: 'AR-1' }), todo({ id: 'b', ref: 'AR-2' })]
+  const result = applyReports(
+    todos,
+    [
+      { kind: 'done', ref: 'AR-2', text: 'untrusted words' },
+      { kind: 'done', ref: 'AR-1', text: 'from a review' }
+    ],
+    9,
+    new Set(['a']),
+    { takes: ['note'] }
+  )
+  assert.deepEqual(result.unknown, ['AR-2'])
+  assert.deepEqual(result.refused.map((r) => r.ref), ['AR-1'])
 })
 
 test('a report read twice (a crash or a failed delete after the save) adds its note once', () => {
@@ -395,4 +413,47 @@ test('no step for a to-do not handed a footer, for a sub-issue, or past 20 sub-i
   const many = applyReports([parent], steps(...Array.from({ length: 25 }, (_, i) => `Step ${i}`)), 9, new Set(['p']))
   assert.equal(many.todos.length, 1 + STEPS_MAX)
   assert.equal(STEPS_MAX, 20)
+})
+
+test('a note line is read, with its text taken as written', () => {
+  assert.deepEqual(parseReports("note K-1 No test for the empty case\n'note K-1: Found nothing.'"), [
+    { kind: 'note', ref: 'K-1', text: 'No test for the empty case' },
+    { kind: 'note', ref: 'K-1', text: 'Found nothing.' }
+  ])
+})
+
+test('note reports add Review lines only: no status change, no tick, no session, once per line, only for to-dos handed a footer', () => {
+  const todos = [todo({ id: 'a', ref: 'K-1', status: 'review' }), todo({ id: 'b', ref: 'K-2', status: 'done', doneAt: 1 }), todo({ id: 'c', ref: 'K-3' })]
+  const reports = parseReports('note K-1 first\nnote K-1 second\nnote K-1 first\nnote K-1\nnote K-2 late\nnote K-3 not asked')
+  const result = applyReports(todos, reports, 9, new Set(['a', 'b']))
+  assert.deepEqual(
+    result.todos.map((t) => [t.status, t.notes, t.sessions.length]),
+    [['review', 'Review: first\n\nReview: second', 0], ['done', 'Review: late', 0], ['doing', '', 0]]
+  )
+  assert.deepEqual([result.changed, result.unknown, result.full], [true, ['K-3'], []])
+})
+
+test('a finding that does not fit the notes is handed back in full, not dropped silently', () => {
+  const notes = 'x'.repeat(TEXT_MAX - 5)
+  const result = applyReports([todo({ id: 'a', ref: 'K-1', status: 'review', notes })], parseReports('note K-1 too long'), 9, new Set(['a']))
+  assert.deepEqual([result.changed, result.full], [false, [{ ref: 'K-1', text: 'too long' }]])
+})
+
+test('unsaved findings share plugin log entries, each whole, and no entry is longer than Orca keeps', () => {
+  const texts = Array.from({ length: 100 }, (_, i) => `finding ${i} `.padEnd(REPORT_TEXT_MAX, '.'))
+  const entries = unsavedLog('K-1', texts)
+  assert.ok(entries.length > 1 && entries.length < 10, `${entries.length} entries`)
+  assert.ok(entries.every((e) => e.length <= 8192 && e.startsWith('The notes of K-1 are full')), 'within the limit, each naming the to-do')
+  assert.deepEqual(entries.flatMap((e) => e.split('\n').slice(1)), texts.map((t) => `- ${t}`))
+  assert.deepEqual(unsavedLog('K-1', ['one']), ['The notes of K-1 are full, review findings not saved:\n- one'])
+})
+
+test('the review footer names the branches, asks for no changes and no done or stuck, and gives the note lines', () => {
+  const footer = reviewFooter('AR-12', INBOX, ['feat/a', 'fix-b'])
+  assert.ok(footer.includes('- feat/a\n- fix-b'), footer)
+  assert.match(footer, /change no files/)
+  assert.match(footer, /do not report this to-do done or stuck/i)
+  assert.ok(footer.includes(`echo 'note AR-12 <one finding>' >> "${INBOX}"`), footer)
+  assert.ok(footer.includes(`echo 'note AR-12 Found nothing.' >> "${INBOX}"`), footer)
+  assert.match(reviewFooter('AR-12', INBOX, []), /No branch is recorded/)
 })

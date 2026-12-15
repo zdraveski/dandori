@@ -36,6 +36,7 @@ import {
   repoOf,
   scopesOf,
   visibleTodos,
+  type Sort,
   DONE_BY_MAX,
   type Session,
   type Todo,
@@ -194,10 +195,10 @@ test('the status bar counts in progress and open (backlog included); the tooltip
   const list = [todo({ status: 'doing' }), todo({}), todo({ status: 'review' }), todo({ status: 'backlog' }), todo({ status: 'done' })]
   assert.deepEqual(statusBarText(list), {
     text: '1 in progress · 4 open',
-    tooltip: '1 in progress, 1 in review, 4 open. Click to show or hide Dandori.',
+    tooltip: '1 in progress, 1 in review, 4 open. Click to show or hide the right sidebar.',
     tone: 'neutral'
   })
-  assert.deepEqual(statusBarText([]), { text: 'No open to-dos', tooltip: 'No open to-dos. Click to show or hide Dandori.', tone: 'neutral' })
+  assert.deepEqual(statusBarText([]), { text: 'No open to-dos', tooltip: 'No open to-dos. Click to show or hide the right sidebar.', tone: 'neutral' })
 })
 
 test('the status bar leads with what needs you: agents waiting for you and to-dos in review with a "Needs you:" line', () => {
@@ -211,7 +212,7 @@ test('the status bar leads with what needs you: agents waiting for you and to-do
   ]
   assert.deepEqual(statusBarText(list), {
     text: '2 need you · 1 waiting · 2 in progress · 5 open',
-    tooltip: 'Needs you: AR-12 Fix login, AR-13 Pick a name. 1 waiting, 2 in progress, 2 in review, 5 open. Click to show or hide Dandori.',
+    tooltip: 'Needs you: AR-12 Fix login, AR-13 Pick a name. 1 waiting, 2 in progress, 2 in review, 5 open. Click to show or hide the right sidebar.',
     tone: 'warning'
   })
   assert.equal(statusBarText([list[1]]).text, '1 needs you · 1 open')
@@ -720,4 +721,36 @@ test('sub-issue lookups read each to-do once per list, however many are asked', 
   // The caller gets its own list.
   childrenOf(todos, 'p').pop()
   assert.equal(childrenOf(todos, 'p').length, 2)
+})
+
+test('search: every word must match; #label, !priority and +project narrow by that field; the address is searched', () => {
+  const at = (id: string, over: Partial<Todo>): Todo => ({ ...addTodo([], 'x', 1, id)!, ...over })
+  const list = [
+    at('a', { ref: 'WEB-1', title: 'Fix login page', tags: ['ui'], priority: 'high', project: 'Web site' }),
+    at('b', { ref: 'WEB-12', title: 'Page for C++ guide, see #42', tags: ['docs'], project: 'Web site' }),
+    at('c', { ref: 'OPS-3', title: 'Renew the build certificate', priority: 'low', project: 'ops' })
+  ]
+  const found = (query: string): string[] => visibleTodos(list, 'all', query).map((t) => t.id)
+  assert.deepEqual(found('page login'), ['a'], 'any order')
+  assert.deepEqual(found('#ui'), ['a'], 'labels only: "build" holds "ui" too')
+  assert.deepEqual(found('ui'), ['a', 'b', 'c'])
+  assert.deepEqual(found('!high'), ['a'])
+  assert.deepEqual(found('+web page #docs'), ['b'])
+  assert.deepEqual(found('web-12'), ['b'])
+  assert.deepEqual(found('c++'), ['b'])
+  assert.deepEqual(found('#42'), ['b'], 'a number after # is text')
+  assert.deepEqual(found('!soon'), [], 'an unknown ! word is text')
+  assert.deepEqual(found('# + '), ['a', 'b', 'c'], 'a bare mark says nothing')
+})
+
+test('sorting keeps the manual order for ties and leaves it unchanged without a sort', () => {
+  const at = (id: string, order: number, over: Partial<Todo> = {}): Todo => ({ ...addTodo([], 'x', order, id)!, order, createdAt: order, ...over })
+  const list = [at('a', 1, { priority: 'low' }), at('b', 2, { due: '2027-02-01' }), at('c', 3, { priority: 'high' }), at('d', 4, { due: '2027-01-01', priority: 'high' })]
+  const by = (sort: Sort) => visibleTodos(list, 'all', '', { priority: 'any', due: 'any', sort }).map((t) => t.id).join('')
+  assert.equal(by('manual'), 'abcd')
+  assert.equal(by('due'), 'dbac', 'undated last, in manual order')
+  assert.equal(by('priority'), 'cdab')
+  assert.equal(by('newest'), 'dcba')
+  assert.equal(by('oldest'), 'abcd')
+  assert.equal(visibleTodos(list, 'all', '').map((t) => t.id).join(''), 'abcd')
 })

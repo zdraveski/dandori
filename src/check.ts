@@ -1,0 +1,171 @@
+// A project's check command: it must pass before an agent's `done` ticks a to-do. Only the panel sets it, so no
+// repo file, report or CLI request can name what runs. An agent can still change what the command itself does.
+import { spawn } from 'node:child_process'
+import { platform } from 'node:os'
+import { cleanCheck, CHECK_MAX } from './check-command'
+
+export { cleanCheck, CHECK_MAX }
+
+export const CHECKS_KEY = 'checks'
+/** How much of the output is held while the command runs, and how much of its end a failure shows. */
+const OUTPUT_KEPT = 4000
+const TAIL_MAX = 200
+
+/** A `done` waiting on its check. `cli`: it came from the agent CLI, with `by` as its `--by`. `status` and `project`: the to-do's when it was held. */
+export type Pending = { id: string; cli: boolean; by: string | null; text: string; status: string; project: string }
+
+/** You have moved the to-do since its `done`: back to Backlog or Ready, or to another project. The `done` no longer counts. */
+export const overtaken = (pending: Pending, todo: { status: string; project: string | null }): boolean =>
+  (todo.project ?? '') !== pending.project || (todo.status !== pending.status && (todo.status === 'backlog' || todo.status === 'ready'))
+export type Outcome = { ok: true } | { ok: false; why: string }
+/** Where a to-do's check runs, or why it cannot; null when there is nothing left to check. */
+export type Target = { command: string; cwd: string } | { why: string } | null
+
+export const parsePending = (value: unknown): Pending[] =>
+  Array.isArray(value)
+    ? value.flatMap((item: unknown): Pending[] => {
+        const r = typeof item === 'object' && item !== null ? (item as Record<string, unknown>) : {}
+        if (typeof r.id !== 'string' || !r.id) return []
+        return [{ id: r.id, cli: r.cli === true, by: typeof r.by === 'string' ? r.by : null, text: typeof r.text === 'string' ? r.text : '', status: typeof r.status === 'string' ? r.status : '', project: typeof r.project === 'string' ? r.project : '' }]
+      })
+    : []
+
+/** The end of a command's output as one short line, without terminal colour codes. */
+export function tailOf(output: string): string {
+  const lines = output
+    .replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '')
+    .split(/\r?\n|\r/)
+    .map((l) => l.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim())
+    .filter(Boolean)
+  return lines.slice(-3).join(' | ').slice(-TAIL_MAX)
+}
+
+/** Ends the command and everything it started: a shell's children outlive it otherwise. */
+function killTree(pid: number): void {
+  if (platform() === 'win32') spawn('taskkill', ['/pid', String(pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' }).on('error', () => undefined)
+  else
+    try {
+      process.kill(-pid, 'SIGKILL')
+    } catch {
+      // Already gone.
+    }
+}
+
+/** Runs `command` in a shell in `cwd`. `started` gets a way to end it early. */
+export function runCheck(command: string, cwd: string, timeoutMs: number, started: (stop: () => void) => void = () => undefined): Promise<Outcome> {
+  return new Promise((resolve) => {
+    let output = ''
+    let settled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const done = (outcome: Outcome): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(outcome)
+    }
+    const failed = (why: string): void => {
+      const tail = tailOf(output)
+      done({ ok: false, why: tail ? `${why}: ${tail}` : why })
+    }
+    try {
+      const child = spawn(command, [], { cwd, shell: true, windowsHide: true, detached: platform() !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] })
+      const keep = (chunk: unknown): void => {
+        output = (output + String(chunk)).slice(-OUTPUT_KEPT)
+      }
+      child.stdout?.on('data', keep)
+      child.stderr?.on('data', keep)
+      const stop = (): void => {
+        if (child.pid !== undefined) killTree(child.pid)
+      }
+      child.on('error', (error) => failed(`it did not start (${error.message})`))
+      const ended = (code: number | null): void => (code === 0 ? done({ ok: true }) : failed(code === null ? 'it was ended' : `exit ${code}`))
+      child.on('close', ended)
+      // Something it started may hold the output open: a moment for the last of it, then that goes too.
+      child.on('exit', (code) =>
+        setTimeout(() => {
+          if (settled) return
+          // On Windows a pid that has exited may already be another program's, and its children cannot be found by it.
+          if (platform() !== 'win32') stop()
+          child.stdout?.destroy()
+          child.stderr?.destroy()
+          ended(code)
+        }, 1000)
+      )
+      timer = setTimeout(() => {
+        stop()
+        failed(`it ran over ${Math.round(timeoutMs / 1000)} seconds`)
+      }, timeoutMs)
+      started(stop)
+    } catch (error) {
+      failed(`it did not start (${(error as Error).message})`)
+    }
+  })
+}
+
+export type ChecksDeps = {
+  serial<T>(step: () => Promise<T>): Promise<T>
+  read(): Promise<unknown>
+  write(pending: Pending[]): Promise<void>
+  /** Called inside `serial`. */
+  target(pending: Pending): Promise<Target>
+  /** Ticks the to-do, or says why not. Called inside `serial`. */
+  settle(pending: Pending, outcome: Outcome): Promise<void>
+  log(line: string): void
+  timing: { ms: number }
+}
+
+/** The `done`s waiting on a check, run one at a time: two test runs in one folder trip over each other. */
+export function createChecks(deps: ChecksDeps) {
+  const waiting = new Map<string, Pending>()
+  let chain: Promise<void> = Promise.resolve()
+  let stopCurrent: (() => void) | undefined
+  let stopped = false
+  const persist = (): Promise<void> => deps.write([...waiting.values()])
+
+  const one = async (pending: Pending): Promise<void> => {
+    if (stopped || waiting.get(pending.id) !== pending) return
+    const target = await deps.serial(() => deps.target(pending))
+    // Stopped or taken back while the host was asked: nothing is started.
+    if (stopped || waiting.get(pending.id) !== pending) return
+    const outcome: Outcome | null =
+      target === null ? null : 'why' in target ? { ok: false, why: target.why } : await runCheck(target.command, target.cwd, deps.timing.ms, (stop) => (stopCurrent = stop))
+    stopCurrent = undefined
+    await deps.serial(async () => {
+      // A `stuck` since, or the worker stopping: this result counts for nothing.
+      if (stopped || waiting.get(pending.id) !== pending) return
+      try {
+        if (outcome) await deps.settle(pending, outcome)
+      } finally {
+        waiting.delete(pending.id)
+        await persist()
+      }
+    })
+  }
+
+  return {
+    has: (id: string): boolean => waiting.has(id),
+    /** Stores each new one and queues its check; a second `done` for a waiting to-do adds nothing. Call it inside `serial`. */
+    add: async (entries: readonly Pending[]): Promise<void> => {
+      const fresh = entries.filter((p) => !waiting.has(p.id) && !!waiting.set(p.id, p))
+      if (!fresh.length) return
+      await persist()
+      for (const pending of fresh) chain = chain.then(() => one(pending)).catch((error: unknown) => deps.log(`A check failed to finish: ${String(error)}`))
+    },
+    /** Call it inside `serial`. */
+    drop: async (id: string): Promise<void> => {
+      if (waiting.delete(id)) await persist()
+    },
+    /** At the worker's start: a check cut off by a restart is not run again unasked. */
+    restore: (): Promise<void> =>
+      deps.serial(async () => {
+        const left = parsePending(await deps.read())
+        if (!left.length) return
+        for (const pending of left) await deps.settle(pending, { ok: false, why: 'Dandori or Orca restarted during it; mark it done again' })
+        await persist()
+      }),
+    stop: (): void => {
+      stopped = true
+      stopCurrent?.()
+    }
+  }
+}

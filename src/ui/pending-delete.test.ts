@@ -195,3 +195,50 @@ test('app: every change to one to-do tells the delete what the worker made of it
   }
   assert.match(app, /request\.then\(\(answer\) => \{\s+deletion\.wrote\(answer\)/)
 })
+
+/** The controller, with what it told of the deletes it holds. */
+function telling() {
+  const told: string[] = []
+  const pending = pendingDelete(() => {}, () => {}, { set: () => 0, clear: () => {} }, {
+    held: (ids) => void told.push(`held ${ids.join()}`),
+    freed: (ids) => void told.push(`freed ${ids.join()}`)
+  })
+  return { pending, told }
+}
+
+test('a held delete is told at once, and freed only when it is never sent', () => {
+  const stored = [todo('a'), todo('b'), todo('c')]
+  const undone = telling()
+  undone.pending.hold(stored, 'a')
+  assert.deepEqual(undone.told, ['held a'])
+  undone.pending.undo()
+  assert.deepEqual(undone.told, ['held a', 'freed a'])
+
+  const sent = telling()
+  sent.pending.holdBulk(stored, ['a', 'b'], { delete: true }, () => {})
+  sent.pending.commit()
+  assert.deepEqual(sent.told, ['held a,b'], 'the delete itself ends the hold in the worker')
+
+  const gone = telling()
+  gone.pending.holdBulk(stored, ['a', 'b'], { delete: true }, () => {})
+  gone.pending.hide([todo('b'), todo('c')])
+  gone.pending.hide([todo('c')])
+  assert.deepEqual(gone.told, ['held a,b', 'freed a', 'freed b'])
+})
+
+test('a held edit is no delete: nothing is told', () => {
+  const s = telling()
+  s.pending.holdBulk([todo('a')], ['a'], { patch: { status: 'done' } }, () => {})
+  s.pending.undo()
+  assert.deepEqual(s.told, [])
+})
+
+test('app: the worker is told of every held delete and of each one let go', async () => {
+  const app = await readFile('src/ui/app.ts', 'utf8')
+  assert.match(app, /held: \(ids\) => tellRunner\('runs\.deleting', ids\)/)
+  assert.match(app, /freed: \(ids\) => tellRunner\('runs\.kept', ids\)/)
+  // Not through `run`: its success clears the error bar, and with it what the delete itself just said.
+  const tell = app.slice(app.indexOf('const tellRunner'), app.indexOf('const deletion = pendingDelete'))
+  assert.match(tell, /orca\.plugin\.request\(type, \{ ids \}\)\.catch\(/)
+  assert.ok(!/\brun\(/.test(tell))
+})

@@ -13,6 +13,7 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { BLOCK, childrenOf, firstFree, isoTime, nextStep, splitHead, stepOf, waitingWhy, WAIT } from './next.mjs'
 
 /** The plugin key: Orca names a development plugin `local.<manifest id>`. */
 export const DEFAULT_PLUGIN = 'local.dandori'
@@ -34,7 +35,7 @@ const USAGE = `usage: dandori <command>
   done REF [--by NAME]            tick it; the next backlog sibling not waiting becomes ready
                                   (--by, else $DANDORI_BY: who ticked it, shown in Done today)
   add "text !prio #tag +Proj ^PARENT due:DATE repeat:RULE"
-  due REF DATE|none               set or clear the due date (YYYY-MM-DD, today, tomorrow)
+  due REF DATE|none               set or clear the due date (YYYY-MM-DD, today, tomorrow, friday)
   repeat REF RULE|none            daily, weekly, monthly, yearly or a count such as 2w;
                                   done then creates the next one
   note REF "text"                 append a line to the notes
@@ -179,8 +180,6 @@ export function withFileFallback(primary, file, { named = false } = {}) {
 class UsageError extends Error {}
 
 const ACTIVE = ['ready', 'doing', 'review']
-const WAIT = 'Waits for: '
-const BLOCK = 'Blocked by: '
 const NEEDS = 'Needs you: '
 
 /** The id of a recurring to-do's next occurrence: src/repeat.ts `nextId`, copied since plain node cannot load that file. */
@@ -192,24 +191,6 @@ function nextId(id, due) {
     return hash.toString(16).padStart(8, '0')
   }
   return `r-${fnv(key)}${fnv([...key].reverse().join(''))}`
-}
-
-const stepOf = (t) => {
-  const m = /\bstep\s+(\d+)\b/i.exec(t.title)
-  return m ? Number(m[1]) : Infinity
-}
-/** Children by their "Step n" number, the rest after them by createdAt. */
-const childrenOf = (all, parentId) =>
-  all.filter((t) => t.parentId === parentId).sort((a, b) => (stepOf(a) === stepOf(b) ? a.createdAt - b.createdAt : stepOf(a) - stepOf(b)))
-
-const isHead = (line) => line.startsWith(WAIT) || line.startsWith(BLOCK)
-
-/** Splits notes into the "Waits for:" / "Blocked by:" lines at the top and the rest. */
-function splitHead(notes) {
-  const lines = notes ? notes.split('\n') : []
-  let n = 0
-  while (n < lines.length && isHead(lines[n])) n++
-  return { head: lines.slice(0, n), body: lines.slice(n) }
 }
 
 const hasHead = (t, prefix) => splitHead(t.notes).head.some((l) => l.startsWith(prefix))
@@ -228,68 +209,10 @@ function withHeadLine(notes, prefix, line) {
   return [...(at === -1 && line !== null ? [line, ...head] : kept), ...body].join('\n')
 }
 
-/** Copy of ISO_TIME in src/model.ts: a date, or a date and time with an optional zone; nothing before or after. */
-const ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/
-
-/**
- * Copy of isoTime in src/model.ts: matches ISO_TIME, is a real day and parses; the ISO string, else null.
- * A date alone is local midnight (Date.parse would read it as UTC midnight).
- */
-function isoTime(text) {
-  const t = text.trim()
-  const m = ISO_TIME.exec(t)
-  if (!m) return null
-  const day = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
-  if (day.getUTCMonth() !== Number(m[2]) - 1 || day.getUTCDate() !== Number(m[3])) return null
-  if (t.length === 10) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toISOString()
-  const ms = Date.parse(t)
-  return Number.isNaN(ms) ? null : new Date(ms).toISOString()
-}
-
-/**
- * Why `t` waits, one line per reason, or [] when it does not: an open blocker (wait.by, else an old "Blocked by:" line),
- * someone or something (wait.for, else an old "Waits for:" line), or an until still ahead. `list --waiting`, `next` and
- * `done` all use this, so they agree.
- */
-function waitingWhy(t, list, now = Date.now()) {
-  if (t.status === 'done') return []
-  const why = []
-  const blocked = blockedWhy(t, list)
-  if (blocked) why.push(blocked)
-  const waitsFor = t.wait?.for ?? splitHead(t.notes).head.find((l) => l.startsWith(WAIT))?.slice(WAIT.length).trim()
-  if (waitsFor) why.push(`${WAIT}${waitsFor}`)
-  if (t.wait?.until && !(Date.parse(isoTime(t.wait.until) ?? t.wait.until) <= now)) why.push(`Until: ${t.wait.until}`)
-  return why
-}
-
 /** `wait` with only the parts named in `keep`; null when none is left. */
 function waitWith(wait, keep) {
   const parts = Object.fromEntries(Object.entries(wait ?? {}).filter(([k, v]) => keep.includes(k) && v))
   return Object.keys(parts).length ? parts : null
-}
-
-/** Why `t` cannot start yet (its wait.by task, else its old "Blocked by:" task, is not done), or null. */
-function blockedWhy(t, list) {
-  if (t.wait?.by) {
-    // A blocker gone from the list no longer blocks; the plugin drops it on its next save.
-    const by = list.find((x) => x.id === t.wait.by)
-    return by && by.status !== 'done' ? `${BLOCK}${by.ref} (${by.status})` : null
-  }
-  const ref = splitHead(t.notes).head.find((l) => l.startsWith(BLOCK))?.slice(BLOCK.length).trim().split(/\s+/)[0]
-  if (!ref) return null
-  const by = list.find((x) => x.ref.toLowerCase() === ref.toLowerCase())
-  return by?.status === 'done' ? null : `${BLOCK}${ref} (${by ? by.status : 'not found'})`
-}
-
-/** The first of `candidates` not waiting, and one "Skipped" line for each waiting one before it. */
-function firstFree(candidates, list) {
-  const skipped = []
-  for (const t of candidates) {
-    const why = waitingWhy(t, list)
-    if (!why.length) return { free: t, skipped }
-    skipped.push(`Skipped ${t.ref}: ${why.join('; ')}`)
-  }
-  return { free: null, skipped }
 }
 
 /** Pulls `--name value` options out of `args`; the rest stay positional. */
@@ -368,8 +291,8 @@ export async function run(argv, { request, env = {}, out, err }) {
         const kids = childrenOf(list, parent.id)
         // A leaf (a step, or a mistyped ref) must not read as a finished build.
         if (!kids.length) throw new UsageError(`${parent.ref} has no steps`)
+        const { review, doing, free, skipped } = nextStep(kids, list)
         // A step waiting on the user stops the build: no other step is handed out.
-        const review = kids.filter((t) => t.status === 'review')
         if (review.length) {
           for (const t of review) {
             out(`${NEEDS}${t.ref} ${t.title}`)
@@ -378,13 +301,10 @@ export async function run(argv, { request, env = {}, out, err }) {
           }
           return 3
         }
-        const doing = kids.find((t) => t.status === 'doing')
         if (doing) {
           printFull(doing, list, 'Resume: ')
           return 0
         }
-        const candidates = [...kids.filter((t) => t.status === 'ready'), ...kids.filter((t) => t.status === 'backlog')]
-        const { free, skipped } = firstFree(candidates, list)
         for (const s of skipped) out(s)
         if (!free) {
           out(skipped.length ? `Nothing to start under ${parent.ref}: the open steps are blocked.` : `Nothing left to start under ${parent.ref}.`)
@@ -428,7 +348,11 @@ export async function run(argv, { request, env = {}, out, err }) {
           return 0
         }
         try {
-          await update(t.id, { status: 'done', ...(by ? { by } : {}) })
+          const ticked = await update(t.id, { status: 'done', ...(by ? { by } : {}) })
+          if (ticked?.checking) {
+            out(`Not ticked yet: ${t.ref} is ticked once its project’s check command passes, and the next step is then made ready; else it moves to review. Run \`dandori get ${t.ref}\` to see which.`)
+            return 0
+          }
         } catch (e) {
           // Orca may have written the tick and then answered garbled, or late.
           if (!(e instanceof RequestError && e.code === 'down')) throw e
@@ -483,7 +407,7 @@ export async function run(argv, { request, env = {}, out, err }) {
         return 0
       }
       case 'due': {
-        const [ref, date] = exactly(args, 2, 'due REF YYYY-MM-DD|today|tomorrow|none')
+        const [ref, date] = exactly(args, 2, 'due REF YYYY-MM-DD|today|tomorrow|WEEKDAY|none')
         const t = await resolve(ref)
         const set = await update(t.id, { due: date === 'none' ? null : date })
         out(lineOf({ ...set, parent: t.parent }))

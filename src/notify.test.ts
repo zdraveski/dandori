@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { applyAgentEvent, moveTodo, needsYou, statusBarText, updateTodo, type Session, type Todo } from './model'
-import { NOTIFY_GRACE_MS, parseNotified, planNotices } from './notify'
+import { NOTIFY_GRACE_MS, parseNotified, planDue, planNotices } from './notify'
 import { applyReports } from './reports'
 
 const todo = (over: Partial<Todo>): Todo => ({
@@ -235,4 +235,44 @@ test('an agent dropped on its first check (terminal not listed yet) still notifi
   assert.deepEqual(dropped.notices, [])
   assert.deepEqual(dropped.record.need, [], 'never shown: not recorded')
   assert.equal(planNotices(list, dropped.record, NOW + 1000).notices.length, 1)
+})
+
+const TEN = new Date(2026, 11, 15, 10, 0).getTime()
+const dated = (id: string, due: string, over: Partial<Todo> = {}): Todo => todo({ id, ref: id.toUpperCase(), title: `Task ${id}`, due, ...over })
+const bodies = (p: { notices: { body: string }[] }): string[] => p.notices.map((n) => n.body)
+
+test('a due date is told once, on the day or once overdue, from 09:00', () => {
+  const todos = [dated('a', '2026-12-15'), dated('b', '2026-12-16')]
+  const early = planDue(todos, [], new Date(2026, 11, 15, 8, 59).getTime(), 9)
+  assert.deepEqual([bodies(early), early.record], [[], []])
+  const first = planDue(todos, early.record, TEN, 9)
+  assert.deepEqual([bodies(first), first.record], [['A is due today: Task a'], ['a 2026-12-15']])
+  assert.deepEqual(bodies(planDue(todos, first.record, TEN, 9)), [])
+  const next = planDue(todos, first.record, new Date(2026, 11, 16, 9, 0).getTime(), 9)
+  assert.deepEqual([bodies(next), next.record], [['B is due today: Task b'], ['a 2026-12-15', 'b 2026-12-16']])
+  assert.deepEqual(bodies(planDue([dated('a', '2026-12-14')], next.record, TEN, 9)), ['A is overdue: Task a'], 'a moved date is told again')
+})
+
+test('the first look keeps quiet about what is already overdue and tells what is due today', () => {
+  const plan = planDue([dated('a', '2026-12-01'), dated('b', '2026-12-15')], null, TEN, 9)
+  assert.deepEqual([bodies(plan), plan.record], [['B is due today: Task b'], ['a 2026-12-01', 'b 2026-12-15']])
+})
+
+test('a done or waiting to-do is not told; one already told stays told while it waits', () => {
+  const held = { wait: { for: 'legal' } }
+  assert.deepEqual(planDue([dated('a', '2026-12-15', { status: 'done' }), dated('b', '2026-12-15', held)], [], TEN, 9), { notices: [], record: [] })
+  assert.deepEqual(planDue([dated('b', '2026-12-15', held)], ['b 2026-12-15'], TEN, 9).record, ['b 2026-12-15'])
+})
+
+test('a to-do ticked and reopened is not told again; an overdue one does not wait for the hour', () => {
+  const done = planDue([dated('a', '2026-12-15', { status: 'done' })], ['a 2026-12-15'], TEN, 9)
+  assert.deepEqual(done.record, ['a 2026-12-15'])
+  assert.deepEqual(bodies(planDue([dated('a', '2026-12-15')], done.record, TEN, 9)), [])
+  assert.deepEqual(bodies(planDue([dated('a', '2026-12-14'), dated('b', '2026-12-15')], [], new Date(2026, 11, 15, 7, 30).getTime(), 9)), ['A is overdue: Task a'])
+})
+
+test('more than 3 due at once share one notification', () => {
+  const plan = planDue(['a', 'b', 'c', 'd'].map((id) => dated(id, '2026-12-15')), [], TEN, 9)
+  assert.equal(plan.notices.length, 1)
+  assert.equal(plan.notices[0].title, 'Dandori: 4 to-dos due')
 })

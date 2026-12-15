@@ -73,3 +73,42 @@ test('app: focus is put somewhere after a conflict is settled and after the offe
   assert.match(settled, /detailsView\.focus\(\)/)
   assert.match(source.slice(source.indexOf('function dismissOffers('), source.indexOf('async function loadDefaultFolder(')), /addInput\.focus\(\)/)
 })
+
+test('app: a path typed in Other folder… is kept when the field is left, and Connect never swaps an unusable one for the default', async () => {
+  const source = await app()
+  const input = source.slice(source.indexOf("detailsView.addEventListener('input'"), source.indexOf("detailsView.addEventListener('focusout'"))
+  assert.match(input, /field\.id === 'c-folder'[\s\S]{0,120}folder: field\.value/)
+  const left = source.slice(source.indexOf("detailsView.addEventListener('focusout'"), source.indexOf("field.id === 'p-rename' || field.id === 'p-new'", source.indexOf("detailsView.addEventListener('focusout'")))
+  assert.ok(!left.includes('otherField: false') || !left.includes("'c-folder'"), 'leaving the folder field drops nothing')
+  for (const name of ['function connectGo(', 'function setup(']) {
+    const body = source.slice(source.indexOf(name), source.indexOf(name) + 700)
+    assert.match(body, /typedFolder\(/, name)
+  }
+  assert.match(source.slice(source.indexOf('function typedFolder('), source.indexOf('function typedFolder(') + 500), /cleanFolder[\s\S]*showError/)
+})
+
+test('app: the “Undo is available” message goes when the Undo window ends', async () => {
+  const source = await app()
+  const made = source.slice(source.indexOf('const deletion = pendingDelete('), source.indexOf('let deletedFrom'))
+  // Also while the words still wait on announce()'s timer.
+  assert.match(made, /said\.endsWith\('Undo is available\.'\)[\s\S]*clearTimeout\(announceTimer\)[\s\S]*announcer\.textContent = ''/)
+})
+
+test('app: Escape in the new project field leaves an open folder field to be checked', async () => {
+  assert.match(await app(), /\? \{ \.\.\.connectPage, naming: false, otherField: false, folder: connectPage\.folderBefore \?\? null \}\s*: \{ \.\.\.connectPage, naming: false \}/)
+})
+
+test('the CLI command keeps its double spaces when selected and copied', async () => {
+  assert.match(rule(await css(), '.setting-command'), /white-space: pre-wrap;/)
+})
+
+test('forced colors: each progress status has a pattern of its own, in the bar and the legend', async () => {
+  const sheet = await css()
+  const forced = sheet.slice(sheet.lastIndexOf('@media (forced-colors: active)'))
+  const patterns = ['done', 'review', 'doing', 'ready', 'backlog'].map((s) => {
+    const body = forced.match(new RegExp(`\\.seg\\[data-status='${s}'\\],\\s*\\.legend-item\\[data-status='${s}'\\] \\.legend-dot \\{([^}]*)\\}`))?.[1]
+    assert.ok(body, s)
+    return body.replace(/\s+/g, ' ').trim()
+  })
+  assert.equal(new Set(patterns).size, 5)
+})

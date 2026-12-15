@@ -22,6 +22,18 @@ declare module 'node:fs/promises' {
   export function open(path: string, flags: 'r'): Promise<FileHandle>
 }
 
+declare module 'node:child_process' {
+  export type ChildProcess = {
+    pid?: number
+    stdout: { on(event: 'data', listener: (chunk: unknown) => void): void; destroy(): void } | null
+    stderr: { on(event: 'data', listener: (chunk: unknown) => void): void; destroy(): void } | null
+    on(event: 'error', listener: (error: Error) => void): ChildProcess
+    on(event: 'close' | 'exit', listener: (code: number | null) => void): ChildProcess
+  }
+  export function spawn(command: string, args: readonly string[], options: { cwd?: string; shell?: boolean; windowsHide?: boolean; detached?: boolean; stdio?: 'ignore' | readonly ('ignore' | 'pipe')[] }): ChildProcess
+}
+declare const process: { kill(pid: number, signal: string): boolean }
+
 declare module 'node:url' {
   export function fileURLToPath(url: URL | string): string
 }

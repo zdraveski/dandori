@@ -19,6 +19,6 @@ test('due: set by quick add, by the request field and by an update; cleared with
   assert.equal(moved.due, '2027-02-01')
   const cleared = (await worker.request('todos.update', { id: asked.ref, due: null })) as Todo
   assert.equal('due' in cleared, false)
-  await assert.rejects(worker.request('todos.update', { id: asked.ref, due: 'friday' }), refused)
+  await assert.rejects(worker.request('todos.update', { id: asked.ref, due: 'someday' }), refused)
   await assert.rejects(worker.request('todos.add', { text: 'x', due: '2027-02-30' }), refused)
 })

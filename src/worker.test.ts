@@ -170,7 +170,7 @@ test('the status bar item follows every change', async () => {
   assert.deepEqual(last(), {
     id: 'open-count',
     text: '1 needs you · 2 open',
-    tooltip: 'Needs you: K-2 Two. 1 in review, 2 open. Click to show or hide Dandori.',
+    tooltip: 'Needs you: K-2 Two. 1 in review, 2 open. Click to show or hide the right sidebar.',
     tone: 'warning',
     visible: true
   })

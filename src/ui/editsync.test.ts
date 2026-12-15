@@ -36,7 +36,7 @@ test('app: the description and notes editor saves only what was typed since it m
   assert.ok(save.length > 200, 'found saveEditor')
   assert.match(save, /typedEdit\(\{ typed: area\.value, base: editBase \}\)/, 'what was typed since the editor matched storage')
   assert.match(save, /if \(typed === null\) return/, 'nothing typed: nothing is sent, the stored text may be newer')
-  assert.match(save, /editBase = typed\s*update\(todo\.id, \{ \[field\]: typed \}\)/, 'what was typed is what is sent')
+  assert.match(save, /const base = editBase\s*editBase = typed\s*update\(todo\.id, \{ \[field\]: typed, \[`\$\{field\}Base`\]: base \}\)/, 'what was typed is sent, with what it was typed over, so the worker keeps lines added meanwhile')
   assert.ok(!/area\.value !== todo\[field\]/.test(save), 'the editor’s text is never compared with the stored text alone')
 })
 

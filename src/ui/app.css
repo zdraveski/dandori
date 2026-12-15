@@ -429,6 +429,8 @@ input[type='search']::-webkit-search-cancel-button {
 }
 
 .toolbar .priority-menu {
+  display: flex;
+  gap: 6px;
   margin-left: auto;
 }
 
@@ -567,6 +569,13 @@ html.dark[data-appearance='auto'] .menu-list {
   right: 0;
   left: auto;
   transform-origin: top right;
+}
+
+/* Due sits near the panel's left edge: opened from the right, its list started off screen. */
+.due-menu .menu-list {
+  right: auto;
+  left: 0;
+  transform-origin: top left;
 }
 
 .menu-group {
@@ -2593,6 +2602,8 @@ html.dark[data-appearance='auto'] [data-color] {
 }
 
 .board-bar .priority-menu {
+  display: flex;
+  gap: 6px;
   margin-left: auto;
 }
 
@@ -2839,6 +2850,11 @@ html.dark[data-appearance='auto'] [data-color] {
   margin-top: 10px;
 }
 
+.card .row-wait {
+  margin: 6px 0 0;
+  padding: 0;
+}
+
 .card-foot .progress {
   height: 20px;
 }
@@ -3023,6 +3039,10 @@ html.dark[data-appearance='auto'] [data-color] {
 
 .agent-dot.is-done {
   background: var(--success);
+}
+
+.agent-dot.is-stopped {
+  background: var(--danger);
 }
 
 .agent-dot.is-idle {
@@ -3246,7 +3266,32 @@ html.dark[data-appearance='auto'] [data-color] {
 
 .workspace-pick .menu-button {
   min-width: 0;
-  max-width: 160px;
+  max-width: 100%;
+}
+
+/* The project name gives way long before the branch, which tells two workspaces apart. */
+.workspace-pick .menu-button-label {
+  display: flex;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.workspace-name,
+.workspace-branch {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workspace-name {
+  flex: 0 1 auto;
+  min-width: 4ch;
+}
+
+/* It never shrinks: it is cut only once the name is down to its first letters. */
+.workspace-branch {
+  flex: 0 0 auto;
+  max-width: calc(100% - 4ch - 4px);
+  margin-left: 4px;
 }
 
 /* Long names: these lists span the section. */
@@ -3259,6 +3304,21 @@ html.dark[data-appearance='auto'] [data-color] {
 .link-pick .menu-list {
   right: 0;
   max-width: none;
+}
+
+/* The project name stays whole up to most of the row, and the branch takes the rest. */
+.workspace-pick .menu-label {
+  flex: 0 1 auto;
+  max-width: 60%;
+  margin-right: 8px;
+  white-space: nowrap;
+}
+
+.workspace-pick .menu-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .agent-actions {
@@ -3325,6 +3385,20 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 .agent-split-why {
   color: var(--text-3);
   font-size: 12px;
+}
+
+/* Run steps under the agent actions: the confirm, then the step it is on with Stop. */
+.agent-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 12.5px;
+}
+
+.agent-run .confirm-text {
+  flex: 1;
+  min-width: 12em;
 }
 
 .link-pick .menu-button-label {
@@ -3539,14 +3613,15 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 
 /* What the last send said; it fades and folds away. */
 .send-note {
-  max-height: 4.5em;
+  interpolate-size: allow-keywords;
+  height: auto;
   margin: -2px 0 0;
   overflow: hidden;
   color: var(--text-2);
   font-size: 12px;
   transition:
     opacity var(--dur-2) var(--ease-out),
-    max-height var(--dur-2) var(--ease-out),
+    height var(--dur-2) var(--ease-out),
     margin var(--dur-2) var(--ease-out);
 }
 
@@ -3555,7 +3630,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 }
 
 .send-note.is-leaving {
-  max-height: 0;
+  height: 0;
   margin-top: -6px;
   opacity: 0;
 }
@@ -3871,6 +3946,132 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   border-top: 1px solid var(--border);
 }
 
+.d-prompt {
+  margin: 4px 0;
+}
+
+.d-prompt summary {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.d-prompt textarea,
+.d-prompt select,
+.d-prompt input,
+.d-reply textarea {
+  box-sizing: border-box;
+  min-height: 26px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.d-prompt textarea:focus,
+.d-prompt select:focus,
+.d-prompt input:focus,
+.d-reply textarea:focus {
+  border-color: var(--border-strong);
+}
+
+.d-prompt input::placeholder,
+.d-reply textarea::placeholder {
+  color: var(--text-3);
+}
+
+.d-prompt textarea,
+.d-prompt select {
+  width: 100%;
+  margin: 4px 0;
+  resize: vertical;
+}
+
+.d-prompt input {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.d-prompt p {
+  margin: 0 0 4px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.d-prompt-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.d-reply {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 4px 0;
+}
+
+.d-reply textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+.d-reply[hidden] {
+  display: none;
+}
+
+.queue-head,
+.queue-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 0;
+  font-size: 12px;
+}
+
+.queue-head h2 {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.queue-state,
+.queue-name {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-state,
+.queue-agent,
+.queue-on {
+  color: var(--text-2);
+}
+
+/* Why it paused has no other place to be read. */
+.queue-state.is-paused {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* The fold button shares its line with the state and Start or Pause. */
+.queue-head .sec-head {
+  flex: none;
+  width: auto;
+  min-height: 24px;
+  padding: 0;
+}
+
 .sec-head {
   display: flex;
   align-items: center;
@@ -3992,7 +4193,7 @@ button.sec-more:hover {
 .ag-chip {
   padding: 0 5px;
   border-radius: 999px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
   line-height: 16px;
   white-space: nowrap;
@@ -4435,7 +4636,7 @@ body.has-notes .split-top {
 }
 
 .notes-empty button {
-  color: var(--accent);
+  color: color-mix(in srgb, var(--accent) 90%, var(--text));
 }
 
 .notes-empty button:hover {
@@ -4605,6 +4806,8 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 
 .setting-command {
   margin-top: 4px;
+  /* A path's double spaces are part of it, in a copy too. */
+  white-space: pre-wrap;
   color: var(--text-2);
   font-size: 11.5px;
   overflow-wrap: anywhere;
@@ -5941,8 +6144,21 @@ html.dark[data-appearance='auto'] .segmented::before {
   margin: -4px 0 4px 28px;
 }
 
+.proj-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.proj-check-label {
+  flex: none;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
 .proj-path {
   width: 100%;
+  min-width: 0;
   height: 24px;
   margin-left: -4px;
   padding: 0 4px;
@@ -6179,6 +6395,11 @@ html.dark[data-appearance='auto'] .segmented::before {
  * system colour here. Last in the file, so it wins over the rules above.
  */
 @media (forced-colors: active) {
+  .menu-item.is-active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
   .switch {
     border: 1px solid ButtonText;
     background: Canvas;
@@ -6225,18 +6446,42 @@ html.dark[data-appearance='auto'] .segmented::before {
     color: HighlightText;
   }
 
+  /* Forced colours flatten the statuses, so each has a pattern of its own, in the bar and in the legend. */
   .seg {
+    forced-color-adjust: none;
     background: CanvasText;
   }
 
-  .seg[data-status='done'] {
-    background: Highlight;
-  }
-
-  /* The legend's counts are told apart by colour; the done tick is white on a filled circle. */
   .legend-dot {
     forced-color-adjust: none;
   }
+
+  .seg[data-status='done'],
+  .legend-item[data-status='done'] .legend-dot {
+    background: Highlight;
+  }
+
+  .seg[data-status='review'],
+  .legend-item[data-status='review'] .legend-dot {
+    background: CanvasText;
+  }
+
+  .seg[data-status='doing'],
+  .legend-item[data-status='doing'] .legend-dot {
+    background: repeating-linear-gradient(90deg, CanvasText 0 4px, Canvas 4px 6px);
+  }
+
+  .seg[data-status='ready'],
+  .legend-item[data-status='ready'] .legend-dot {
+    background: repeating-linear-gradient(90deg, CanvasText 0 1px, Canvas 1px 3px);
+  }
+
+  .seg[data-status='backlog'],
+  .legend-item[data-status='backlog'] .legend-dot {
+    background: linear-gradient(CanvasText 0 1px, Canvas 1px calc(100% - 1px), CanvasText calc(100% - 1px));
+  }
+
+  /* The legend's counts are told apart by the bar's patterns, above; the done tick is white on a filled circle. */
 
   .status-icon[data-status='done'] .s-tick {
     stroke: Canvas;

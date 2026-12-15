@@ -457,3 +457,17 @@ for (const kind of ['file', 'list'] as const) {
     assert.ok(n > 2 && n < 30, `${n - 1} storage writes`)
   })
 }
+
+test('Use mine after a restart keeps a title edited again since the conflict', async () => {
+  const { file, id } = await titleConflict('list')
+  await update(id, { title: 'Newest' })
+  await writePass()
+  const { host } = worker!
+  await worker!.deactivate()
+  worker = await mountWorker(workerModule, { host })
+  await writePass()
+  await useMine(id)
+  await writePass()
+  assert.equal((await get(id)).title, 'Newest')
+  assert.match(await readFile(file, 'utf8'), /WEB-1 Newest/)
+})

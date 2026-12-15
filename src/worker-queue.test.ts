@@ -1,0 +1,244 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { afterEach, assert, hostError, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
+import type { Todo } from './model'
+import { QUEUE_KEY, type Queue } from './queue-state'
+import { inboxOf } from './reports'
+import { queueHtml } from './ui/view'
+import * as workerModule from './worker'
+
+// Every test points the home folder at a temp folder: never the real ~/.dandori.
+let worker: TestWorker | undefined
+let dir: string | undefined
+afterEach(async () => {
+  await worker?.deactivate()
+  worker = undefined
+  workerModule.reportInbox.home = null
+  workerModule.reportInbox.ms = 5000
+  workerModule.runTiming.ms = 5000
+  workerModule.runTiming.graceMs = 300_000
+  workerModule.runTiming.quietMs = 30_000
+  if (dir) await rm(dir, { recursive: true, force: true })
+  dir = undefined
+})
+
+const CODE = 'Q:\\Code\\web'
+const ID = 'install0000000a1'
+const WORKSPACES = {
+  workspaces: [{ id: 'wt1', kind: 'worktree', name: 'main', project: 'web', projectId: 'p1', path: CODE, branch: 'main', hostId: 'local' }],
+  truncated: false
+}
+const PROJECTS = { projects: [{ id: 'p1', name: 'web', kind: 'git', hostId: 'local', path: CODE }], truncated: false }
+
+let refuse = false
+/** `terminalId` to state, for `agents.list`. */
+let agents: Record<string, string> = {}
+
+async function mount(storage: Record<string, unknown> = {}, reports = true): Promise<TestWorker> {
+  if (!dir) {
+    dir = await mkdtemp(`${tmpdir()}/dandori-queue-`)
+    await mkdir(`${dir}/.dandori/${ID}`, { recursive: true })
+  }
+  workerModule.reportInbox.home = dir
+  workerModule.reportInbox.ms = 20
+  workerModule.runTiming.ms = 20
+  workerModule.runTiming.quietMs = 40
+  let made = 0
+  worker = await mountWorker(workerModule, {
+    host: mockHost({
+      storage: { 'reports.instance': ID, ...storage } as never,
+      settings: { 'reports.enabled': reports },
+      results: {
+        'workspace.list': WORKSPACES,
+        'project.list': PROJECTS,
+        'agents.list': () => ({ agents: Object.entries(agents).map(([terminalId, state]) => ({ terminalId, state, title: 'Claude', agent: 'claude', stateStartedAt: 1 })) }),
+        'workspace.create': () => {
+          if (refuse) throw hostError('action_failed', 'no such agent')
+          const n = ++made
+          agents[`term_${n}`] = 'working'
+          return { workspaceId: `wt_${n}`, terminalId: `term_${n}` }
+        }
+      }
+    })
+  })
+  return worker
+}
+
+async function addTodos(...titles: string[]): Promise<Todo[]> {
+  const out: Todo[] = []
+  for (const title of titles) {
+    const added = (await worker!.request('todos.add', { text: title })) as Todo
+    out.push((await worker!.request('todos.update', { id: added.id, codeFolder: CODE })) as Todo)
+  }
+  return out
+}
+const creates = (): number => worker!.host.callsOf('workspace.create').length
+const queue = (): Queue => worker!.host.data().storage[QUEUE_KEY] as Queue
+const pause = (ms = 250): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+async function until(done: () => boolean, what: string, ms = 4000): Promise<void> {
+  const deadline = Date.now() + ms
+  while (!done()) {
+    if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}; queue: ${JSON.stringify(queue())}`)
+    await pause(20)
+  }
+}
+
+test('the queue runs two at once, and the next when one reports done', async () => {
+  refuse = false
+  agents = {}
+  await mount()
+  const [a, b, c] = await addTodos('One', 'Two', 'Three')
+  for (const todo of [a, b, c]) await worker!.request('queue.add', { id: todo.id, agent: 'claude' })
+  await worker!.request('queue.add', { id: a.id, agent: 'claude' })
+  assert.equal(queue().items.length, 3)
+  assert.equal(creates(), 0)
+  await worker!.request('queue.start', {})
+  await until(() => creates() === 2, 'two agents')
+  await pause()
+  assert.equal(creates(), 2)
+  await writeFile(inboxOf(dir!, ID), `done ${a.ref || a.id}\n`)
+  agents.term_1 = 'done'
+  await until(() => creates() === 3, 'the third')
+  assert.deepEqual(queue().active.map((x) => x.id).sort(), [b.id, c.id].sort())
+})
+
+test('an agent that finishes without reporting leaves its slot to the next', async () => {
+  refuse = false
+  agents = {}
+  workerModule.runTiming.graceMs = 40
+  await mount()
+  const [a, b] = await addTodos('One', 'Two')
+  for (const todo of [a, b]) await worker!.request('queue.add', { id: todo.id, agent: 'claude' })
+  await worker!.request('queue.start', { limit: 1 })
+  await until(() => creates() === 1, 'the first')
+  await pause()
+  assert.equal(creates(), 1)
+  agents.term_1 = 'done'
+  await until(() => creates() === 2, 'the second')
+})
+
+test('a failed launch pauses the queue', async () => {
+  refuse = true
+  agents = {}
+  await mount()
+  const [a, b] = await addTodos('One', 'Two')
+  for (const todo of [a, b]) await worker!.request('queue.add', { id: todo.id, agent: 'claude' })
+  await worker!.request('queue.start', {})
+  await until(() => queue().on === false, 'the pause')
+  assert.equal(queue().items.length, 2)
+  assert.equal(creates(), 1)
+})
+
+test('after a restart the queue is paused and starts nothing', async () => {
+  refuse = false
+  agents = {}
+  await mount({ [QUEUE_KEY]: { on: true, why: null, limit: 2, started: 0, items: [{ id: 'gone', agent: 'claude' }], active: [] } })
+  await pause()
+  assert.equal(creates(), 0)
+  assert.equal(queue().on, false)
+  assert.equal(queue().why, 'Dandori or Orca restarted')
+  assert.equal(queue().items.length, 1)
+})
+
+test('the queue does not start while agent reports are off', async () => {
+  refuse = false
+  agents = {}
+  await mount({}, false)
+  const [a] = await addTodos('One')
+  await worker!.request('queue.add', { id: a.id, agent: 'claude' })
+  await assert.rejects(worker!.request('queue.start', {}))
+  assert.equal(creates(), 0)
+})
+
+test('queueHtml names what works and what waits, with Start only while paused', () => {
+  const todos = [{ id: 'a', ref: 'K-1', title: '<One>' }] as unknown as Todo[]
+  const base = { on: false, why: null, limit: 2, started: 0, active: [], after: [] }
+  assert.equal(queueHtml({ ...base, items: [] }, todos), '')
+  const waiting = queueHtml({ ...base, items: [{ id: 'a', agent: 'claude' }] }, todos)
+  assert.ok(waiting.includes('K-1 &lt;One&gt;') && waiting.includes('queue-start') && waiting.includes('queue-remove'))
+  assert.ok(queueHtml({ ...base, on: true, items: [{ id: 'a', agent: 'claude' }] }, todos).includes('queue-pause'))
+})
+
+/** Two to-dos, the second waiting on the first and set to start after it. */
+async function waiting(): Promise<[Todo, Todo]> {
+  refuse = false
+  agents = {}
+  await mount()
+  const [a, b] = await addTodos('One', 'Two')
+  await worker!.request('todos.update', { id: b.id, wait: { by: a.id } })
+  await worker!.request('queue.after', { id: b.id, agent: 'claude' })
+  return [a, b]
+}
+
+test('a to-do set to start after its blocker starts once you tick the blocker', async () => {
+  const [a, b] = await waiting()
+  await pause()
+  assert.equal(creates(), 0)
+  await worker!.request('todos.update', { id: a.id, status: 'done' })
+  await until(() => creates() === 1, 'the start')
+  assert.deepEqual(queue().active.map((x) => x.id), [b.id])
+  assert.equal(queue().after.length, 0)
+})
+
+test('deleting the blocker starts nothing', async () => {
+  const [a] = await waiting()
+  await worker!.request('todos.bulk', { ids: [a.id], delete: true })
+  await pause()
+  assert.equal(creates(), 0)
+  assert.equal(queue().items.length, 0)
+})
+
+test('only a to-do that waits on another can be set to start later', async () => {
+  refuse = false
+  agents = {}
+  await mount()
+  const [a] = await addTodos('One')
+  await assert.rejects(worker!.request('queue.after', { id: a.id, agent: 'claude' }))
+})
+
+test('a blocker tick does not start what you queued and have not pressed Start for', async () => {
+  const [a, b] = await waiting()
+  const [c] = await addTodos('Three')
+  await worker!.request('queue.add', { id: c.id, agent: 'claude' })
+  await worker!.request('todos.update', { id: a.id, status: 'done' })
+  await pause()
+  assert.equal(creates(), 0)
+  assert.equal(queue().on, false)
+  assert.deepEqual(queue().items.map((i) => i.id), [c.id, b.id])
+})
+
+test('a start set for one blocker is not fired by another', async () => {
+  const [a, b] = await waiting()
+  const [c] = await addTodos('Three')
+  await worker!.request('todos.update', { id: b.id, wait: { by: c.id } })
+  await worker!.request('todos.update', { id: a.id, status: 'done' })
+  await worker!.request('todos.update', { id: c.id, status: 'done' })
+  await pause()
+  assert.equal(creates(), 0)
+})
+
+test('a blocker dragged to Done starts what waits for it', async () => {
+  const [a] = await waiting()
+  await worker!.request('todos.move', { id: a.id, status: 'done' })
+  await until(() => creates() === 1, 'the start')
+})
+
+test('start-after takes the blocker’s newest branch', async () => {
+  refuse = false
+  agents = {}
+  await mount()
+  const [a, b] = await addTodos('One', 'Two')
+  const held = (await worker!.request('todos.update', { id: b.id, wait: { by: a.id } })) as Todo
+  await worker!.deactivate()
+  const on = (branch: string, at: number) => ({ workspaceId: branch, workspace: branch, branch, agent: 'claude', terminalId: null, sessionId: null, state: null, at, startedAt: at })
+  WORKSPACES.workspaces.push({ ...WORKSPACES.workspaces[0], id: 'wt2', name: 'fix', branch: 'fix' })
+  try {
+    await mount({ todos: [{ ...a, sessions: [on('fix', 2), on('main', 1)] }, held] })
+    await worker!.request('queue.after', { id: b.id, agent: 'claude' })
+    await worker!.request('todos.update', { id: a.id, status: 'done' })
+    await until(() => creates() === 1, 'the start')
+    assert.match(JSON.stringify(worker!.host.callsOf('workspace.create')[0]), /"fix"/)
+  } finally {
+    WORKSPACES.workspaces.pop()
+  }
+})

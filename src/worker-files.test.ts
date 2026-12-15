@@ -75,7 +75,7 @@ test('send to session: lists running agents everywhere, pastes the hand-off (sho
     agents:
       p.workspaceId === 'wt1'
         ? [
-            { terminalId: 'term_1', title: 'Claude', agent: 'claude', state: 'waiting', stateStartedAt: 1, sessionId: 's1' },
+            { terminalId: 'term_1', title: 'Claude', agent: 'claude', state: 'done', stateStartedAt: 1, sessionId: 's1' },
             { terminalId: null, title: null, agent: 'codex', state: 'done', stateStartedAt: 1 }
           ]
         : []
@@ -93,7 +93,7 @@ test('send to session: lists running agents everywhere, pastes the hand-off (sho
     })
   })
   assert.deepEqual(await worker.request('agents.running'), [
-    { terminalId: 'term_1', agent: 'claude', title: 'Claude', state: 'waiting', workspaceId: 'wt1', workspace: 'web', branch: 'main' }
+    { terminalId: 'term_1', agent: 'claude', title: 'Claude', state: 'done', workspaceId: 'wt1', workspace: 'web', branch: 'main' }
   ])
   const a = (await worker.request('todos.add', { text: 'Fix login +web' })) as Todo
   await worker.request('todos.update', { id: a.id, description: 'Line one\nLine two' })
@@ -113,6 +113,26 @@ test('send to session: lists running agents everywhere, pastes the hand-off (sho
   await assert.rejects(worker.request('todos.send', { id: a.id, terminalId: 'term_x' }), invalid)
   await assert.rejects(worker.request('todos.send', { id: a.id }), invalid)
   assert.deepEqual(worker.refusals, [])
+})
+
+test('nothing is pasted into an agent that waits for the user: Enter could answer its prompt', async () => {
+  let state = 'waiting'
+  worker = await mountWorker(workerModule, {
+    host: mockHost({
+      results: {
+        'workspace.list': listing('/src/web'),
+        'agents.list': () => ({ agents: [{ terminalId: 'term_1', title: 'Claude', agent: 'claude', state, stateStartedAt: 1, sessionId: 's1' }] }),
+        'workspace.readContext': () => ({ workspaceId: 'wt1', branch: 'main', displayName: 'web', terminals: [{ id: 'term_1' }] }),
+        'terminal.sendText': { accepted: true }
+      }
+    })
+  })
+  const added = (await worker.request('todos.add', { text: 'Fix login' })) as Todo
+  for (state of ['waiting', 'blocked']) {
+    await assert.rejects(worker.request('todos.send', { id: added.id, terminalId: 'term_1' }), (e: unknown) => invalid(e) && /waits for you/.test((e as Error).message))
+  }
+  assert.deepEqual(worker.host.callsOf('terminal.sendText'), [])
+  assert.deepEqual(((await worker.request('todos.get', { id: added.id })) as Todo).sessions ?? [], [])
 })
 
 test('a connected project writes <REF>.md in its folder, Refresh reads edits and deletions back, and file names are kept', async () => {

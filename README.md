@@ -45,7 +45,7 @@ For agents that read and tick to-dos from a terminal, turn on **Agent CLI** in D
 
 - **List or board**: Backlog → Ready → In progress → In review → Done, in the sidebar or in a large tab one click away. Drag to move. [Large view →](docs/guide.md#large-view)
 - **Projects, labels, priority**: add markdown descriptions, checklists and links to issues and PRs. Press `/` to search. [Quick add →](docs/guide.md#quick-add)
-- **Due dates**: today and overdue stand out on rows and board cards. [Due dates →](docs/guide.md#due-dates)
+- **Due dates**: today and overdue stand out on rows and board cards; a desktop alert says when one is due, and you can filter and sort by due date. [Due dates →](docs/guide.md#due-dates)
 - **Recurring to-dos**: daily, weekly, monthly, yearly or every few of those. Ticking one creates the next. [Recurring to-dos →](docs/guide.md#recurring-to-dos)
 - **Sub-issues**: add `^WEB-12` to a new to-do to put it under `WEB-12` (one level deep), and hand each piece to its own agent.
 - **Notes**: quick markdown notes and `.md` files under your to-dos.
@@ -54,7 +54,14 @@ For agents that read and tick to-dos from a terminal, turn on **Agent CLI** in D
 
 - **Agent sessions**: start an agent on a to-do, or let one claim it. The to-do's status follows the agent, and one click takes you back to it.
 - **Split with agent**: an agent reads the code and breaks a to-do into sub-issues, changing no files.
+- **Review with agent**: an agent reviews the work on a to-do In review and adds its findings to the notes.
+- **Flesh out with agent**: an agent turns a to-do’s title into a description and a checklist, keeping what you wrote.
+- **Run steps**: after one confirmation, agents work through a to-do's sub-issues one at a time, unattended, at most 8 in a run. It ends when a step is stuck, when you change the step or its parent, or when you press Stop.
 - **New worktree**: start the agent in a fresh branch and worktree of the to-do's project, named after the to-do.
+- **Queue**: line up to-dos, press **Start**, and agents take them in new worktrees, 2 at once. A waiting to-do can join by itself once its blocker is done.
+- **Check command**: a command such as `npm test` per project that must pass before an agent’s report ticks a to-do.
+- **Prompt and reply**: see and edit what **Start** tells the agent, save templates, and send your answer from the to-do’s details.
+- **Progress**: agents tick checklist items as they go, and a failed turn shows **Usage limit** with its reset time or **Stopped with an error**.
 - **Notifications**: your desktop tells you when an agent on a to-do needs you, or ticks a to-do done.
 - **Agent reports**: an agent you start on a to-do reports by itself when it is done or stuck, with a one-line summary. Dandori ticks the to-do or marks it as needing you.
 - **Addresses**: every to-do gets one like `WEB-12`, so agents can find it.
