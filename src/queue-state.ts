@@ -6,6 +6,19 @@ export const QUEUE_STARTS_MAX = 8
 export const QUEUE_PARALLEL = 2
 export const QUEUE_ITEMS_MAX = 100
 
+/** The pause a usage limit causes: the only one that may end by itself. */
+export const LIMIT_WHY = 'an agent hit its usage limit'
+/** Off unless switched on: it starts agents with no press. */
+export const QUEUE_RESUME_SETTING = 'queue.resume'
+/** When the pause ends by itself, or null. A key of its own: an older build rewrites the queue field by field. */
+export const QUEUE_RESUME_KEY = 'queue.resume'
+/** A reset read further off than this is not trusted: a session window is 5 hours. */
+export const RESUME_AHEAD_MS = 6 * 3_600_000
+/** Waited past the printed reset, which names no seconds. */
+export const RESUME_AFTER_MS = 2 * 60_000
+/** Later than this past its time (asleep, clock moved), it does not resume. */
+export const RESUME_LATE_MS = 10 * 60_000
+
 /** `base`: the branch its new worktree starts from; absent, the project's default. */
 export type QueueItem = { id: string; agent: string; base?: string }
 /** `by`: the blocker it was set to start after; another blocker does not start it. */

@@ -49,19 +49,19 @@ const todos: Todo[] = [
     sessions: [{ workspaceId: 'ws-web', workspace: 'web', branch: 'feat/login', agent: 'claude', terminalId: 'term-claude', sessionId: 'session-claude', state: 'working', at: now - 4 * min }]
   }),
   todo('WEB-3', 'Fix flaky integration tests', 'ready', { priority: 'med', tags: ['ci'], due: ymd(0), links: ['https://github.com/tailwindlabs/tailwindcss/pull/20752'] }),
-  todo('WEB-4', 'Set up preview deploys', 'done', { tags: ['ci'] }),
+  todo('WEB-4', 'Set up preview deploys', 'done', { tags: ['ci'], doneAt: now - 2 * 60 * min, doneBy: 'Claude' }),
   todo('API-1', 'Rate-limit public endpoints', 'review', { priority: 'med', tags: ['security'] }),
   todo('API-2', 'Pin Vitest until the spy fix lands', 'ready', { priority: 'low', tags: ['ci'], due: ymd(-1), links: ['https://github.com/vitest-dev/vitest/issues/12188'] }),
   todo('API-3', 'Retry webhooks with backoff', 'doing', {
     priority: 'med',
     tags: ['backend'],
-    sessions: [{ workspaceId: 'ws-api', workspace: 'api', branch: 'feat/webhook-retry', agent: 'codex', terminalId: 'term-codex', sessionId: 'session-codex', state: 'working', at: now - 9 * min }]
+    sessions: [{ workspaceId: 'ws-api', workspace: 'api', branch: 'feat/webhook-retry', agent: 'codex', terminalId: 'term-codex', sessionId: 'session-codex', state: 'working', at: now - 34 * min }]
   }),
-  todo('API-4', 'Migrate to Postgres 17', 'done', { tags: ['backend'] }),
+  todo('API-4', 'Migrate to Postgres 17', 'done', { tags: ['backend'], doneAt: now - day, doneBy: 'Codex' }),
   todo('DOC-1', 'Write the getting-started guide', 'ready', { priority: 'med', tags: ['docs'] }),
   todo('DOC-2', 'Add search to the docs', 'backlog', { tags: ['docs'] }),
-  todo('WEB-5', 'Theme tokens', 'done', { tags: ['ui'], parentId: 'web-2', createdAt: now - 6 * day, doneAt: now - 5 * day }),
-  todo('WEB-6', 'Board and cards', 'done', { tags: ['ui'], parentId: 'web-2', createdAt: now - 5 * day, doneAt: now - 3 * day }),
+  todo('WEB-5', 'Theme tokens', 'done', { tags: ['ui'], parentId: 'web-2', createdAt: now - 6 * day, doneAt: now - 2 * day, doneBy: 'Claude' }),
+  todo('WEB-6', 'Board and cards', 'done', { tags: ['ui'], parentId: 'web-2', createdAt: now - 5 * day, doneAt: now - day - 3 * 60 * min }),
   todo('WEB-7', 'Details drawer', 'doing', {
     tags: ['ui'],
     parentId: 'web-2',
@@ -77,9 +77,9 @@ const projects: Project[] = [
   { name: 'Mobile', color: 'blue', repo: null, folder: null, createdAt: now - 2 * day }
 ]
 
-const note = (id: string, title: string, body: string, ago: number): Note => ({ id, title, body, source: null, createdAt: now - ago, updatedAt: now - ago })
+const note = (id: string, title: string, body: string, ago: number, pinned?: true): Note => ({ id, title, body, source: null, createdAt: now - ago, updatedAt: now - ago, ...(pinned && { pinned }) })
 const notes: Note[] = [
-  note('release', 'Release checklist', '# Release checklist\n\n- [x] Bump the version\n- [x] Update the changelog\n- [ ] Tag the release\n\n```sh\ngit tag v0.3.0 && git push --tags\n```', 2 * 60 * min),
+  note('release', 'Release checklist', '# Release checklist\n\n- [x] Bump the version\n- [x] Update the changelog\n- [ ] Tag the release\n\n```sh\ngit tag v1.2.0 && git push --tags\n```', 2 * 60 * min, true),
   note('api-ideas', 'API ideas', '# API ideas\n\n- Cursor pagination for list endpoints\n- ETags on reads', day),
   note('meeting', 'Meeting notes', '# Meeting notes\n\n- Docs search before the next release', day + 3 * 60 * min)
 ]
@@ -153,7 +153,13 @@ const requests: Record<string, unknown> = {
     { terminalId: 'term-claude', agent: 'claude', title: 'Ship dark mode', state: 'working', workspace: 'web', branch: 'feat/login' },
     { terminalId: 'term-codex', agent: 'codex', title: 'Retry webhooks', state: 'working', workspace: 'api', branch: 'feat/webhook-retry' }
   ],
-  'agents.live': { terminals: ['term-claude', 'term-codex'], failed: [] },
+  // Working times for Agents now, and one agent that is on no to-do.
+  'agents.live': {
+    terminals: ['term-claude', 'term-codex', 'term-free'],
+    failed: [],
+    working: { 'term-claude': now - 12 * min, 'term-codex': now - 34 * min },
+    agents: [{ terminalId: 'term-free', sessionId: null, agent: 'claude', title: 'Update the API reference', state: 'working', workspaceId: 'ws-docs', workspace: 'docs', branch: 'main', repo: 'acme/docs', since: now - 6 * min }]
+  },
   'agents.tools': { 'term-claude': 'Edit src/theme.ts', 'term-codex': 'Run npm test' }
 }
 

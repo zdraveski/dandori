@@ -10,7 +10,7 @@ export const NOTES_SETTING = 'notes.enabled'
  * its id, title (120 characters), source (200) and brackets. The one number: worker, panel, tests and docs use it.
  */
 export const NOTE_BYTES = 240_000
-const TITLE_MAX = 120
+export const TITLE_MAX = 120
 
 export type Note = {
   id: string
@@ -165,10 +165,15 @@ export function makeNote(
   }
 }
 
+const isDerived = (note: Note): boolean => note.title === titleOf(note.body) || note.title === legacyTitleOf(note.body)
+
+/** The title set by hand, else '' (it is derived from the body): what the title field holds. */
+export const handTitle = (note: Note): string => (isDerived(note) ? '' : note.title)
+
 /** A title that was derived from the body follows the body; one set by hand stays. */
 export function updateNote(note: Note, patch: { title?: string; body?: string }, now: number): Note {
   const body = patch.body ?? note.body
-  const derived = note.title === titleOf(note.body) || note.title === legacyTitleOf(note.body)
+  const derived = isDerived(note)
   const title = patch.title !== undefined ? cut(patch.title.trim(), TITLE_MAX) || titleOf(body) : derived ? titleOf(body) : note.title
   return { ...note, title, body, updatedAt: now }
 }

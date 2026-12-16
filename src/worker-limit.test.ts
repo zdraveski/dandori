@@ -34,7 +34,9 @@ async function session(want: (s: Todo['sessions'][number]) => boolean): Promise<
 }
 
 test('a failed turn at a usage limit is kept on the session until the agent works again', async () => {
-  await mount(["You've hit your session limit · resets 3pm"])
+  // A reset always ahead of the clock: a fixed hour reads as just passed for ten minutes a day.
+  const hour = new Date(Date.now() + 2 * 3_600_000).getHours()
+  await mount([`You've hit your session limit · resets ${hour % 12 || 12}${hour < 12 ? 'am' : 'pm'}`])
   await worker!.emit('agent.status.changed', turn('done', 'failure'))
   const stopped = (await session((s) => !!s.stopped)).stopped!
   assert.equal(stopped.limit, true)

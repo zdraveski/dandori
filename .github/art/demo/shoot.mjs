@@ -117,9 +117,9 @@ const SCENES = {
     }
   },
   board: { page: 'board', size: [1280, 800] },
-  list: { page: 'panel', size: HERO, notesUi: { split: 0.24 }, steps: hideUnread },
+  list: { page: 'panel', size: HERO, notesUi: { collapsed: true }, steps: async (tab) => (await hideUnread(tab), await fold(tab, 'agents', 'loose', 'today')) },
   // The cover's panel: the whole Active list.
-  cover: { page: 'panel', size: TALL, notesUi: { collapsed: true }, steps: hideUnread },
+  cover: { page: 'panel', size: TALL, notesUi: { collapsed: true }, steps: async (tab) => (await hideUnread(tab), await fold(tab, 'loose', 'today')) },
   // Hand it to agents: the queue with two agents at work and two waiting, over Agents now; its list folded so the to-dos above stay in view.
   agents: {
     page: 'panel',
@@ -128,7 +128,7 @@ const SCENES = {
     notesUi: { collapsed: true },
     steps: async (tab) => {
       await hideUnread(tab)
-      await tab.click('[data-action="section-fold"][data-key="agents"]', '[data-action="section-fold"][data-key="agents"][aria-expanded="false"]')
+      await fold(tab, 'today')
       await tab.call(() => document.querySelectorAll('*').forEach((el) => (el.scrollTop = 0)))
     }
   },
@@ -143,17 +143,16 @@ const SCENES = {
     }
   },
   focus: { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => tab.click('[data-action="menu"][data-value="scope"]', '.scope .menu-list') },
-  manage: {
+  // See what got done: this week's Standup report over the open Notes pane.
+  report: {
     page: 'panel',
     size: HERO,
-    notesUi: { split: 0.3, selected: 'release' },
-    ready: '.note-nav',
+    notesUi: { split: 0.42 },
     steps: async (tab) => {
-      await tab.click('[data-action="settings"]', '.settings')
-      await tab.click('[data-action="open-projects"]', '#p-rows .proj-row')
-      await tab.click('[data-action="menu"][data-value="proj:Web"]', '.proj-more .menu-list')
-      // The clicks may have scrolled the page itself; the header stays level with the other two panels.
-      await tab.call(() => [document.documentElement, document.body].forEach((el) => (el.scrollTop = 0)))
+      await hideUnread(tab)
+      await tab.click('.head-more .menu-button', '.head-more .menu-list')
+      await tab.click('.head-more [data-value="report"]', '[data-action="report-span"]')
+      await tab.click('[data-action="report-span"][data-value="week"]', '[data-action="report-span"][data-value="week"][aria-pressed="true"]')
     }
   },
   'header-300': { page: 'panel', size: [300, 360], notesUi: { collapsed: true } },
@@ -301,6 +300,11 @@ async function followingWeb(tab) {
 /** Takes away the demo's line about the files it could not read. */
 async function hideUnread(tab) {
   await tab.call(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Show')?.parentElement.remove())
+}
+
+/** Folds the sections under the list. */
+async function fold(tab, ...keys) {
+  for (const key of keys) await tab.click(`[data-action="section-fold"][data-key="${key}"]`, `[data-action="section-fold"][data-key="${key}"][aria-expanded="false"]`)
 }
 
 /** The Guide from the header's ? button. */

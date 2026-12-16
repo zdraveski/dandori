@@ -447,9 +447,11 @@ test('add sends one string; ^PARENT makes a backlog sub-issue', async () => {
 test('note appends a line to the notes', async () => {
   const list = build()
   await dandori(['note', 'AR-14', 'second line'], list)
-  assert.equal(list.todos.find((t) => t.ref === 'AR-14').notes, 'Waits for: AR-24\nsecond line')
+  assert.equal(list.todos.find((t) => t.ref === 'AR-14').notes, 'Waits for: AR-24\n\nsecond line')
   await dandori(['note', 'AR-15', 'first'], list)
   assert.equal(list.todos.find((t) => t.ref === 'AR-15').notes, 'first')
+  await dandori(['needs', 'AR-15', 'a key'], list)
+  assert.equal(list.todos.find((t) => t.ref === 'AR-15').notes, 'first\n\nNeeds you: a key')
 })
 
 test('needs marks a step "Needs you": a note line and status review', async () => {

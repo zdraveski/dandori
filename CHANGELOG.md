@@ -4,6 +4,33 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-16
+
+### Added
+
+- **Resume after a usage limit** (setting `queue.resume`, off by default): a queue that a usage limit paused starts again by itself once the limit resets, with no press. The paused line says when, with **Don’t resume**, and a notification says it resumed. It resumes once until your next Start, never after a restart or your Pause, never Run steps, and not at all when the reset time is missing, past, more than 6 hours away or missed by more than 10 minutes.
+- **Standup report**, in the header's More menu: what was done by day or by week (Monday to Sunday), grouped by project, within the focus, with **Copy as markdown**. To-dos removed by **Clear done** or deleted are not in it.
+- **Saved views, with a built-in Today view.** A bookmark button on the filter line saves the status tab, project focus, priority, due, sort and search under a name, and applies, updates, renames or deletes (with Undo) your views. **Today** shows every open to-do due today or overdue. Up to 20 views, stored under their own key, so 0.9.0 and 0.8.1 ignore them.
+- **Note titles in the editor.** A title field above the text: empty while the title is the note's first heading or line (shown as a hint), and a title you type stays; clear it to follow the text again. A title is saved with the same draft, banner, Retry and Discard as the text. A title typed the same as the text’s first line counts as not typed. Nothing new is stored, so 0.9.0 and 0.8.1 read these notes; they still remove a note with a title and no text if you open its editor there and leave it.
+- **Word and character count** under an open note.
+- **Working time and a "Working too long" warning** in Agents now: each working agent shows how long it has been working without stopping, and from 30 minutes the row says **Working too long**. Waiting for you does not count. Read from Orca, not stored; no notification.
+- **"Not on a to-do"** under Agents now: agents that are working or need you but are on no open to-do, within the focus. A row opens its terminal; **Make to-do** adds an In progress to-do linked to that agent, without starting or typing anything.
+- **Palette commands** **Dandori: Go to the agent that needs you** (`Cmd+Shift+X`, Ctrl on Windows and Linux) and **Dandori: Start the queue**, and `Cmd+Shift+P` for **Reload to-dos from connected folders**. They work with the sidebar closed. No new access, but Orca asks you to approve again for the new commands and keys.
+- **Toggle Checks** under a to-do's sessions: shows the newest session's workspace and toggles Orca's Checks panel.
+
+### Changed
+
+- **Calmer, quicker motion.** Views, note pages, the board’s drawer, rows and the progress bar move sooner over shorter distances, rows and the parts of a to-do appear together and not one after another, and the glow on a moved or freed row is shorter. Cards no longer lift under the pointer, menus and the error banner no longer bounce, the sheen on the progress bar is gone, and cards, choice buttons, setting links, **Copy** on code and the make-a-sub-issue button dip when pressed.
+- **A quieter list.** A to-do with no priority shows its dash only when you point at the row or focus it (always on a touch screen), and a thin line separates the sub-issue chip or parent from the to-do’s ref.
+- **To-do details.** The quick replies are outlined buttons that fill their lines, and the labels, the agent menu, Start and the reply box now start where the text of the other values does.
+- A menu opened on the last row scrolls fully into view.
+- In an open note, **Pin** lines up with **Copy** and **Delete**.
+- **Undo after ticking Done.** Ticking one to-do done in the panel or on the board shows an Undo bar that puts its old status back (In progress and In review were lost by unticking). The tick is saved after 5 seconds, so a repeating to-do makes its next one then, and the queue and Run steps start no agent on it meanwhile. Ctrl/Cmd+Z presses Undo while the bar shows, unless you are typing or a menu, a list or the Notes pane has the keys.
+- The empty Notes pane says what notes are. A note with no text is now kept while it has a title of its own.
+- **Notes are easier to scan.** Each written line is its own entry, with more room between entries, around headings and between list items, and `Needs you:`, `Blocked by:`, `Waits for:` and `Answered:` stand out (to-do notes, description and Notes pane). A long, dense line of a to-do's notes also shows as short points with its labels in bold; the stored text does not change.
+- **A tidier to-do details view.** One label column with each label on the first line of its value, one left edge and one row height for the values, chips in even columns instead of one left over on a line, and a rule between state, schedule, project, links, agent and dates. Under 340px or so the labels sit over their values.
+- The CLI's `note` and `needs` put a blank line before what they add, as agents' reports do, and the hand-off text and the agent brief ask for short, plain points.
+
 ## [0.9.0] - 2026-12-16
 
 ### Added

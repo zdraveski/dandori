@@ -19,7 +19,7 @@ const FALLBACK: Tokens = {
   d3: 260,
   d4: 380,
   out: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
-  in: 'cubic-bezier(0.4, 0, 1, 1)',
+  in: 'cubic-bezier(0.23, 1, 0.32, 1)',
   inOut: 'cubic-bezier(0.45, 0, 0.55, 1)',
   spring: 'cubic-bezier(0.2, 0.8, 0.2, 1)'
 }
@@ -192,13 +192,12 @@ export function play(before: Shot | null, root: HTMLElement | null, selector: st
     return
   }
   if (plan.enters.length <= MAX_ONE_BY_ONE) {
-    plan.enters.forEach((key, i) => {
+    plan.enters.forEach((key) => {
       const entry = after.items.get(key)
       if (!entry || entry.parent || skip.has(key)) return
       tagged(
-        entry.el.animate([{ opacity: 0, transform: 'translateY(6px) scale(0.985)' }, { opacity: 1, transform: 'none' }], {
-          duration: t.d3,
-          delay: Math.min(i, 6) * 28,
+        entry.el.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], {
+          duration: t.d2,
           easing: t.out,
           fill: 'backwards'
         }),
@@ -252,13 +251,13 @@ export function exitGhost(el: HTMLElement | null, frames: Keyframe[], ms?: numbe
 }
 
 /** Each status's segment of the progress bar, relative to the bar. */
-export function barShot(bar: HTMLElement | null): { boxes: Map<string, Box>; done: number } | null {
+export function barShot(bar: HTMLElement | null): { boxes: Map<string, Box> } | null {
   const shot = measure(bar, '.seg', (el) => el.dataset.status ?? null)
   if (!bar || !shot) return null
-  return { boxes: new Map([...shot.items].map(([k, e]) => [k, e.box])), done: Number(bar.getAttribute('aria-valuenow') ?? 0) }
+  return { boxes: new Map([...shot.items].map(([k, e]) => [k, e.box])) }
 }
 
-/** The bar's segments grow and slide from their old share to the new one; a rise in done sweeps a sheen across it. */
+/** The bar's segments grow and slide from their old share to the new one. */
 export function growBar(before: ReturnType<typeof barShot>, bar: HTMLElement | null): void {
   if (!before || !bar || calm()) return
   const t = tokens()
@@ -268,14 +267,7 @@ export function growBar(before: ReturnType<typeof barShot>, bar: HTMLElement | n
     const was = before.boxes.get(status)
     const from = was ? `translateX(${was.x - e.box.x}px) scaleX(${e.box.w > 0 ? was.w / e.box.w : 1})` : 'scaleX(0)'
     if (was && Math.abs(was.x - e.box.x) < 0.5 && Math.abs(was.w - e.box.w) < 0.5) continue
-    tagged(e.el.animate([{ transform: from }, { transform: 'none' }], { duration: t.d4 + t.d2, easing: t.out }), 'flip')
-  }
-  const done = Number(bar.getAttribute('aria-valuenow') ?? 0)
-  if (done > before.done) {
-    bar.classList.remove('is-rising')
-    void bar.offsetWidth
-    bar.classList.add('is-rising')
-    bar.addEventListener('animationend', () => bar.classList.remove('is-rising'), { once: true })
+    tagged(e.el.animate([{ transform: from }, { transform: 'none' }], { duration: t.d3, easing: t.out }), 'flip')
   }
 }
 

@@ -482,3 +482,59 @@ test('wiring: the pane calls the draft, save, retry, discard and input functions
   }
   assert.ok(!/mustStayOpen|reopensEditor/.test(pane), 'a kept draft no longer holds the editor open')
 })
+
+test('title: a failed save keeps the title with the text, and later saves and Retry carry it', async () => {
+  const drafts = createDrafts()
+  drafts.setTitle('a', 'Mine')
+  const draft = drafts.failed('a', drafts.begin('a'), 'body', fail())!
+  assert.equal(draft.title, 'Mine')
+  assert.equal(drafts.title('a'), 'Mine', 'still unsaved: the next save includes it')
+  assert.equal(drafts.apply([note('a', 'old')])[0].title, 'Mine', 'a reload shows the title asked')
+  assert.deepEqual(retryRequest(draft, null).input, { id: 'a', body: 'body', title: 'Mine' })
+  assert.deepEqual(retryRequest({ ...draft, gone: true }, null).input, { body: 'body', source: null, title: 'Mine' })
+  assert.ok(drafts.saved('a', drafts.begin('a')))
+  assert.equal(drafts.title('a'), undefined)
+})
+
+test('title: a late failure of an older title save does not lose it while a newer save runs', () => {
+  const drafts = createDrafts()
+  drafts.setTitle('a', 'Mine')
+  const first = drafts.begin('a')
+  const second = drafts.begin('a')
+  assert.equal(drafts.failed('a', first, 'x', fail()), null)
+  assert.equal(drafts.failed('a', second, 'xy', fail())!.title, 'Mine')
+  drafts.take('a')
+  assert.equal(drafts.title('a'), undefined, 'Discard drops the title too')
+})
+
+test('title: a draft is settled only when its text and its title are stored; a cleared title is the derived one', () => {
+  const drafts = createDrafts()
+  drafts.setTitle('a', '')
+  drafts.failed('a', drafts.begin('a'), '# Head', fail())
+  drafts.settle([{ ...note('a', '# Head'), title: 'Old' }])
+  assert.ok(drafts.has('a'))
+  drafts.settle([{ ...note('a', '# Head'), title: 'Head' }])
+  assert.ok(!drafts.has('a'))
+  assert.equal(drafts.title('a'), undefined)
+})
+
+test('title: a changed title alone is a save; a kept gone note keeps it', () => {
+  assert.equal(savePlan('t', 't', undefined), 'skip')
+  assert.equal(savePlan('t', 't', undefined, true), 'send')
+  assert.equal(savePlan('t', 't', 't', true), 'send')
+  assert.equal(savePlan(undefined, '', undefined, true), 'gone')
+  const drafts = createDrafts()
+  drafts.setTitle('a', 'Mine')
+  assert.equal(drafts.keepGone('a', '').title, 'Mine')
+  assert.match(alertHtml({ draft: drafts.get('a')!, here: false, others: 0 }), /Mine/)
+})
+
+test('title: typed while Save as new note runs, it follows on the new note', async () => {
+  const drafts = createDrafts()
+  drafts.keepGone('a', 'mine')
+  const { request, answers } = deferredRequests()
+  const running = retryDraft(drafts, drafts.get('a')!, () => 'mine', request)
+  drafts.setTitle('a', 'Named')
+  answers[0].resolve(note('new', 'mine'))
+  assert.deepEqual(await running, { kind: 'added', note: note('new', 'mine'), follow: null, followTitle: 'Named' })
+})

@@ -38,7 +38,7 @@ const USAGE = `usage: dandori <command>
   due REF DATE|none               set or clear the due date (YYYY-MM-DD, today, tomorrow, friday)
   repeat REF RULE|none            daily, weekly, monthly, yearly or a count such as 2w;
                                   done then creates the next one
-  note REF "text"                 append a line to the notes
+  note REF "text"                 append an entry to the notes: one short, plain point
   needs REF "text"                "Needs you: text" in the notes, status review
   wait REF --for "text" [--until ISO | --no-until]
                                   it waits for someone (until a time); a block and an until stay
@@ -427,7 +427,8 @@ export async function run(argv, { request, env = {}, out, err }) {
       case 'note': {
         const [ref, text] = exactly(args, 2, 'note REF "text"')
         const t = await resolve(ref)
-        const notes = t.notes?.trimEnd() ? `${t.notes.trimEnd()}\n${text}` : text
+        // A blank line, as for agents' reports: each entry reads as its own, here and in a list file.
+        const notes = t.notes?.trimEnd() ? `${t.notes.trimEnd()}\n\n${text}` : text
         await update(t.id, { notes })
         out(`Noted on ${t.ref}.`)
         return 0
@@ -436,7 +437,7 @@ export async function run(argv, { request, env = {}, out, err }) {
         const [ref, why] = exactly(args, 2, 'needs REF "what the user must do"')
         const t = await resolve(ref)
         const line = `${NEEDS}${why}`
-        const notes = t.notes?.trimEnd() ? `${t.notes.trimEnd()}\n${line}` : line
+        const notes = t.notes?.trimEnd() ? `${t.notes.trimEnd()}\n\n${line}` : line
         await update(t.id, { notes, status: 'review' })
         out(`${t.ref} in review. ${line}`)
         return 0

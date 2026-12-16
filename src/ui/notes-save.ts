@@ -1,9 +1,9 @@
 // What a failed note save does, and what the size limit shows. No DOM here: the pane calls these and paints the result.
-import { acceptEdit, NOTE_BYTES, noteBytes, titleOf, type Note } from '../notes'
+import { acceptEdit, NOTE_BYTES, noteBytes, titleOf, updateNote, type Note } from '../notes'
 import { esc } from './html'
 
 /** A note's text that could not be saved: kept in memory (closing or reloading the panel loses it) until a save works or it is discarded. */
-export type Draft = { id: string; text: string; error: string; gone: boolean }
+export type Draft = { id: string; text: string; error: string; gone: boolean; title?: string }
 
 /** A save refused: the draft to keep. `gone` when the note no longer exists (removed elsewhere), so only a new note can hold the text. */
 export function failedSave(id: string, text: string, error: unknown): Draft {
@@ -25,6 +25,9 @@ export type Banner = { draft: Draft; here: boolean; others: number }
 export type Drafts = {
   has(id: string): boolean
   get(id: string): Draft | undefined
+  /** A title asked for ('' = back to the derived one): every save carries it until one that has it works. */
+  setTitle(id: string, title: string): void
+  title(id: string): string | undefined
   /** A save of the note starts: its number. */
   begin(id: string): number
   /** The save numbered `attempt` worked: its note's draft is cleared. False when a newer save of the note started since (it decides). */
@@ -61,6 +64,11 @@ export function createDrafts(): Drafts {
   const newest = new Map<string, number>()
   const held = new Set<string>()
   const running = new Set<string>()
+  const titles = new Map<string, string>()
+  const titled = (draft: Draft): Draft => {
+    const title = titles.get(draft.id)
+    return title === undefined ? draft : { ...draft, title }
+  }
   const next = (id: string): number => {
     const n = (newest.get(id) ?? 0) + 1
     newest.set(id, n)
@@ -69,23 +77,30 @@ export function createDrafts(): Drafts {
   return {
     has: (id) => kept.has(id),
     get: (id) => kept.get(id),
+    setTitle(id, title) {
+      titles.set(id, title)
+      const draft = kept.get(id)
+      if (draft) kept.set(id, { ...draft, title })
+    },
+    title: (id) => titles.get(id),
     begin: next,
     saved(id, attempt) {
       if (newest.get(id) !== attempt) return false
       kept.delete(id)
+      titles.delete(id)
       return true
     },
     failed(id, attempt, text, error) {
       if (newest.get(id) !== attempt) return null
       const draft = failedSave(id, text, error)
       // A note already gone stays gone: its Retry is a new note, whatever the new error says.
-      const stored = { ...draft, gone: draft.gone || kept.get(id)?.gone === true }
+      const stored = { ...titled(draft), gone: draft.gone || kept.get(id)?.gone === true }
       kept.set(id, stored)
       return stored
     },
     keepGone(id, text) {
       next(id)
-      const draft = goneDraft(id, text)
+      const draft = titled(goneDraft(id, text))
       kept.set(id, draft)
       return draft
     },
@@ -94,6 +109,7 @@ export function createDrafts(): Drafts {
       held.delete(id)
       const draft = kept.get(id)
       kept.delete(id)
+      titles.delete(id)
       return draft
     },
     hold(id) {
@@ -106,7 +122,10 @@ export function createDrafts(): Drafts {
     settle(stored) {
       for (const n of stored) {
         const draft = kept.get(n.id)
-        if (draft && !draft.gone && draft.text === n.body) kept.delete(n.id)
+        if (!draft || draft.gone || draft.text !== n.body) continue
+        if (draft.title !== undefined && updateNote(n, { title: draft.title }, n.updatedAt).title !== n.title) continue
+        kept.delete(n.id)
+        titles.delete(n.id)
       }
     },
     busy: (id) => running.has(id),
@@ -127,7 +146,7 @@ export function createDrafts(): Drafts {
       if (!kept.size) return notes
       return notes.map((n) => {
         const draft = kept.get(n.id)
-        return draft && !draft.gone ? { ...n, body: draft.text } : n
+        return draft && !draft.gone ? updateNote(n, { body: draft.text, title: draft.title }, n.updatedAt) : n
       })
     }
   }
@@ -139,11 +158,12 @@ export type SavePlan = 'skip' | 'send' | 'gone' | 'forget'
  * What saving the editor's `text` does. `stored` is the note's text as the pane has it (undefined: the note is gone from
  * the list) and `draft` the text of its kept draft, if any. Text that is what is stored, or what already failed, is not
  * sent again (Retry sends that); a note that is gone keeps the text for Save as new note, unless there is none.
+ * `titleChanged`: the title field differs from what was last sent, which is a save by itself.
  */
-export function savePlan(stored: string | undefined, text: string, draft: string | undefined): SavePlan {
-  if (draft !== undefined ? text === draft : text === stored) return 'skip'
+export function savePlan(stored: string | undefined, text: string, draft: string | undefined, titleChanged = false): SavePlan {
+  if (!titleChanged && (draft !== undefined ? text === draft : text === stored)) return 'skip'
   if (stored !== undefined) return 'send'
-  return text.trim() ? 'gone' : 'forget'
+  return titleChanged || text.trim() ? 'gone' : 'forget'
 }
 
 /** Retry: the request that saves the banner's draft again, with the text of the editor when it is open on that note, else the draft's. */
@@ -152,9 +172,10 @@ export function retryRequest(
   live: { id: string; text: string } | null
 ): { method: 'notes.update' | 'notes.add'; input: Record<string, string | null>; text: string } {
   const text = live && live.id === draft.id ? live.text : draft.text
+  const title: Record<string, string> = draft.title === undefined ? {} : { title: draft.title }
   return draft.gone
-    ? { method: 'notes.add', input: { body: text, source: null }, text }
-    : { method: 'notes.update', input: { id: draft.id, body: text }, text }
+    ? { method: 'notes.add', input: { body: text, source: null, ...title }, text }
+    : { method: 'notes.update', input: { id: draft.id, body: text, ...title }, text }
 }
 
 export type RetryOutcome =
@@ -165,8 +186,8 @@ export type RetryOutcome =
   /** The update worked, but a newer save of the note began meanwhile: it decides. */
   | { kind: 'stale' }
   | { kind: 'updated'; note: Note }
-  /** The new note was made; `follow` is newer text (typed while it ran) to save on it, else null. */
-  | { kind: 'added'; note: Note; follow: string | null }
+  /** The new note was made; `follow` is newer text (typed while it ran) to save on it, else null; `followTitle` likewise a newer title. */
+  | { kind: 'added'; note: Note; follow: string | null; followTitle?: string }
 
 /**
  * Retry or Save as new note from the banner, one at a time per note: a double click, or a click while one runs, sends
@@ -183,7 +204,8 @@ export async function retryDraft(
   if (!drafts.lock(kept.id)) return { kind: 'busy' }
   try {
     const now = live()
-    const { method, input, text } = retryRequest(kept, now === null ? null : { id: kept.id, text: now })
+    const sentTitle = drafts.title(kept.id) ?? kept.title
+    const { method, input, text } = retryRequest({ ...kept, title: sentTitle }, now === null ? null : { id: kept.id, text: now })
     const attempt = drafts.begin(kept.id)
     let note: Note
     try {
@@ -193,8 +215,10 @@ export async function retryDraft(
     }
     if (method === 'notes.add') {
       const newest = live() ?? drafts.get(kept.id)?.text ?? text
+      const title = drafts.title(kept.id)
       drafts.take(kept.id)
-      return { kind: 'added', note, follow: newest !== text && newest.trim() ? newest : null }
+      const follow = newest !== text && newest.trim() ? newest : null
+      return { kind: 'added', note, follow, ...(title !== undefined && title !== sentTitle && { followTitle: title }) }
     }
     return drafts.saved(kept.id, attempt) ? { kind: 'updated', note } : { kind: 'stale' }
   } finally {
@@ -227,7 +251,7 @@ export const retryFailedStatus = (before: string, after: string): string | null 
 
 /** The persistent banner (the pane's `role="alert"` region holds it): the error, what is kept, Retry and Discard. */
 export function alertHtml({ draft, here, others }: Banner): string {
-  const which = here ? '' : ` of “${titleOf(draft.text)}”`
+  const which = here ? '' : ` of “${draft.title?.trim() || titleOf(draft.text)}”`
   const kept = `Your text${which} is kept${here ? ' here' : ''}.${draft.gone ? ' Save it as a new note?' : ''}`
   const more = others ? ` ${others === 1 ? '1 other note also has' : `${others} other notes also have`} unsaved text.` : ''
   const retry = draft.gone ? 'Save as new note' : 'Retry'

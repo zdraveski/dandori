@@ -51,8 +51,8 @@ export function flipPlan(before: ReadonlyMap<string, Box>, after: ReadonlyMap<st
 
 /** A short hop is quick and a long one takes longer, but never so long that the list feels slow. */
 export function glideMs(dx: number, dy: number): number {
-  const ms = 180 + 16 * Math.sqrt(Math.hypot(dx, dy))
-  return Math.round(Math.min(460, Math.max(200, ms)))
+  const ms = 150 + 10 * Math.sqrt(Math.hypot(dx, dy))
+  return Math.round(Math.min(300, Math.max(200, ms)))
 }
 
 /** Keys present before and after whose value changed, such as an agent's state on a row. */

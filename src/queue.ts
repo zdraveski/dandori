@@ -1,7 +1,8 @@
 // The queue: to-dos you add by hand, each given to an agent in a new worktree, a few at a time. Only the panel
 // adds to it or starts it. A restart leaves it paused.
 import { isDone, isWaiting, NEEDS_YOU_LINE, type Todo } from './model'
-import { emptyQueue, parseQueue, QUEUE_ITEMS_MAX, QUEUE_STARTS_MAX, queueLimit, type Queue, type QueueActive } from './queue-state'
+import { emptyQueue, LIMIT_WHY, parseQueue, QUEUE_ITEMS_MAX, QUEUE_STARTS_MAX, queueLimit, RESUME_AFTER_MS, RESUME_AHEAD_MS, RESUME_LATE_MS } from './queue-state'
+import type { Queue, QueueActive } from './queue-state'
 import type { RunAgent } from './run'
 
 export type QueueDeps = {
@@ -9,6 +10,12 @@ export type QueueDeps = {
   load: () => Promise<Todo[]>
   read: () => Promise<unknown>
   write: (queue: Queue) => Promise<void>
+  /** Whether you turned on resuming after a usage limit. */
+  resumeOn: () => Promise<boolean>
+  /** What `writeResume` last stored; only read to clear it after a restart. */
+  readResume: () => Promise<unknown>
+  /** When it resumes by itself, for the panel. */
+  writeResume: (at: number | null) => Promise<void>
   /** Why no agent can be queued at all, or null. */
   refusal: () => Promise<string | null>
   /** A new worktree of the to-do's project, `agent` started in it with the report footer. Never call it inside `serial`. */
@@ -28,6 +35,9 @@ const said = (error: unknown): string => (error instanceof Error ? error.message
 const invalid = (message: string): Error => Object.assign(new Error(message), { code: 'invalid_params' })
 const nameOf = (todo: Todo): string => todo.ref || todo.title
 
+/** A pause that ends by itself at `at`. In memory only: a restart forgets it. */
+type Hold = { at: number; since: number; seen: number; causes: { id: string; terminalId: string }[] }
+
 export function createQueue(deps: QueueDeps) {
   let queue = emptyQueue()
   let loaded: Promise<void> | null = null
@@ -35,18 +45,43 @@ export function createQueue(deps: QueueDeps) {
   let stopped = false
   let chain: Promise<void> = Promise.resolve()
 
-  const persist = (): Promise<void> => deps.write(queue)
+  let hold: Hold | null = null
+  let shown: number | null = null
+  /** It resumed by itself once: not again until you press Start. */
+  let spent = false
+
+  const persist = async (): Promise<void> => {
+    // Your Pause or Start, another reason, or nothing left to start: it no longer resumes.
+    if (queue.on || queue.why !== LIMIT_WHY || !queue.items.length) hold = null
+    const at = hold?.at ?? null
+    // Remembered only once stored, so a failed write is tried again.
+    if (at !== shown) {
+      await deps.writeResume(at)
+      shown = at
+    }
+    await deps.write(queue)
+  }
+  const resumeOn = (): Promise<boolean> => deps.resumeOn().catch(() => false)
   const tell = (body: string): void => {
     void deps.notify(body).catch((error: unknown) => deps.log(`Could not show a notification (${said(error)})`))
   }
-  /** Every change goes through the write queue, on the state as it is then. */
-  const change = <T>(fn: () => Promise<T> | T): Promise<T> =>
+  /** In the write queue, on the state as it is then. Writes nothing: `change` does. */
+  const locked = <T>(fn: () => Promise<T> | T): Promise<T> =>
     deps.serial(async () => {
       await (loaded ??= deps.read().then((value) => void (queue = parseQueue(value))))
+      return fn()
+    })
+  /** Every change goes through the write queue, on the state as it is then. */
+  const change = <T>(fn: () => Promise<T> | T): Promise<T> =>
+    locked(async () => {
       const result = await fn()
       await persist()
       return result
     })
+  const turnOn = (limit: unknown): void => {
+    queue = { ...queue, on: true, why: null, started: 0, limit: queueLimit(limit) }
+    spent = false
+  }
   const pause = (why: string): void => {
     if (!queue.on) return
     queue = { ...queue, on: false, why }
@@ -54,6 +89,44 @@ export function createQueue(deps: QueueDeps) {
   }
   const free = (id: string): void => {
     queue = { ...queue, active: queue.active.filter((a) => a.id !== id) }
+  }
+
+  /** Pauses for a usage limit, and plans the resume only when every agent that hit it named a near reset. */
+  const limitHit = async (cause: Hold['causes'][number], resetsAt: number | undefined): Promise<void> => {
+    const paused = queue.on
+    pause(LIMIT_WHY)
+    const now = Date.now()
+    if (resetsAt === undefined || resetsAt <= now || resetsAt - now > RESUME_AHEAD_MS) hold = null
+    else if (paused) hold = !spent && (await resumeOn()) ? { at: resetsAt + RESUME_AFTER_MS, since: now, seen: now, causes: [cause] } : null
+    // The latest reset counts: before it, one of them would hit the limit again.
+    else if (hold) hold = { ...hold, at: Math.max(hold.at, resetsAt + RESUME_AFTER_MS), causes: [...hold.causes, cause] }
+  }
+
+  /** Each tick while a resume is planned: drops it on any doubt, resumes once when its time has come. */
+  const resume = async (): Promise<void> => {
+    if (!hold) return
+    await locked(async () => {
+      // A check under way when the worker is deactivated must not resume.
+      if (stopped || !hold) return
+      const { at, since, seen, causes } = hold
+      const now = Date.now()
+      hold.seen = now
+      const todos = await deps.load()
+      const sessionsOf = (id: string) => todos.find((t) => t.id === id)?.sessions ?? []
+      const sound =
+        now >= seen - 60_000 &&
+        causes.every((c) => sessionsOf(c.id).some((s) => s.terminalId === c.terminalId && s.stopped?.limit)) &&
+        // Someone started an agent on a waiting one since: the queue is not to start a second.
+        !queue.items.some((i) => sessionsOf(i.id).some((s) => s.startedAt >= since))
+      if (sound && now < at) return
+      hold = null
+      if (sound && now <= at + RESUME_LATE_MS && queue.started < QUEUE_STARTS_MAX && (await resumeOn()) && !(await deps.refusal())) {
+        queue = { ...queue, on: true, why: null }
+        spent = true
+        tell('The usage limit reset: the queue resumed')
+      }
+      await persist()
+    })
   }
 
   /** Frees the slots of the agents that are done with theirs. */
@@ -75,7 +148,7 @@ export function createQueue(deps: QueueDeps) {
       const session = todo.sessions.find((s) => s.terminalId === at.terminalId)
       if (session?.stopped) {
         free(at.id)
-        if (session.stopped.limit) return pause('an agent hit its usage limit')
+        if (session.stopped.limit) return limitHit({ id: at.id, terminalId: at.terminalId! }, session.stopped.resetsAt)
         return tell(`${nameOf(todo)}: its agent stopped with an error and left the queue`)
       }
       const reported = isDone(todo) || (todo.status === 'review' && todo.notes.split(/\r?\n/).some((l) => l.startsWith(NEEDS_YOU_LINE)))
@@ -143,13 +216,14 @@ export function createQueue(deps: QueueDeps) {
 
   const look = async (): Promise<void> => {
     for (const one of [...queue.active]) await settle(one)
+    await resume()
     await startNext()
     await change(() => {
       if (queue.on && !queue.items.length && !queue.active.length) queue = { ...queue, on: false }
     })
   }
   const arm = (): void => {
-    if (stopped || timer !== undefined || !(queue.on || queue.active.length)) return
+    if (stopped || timer !== undefined || !(queue.on || queue.active.length || hold)) return
     timer = setTimeout(() => {
       timer = undefined
       void pump()
@@ -178,11 +252,28 @@ export function createQueue(deps: QueueDeps) {
     start: async (limit: unknown): Promise<void> => {
       const why = await deps.refusal()
       if (why) throw invalid(why)
-      await change(() => {
-        queue = { ...queue, on: true, why: null, started: 0, limit: queueLimit(limit) }
-      })
+      await change(() => turnOn(limit))
       // Not awaited: making worktrees outlasts a panel's request.
       void pump()
+    },
+    /**
+     * `start`, unless it runs already or nothing waits, checked and started in one step, so two asks start it once.
+     * Returns how many wait. Writes only when it starts.
+     */
+    startIfIdle: async (): Promise<number | 'running' | 'empty'> => {
+      const found = await locked(async () => {
+        // Starting it again would reset the count of agents it has started.
+        if (queue.on) return 'running'
+        const waiting = queue.items.length
+        if (!waiting) return 'empty'
+        const why = await deps.refusal()
+        if (why) throw invalid(why)
+        turnOn(undefined)
+        await persist()
+        return waiting
+      })
+      if (typeof found === 'number') void pump()
+      return found
     },
     /** Sets `id` to start once what it waits on is done; `agent` null takes that back. */
     after: (id: string, agent: string | null): Promise<void> =>
@@ -229,10 +320,14 @@ export function createQueue(deps: QueueDeps) {
       })
       void pump()
     },
+    /** The setting was switched off: nothing planned survives it. */
+    dropResume: (): Promise<void> => change(() => void (hold = null)),
     pause: (): Promise<void> => change(() => void (queue = { ...queue, on: false, why: 'you paused it' })),
     /** At the worker's start: nothing starts again unasked; agents still at work keep their slots. */
     restore: async (): Promise<void> => {
-      await change(() => {
+      await change(async () => {
+        // A resume planned before is not kept: nothing starts unasked after a restart.
+        if ((await deps.readResume()) != null) await deps.writeResume(null)
         const active = queue.active.filter((a) => a.terminalId !== null)
         // Cut off while its agent was starting: it may exist by now, so no second one is started.
         for (const a of queue.active) if (a.terminalId === null) tell('A to-do was starting when Orca restarted: check for its worktree, then add it to the queue again')

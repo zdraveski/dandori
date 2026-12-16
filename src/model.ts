@@ -689,6 +689,15 @@ const sameSession = (a: Pick<Session, 'terminalId' | 'sessionId' | 'workspaceId'
   (a.sessionId !== null && a.sessionId === b.sessionId) ||
   (a.terminalId === null && a.sessionId === null && b.terminalId === null && b.sessionId === null && a.workspaceId === b.workspaceId)
 
+/** The sessions that keep an agent off "Not on a to-do": an open to-do's, and a done one's while its turn lasts (ticked mid-turn). */
+export const linkedSessions = (todos: readonly Todo[]): Session[] =>
+  todos.flatMap((t) => (isDone(t) ? t.sessions.filter((s) => s.state !== null && s.state !== 'done') : t.sessions))
+
+type Ranked = { state: AgentState; since: number }
+const stateRank = (state: AgentState): number => (state === 'done' ? 2 : state === 'working' ? 1 : 0)
+/** Sorts listed agents: the ones that need you, then working, then done; the newest of each first. The first on a terminal is its row. */
+export const agentOrder = (a: Ranked, b: Ranked): number => stateRank(a.state) - stateRank(b.state) || b.since - a.since
+
 /** Puts `session` first, replacing records of the same terminal or session; a working agent starts the to-do. */
 export function linkSession(
   todos: readonly Todo[],
@@ -1085,6 +1094,51 @@ export function canonicalProject(todos: readonly Todo[], name: string): string {
 }
 
 export const PROJECT_MAX = 60
+
+/** The project a to-do made in a workspace of `repo` gets: the Dandori project linked to it, else the repo's name. */
+export function agentProject(
+  repo: string | null,
+  projects: readonly { name: string; repo: string | null; folder: string | null }[],
+  todos: readonly Todo[]
+): string | null {
+  if (!repo) return null
+  const scope = followScope({ project: repo }, projects, todos)
+  if (scope.startsWith('project:')) return scope.slice('project:'.length)
+  return canonicalProject(todos, repo.replace(/\s+/g, ' ').trim().slice(0, PROJECT_MAX).trim()) || null
+}
+
+/** Whether the focus picker's `scope` shows an agent of a workspace of `repo`, which is on no to-do yet. */
+export function agentInScope(
+  agent: { repo: string | null; workspaceId: string },
+  scope: Scope,
+  projects: readonly { name: string; repo: string | null; folder: string | null }[],
+  todos: readonly Todo[]
+): boolean {
+  if (scope === 'all') return true
+  if (scope === 'none') return !agent.repo
+  const rest = scope.slice(scope.indexOf(':') + 1)
+  if (scope.startsWith('workspace:')) return agent.workspaceId === rest
+  if (!agent.repo) return false
+  const key = repoKey(agent.repo)
+  if (scope.startsWith('repo:')) return repoKey(rest) === key
+  const name = rest.toLowerCase()
+  return (
+    agentProject(agent.repo, projects, todos)?.toLowerCase() === name ||
+    projects.some((p) => p.name.toLowerCase() === name && p.repo !== null && repoKey(p.repo) === key)
+  )
+}
+
+export const AGENT_TITLE_MAX = 200
+
+/** The title of a to-do made from an agent: its task, else its terminal title, without spinner marks or invisible formatting characters, capped by characters. */
+export function agentTitle(task: string | null, title: string | null, agent: string | null, workspace: string): string {
+  const clean = (text: string | null): string =>
+    [...(text ?? '').replace(/(?!\u200d)\p{Cf}/gu, '').replace(/[\s\p{Cc}]+/gu, ' ').replace(/^[^\p{L}\p{N}\p{Ps}"'#@/.]+/u, '')].slice(0, AGENT_TITLE_MAX).join('').trim()
+  const name = clean(title)
+  // A terminal still named after the program says nothing about the work.
+  const bare = [agent, `${agent} code`, 'agent'].some((n) => n?.toLowerCase() === name.toLowerCase())
+  return clean(task) || (bare ? '' : name) || `Agent work in ${workspace}`
+}
 
 export function priorityCounts(todos: readonly Todo[]): Record<Priority | 'none', number> {
   const result = { high: 0, med: 0, low: 0, none: 0 }

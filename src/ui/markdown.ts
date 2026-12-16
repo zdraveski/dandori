@@ -1,7 +1,8 @@
 // A small, safe markdown renderer: text is escaped first; links allow only http(s) and mailto.
-import { CHECK_LINE, FENCE_OPEN, closesFence, trimLinkEnd, type TextField } from '../model'
+import { ANSWERED_LINE, CHECK_LINE, FENCE_OPEN, NEEDS_YOU_LINE, closesFence, trimLinkEnd, type TextField } from '../model'
 import { esc, unesc } from './html'
 import { describeLink } from './links'
+import { points } from './points'
 
 export { esc }
 
@@ -56,6 +57,32 @@ const cells = (line: string): string[] =>
     .split(/(?<!\\)\|/)
     .map((c) => c.trim().replace(/\\\|/g, '|'))
 
+/** The first words the list reads a line by, and the look each gets. */
+const PROTOCOL = [
+  [NEEDS_YOU_LINE, 'is-needs'],
+  [ANSWERED_LINE, 'is-answered'],
+  ['Blocked by:', 'md-held'],
+  ['Waits for:', 'md-held']
+] as const
+
+/** A label that opens a point of a cut line, such as `Rules:` or `Accepted lows:`: a few words and a colon. */
+const LABEL = /^\p{Lu}[\p{L}\d-]*(?: [\p{L}\d-]+){0,3}:(?= )/u
+
+/** One line of prose. In a to-do's notes a long one shows as points (points.ts); the text itself stays as written. */
+function proseLine(line: string, i: number, cut: boolean): string {
+  const [word, look] = PROTOCOL.find(([w]) => line.startsWith(w)) ?? []
+  const part = (text: string, label: string | undefined): string =>
+    label ? `<strong class="md-label">${esc(label)}</strong>${inline(text.slice(label.length))}` : inline(text)
+  let pieces = cut ? points(line) : [line]
+  // Emphasis that runs over a cut would show its marks: such a line stays whole.
+  if (pieces.length > 1 && pieces.map(inline).join('') !== inline(line)) pieces = [line]
+  const many = pieces.length > 1
+  const body = many
+    ? pieces.map((p, k) => `<span class="md-point">${part(p, (k === 0 ? word : undefined) ?? LABEL.exec(p)?.[0])}</span>`).join('')
+    : part(line, word)
+  return `<span class="md-line${look ? ` ${look}` : ''}${many ? ' has-points' : ''}" data-line="${i}">${body}</span>`
+}
+
 /** Each block carries `data-line`, the source line a click puts the caret on. Notes (`field` 'note') get a copy button per code block. */
 export function renderMarkdown(markdown: string, field: TextField | 'note'): string {
   const out: string[] = []
@@ -71,7 +98,10 @@ export function renderMarkdown(markdown: string, field: TextField | 'note'): str
   let checkIndex = -1
 
   const closeParagraph = (): void => {
-    if (paragraph.length) out.push(`<p data-line="${paragraphEnd}">${paragraph.join('<br>')}</p>`)
+    // A paragraph of one plain line needs no entry of its own: the `<p>` carries its line.
+    const bare = `<span class="md-line" data-line="${paragraphEnd}">`
+    const body = paragraph.length === 1 && paragraph[0].startsWith(bare) ? paragraph[0].slice(bare.length, -'</span>'.length) : paragraph.join('')
+    if (paragraph.length) out.push(`<p data-line="${paragraphEnd}">${body}</p>`)
     paragraph = []
   }
   const closeQuote = (): void => {
@@ -198,7 +228,7 @@ export function renderMarkdown(markdown: string, field: TextField | 'note'): str
       closeParagraph()
       return
     }
-    paragraph.push(inline(line))
+    paragraph.push(proseLine(line, i, field === 'notes'))
     paragraphEnd = i
   })
   if (fence) out.push(fenced(fence, lines.length - 1))

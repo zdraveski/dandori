@@ -33,6 +33,7 @@ The user keeps to-dos in Dandori, a to-do list in Orca.
 
 - A to-do handed to you starts with \`Dandori to-do <ADDRESS>: <title>\`, then its description (what done looks like), \`Notes:\` and \`Links:\`.
 - Name the address, such as WEB-12, when you report on a to-do.
+- Write notes and reports as short, plain points, one per line: the user scans them.
 
 In a project connected to a folder, each to-do is also a \`.md\` file in that folder of its repo; the hand-off names it on a \`File:\` line.
 
@@ -100,7 +101,8 @@ export const GUIDE_SECTIONS: readonly Section[] = [
       '**Priority** shows one level at a time; the bar on top is your progress by status.',
       'Click a to-do for its details: description, checklists, labels, links and agents.',
       'Sub-issues split a to-do one level deep; `^WEB-12` in quick add files one under WEB-12.',
-      'A project can keep its to-dos in its repo, one per file or many in a list file; see To-dos as files.'
+      'A project can keep its to-dos in its repo, one per file or many in a list file; see To-dos as files.',
+      '**Standup report**, in the More menu, lists what was done by day or week (from Monday), by project, within the focus, and copies it as markdown. To-dos removed by **Clear done** or deleted are not in it.'
     ]
   },
   {
@@ -118,6 +120,7 @@ export const GUIDE_SECTIONS: readonly Section[] = [
       '**Sort** orders the list and board by due date, priority or age; reordering by hand works in **Manual order**.',
       'Search matches every word you type; `#label`, `!high` and `+project` narrow by that field, and an address such as `WEB-12` finds its to-do.',
       '**Due**, beside the priority filter, shows only what is overdue, due today or due in the next 7 days; the status bar counts the overdue.',
+      '**Views**, the bookmark at the end of the filter line, saves the filters, sort and search under a name; **Today** is built in.',
       '`repeat:weekly` (or `daily`, `monthly`, `yearly`, `2w`…) repeats it: ticking it creates the next one.'
     ]
   },
@@ -134,7 +137,10 @@ export const GUIDE_SECTIONS: readonly Section[] = [
       { keys: ['⌘A'], text: 'While selecting, select all shown; Ctrl on Windows and Linux.' },
       { keys: ['Esc'], text: 'Leave selection, or close the details, a page or the search.' },
       { keys: ['Alt+↑', 'Alt+↓'], text: 'Move the focused to-do up or down one place in its group or column; Option on a Mac.' },
-      { keys: ['⌘[', '⌘]'], text: 'Back and forward; Ctrl on Windows and Linux.' }
+      { keys: ['⌘Z'], text: 'While an Undo bar shows (a to-do ticked done or deleted, or a change to several), undo it; Ctrl on Windows and Linux.' },
+      { keys: ['⌘[', '⌘]'], text: 'Back and forward; Ctrl on Windows and Linux.' },
+      { keys: ['⌘⇧X'], text: 'Anywhere in Orca: go to the agent that needs you; Ctrl+Shift on Windows and Linux. Orca’s palette has it as **Dandori: Go to the agent that needs you**, beside **Start the queue**.' },
+      { keys: ['⌘⇧P'], text: 'Anywhere in Orca: reload to-dos from connected folders; Ctrl+Shift on Windows and Linux.' }
     ],
     items: [],
     after: 'The mouse’s back and forward buttons and a two-finger swipe do the same, in the pane under the pointer: to-dos or Notes.'
@@ -150,7 +156,7 @@ export const GUIDE_SECTIONS: readonly Section[] = [
       '**Flesh out with agent** (with **Agent reports** on) has an agent turn the to-do’s title, and what it has, into a description and a checklist. It adds only, changes no files and leaves the status alone.',
       '**Run steps** (on a to-do with open sub-issues, with **Agent reports** on) asks once, then has agents work through the steps one at a time without asking again, at most 8 in a run. Claude in manual mode still asks you to approve each report, so the run waits for you on every step. It ends when a step is stuck, when you change the step or its parent, or when you press **Stop**, which leaves the working agent running.',
       'A project’s **check command** (Projects page), such as `npm test`, must pass before an agent’s done ticks a to-do; a failure moves it to In review.',
-      '**Add to queue** lines a to-do up; **Start** on the Queue gives each an agent in a new worktree, 2 at once. A usage limit or a restart pauses it. Its header folds it.',
+      '**Add to queue** lines a to-do up; **Start** on the Queue gives each an agent in a new worktree, 2 at once. A usage limit or a restart pauses it; with **Resume after a usage limit** on (Settings, off by default) it starts again by itself once the limit resets. Its header folds it.',
       'On a to-do that waits on another, **Start when … is done** queues it once that one is ticked.',
       '**Prompt** shows what Start will say: edit it for one Start, or save it as a template.',
       'On a to-do In review or Done, **Send to its agent** types your answer or change request into its terminal.',
@@ -159,6 +165,9 @@ export const GUIDE_SECTIONS: readonly Section[] = [
       '**Send to running agent** types “Work on this to-do:” and pastes the to-do into a running agent’s prompt, so the agent starts on it. An agent in another workspace is shown first. An agent that waits for you is not sent to: answer it first.',
       '**Copy for agent** copies the same hand-off for anywhere else.',
       'Linked agents show their live state; click one to jump back or resume it.',
+      '**Toggle Checks**, under the sessions, shows the newest session’s workspace and toggles Orca’s Checks panel: one already open closes.',
+      '**Agents now**, under the list, shows how long each agent has been working without stopping (“working 12m”). From 30 minutes it reads “Working too long”. Time it waits for you does not count.',
+      '**Not on a to-do** lists agents working or waiting for you that no open to-do has. **Make to-do** adds one linked to that agent; nothing is started or typed.',
       'Status follows the agent: working → In progress, done → In review.',
       'A desktop notification tells you when a linked agent needs you, or an agent ticks a to-do done (a tick with a name, such as `dandori done WEB-12 --by Claude`). A to-do with a due date notifies once on its day, from 09:00. Turn these off with **Notifications** in Settings.',
       'An agent you start is asked to report back by itself: one line when it is done, which ticks the to-do, or when it is stuck, which puts it in review as needing you. An agent in a sandbox (Codex in workspace-write mode, Claude Code’s sandbox) may not be allowed to write that line. Turn it off with **Agent reports** in Settings. Off by default, **Hold unfinished checklists** in Settings sends an agent’s done to review, with a Needs you line naming the open checklist items, instead of ticking it; it stops mistakes, nothing more.',

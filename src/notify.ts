@@ -55,7 +55,8 @@ export function parseNotified(value: unknown): Notified | null {
   return { need: strings(r.need), done: strings(r.done) }
 }
 
-const clip = (text: string): string => (text.length > BODY_MAX ? `${text.slice(0, BODY_MAX - 1)}…` : text)
+/** A notification's body as Dandori sends it: Orca refuses a very long one, and titles and notes are not bounded. */
+export const clip = (text: string): string => (text.length > BODY_MAX ? `${text.slice(0, BODY_MAX - 1)}…` : text)
 
 function events(todos: readonly Todo[]): Event[] {
   const out: Event[] = []

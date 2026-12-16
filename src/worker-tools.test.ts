@@ -50,13 +50,15 @@ test('agents.live: agent terminals in every workspace, and the workspaces whose 
   }
   const agents = (p: { workspaceId: string }) => {
     if (p.workspaceId === 'w2') throw hostError('unavailable', 'no list')
-    return { agents: [{ terminalId: 'term_a', title: 'Claude', agent: 'claude', state: 'working', stateStartedAt: 1 }, { terminalId: null, title: null, agent: 'codex', state: 'done', stateStartedAt: 1 }] }
+    // Orca lists the newest start first: a second row left on the same terminal is the older one.
+    return { agents: [{ terminalId: 'term_a', title: 'Claude', agent: 'claude', state: 'working', stateStartedAt: 2 }, { terminalId: 'term_a', title: 'Claude', agent: 'claude', state: 'working', stateStartedAt: 1 }, { terminalId: null, title: null, agent: 'codex', state: 'done', stateStartedAt: 1 }] }
   }
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': workspaces, 'agents.list': agents } }) })
-  assert.deepEqual(await worker.request('agents.live'), { terminals: ['term_a'], failed: ['w2'] })
+  const { agents: _, ...live } = (await worker.request('agents.live')) as Record<string, unknown>
+  assert.deepEqual(live, { terminals: ['term_a', 'term_a'], failed: ['w2'], working: { term_a: 2 } })
   assert.deepEqual(
     ((await worker.request('agents.running')) as { terminalId: string }[]).map((a) => a.terminalId),
-    ['term_a'],
+    ['term_a', 'term_a'],
     'agents.running still skips a workspace it cannot list'
   )
 })

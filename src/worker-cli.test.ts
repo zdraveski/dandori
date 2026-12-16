@@ -320,7 +320,7 @@ test('note and needs work on notes as long as the field allows, however they are
   assert.equal((await ask('todos.update', { id: todo.id, notes: '\u0001'.repeat(TEXT_MAX - 40) })).ok, true)
   assert.equal(await run(['note', todo.ref, 'one more'], io), 0, out.join('\n'))
   assert.equal(await run(['needs', todo.ref, 'a key'], io), 0, out.join('\n'))
-  assert.ok((await listed())[0].notes.endsWith('one more\nNeeds you: a key'))
+  assert.ok((await listed())[0].notes.endsWith('one more\n\nNeeds you: a key'))
 })
 
 test('a stopped worker takes its pointer with it, and leaves another install’s', async () => {

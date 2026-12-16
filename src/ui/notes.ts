@@ -1,7 +1,8 @@
 // The Notes pane under the panel's to-dos: reads storage, writes through the worker's notes.* requests.
 import { toggleChecklistItem } from '../model'
-import { clampSplit, isMarkdownFile, NOTES_KEY, NOTES_SETTING, NOTES_UI_KEY, parseNotesUi, pinnedFirst, readNotes, setPinned, type Note, type NotesUi } from '../notes'
+import { clampSplit, handTitle, isMarkdownFile, NOTES_KEY, NOTES_SETTING, NOTES_UI_KEY, parseNotesUi, pinnedFirst, readNotes, setPinned, TITLE_MAX, titleOf, updateNote, type Note, type NotesUi } from '../notes'
 import { createAnnouncer } from './announcer'
+import { statsLine } from './notes-count'
 import { createSearchIndex, foundText } from './notes-search'
 import { escClearsSearch, focusMarkOf, heldPins, overlayPins, pinStatus, refocusPlan, searchHidden, searchOutdated, toastHiddenFromReaders, type FocusMark } from './notes-pane'
 import { coalesceReload } from '../store'
@@ -34,6 +35,8 @@ import type { Direction } from './swipe'
 
 const UNDO_MS = 5000
 const SAVE_MS = 400
+/** The word count and the title's hint follow typing this long after the last key. */
+const STATS_MS = 500
 /** A search is shown this long after the last key, so a burst of keys over many notes is one repaint. */
 const SEARCH_MS = 100
 const EASE_OUT = 'cubic-bezier(0.2, 0.8, 0.2, 1)'
@@ -102,7 +105,20 @@ export function startNotes(): NotesNav {
   /** The note last left, highlighted among the bars. */
   let last: string | null = null
   /** `limit` is the size line as seen (hidden from screen readers), `live` what they are told of it, only when its level changes. */
-  let editing: { id: string; area: HTMLTextAreaElement; limit: HTMLElement; live: HTMLElement; level: Level; prev: string; timer?: ReturnType<typeof setTimeout> } | null = null
+  let editing: {
+    id: string
+    area: HTMLTextAreaElement
+    title: HTMLInputElement
+    /** The title field's text as last sent (or as it opened): a different one is a change to save. */
+    sentTitle: string
+    stats: HTMLElement
+    limit: HTMLElement
+    live: HTMLElement
+    level: Level
+    prev: string
+    timer?: ReturnType<typeof setTimeout>
+    statsTimer?: ReturnType<typeof setTimeout>
+  } | null = null
   /** The text of saves that failed, by note: kept in memory (closing the panel loses it) until a save works or it is discarded, and shown over any older stored text. */
   const drafts = createDrafts()
   /** The banner as painted: its region is only rewritten when it changes, so a screen reader does not read it again. */
@@ -360,10 +376,10 @@ export function startNotes(): NotesNav {
     render()
     if (!direction || id === from) return
     body.scrollTop = 0
-    const shift = reducedMotion.matches ? 'none' : `translateX(${direction === 'back' ? -28 : 28}px)`
+    const shift = reducedMotion.matches ? 'none' : `translateX(${direction === 'back' ? -16 : 16}px)`
     body
       .querySelector('.notes-page')
-      ?.animate([{ opacity: 0, transform: shift }, { opacity: 1, transform: 'none' }], { duration: reducedMotion.matches ? 150 : 280, easing: EASE_OUT })
+      ?.animate([{ opacity: 0, transform: shift }, { opacity: 1, transform: 'none' }], { duration: reducedMotion.matches ? 150 : 180, easing: EASE_OUT })
   }
 
   const openNote = (id: string): void => navigate(push(history, { kind: 'details', id }), 'forward')
@@ -411,9 +427,16 @@ export function startNotes(): NotesNav {
   function save(): void {
     if (!editing) return
     clearTimeout(editing.timer)
-    const { id, area } = editing
+    const { id, area, title, sentTitle } = editing
     const text = area.value
-    switch (savePlan(notes.find((n) => n.id === id)?.body, text, drafts.get(id)?.text)) {
+    // A title set by hand goes with every save of the editor, so a new note made of a deleted one keeps it.
+    const asked = title.value !== sentTitle || title.value !== '' ? title.value : undefined
+    const plan = savePlan(notes.find((n) => n.id === id)?.body, text, drafts.get(id)?.text, title.value !== sentTitle)
+    if (asked !== undefined && (plan === 'send' || plan === 'gone')) {
+      drafts.setTitle(id, asked)
+      editing.sentTitle = asked
+    }
+    switch (plan) {
       case 'send':
         send(id, text, true)
         break
@@ -432,8 +455,9 @@ export function startNotes(): NotesNav {
   /** Saves a note's text: on screen at once, and kept as a draft with the banner if the save fails. `fromEditor`: the editor's text (not a checkbox tick). */
   function send(id: string, text: string, fromEditor: boolean): void {
     const attempt = drafts.begin(id)
-    notes = notes.map((n) => (n.id === id ? { ...n, body: text, updatedAt: Date.now() } : n))
-    orca.plugin.request('notes.update', { id, body: text }).then(
+    const title = drafts.title(id)
+    notes = notes.map((n) => (n.id === id ? updateNote(n, { body: text, title }, Date.now()) : n))
+    orca.plugin.request('notes.update', { id, body: text, ...(title !== undefined && { title }) }).then(
       () => {
         if (drafts.saved(id, attempt)) showAlert()
       },
@@ -466,6 +490,8 @@ export function startNotes(): NotesNav {
   /** A save failed: the text stays in memory, the banner says why and a reload cannot replace it. A late failure of the editor's save reopens the editor of the note shown, without taking focus from elsewhere. */
   function keepDraft(draft: Draft | null, fromEditor: boolean): void {
     if (!draft) return
+    // A note that is gone gets a new one: it keeps the title in the field.
+    if (draft.gone && editing?.id === draft.id && editing.title.value) drafts.setTitle(draft.id, editing.title.value)
     showAlert()
     if (draft.gone) {
       // Nothing stored to show it on: the editor, if open, keeps the text; closed, it waits behind Save as new note.
@@ -488,7 +514,14 @@ export function startNotes(): NotesNav {
     const kept = banner.draft
     if (drafts.busy(kept.id)) return
     // The pending save would only send older text over this.
-    if (editing?.id === kept.id) clearTimeout(editing.timer)
+    if (editing?.id === kept.id) {
+      clearTimeout(editing.timer)
+      const value = editing.title.value
+      if (value !== editing.sentTitle || (kept.gone && value)) {
+        drafts.setTitle(kept.id, value)
+        editing.sentTitle = value
+      }
+    }
     const before = shownAlert
     const running = retryDraft(drafts, kept, () => (editing?.id === kept.id ? editing.area.value : null), (method, input) => orca.plugin.request(method, input))
     showAlert()
@@ -514,18 +547,21 @@ export function startNotes(): NotesNav {
       case 'added': {
         // The editor of the deleted note has done its job: its text is the new note now, and text typed meanwhile follows on it.
         const typing = editing?.id === kept.id && document.activeElement === editing.area
+        const titling = editing?.id === kept.id && document.activeElement === editing.title
         if (editing?.id === kept.id) {
           clearTimeout(editing.timer)
           editing = null
         }
         notes = [outcome.note, ...notes.filter((n) => n.id !== outcome.note.id)]
         openNote(outcome.note.id)
-        if (outcome.follow !== null) {
-          send(outcome.note.id, outcome.follow, true)
+        if (outcome.follow !== null || outcome.followTitle !== undefined) {
+          if (outcome.followTitle !== undefined) drafts.setTitle(outcome.note.id, outcome.followTitle)
+          send(outcome.note.id, outcome.follow ?? outcome.note.body, true)
           render()
         }
         const opened = current()
-        if (typing && opened) openEditor(opened, null)
+        if ((typing || titling) && opened) openEditor(opened, null)
+        if (titling) editing?.title.focus()
         return
       }
     }
@@ -551,6 +587,15 @@ export function startNotes(): NotesNav {
     area.value = note.body
     area.placeholder = 'Write in markdown…'
     area.setAttribute('aria-label', 'Note')
+    const title = document.createElement('input')
+    title.type = 'text'
+    title.className = 'note-title-input'
+    title.maxLength = TITLE_MAX
+    title.value = handTitle(note)
+    title.setAttribute('aria-label', 'Note title')
+    title.autocomplete = 'off'
+    const stats = document.createElement('p')
+    stats.className = 'note-stats'
     // The size line is seen, not read: the live region next to it says it only when the level changes (not at every KB).
     const limit = document.createElement('div')
     limit.className = 'notes-limit'
@@ -560,13 +605,18 @@ export function startNotes(): NotesNav {
     live.setAttribute('role', 'status')
     live.setAttribute('aria-live', 'polite')
     view.replaceWith(area)
-    area.after(limit)
+    // The view's count and hand-set heading give way to the editor's own.
+    body.querySelectorAll('.note-view > .note-stats, .note-view > .note-title').forEach((el) => el.remove())
+    area.before(title)
+    area.after(stats)
+    stats.after(limit)
     limit.after(live)
     // A note already near or over the limit says so as it opens.
     const size = limitOf(area.value)
     limit.textContent = size.message
     live.textContent = size.message
-    editing = { id: note.id, area, limit, live, level: size.level, prev: area.value }
+    editing = { id: note.id, area, title, sentTitle: title.value, stats, limit, live, level: size.level, prev: area.value }
+    paintStats()
     fit(area)
     if (focus) area.focus({ preventScroll: true })
     const at = line === null ? area.value.length : lineEndOffset(area.value, line)
@@ -578,13 +628,28 @@ export function startNotes(): NotesNav {
     area.style.height = `${area.scrollHeight}px`
   }
 
-  /** Saves and shows the note again; a note left empty is removed, and the bars come back. A failed save keeps its draft, not the editor. */
+  /** The count line and the title field's hint (the title the text gives). Not a live region: it is not read while typing. */
+  function paintStats(): void {
+    if (!editing) return
+    const { area, title, stats } = editing
+    stats.textContent = statsLine(area.value)
+    title.placeholder = area.value.trim() ? titleOf(area.value) : 'Title'
+  }
+
+  function statsSoon(): void {
+    if (!editing) return
+    clearTimeout(editing.statsTimer)
+    editing.statsTimer = setTimeout(paintStats, STATS_MS)
+  }
+
+  /** Saves and shows the note again; a note left empty (no text, no title of its own) is removed, and the bars come back. A failed save keeps its draft, not the editor. */
   function closeEditor(): void {
     if (!editing) return
     save()
-    const { id, area } = editing
+    const { id, area, title, statsTimer } = editing
+    clearTimeout(statsTimer)
     editing = null
-    if (!area.value.trim() && notes.some((n) => n.id === id)) {
+    if (!area.value.trim() && !title.value.trim() && notes.some((n) => n.id === id)) {
       drafts.take(id)
       notes = notes.filter((n) => n.id !== id)
       history = prune(history, exists)
@@ -622,7 +687,7 @@ export function startNotes(): NotesNav {
         ]
     await body
       .querySelector('.note-view')
-      ?.animate(frames, { duration: reduce ? 150 : 260, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' })
+      ?.animate(frames, { duration: reduce ? 150 : 260, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', fill: 'forwards' })
       .finished.catch(() => undefined)
     leaving = false
     commitRemoval()
@@ -800,6 +865,7 @@ export function startNotes(): NotesNav {
     editing.prev = step.prev
     if (!composing) paintLimit(step.cut)
     fit(area)
+    statsSoon()
     clearTimeout(editing.timer)
     if (step.save) editing.timer = setTimeout(save, SAVE_MS)
   }
@@ -814,15 +880,36 @@ export function startNotes(): NotesNav {
     if (said !== null) editing.live.textContent = said
   }
 
+  /** The title field changed: saved after the same pause as the text (not while an IME composes). */
+  function titled(composing: boolean): void {
+    if (!editing) return
+    clearTimeout(editing.timer)
+    if (!composing) editing.timer = setTimeout(save, SAVE_MS)
+  }
+
   body.addEventListener('input', (event) => {
     if (editing && event.target === editing.area) edited((event as InputEvent).isComposing === true)
+    else if (editing && event.target === editing.title) titled((event as InputEvent).isComposing === true)
   })
   body.addEventListener('compositionend', (event) => {
     if (editing && event.target === editing.area) edited(false)
+    else if (editing && event.target === editing.title) titled(false)
   })
   body.addEventListener('keydown', (event) => {
-    const area = editing?.area
-    if (!area || event.target !== area) return
+    if (!editing) return
+    const { area, title } = editing
+    if (event.target === title) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        closeEditor()
+      } else if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault()
+        area.focus({ preventScroll: true })
+      }
+      return
+    }
+    if (event.target !== area) return
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
@@ -840,7 +927,9 @@ export function startNotes(): NotesNav {
   })
   // Clicking away closes the editor; leaving the app keeps it open. A pane action closes it on click instead, so its button survives.
   body.addEventListener('focusout', (event) => {
-    if (!editing || event.target !== editing.area) return
+    if (!editing || (event.target !== editing.area && event.target !== editing.title)) return
+    // Moving between the title and the text stays in the editor.
+    if (event.relatedTarget === editing.area || event.relatedTarget === editing.title) return
     if (event.relatedTarget instanceof Element && pane.contains(event.relatedTarget) && event.relatedTarget.closest('[data-note-action]')) return
     if (document.hasFocus()) closeEditor()
     else save()

@@ -1,6 +1,7 @@
 // Pure HTML builders for the Notes pane; notes.ts wires the events (`data-note-action`).
-import { SPLIT_MAX, SPLIT_MIN, type Note } from '../notes'
+import { handTitle, SPLIT_MAX, SPLIT_MIN, type Note } from '../notes'
 import { esc, renderMarkdown } from './markdown'
+import { statsLine } from './notes-count'
 import { markHtml, noMatchHtml, snippetOf, tokensOf } from './notes-search'
 import { ago, COPY } from './view'
 
@@ -71,7 +72,7 @@ export function notesListHtml(notes: readonly Note[], last: string | null, now: 
   const tokens = tokensOf(query)
   if (!notes.length) {
     if (tokens.length) return noMatchHtml(query)
-    return `<p class="notes-empty">Paste markdown, drop a .md file, or <button type="button" data-note-action="new">start a note</button>.</p>`
+    return `<p class="notes-empty">Markdown notes kept beside your to-dos: paste some, drop a .md file, or <button type="button" data-note-action="new">start a note</button>.</p>`
   }
   const bar = (n: Note): string => {
     const snippet = snippetOf(n.body, query, n.title)
@@ -90,7 +91,10 @@ export function noteViewHtml(note: Note, now: number): string {
   const body = note.body.trim()
     ? `<div class="md note-md" data-note-action="edit" title="Click to edit">${renderMarkdown(note.body, 'note')}</div>`
     : `<button class="md-empty note-md" type="button" data-note-action="edit">Write in markdown…</button>`
-  return `<article class="note-view notes-page" data-id="${esc(note.id)}">${nav}<p class="note-dates">${noteMetaHtml(note, now)}${source}</p>${body}</article>`
+  // A derived title is the text's own first line, so only one set by hand is shown.
+  const title = handTitle(note) ? `<h2 class="note-title">${esc(note.title)}</h2>` : ''
+  const stats = note.body.trim() ? `<p class="note-stats">${statsLine(note.body)}</p>` : ''
+  return `<article class="note-view notes-page" data-id="${esc(note.id)}">${nav}${title}<p class="note-dates">${noteMetaHtml(note, now)}${source}</p>${body}${stats}</article>`
 }
 
 export const undoHtml = (): string =>

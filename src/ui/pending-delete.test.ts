@@ -235,8 +235,8 @@ test('a held edit is no delete: nothing is told', () => {
 
 test('app: the worker is told of every held delete and of each one let go', async () => {
   const app = await readFile('src/ui/app.ts', 'utf8')
-  assert.match(app, /held: \(ids\) => tellRunner\('runs\.deleting', ids\)/)
-  assert.match(app, /freed: \(ids\) => tellRunner\('runs\.kept', ids\)/)
+  assert.match(app, /held: \(ids, tick\) => tellRunner\(tick \? 'runs\.ticking' : 'runs\.deleting', ids\)/)
+  assert.match(app, /freed: \(ids, tick\) => tellRunner\(tick \? 'runs\.unticked' : 'runs\.kept', ids\)/)
   // Not through `run`: its success clears the error bar, and with it what the delete itself just said.
   const tell = app.slice(app.indexOf('const tellRunner'), app.indexOf('const deletion = pendingDelete'))
   assert.match(tell, /orca\.plugin\.request\(type, \{ ids \}\)\.catch\(/)

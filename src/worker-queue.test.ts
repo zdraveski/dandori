@@ -51,6 +51,11 @@ async function mount(storage: Record<string, unknown> = {}, reports = true, sett
       results: {
         'workspace.list': WORKSPACES,
         'project.list': PROJECTS,
+        // Read only after a failed turn: a reset two hours ahead of the clock.
+        'terminal.read': () => {
+          const hour = new Date(Date.now() + 2 * 3_600_000).getHours()
+          return { lines: [`You've hit your session limit · resets ${hour % 12 || 12}${hour < 12 ? 'am' : 'pm'}`], truncated: false }
+        },
         'agents.list': () => ({ agents: Object.entries(agents).map(([terminalId, state]) => ({ terminalId, state, title: 'Claude', agent: 'claude', stateStartedAt: 1 })) }),
         'workspace.create': () => {
           if (refuse) throw hostError('action_failed', 'no such agent')
@@ -82,6 +87,31 @@ async function until(done: () => boolean, what: string, ms = 4000): Promise<void
     await pause(20)
   }
 }
+
+/** What the palette commands answered with; the queue's own notices have another title. */
+const replies = (): string[] => (worker!.host.callsOf('notifications.show') as { title: string; body: string }[]).filter((n) => n.title === 'Dandori').map((n) => n.body)
+
+test('two presses of Start the queue start it once', async () => {
+  refuse = false
+  agents = {}
+  await mount()
+  const [a] = await addTodos('One')
+  await worker!.request('queue.add', { id: a.id, agent: 'claude' })
+  await Promise.all([worker!.command('kanso.startQueue'), worker!.command('kanso.startQueue')])
+  assert.deepEqual(replies().sort(), ['Queue started, 1 waiting', 'The queue is already running'])
+  await until(() => creates() === 1, 'one agent')
+  assert.equal(queue().limit, 2)
+})
+
+test('Start the queue says why it cannot start, and stays off', async () => {
+  await mount({}, false)
+  const [a] = await addTodos('One')
+  await worker!.request('queue.add', { id: a.id, agent: 'claude' })
+  await worker!.command('kanso.startQueue')
+  assert.deepEqual(replies(), ['turn on Agent reports in Settings'])
+  assert.equal(queue().on, false)
+  assert.equal(creates(), 0)
+})
 
 test('the queue runs two at once, and the next when one reports done', async () => {
   refuse = false
@@ -213,6 +243,43 @@ test('a to-do set to start after its blocker starts once you tick the blocker', 
   assert.equal(queue().after.length, 0)
 })
 
+test('the queue starts nothing on a to-do whose tick is held, nor between that and the save', async () => {
+  refuse = false
+  agents = {}
+  await mount()
+  const [a] = await addTodos('One')
+  await worker!.request('queue.add', { id: a.id, agent: 'claude' })
+  await worker!.request('runs.ticking', { ids: [a.id] })
+  await worker!.request('queue.start', {})
+  await pause()
+  assert.equal(creates(), 0)
+  assert.deepEqual(queue().items.map((x) => x.id), [a.id], 'it keeps its place')
+  await worker!.request('todos.update', { id: a.id, status: 'done', ticked: true })
+  await until(() => queue().items.length === 0, 'the done to-do to leave the queue')
+  assert.equal(creates(), 0)
+  // The save ended the hold: unticked and queued again, it starts.
+  await worker!.request('todos.update', { id: a.id, status: 'ready' })
+  await worker!.request('queue.add', { id: a.id, agent: 'claude' })
+  await worker!.request('queue.start', {})
+  await until(() => creates() === 1, 'the start')
+})
+
+test('an undone tick, and a tick dropped into Done, both let go of the to-do', async () => {
+  refuse = false
+  agents = {}
+  await mount()
+  const [a, b] = await addTodos('One', 'Two')
+  await worker!.request('queue.add', { id: a.id, agent: 'claude' })
+  await worker!.request('queue.add', { id: b.id, agent: 'claude' })
+  await worker!.request('runs.ticking', { ids: [a.id] })
+  await worker!.request('runs.ticking', { ids: [b.id] })
+  await worker!.request('todos.move', { id: b.id, status: 'done', beforeId: null, ticked: true })
+  await worker!.request('todos.update', { id: b.id, status: 'ready' })
+  await worker!.request('runs.unticked', { ids: [a.id] })
+  await worker!.request('queue.start', {})
+  await until(() => creates() === 2, 'both starts')
+})
+
 test('deleting the blocker starts nothing', async () => {
   const [a] = await waiting()
   await worker!.request('todos.bulk', { ids: [a.id], delete: true })
@@ -274,4 +341,22 @@ test('start-after takes the blocker’s newest branch', async () => {
   } finally {
     WORKSPACES.workspaces.pop()
   }
+})
+
+test('a usage limit pauses the queue and, switched on, stores when it resumes', async () => {
+  refuse = false
+  agents = {}
+  await mount({}, true, { 'queue.resume': true })
+  const todos = await addTodos('One', 'Two', 'Three')
+  for (const t of todos) await worker!.request('queue.add', { id: t.id, agent: 'claude' })
+  await worker!.request('queue.start', {})
+  await until(() => creates() === 2, 'two agents')
+  agents.term_1 = 'done'
+  const state = { state: 'done' as const, stateStartedAt: 1, outcome: 'failure' as const }
+  await worker!.emit('agent.status.changed', { workspaceId: 'wt_1', paneKey: 'p', terminalId: 'term_1', state: 'done', receivedAt: 1, mainAgent: state })
+  await until(() => !queue().on, 'the pause')
+  assert.equal(queue().why, 'an agent hit its usage limit')
+  await until(() => typeof worker!.host.data().storage['queue.resume'] === 'number', 'the planned resume')
+  await worker!.request('queue.pause', {})
+  assert.equal(worker!.host.data().storage['queue.resume'], null)
 })

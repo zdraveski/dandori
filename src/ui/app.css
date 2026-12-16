@@ -42,14 +42,14 @@
   --dur-3: 260ms;
   --dur-4: 380ms;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  /* For exits. An ease-out on purpose: an ease-in starts slowly, which reads as lag. */
+  --ease-in: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
-  /* A damped spring that overshoots by about 4% and settles: for what arrives (a tick, a dropped card, a menu, the tab pill). Set below
+  /* A damped spring that overshoots by about 4% and settles: for what arrives (a tick, a dropped card, the tab pill). Set below
      where linear() is read; until then the ease-out curve. */
   --ease-spring: cubic-bezier(0.2, 0.8, 0.2, 1);
   /* A lifted item's shadow: a dragged card, a row on its way to Done. */
   --lift-shadow: 0 12px 28px -8px rgba(16, 17, 20, 0.28), 0 2px 6px rgba(16, 17, 20, 0.08);
-  --sheen: rgba(255, 255, 255, 0.6);
   color-scheme: light;
 }
 
@@ -104,7 +104,6 @@ html.dark[data-appearance='auto'] {
   --notes-edge: 0 -6px 14px -10px rgba(1, 4, 9, 0.6);
   --done: #3fb950;
   --lift-shadow: 0 14px 32px -8px rgba(1, 4, 9, 0.7), 0 2px 6px rgba(1, 4, 9, 0.4);
-  --sheen: rgba(255, 255, 255, 0.28);
   color-scheme: dark;
 }
 
@@ -428,10 +427,31 @@ input[type='search']::-webkit-search-cancel-button {
   margin: 14px 0 6px;
 }
 
+/* Its four menus take a second line rather than clip; kept to the right, where the lists that open leftwards have room. */
 .toolbar .priority-menu {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
   margin-left: auto;
+}
+
+/* Narrow: a list beside its own button would run off the panel, so each opens from the line's right edge, below it. */
+@media (max-width: 360px) {
+  .toolbar .priority-menu {
+    position: relative;
+  }
+
+  .toolbar .priority-menu .menu {
+    position: static;
+  }
+
+  .toolbar .priority-menu .menu-list {
+    right: 0;
+    left: auto;
+    max-width: min(260px, calc(100vw - 28px));
+    transform-origin: top right;
+  }
 }
 
 /* Board layout: the toolbar holds only the priority filter. */
@@ -578,6 +598,53 @@ html.dark[data-appearance='auto'] .menu-list {
   transform-origin: top left;
 }
 
+/* Views: an icon at the end of the filter line. */
+.views-menu {
+  position: relative;
+}
+
+.views-menu .menu-button {
+  padding: 0 6px;
+}
+
+.views-menu .menu-chevron {
+  display: none;
+}
+
+.views-icon {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+
+.views-menu.is-on .views-icon {
+  fill: currentColor;
+}
+
+.views-menu .menu-list {
+  right: 0;
+  left: auto;
+  max-width: min(260px, calc(100vw - 24px));
+  transform-origin: top right;
+}
+
+.view-note {
+  flex-wrap: wrap;
+}
+
+.view-name {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.view-note-actions {
+  display: inline-flex;
+  gap: 8px;
+}
+
 .menu-group {
   padding: 8px 8px 4px;
   color: var(--text-3);
@@ -714,6 +781,25 @@ html.dark[data-appearance='auto'] .menu-list {
 
 .row:hover {
   background: var(--hover);
+}
+
+/* A line between the link chips and the ref, only where a ref follows (the plugin links may sit between). */
+.row > .row-kin:has(~ .row-ref) {
+  padding-inline-end: 8px;
+  border-inline-end: 1px solid var(--border);
+}
+
+/* The unset-priority dash waits for the row: it keeps its slot and its place in the tab order. Without hover it always shows. */
+@media (hover: hover) {
+  .row > .prio .menu-button:has(> .chip-none) {
+    opacity: 0;
+  }
+
+  .row:hover > .prio .menu-button,
+  .row:focus-within > .prio .menu-button,
+  .row > .prio .menu-button[aria-expanded='true'] {
+    opacity: 1;
+  }
 }
 
 /* Checklist items in descriptions and notes. */
@@ -1861,7 +1947,7 @@ html.dark[data-appearance='auto'] [data-color] {
   width: 100%;
   padding: 4px 6px;
   border-radius: var(--radius);
-  line-height: 1.55;
+  line-height: 1.6;
   /* Long links and words wrap, so nothing scrolls sideways. */
   overflow-wrap: anywhere;
   text-align: left;
@@ -1924,15 +2010,72 @@ html.dark[data-appearance='auto'] [data-color] {
 .md pre,
 .md blockquote,
 .md-list {
-  margin: 0 0 6px;
+  margin: 0 0 10px;
 }
 
-.md-h {
+/* A heading stands off what is above it and sits close to what it heads. */
+.md .md-h {
+  margin: 16px 0 6px;
   font-weight: 600;
+}
+
+.md > .md-h:first-child {
+  margin-top: 0;
 }
 
 .md-h1 {
   font-size: 15px;
+}
+
+.md-h2 {
+  font-size: 14px;
+}
+
+/* Each written line is an entry of its own; a dense one of a to-do's notes shows as points (points.ts). */
+.md-line,
+.md-point {
+  display: block;
+}
+
+.md-line + .md-line {
+  margin-top: 12px;
+}
+
+.md-point {
+  position: relative;
+  padding-left: 12px;
+}
+
+.md-point + .md-point {
+  margin-top: 4px;
+}
+
+.md-point::before {
+  content: '';
+  position: absolute;
+  top: calc(0.8em - 2px);
+  left: 1px;
+  /* Borders, not a background or a shadow: forced colours keep them. */
+  border: 2px solid var(--box);
+  border-radius: 50%;
+}
+
+.md-label {
+  font-weight: 600;
+}
+
+.md-line.is-needs {
+  padding-left: 6px;
+  border-left: 2px solid var(--waiting);
+}
+
+.md-line.is-needs > .md-label,
+.md-line.is-needs > .md-point:first-child > .md-label {
+  color: var(--waiting-ink);
+}
+
+.md-line.is-answered {
+  color: var(--text-2);
 }
 
 .md-list {
@@ -1940,7 +2083,7 @@ html.dark[data-appearance='auto'] [data-color] {
 }
 
 .md-list li {
-  margin: 2px 0;
+  margin: 4px 0;
 }
 
 .md-list .d1 { margin-left: 16px; }
@@ -2035,7 +2178,7 @@ html.dark[data-appearance='auto'] [data-color] {
   background: var(--hover);
   color: var(--text);
   font: inherit;
-  line-height: 1.55;
+  line-height: 1.6;
   caret-color: var(--accent);
 }
 
@@ -2045,7 +2188,7 @@ html.dark[data-appearance='auto'] [data-color] {
 
 @media (prefers-reduced-motion: no-preference) {
   .drawer:not([hidden]) {
-    animation: drawer-in var(--dur-4) var(--ease-out);
+    animation: drawer-in var(--dur-3) var(--ease-out);
   }
 
   .scrim:not([hidden]) {
@@ -2129,21 +2272,7 @@ html.dark[data-appearance='auto'] [data-color] {
     transform: scale(0.9);
   }
 
-  /* Cards lift a pixel under the pointer and press back down. */
-  .card {
-    transition:
-      border-color var(--dur-1),
-      background-color var(--dur-1),
-      box-shadow var(--dur-2) var(--ease-out),
-      transform var(--dur-2) var(--ease-out),
-      opacity var(--dur-2);
-  }
-
-  .card:hover:not(.is-dragging):not(:focus-visible) {
-    transform: translateY(-1px);
-    box-shadow: 0 6px 16px -8px rgba(16, 17, 20, 0.22);
-  }
-
+  /* A card dips under a press. */
   .card:active:not(.is-dragging) {
     transform: scale(0.99);
     transition-duration: var(--dur-1);
@@ -2184,15 +2313,6 @@ html.dark[data-appearance='auto'] [data-color] {
     border-radius: inherit;
     background: var(--doing);
     animation: agent-ripple 1.8s var(--ease-out) infinite;
-  }
-
-  /* More done: a sheen sweeps the progress bar once (flip.ts growBar). */
-  .bar.is-rising::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(90deg, transparent, var(--sheen), transparent);
-    animation: bar-sheen 900ms var(--ease-in-out) both;
   }
 
   .title-text,
@@ -2267,7 +2387,7 @@ html.dark[data-appearance='auto'] [data-color] {
     --land-bg: var(--bg);
     position: relative;
     z-index: 1;
-    animation: land-glow calc(var(--dur-4) * 2) var(--ease-out);
+    animation: land-glow 500ms var(--ease-out);
   }
 
   .is-landing.is-done {
@@ -2280,7 +2400,7 @@ html.dark[data-appearance='auto'] [data-color] {
 
   /* A wait just cleared: the row glows once. */
   .is-freed {
-    animation: freed-glow 900ms var(--ease-out);
+    animation: freed-glow 500ms var(--ease-out);
   }
 
   /* A row new since the last draw (Agents now) slides in. */
@@ -2296,7 +2416,7 @@ html.dark[data-appearance='auto'] [data-color] {
 
   .error:not([hidden]) {
     transform-origin: top center;
-    animation: drop-in var(--dur-3) var(--ease-spring);
+    animation: drop-in var(--dur-3) var(--ease-out);
   }
 
   /* The board's banner sits at the bottom, so it rises in instead. */
@@ -2420,16 +2540,6 @@ html.dark[data-appearance='auto'] [data-color] {
   to {
     opacity: 0;
     transform: scale(2.8);
-  }
-}
-
-@keyframes bar-sheen {
-  from {
-    transform: translateX(-100%);
-  }
-
-  to {
-    transform: translateX(100%);
   }
 }
 
@@ -2743,7 +2853,8 @@ html.dark[data-appearance='auto'] [data-color] {
   cursor: pointer;
   transition:
     border-color var(--dur-1),
-    background-color var(--dur-1);
+    background-color var(--dur-1),
+    transform 140ms var(--ease-out);
 }
 
 .card:hover {
@@ -3173,6 +3284,12 @@ html.dark[data-appearance='auto'] [data-color] {
 
 .session-open {
   flex: none;
+}
+
+/* Under the sessions, as wide as its text. */
+.session-checks {
+  align-self: flex-start;
+  justify-self: start;
 }
 
 .session-open:hover {
@@ -4027,7 +4144,15 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 .d-reply-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  align-self: stretch;
+  gap: 4px;
+}
+
+/* Outlined and stretched, so each line of quick replies is full whatever wraps. */
+.d-reply-chips > .reply-chip {
+  flex: 1 1 auto;
+  justify-content: center;
+  border: 1px solid var(--border);
 }
 
 .agent-reviewer,
@@ -4081,6 +4206,20 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   overflow: visible;
   overflow-wrap: anywhere;
   white-space: normal;
+}
+
+/* With a resume planned: the buttons on the first line, what it says on its own. */
+.queue-head.is-resuming {
+  flex-wrap: wrap;
+}
+
+.queue-head.is-resuming .queue-state {
+  order: 1;
+  flex-basis: 100%;
+}
+
+.queue-head.is-resuming .sec-head {
+  margin-right: auto;
 }
 
 /* The fold button shares its line with the state and Start or Pause. */
@@ -4245,10 +4384,51 @@ button.sec-more:hover {
   white-space: nowrap;
 }
 
+/* Its own line; "too long" is told by its words and weight, not by colour. */
+.ag-work {
+  grid-column: 2 / -1;
+  color: var(--text-3);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-work.is-long {
+  color: var(--text);
+  font-weight: 600;
+}
+
 .ag-tool {
   grid-column: 2 / -1;
   color: var(--text-3);
   font-size: 11px;
+}
+
+/* Not on a to-do: the agent's row, then its button. */
+.lo-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.lo-make {
+  min-height: 24px;
+  padding: 2px 6px;
+  border: 1px solid var(--text-3);
+  border-radius: 6px;
+  color: var(--text-2);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.lo-make:hover {
+  color: var(--accent);
+}
+
+@media (forced-colors: active) {
+  .lo-make {
+    border-color: ButtonText;
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -4477,6 +4657,10 @@ body.has-notes .split-top {
 
 .note-pin {
   flex: none;
+}
+
+/* Only beside a list row: in the open note Pin lines up with Copy and Delete. */
+.note-line > .note-pin {
   margin-top: 6px;
 }
 
@@ -4574,6 +4758,48 @@ body.has-notes .split-top {
   line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.note-title {
+  margin: 0 0 4px;
+  font-size: 16px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+/* The title field sits above the text, with the editor's look. */
+.note-title-input {
+  display: block;
+  width: calc(100% + 12px);
+  min-width: 0;
+  margin: 0 -6px 6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--hover);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.note-title-input::placeholder {
+  color: var(--text-3);
+}
+
+/* Words and characters, under the text. */
+.note-stats {
+  margin: 8px 0 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+@media (forced-colors: active) {
+  .note-title-input,
+  .notes .note-editor {
+    border: 1px solid CanvasText;
+  }
 }
 
 /* Rendered text and its editor sit at the same place: the 6px padding is pulled back into the inset. */
@@ -4731,6 +4957,8 @@ body.has-notes .split-top {
   margin: 4px 0;
   color: var(--text-3);
   font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .notes-empty button {
@@ -4865,7 +5093,9 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   }
 
   .md-copy {
-    transition: opacity var(--dur-1) var(--ease-out);
+    transition:
+      opacity var(--dur-1) var(--ease-out),
+      transform 140ms var(--ease-out);
   }
 
   /* The toast rises on the spring; notes.ts fades a copy down and out when it goes. */
@@ -4897,6 +5127,82 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 /* The header's gear: a 24-unit drawing, stroked like the 16-unit icons. */
 .icon-btn .gear {
   stroke-width: 2.25;
+}
+
+/* Standup report */
+
+.report {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+
+.report .tab[aria-pressed='true'] {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.report-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  justify-self: stretch;
+}
+
+.report-nav .icon-btn[aria-disabled='true'] {
+  opacity: 0.35;
+}
+
+.report-period {
+  flex: 1;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.report-hint,
+.report-empty {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.report-list {
+  justify-self: stretch;
+}
+
+.report-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.report-project {
+  display: flex;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  gap: 6px;
+  margin: 8px 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.report-project .n {
+  color: var(--text-2);
+  font-weight: 400;
+}
+
+@media (forced-colors: active) {
+  .report .tab[aria-pressed='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .report-nav .icon-btn[aria-disabled='true'] {
+    opacity: 1;
+    color: GrayText;
+  }
 }
 
 /* Pages: Settings and Manage projects, where the details show */
@@ -6235,6 +6541,36 @@ html.dark[data-appearance='auto'] .segmented::before {
   background: var(--hover);
 }
 
+/* The same dip under a press as the other buttons. It comes after their own rules, so these transitions are the ones used. */
+@media (prefers-reduced-motion: no-preference) {
+  .segment:active,
+  .setting-link:active,
+  .md-copy:active,
+  .promote:active {
+    transform: scale(0.97);
+  }
+
+  /* A full-width row: the same share of its size would move it much further. */
+  .setting-link:active {
+    transform: scale(0.99);
+  }
+
+  .segment,
+  .setting-link {
+    transition:
+      background-color var(--dur-1),
+      color var(--dur-2),
+      opacity var(--dur-1),
+      transform 140ms var(--ease-out);
+  }
+
+  .promote {
+    transition:
+      opacity 0.12s ease,
+      transform 140ms var(--ease-out);
+  }
+}
+
 /* Settings: a two-choice control with longer labels; it moves under its text when narrow. */
 .setting:has(.segmented.is-wide) {
   flex-wrap: wrap;
@@ -6543,11 +6879,321 @@ html.dark[data-appearance='auto'] .segmented::before {
   }
 }
 
+/* The to-do's details: one label column, one left edge for every value (a box starts on it, its text 8px in), one row height,
+   and a rule between the groups. The groups are the to-do's state, its schedule, where it belongs, its links, its agent and its
+   dates. These come last and are scoped to .props, over the looser rules above. */
+.props {
+  --label-col: 80px;
+  --row: 30px;
+  container-type: inline-size;
+  /* The container makes its own stacking context: keep its menus over what follows. */
+  position: relative;
+  z-index: 1;
+}
+
+.props .prop {
+  grid-template-columns: var(--label-col) minmax(0, 1fr);
+  align-items: start;
+  min-height: var(--row);
+}
+
+.props .prop[hidden] {
+  display: none;
+}
+
+/* The label sits on the first line of its value, however many lines the value takes. */
+.props .prop-name,
+.props .prop-top .prop-name,
+.props .prop:has(.file-actions) .prop-name {
+  padding: 0;
+  line-height: var(--row);
+}
+
+.props .prop-value {
+  min-height: var(--row);
+  padding-block: 0;
+}
+
+/* Chips: equal columns, so a second line reads as a grid and lines up with the row above and below. */
+.props .chips {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  justify-content: start;
+  justify-items: start;
+  align-content: center;
+  gap: 4px;
+  padding-block: 3px;
+}
+
+.props .chips .chip {
+  max-width: 100%;
+  padding: 0 8px;
+}
+
+/* Four priorities are one line. */
+.props #d-priority {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.props .due-edit {
+  gap: 2px 6px;
+}
+
+.props .due-edit .chips {
+  flex: 1 0 100%;
+}
+
+.props #d-repeat-custom {
+  width: 100%;
+  max-width: 160px;
+}
+
+/* Every field and button: its box on the value edge, its text 8px in. */
+.props .tag-add,
+.props .folder-input,
+.props .project-input,
+.props .parent-input {
+  height: 26px;
+  margin: 2px 0;
+  padding: 0 8px;
+  border-radius: var(--radius);
+}
+
+.props .due-edit .folder-input,
+.props .wait-field .folder-input {
+  flex: 1 1 140px;
+  width: auto;
+  min-width: 0;
+  max-width: 200px;
+}
+
+.props .link-item {
+  padding-left: 8px;
+}
+
+.props .tag-add:hover,
+.props .tag-add:focus {
+  background: var(--hover);
+}
+
+.props .text-btn,
+.props .wait-clear,
+.props .agent-handoff {
+  margin-left: 0;
+}
+
+.props .agent-empty,
+.props .muted,
+.props .agent-worktree-why,
+.props .agent-split-why,
+.props .agent-folder,
+.props .prop > .prop-value > .error {
+  padding-left: 8px;
+}
+
+.props .muted,
+.props .agent-empty {
+  line-height: var(--row);
+  padding-block: 0;
+}
+
+/* Until and After are labels of the label column too, so their fields keep the value edge. */
+.props .wait-edit {
+  padding: 0;
+  gap: 0;
+}
+
+.props .wait-field {
+  position: relative;
+  gap: 0;
+  min-height: var(--row);
+}
+
+.props .wait-name {
+  position: absolute;
+  right: 100%;
+  box-sizing: border-box;
+  width: var(--label-col);
+  padding-left: 12px;
+  line-height: var(--row);
+}
+
+.props #d-project-dot {
+  display: flex;
+  padding-left: 8px;
+}
+
+.props .project-edit {
+  gap: 0;
+}
+
+.props .project-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.props #d-project-dot:empty {
+  display: none;
+}
+
+.props #d-project-dot:not(:empty) + .project-input {
+  padding-left: 0;
+}
+
+.props .parent-link {
+  min-height: 26px;
+  align-items: center;
+  margin-left: 0;
+  padding: 0 8px;
+}
+
+.props .parent-edit .label-x {
+  margin-left: auto;
+}
+
+/* An empty list takes no gap before its field. */
+.props .labels:empty,
+.props .links:empty {
+  display: none;
+}
+
+.props .labels-edit,
+.props .links-edit {
+  align-content: center;
+  gap: 4px 6px;
+}
+
+.props .link-add {
+  flex: 1 1 100%;
+  width: 100%;
+}
+
+.props .agent-edit {
+  padding: 2px 0;
+  gap: 8px;
+}
+
+.props .agent-empty {
+  line-height: 26px;
+}
+
+.props .agent-worktree-row {
+  margin-top: -4px;
+}
+
+.props .agent-actions > .link-pick {
+  flex-basis: 100%;
+}
+
+.props .agent-folder {
+  margin: 0;
+}
+
+.props #d-palette:not(:empty),
+.props .d-prompt,
+.props .d-reply {
+  margin-left: var(--label-col);
+}
+
+.props .d-prompt summary {
+  padding-left: 8px;
+  line-height: var(--row);
+}
+
+/* A rule above each group. */
+.props #d-due-row,
+.props .prop:has(> .project-edit),
+.props .prop:has(> .links-edit),
+.props .prop:has(> .agent-edit),
+.props #d-dates {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+/* Wide enough for five chips in one line: the statuses, and the repeat rules unless a counted one adds a sixth. */
+@container (min-width: 384px) {
+  .props #d-status,
+  .props #d-repeat:not(:has(> :nth-child(6))) {
+    display: flex;
+    flex-wrap: nowrap;
+  }
+}
+
+/* Too narrow for a label column: each label sits over its value, and the values take the whole width. */
+@container (max-width: 309px) {
+  .props .prop {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 0;
+  }
+
+  .props .prop-name,
+  .props .prop-top .prop-name,
+  .props .prop:has(.file-actions) .prop-name {
+    line-height: 22px;
+  }
+
+  .props .wait-name {
+    position: static;
+    width: 44px;
+    padding-left: 8px;
+  }
+
+  .props #d-palette:not(:empty),
+  .props .d-prompt,
+  .props .d-reply {
+    margin-left: 0;
+  }
+
+  /* Its boxes stay on the labels' edge. */
+  .props .prop-value {
+    margin-left: 0;
+  }
+}
+
+/*
+ * Beside the label column: a bordered control's edge sits where plain value text starts, 8px in. Borderless buttons stay on the
+ * value edge, so their own text starts there too. Send to running agent stays: 8px in, it pushes Copy for agent off its line at 420px.
+ */
+@container (min-width: 310px) {
+  .props .labels-edit .labels {
+    max-width: calc(100% - 8px);
+    margin-left: 8px;
+  }
+
+  .props .agent-start {
+    padding-left: 8px;
+  }
+
+  .props .agent-actions {
+    padding-left: 8px;
+  }
+
+  .props .agent-actions > .link-pick {
+    margin-left: -8px;
+  }
+
+  .props .d-reply {
+    margin-left: calc(var(--label-col) + 8px);
+  }
+
+  .props .d-reply > [data-action='reply-send'] {
+    margin-left: -8px;
+  }
+}
+
 /*
  * Forced colours (Windows High Contrast) replace author backgrounds with the page's: what a state is told by a fill alone takes a
  * system colour here. Last in the file, so it wins over the rules above.
  */
 @media (forced-colors: active) {
+  .views-menu.is-on .menu-button {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+
   .menu-item.is-active {
     outline: 2px solid Highlight;
     outline-offset: -2px;

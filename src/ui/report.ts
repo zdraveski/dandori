@@ -1,0 +1,109 @@
+// The Standup report: what was done in one day or week, from the to-dos still stored (doneAt, doneBy). Cleared or deleted ones are gone.
+import type { Todo } from '../model'
+import { esc } from './markdown'
+import { CHECK_ICON, COPY, copyButton, doneBetween, type Copied } from './view'
+
+export type Span = 'day' | 'week'
+export type Period = { start: number; end: number }
+export type Report = { todos: readonly Todo[]; span: Span; offset: number; now: number; scope: string; copied: Copied }
+
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const NOTE = 'Deleted to-dos, including those removed by Clear done, are not included.'
+const NO_PROJECT = 'No project'
+
+/**
+ * The local calendar day, or the week from Monday, `offset` periods from the one holding `now`. Counted in dates, not hours,
+ * so a day of 23 or 25 hours at a clock change still ends at midnight.
+ */
+export function periodOf(span: Span, offset: number, now: number): Period {
+  const d = new Date(now)
+  const first = span === 'day' ? d.getDate() + offset : d.getDate() - ((d.getDay() + 6) % 7) + offset * 7
+  const midnight = (date: number): number => new Date(d.getFullYear(), d.getMonth(), date).getTime()
+  return { start: midnight(first), end: midnight(first + (span === 'day' ? 1 : 7)) }
+}
+
+const dayMonth = (d: Date): string => `${d.getDate()} ${MONTHS[d.getMonth()]}`
+
+export function periodLabel(span: Span, offset: number, now: number): string {
+  const { start, end } = periodOf(span, offset, now)
+  const from = new Date(start)
+  if (span === 'day') {
+    const name = offset === 0 ? 'Today, ' : offset === -1 ? 'Yesterday, ' : ''
+    return `${name}${DAYS[from.getDay()]} ${dayMonth(from)} ${from.getFullYear()}`
+  }
+  const last = new Date(end - 1)
+  const name = offset === 0 ? 'This week, ' : offset === -1 ? 'Last week, ' : ''
+  const year = from.getFullYear() === last.getFullYear() ? '' : ` ${from.getFullYear()}`
+  return `${name}${dayMonth(from)}${year} – ${dayMonth(last)} ${last.getFullYear()}`
+}
+
+export type Group = { name: string; todos: Todo[] }
+
+/** By project, its name's case aside, in name order; those with none come last. */
+export function byProject(todos: readonly Todo[]): Group[] {
+  const groups = new Map<string, Group>()
+  for (const t of todos) {
+    const key = t.project?.toLowerCase() ?? ''
+    const group = groups.get(key) ?? { name: t.project ?? NO_PROJECT, todos: [] }
+    group.todos.push(t)
+    groups.set(key, group)
+  }
+  return [...groups].sort(([a], [b]) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b))).map(([, group]) => group)
+}
+
+/**
+ * Text as one line of markdown that stays text: no links (bare ones too), HTML, entities, mentions or emphasis, and nothing
+ * at its start that would open a list or a rule.
+ */
+export const escapeMarkdown = (text: string): string =>
+  text
+    .replace(/[\s\u0000-\u001f\u007f]+/g, ' ')
+    .trim()
+    .replace(/[\\`*_[\]<>#|~&@]|!(?=\[)/g, '\\$&')
+    .replace(/:\/\//g, '\\://')
+    .replace(/www\./gi, (www) => `${www.slice(0, -1)}\\.`)
+    .replace(/^[-+=]/, '\\$&')
+    .replace(/^(\d+)([.)])/, '$1\\$2')
+
+export function reportMarkdown(todos: readonly Todo[], span: Span, offset: number, now: number, scope: string): string {
+  const { start, end } = periodOf(span, offset, now)
+  const line = (t: Todo): string => {
+    const about = [span === 'week' ? DAYS[new Date(t.doneAt ?? start).getDay()] : '', escapeMarkdown(t.doneBy ?? '')].filter(Boolean).join(', ')
+    return `- ${t.ref ? `${t.ref} ` : ''}${escapeMarkdown(t.title)}${about ? ` (${about})` : ''}`
+  }
+  const groups = byProject(doneBetween(todos, start, end)).map((g) => [`### ${escapeMarkdown(g.name)}`, ...g.todos.map(line)].join('\n'))
+  return `${[`**Done: ${periodLabel(span, offset, now)}** (${escapeMarkdown(scope)})`, ...(groups.length ? groups : ['Nothing done.']), `_${NOTE}_`].join('\n\n')}\n`
+}
+
+const arrow = (path: string): string => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${path}"/></svg>`
+const PREVIOUS_ICON = arrow('M10 3.5 5.5 8l4.5 4.5')
+const NEXT_ICON = arrow('M6 3.5 10.5 8 6 12.5')
+
+/** `nav`: the page's way out (pageNavHtml). The controls keep their places, so a redraw in place keeps the focused one. */
+export function reportHtml(v: Report, nav: string): string {
+  const { start, end } = periodOf(v.span, v.offset, v.now)
+  const done = doneBetween(v.todos, start, end)
+  const row = (t: Todo): string => {
+    const at = new Date(t.doneAt ?? start)
+    const time = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
+    const when = [v.span === 'week' ? `${DAYS[at.getDay()]} ${time}` : time, t.doneBy].filter(Boolean).join(' · ')
+    return `<li><button class="dn-row" type="button" data-action="open" data-id="${esc(t.id)}"><span class="dn-mark">${CHECK_ICON}</span><span class="dn-title">${t.ref ? `<span class="dn-ref">${esc(t.ref)}</span> ` : ''}${esc(t.title)}</span><span class="dn-when">${esc(when)}</span></button></li>`
+  }
+  const list = byProject(done)
+    .map((g) => `<h3 class="report-project">${esc(g.name)}<span class="n">${g.todos.length}</span></h3><ul>${g.todos.map(row).join('')}</ul>`)
+    .join('')
+  const span = (value: Span, label: string): string =>
+    `<button class="tab" type="button" data-action="report-span" data-value="${value}" aria-pressed="${v.span === value}">${label}</button>`
+  const unit = v.span === 'day' ? 'day' : 'week'
+  return `${nav}
+<h1 class="page-title" tabindex="-1">Standup report</h1>
+<div class="report">
+<div class="tabs" role="group" aria-label="Report by">${span('day', 'Day')}${span('week', 'Week')}</div>
+<div class="report-nav"><button class="icon-btn" type="button" data-action="report-step" data-value="-1" aria-label="Previous ${unit}" title="Previous ${unit}">${PREVIOUS_ICON}</button><h2 class="report-period">${esc(periodLabel(v.span, v.offset, v.now))}</h2><button class="icon-btn" type="button" data-action="report-step" data-value="1" aria-label="Next ${unit}"${v.offset >= 0 ? ' aria-disabled="true"' : ''} title="Next ${unit}">${NEXT_ICON}</button></div>
+<p class="report-hint">Showing ${esc(v.scope)}. The focus picker above changes it.</p>
+<div class="report-list">${list || `<p class="report-empty">Nothing done ${v.span === 'day' ? 'on this day' : 'in this week'}.</p>`}</div>
+${copyButton('report-copy', 'text-btn report-copy', 'Copy as markdown', `${COPY}Copy as markdown`, v.copied)}
+<p class="report-hint">${NOTE}</p>
+</div>`
+}

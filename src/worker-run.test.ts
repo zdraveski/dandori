@@ -457,6 +457,64 @@ test('a held delete that reached the list and left a changed to-do is over', asy
   assert.equal(view()!.state, 'on', view()!.why ?? '')
 })
 
+const ticking = (...ids: string[]): Promise<unknown> => worker!.request('runs.ticking', { ids })
+const unticked = (...ids: string[]): Promise<unknown> => worker!.request('runs.unticked', { ids })
+
+for (const [what, id] of [['the parent', 'p'], ['the current step', 's1']]) {
+  test(`a tick of ${what} the panel holds for Undo ends no run`, async () => {
+    await mount()
+    await run()
+    await ticking(id)
+    await pause()
+    assert.equal(view()!.state, 'on', view()!.why ?? '')
+  })
+}
+
+for (const [what, id] of [['next step', 's2'], ['parent', 'p']]) {
+  test(`a run waits while a tick of the ${what} is held, and goes on once it is undone`, async () => {
+    await mount()
+    await run()
+    await ticking(id)
+    await say('done K-2 a')
+    await until(async () => (await todo('s1'))!.status === 'done', 'the step is done')
+    await pause()
+    assert.equal(view()!.state, 'on', view()!.why ?? '')
+    assert.equal(launches().length, 1)
+    await unticked(id)
+    await launched(2)
+    assert.match(launches()[1].prompt, /^Dandori to-do K-3: Step 2\n/)
+  })
+}
+
+test('a run that waited on a held tick goes to the step after it once the tick is saved', async () => {
+  await mount()
+  await run()
+  await ticking('s2')
+  await say('done K-2 a')
+  await until(async () => (await todo('s1'))!.status === 'done', 'the step is done')
+  await pause()
+  await worker!.request('todos.update', { id: 's2', status: 'done', ticked: true })
+  await launched(2)
+  assert.match(launches()[1].prompt, /^Dandori to-do K-4: Step 3\n/)
+})
+
+test('Run steps starts no agent while a tick of the step is held, and does not call it deleted', async () => {
+  await mount()
+  await ticking('s1')
+  await run()
+  await ended(/K-2 is being marked done/)
+  await onlyLaunched(0)
+})
+
+test('a tick ending its hold leaves a held delete of the same to-do', async () => {
+  await mount()
+  await deleting('s1')
+  await ticking('s1')
+  await unticked('s1')
+  await run()
+  await ended(/K-2 was deleted/)
+})
+
 test('a done line already waiting when the agent is about to start: none is started', async () => {
   await mount()
   await run()

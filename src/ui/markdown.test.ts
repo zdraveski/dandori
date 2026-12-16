@@ -16,7 +16,7 @@ test('checklist ticks carry the same index the model toggles, even past code blo
 
 test('headings, lists, quotes, rules and paragraphs', () => {
   const html = renderMarkdown('## Title\ntext\nmore\n\n- a\n- b\n1. c\n> quote\n---', 'description')
-  assert.match(html, /<p class="md-h md-h2" data-line="0">Title<\/p><p data-line="2">text<br>more<\/p>/)
+  assert.match(html, /<p class="md-h md-h2" data-line="0">Title<\/p><p data-line="2"><span class="md-line" data-line="1">text<\/span><span class="md-line" data-line="2">more<\/span><\/p>/)
   assert.match(
     html,
     /<ul class="md-list"><li class="d0" data-line="4">a<\/li><li class="d0" data-line="5">b<\/li><\/ul><ol class="md-list"><li class="d0" data-line="6">c<\/li><\/ol>/
@@ -49,7 +49,7 @@ test('a click on a rendered block puts the caret at the end of its source line',
   const md = '# Plan\nfirst\nsecond\n\n- [ ] step'
   const html = renderMarkdown(md, 'notes')
   const lines = [...html.matchAll(/data-line="(\d+)"/g)].map((m) => Number(m[1]))
-  assert.deepEqual(lines, [0, 2, 4], 'heading, paragraph (ends on line 2), checklist item')
+  assert.deepEqual(lines, [0, 2, 1, 2, 4], 'heading, paragraph (ends on line 2) and each of its lines, checklist item')
   assert.equal(md.slice(0, lineEndOffset(md, 2)), '# Plan\nfirst\nsecond')
   assert.equal(lineEndOffset(md, 99), md.length)
 })
@@ -171,6 +171,22 @@ test('H4-7: many [ without ] render in linear time', () => {
   assert.ok(t80 < 1000, `80k [ took ${t80} ms`)
   assert.ok(t80 < 3 * Math.max(t40, 50), `80k took ${t80} ms, 40k took ${t40} ms: not linear`)
   assert.ok(inline('[a](https://a.dev/x)').includes('href="https://a.dev/x"'))
+})
+
+test('each line of a paragraph is its own block, with the source line it came from', () => {
+  assert.equal(
+    renderMarkdown('one\r\ntwo\n\nthree', 'notes'),
+    '<p data-line="1"><span class="md-line" data-line="0">one</span><span class="md-line" data-line="1">two</span></p><p data-line="3">three</p>'
+  )
+})
+
+test('the first words the list reads a line by are marked, in escaped text', () => {
+  const html = renderMarkdown('Needs you: pick <a>\nBlocked by: AR-1\nWaits for: the key\nAnswered: yes', 'notes')
+  assert.match(html, /<span class="md-line is-needs" data-line="0"><strong class="md-label">Needs you:<\/strong> pick &lt;a&gt;<\/span>/)
+  assert.match(html, /<span class="md-line md-held" data-line="1"><strong class="md-label">Blocked by:<\/strong> AR-1<\/span>/)
+  assert.match(html, /<span class="md-line md-held" data-line="2"><strong class="md-label">Waits for:<\/strong> the key<\/span>/)
+  assert.match(html, /<span class="md-line is-answered" data-line="3"><strong class="md-label">Answered:<\/strong> yes<\/span>/)
+  assert.equal(renderMarkdown('It Needs you: no', 'notes'), '<p data-line="0">It Needs you: no</p>')
 })
 
 test('H4-8: a NUL placeholder in the text is not read back', () => {

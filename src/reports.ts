@@ -67,7 +67,7 @@ export const withSent = (ids: readonly string[], id: string): string[] => [...id
 /** `tick`: the description has unchecked items, so also say how to check one off. */
 export function reportFooter(ref: string, inbox: string, tick = false): string {
   return [
-    'When you finish, report back with one line (no single quotes inside):',
+    'When you finish, report back with one short, plain line (no single quotes inside):',
     `echo 'done ${ref} <one line: what you did>' >> "${inbox}"`,
     'If you are blocked and need the user, send this instead:',
     `echo 'stuck ${ref} <one line: what you need>' >> "${inbox}"`,
@@ -96,7 +96,7 @@ export function reviewFooter(ref: string, inbox: string, branches: readonly stri
     branches.length ? `Its linked sessions worked on these branches:\n${branches.map((b) => `- ${b}`).join('\n')}\n` : 'No branch is recorded for it: find the work from the to-do and the git history.\n',
     'Review the work done for this to-do and change no files; read another branch with git log and git diff, without checking it out.',
     'Do not report this to-do done or stuck.',
-    'Report each finding with one command, under 300 characters (no single quotes inside):',
+    'Report each finding with one command, short and plain, under 300 characters (no single quotes inside):',
     `echo 'note ${ref} <one finding>' >> "${inbox}"`,
     'If you find nothing, say so with this one instead:',
     `echo 'note ${ref} Found nothing.' >> "${inbox}"`

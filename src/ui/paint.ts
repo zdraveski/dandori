@@ -18,8 +18,8 @@ function ease(list: HTMLElement, to: Frame, duration: number, easing: string, fr
 
 function enter(list: HTMLElement, from?: Frame): void {
   const to = reduced.matches ? { opacity: 1 } : { opacity: 1, transform: 'none' }
-  // Opens on the spring, so it seems to grow out of its button; closes on a short ease-in.
-  ease(list, to, tokens().d2, tokens().spring, from).finished.then((a) => a.cancel(), () => {})
+  // Grows out of its button on ease-out, with no bounce; closes faster.
+  ease(list, to, tokens().d2, tokens().out, from).finished.then((a) => a.cancel(), () => {})
 }
 
 /** Fades out untouchable, then goes. */

@@ -573,7 +573,8 @@ test('details: the Agent section lists sessions with Open and unlink, then Start
   const t = todo({ id: 'a', sessions: [session({ at: 0 }), session({ terminalId: null, sessionId: 's2', state: 'waiting', agent: 'codex', branch: null })] })
   assert.match(detailsHtml(t, 'panel'), /<span class="prop-name">Agent<\/span><div class="prop-value agent-edit" id="d-agent"><\/div>/)
   const html = detailsAgentHtml(t, panel({}), 5 * 60_000)
-  assert.deepEqual(actions(html), ['session-open', 'session-unlink', 'session-open', 'session-unlink', 'menu', 'menu', 'session-start', 'menu', 'menu', 'copy-handoff'])
+  assert.match(html, /<\/ul><button class="text-btn session-checks" type="button" data-action="session-checks" data-id="a" data-key="term_1"[^>]*>Toggle Checks<\/button>/, 'one button, for the newest session')
+  assert.deepEqual(actions(html), ['session-open', 'session-unlink', 'session-open', 'session-unlink', 'session-checks', 'menu','menu', 'session-start', 'menu', 'menu', 'copy-handoff'])
   assert.match(html, /agent-dot is-working.*Claude<\/span><span class="session-state">Working<\/span><\/span><span class="session-sub">web · feat\/login · 5m ago</)
   assert.match(html, /agent-dot is-waiting.*Codex<\/span><span class="session-state">Needs you<\/span><\/span><span class="session-sub">web · 5m ago</)
   assert.match(html, /data-action="session-unlink" data-id="a" data-key="s2"/)
@@ -703,7 +704,7 @@ test('the header keeps the gear and a More menu for the theme, a folder and the 
   assert.match(html, /<div class="menu head-more" data-menu="more"><button class="menu-button" type="button" data-action="menu" data-value="more" aria-haspopup="listbox" aria-expanded="false" role="combobox" aria-label="More" title="More">/)
   assert.ok(!/data-action="(theme|connect|guide)"/.test(html), 'they are menu items now')
   const open = headerHtml([], 'light', false, '<h1>x</h1>', null, 'off', null, false, { name: 'more', active: 0 })
-  assert.deepEqual([...open.matchAll(/data-action="menu-pick" data-menu="more" data-value="(\w+)"/g)].map((m) => m[1]), ['theme', 'connect', 'guide'])
+  assert.deepEqual([...open.matchAll(/data-action="menu-pick" data-menu="more" data-value="(\w+)"/g)].map((m) => m[1]), ['theme', 'report', 'connect', 'guide'])
   assert.match(open, /Match Orca theme[^]*Connect a folder[^]*Guide/)
   assert.match(headerHtml([], 'auto', false, '<h1>x</h1>', null, 'off', null, false, { name: 'more', active: 0 }), /Always light/)
   for (const page of ['connect', 'guide'] as const) assert.match(headerHtml([], 'light', false, '<h1>x</h1>', null, 'off', page), /class="menu head-more is-on"/)
@@ -712,7 +713,7 @@ test('the header keeps the gear and a More menu for the theme, a folder and the 
 
 test('settings: one row each with a hint and its control; a page goes back to the list or to Settings', () => {
   const html = settingsHtml({ notes: false, projects: 3 }, pageNavHtml('panel', null))
-  assert.deepEqual(actions(html), ['close', 'set-notes', 'set-notify', 'set-reports', 'set-cli', 'set-subs', 'set-subs', 'set-theme', 'set-theme', 'open-projects', 'guide'])
+  assert.deepEqual(actions(html), ['close', 'set-notes', 'set-notify', 'set-reports', 'set-resume', 'set-cli', 'set-subs', 'set-subs', 'set-theme', 'set-theme', 'open-projects', 'guide'])
   assert.match(html, /Notifications<\/span><span class="setting-hint">[^<]+<\/span><\/span>\n    <button class="switch"[^>]*role="switch" aria-checked="true"[^>]*data-action="set-notify"/, 'on by default')
   assert.match(settingsHtml({ notes: true, notify: false, projects: 0 }, ''), /aria-checked="false" aria-labelledby="s-notify"/)
   assert.match(html, /Agent reports<\/span><span class="setting-hint">[^<]+<\/span><\/span>\n    <button class="switch"[^>]*role="switch" aria-checked="true"[^>]*data-action="set-reports"/, 'on by default')
@@ -1434,6 +1435,17 @@ test('Done today: done on the local calendar day of now, newest first, rolls ove
   assert.deepEqual(doneToday(list, at(0, 0, 12)).map((t) => t.id), ['z'], 'past midnight: a new day')
 })
 
+test('Done today: to-dos done in the same millisecond keep their stored order', () => {
+  const at = new Date(2026, 11, 11, 9, 0).getTime()
+  const list = ['a', 'b', 'c'].map((id) => todo({ id, status: 'done', doneAt: at }))
+  assert.deepEqual(doneToday(list, at).map((t) => t.id), ['a', 'b', 'c'])
+})
+
+test('a to-do opened from the report has a back button that says so', () => {
+  assert.match(detailsHtml(todo({}), 'panel', true), /data-action="page-back" title="Back to Standup report \(Esc\)">.*Standup report<\/button>/)
+  assert.match(detailsHtml(todo({}), 'panel'), /data-action="close" title="Back to the list \(Esc\)">.*To-dos<\/button>/)
+})
+
 test('Done today section: ref, title, HH:MM and who only when recorded; 3 rows and "+N more in Done"; none: nothing', () => {
   const at = (h: number, m: number): number => new Date(2026, 11, 11, h, m).getTime()
   const one = [todo({ id: 'a', ref: 'AR-1', title: 'Ship <it>', status: 'done', doneAt: at(9, 5), doneBy: 'Claude' })]
@@ -1563,6 +1575,17 @@ test('Agents now hides a time on task with no start, or one more than 7 days old
   assert.ok(!rowOf(now - 7 * DAY - 1).includes('ag-time'), 'more than 7 days: not a live run')
   assert.match(rowOf(now - 7 * DAY), /<span class="ag-time">168h<\/span>/)
   assert.match(rowOf(now - 5 * MIN), /<span class="ag-time">5m<\/span>/)
+})
+
+test('Agents now rows: time working without a stop, and "too long" in words; none when waiting or unknown', () => {
+  const now = 100 * MIN
+  const rowOf = (over: Partial<Session>, since: number): string =>
+    agentsNowHtml([todo({ id: 'a', status: 'doing', sessions: [session({ terminalId: 't', ...over })] })], {}, new Set(), now, false, { asked: now, since: { t: since } })
+  assert.match(rowOf({}, now - 12 * MIN), /<span class="ag-work">working 12m<\/span>/)
+  assert.match(rowOf({}, now - 45 * MIN), /<span class="ag-work is-long">Working too long: 45m<\/span>/)
+  assert.ok(!rowOf({ state: 'waiting' }, now - 45 * MIN).includes('ag-work'))
+  assert.ok(!rowOf({}, Number.NaN).includes('ag-work'))
+  assert.ok(!agentsNowHtml(agentList(), {}, new Set(), now, false).includes('ag-work'), 'nothing read yet')
 })
 
 test('Agents now shows 3 rows and a quiet "+N more"', () => {

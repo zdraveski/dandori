@@ -1,5 +1,5 @@
-// A delete or a bulk edit, held back until its Undo window ends: only then is the worker told.
-import { bulkTodos, type BulkChange, type Todo } from '../model'
+// A delete, a bulk edit or a tick to Done, held back until its Undo window ends: only then is the worker told.
+import { bulkTodos, moveTodo, updateTodo, type BulkChange, type Status, type Todo } from '../model'
 
 export const UNDO_MS = 5000
 
@@ -17,6 +17,8 @@ type Held = {
   edits: boolean
   /** Each to-do's `updatedAt` as the list last read had it when the person acted. */
   seen: ReadonlyMap<string, number>
+  /** A tick to Done: the statuses its to-do had when ticked, as shown and as last read. Only a change of status drops it. */
+  ticked?: readonly Status[]
   /** How many to-dos were changed elsewhere while held, and so left out. */
   left: number
   /** Told when `left` grows, with how many are still held. */
@@ -26,8 +28,11 @@ type Held = {
   send: () => Promise<unknown> | void
 }
 
-/** Told of the deletes held for Undo: `freed`, the ids of one that will not be sent after all. */
-type Told = { held: (ids: string[]) => void; freed: (ids: string[]) => void }
+/**
+ * Told of what is held for Undo and no agent is to start on: deletes, and ticks to Done (`tick`). `freed`: the ids of one
+ * that will not be sent after all. A sent one is not freed here: the worker ends its hold with the save.
+ */
+type Told = { held: (ids: string[], tick: boolean) => void; freed: (ids: string[], tick: boolean) => void }
 
 /** `send`: tell the worker of a single delete, with the stamps that keep it off a to-do changed meanwhile. `ended`: the window is over, sent or not, without an undo. One action is held at a time. */
 export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unknown> | void, ended: () => void, timers: Timers = REAL, told?: Told) {
@@ -37,6 +42,7 @@ export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unkn
   let timer: unknown = null
   /** Each to-do's `updatedAt` in the list last read: what the panel draws over it is no evidence of what is stored. */
   let stored = new Map<string, number>()
+  let statuses = new Map<string, Status>()
   /** The `updatedAt` values the panel's own changes stamp: finding one of them stored is no change elsewhere. */
   const own = new Map<string, Set<number>>()
   const stamped = (id: string, at: number): void => void own.set(id, (own.get(id) ?? new Set()).add(at))
@@ -44,6 +50,12 @@ export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unkn
   const read = new Map<string, Set<number>>()
   /** Whether what is stored for `id` is neither what the person saw nor the panel's own writing. */
   const changed = (action: Held, id: string): boolean => {
+    if (action.ticked) {
+      const now = statuses.get(id)
+      // An agent's turn ending moves it to In review by itself: the tick stands. One way only: from In review back to In
+      // progress an agent has started new work the person has not seen. Done already: nothing left to send.
+      return now !== undefined && !action.ticked.includes(now) && !(now === 'review' && action.ticked.includes('doing'))
+    }
     const was = action.seen.get(id)
     const is = stored.get(id)
     return was !== undefined && is !== undefined && is !== was && !own.get(id)?.has(is)
@@ -77,13 +89,13 @@ export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unkn
   }
   /** Says that these ids of a held delete will not be sent. */
   const free = (action: Held, ids: string[]): void => {
-    if (!action.edits && ids.length) told?.freed(ids)
+    if ((action.ticked || !action.edits) && ids.length) told?.freed(ids, !!action.ticked)
   }
   const keep = (todos: readonly Todo[], action: Held): Todo[] => {
     commit()
     held = action
     start()
-    if (!action.edits) told?.held([...action.ids])
+    if (action.ticked || !action.edits) told?.held([...action.ids], !!action.ticked)
     return action.apply(todos)
   }
 
@@ -116,7 +128,41 @@ export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unkn
     return keep(todos, action)
   }
 
+  /**
+   * Holds the tick of `id` to Done (`place`: where a move put it), and sends it with `sendTick` when the window ends.
+   * Held, it has set nothing off: no next occurrence, no released wait, no queued agent.
+   */
+  function holdTick(
+    todos: readonly Todo[],
+    id: string,
+    place: { beforeId: string | null } | null,
+    sendTick: () => Promise<unknown> | void,
+    leftAlone?: Held['leftAlone']
+  ): Todo[] {
+    const now = Date.now()
+    const shown = todos.find((t) => t.id === id)
+    const action: Held = {
+      ids: [id],
+      edits: true,
+      seen: new Map(),
+      ticked: [shown?.status, statuses.get(id)].filter((s): s is Status => s !== undefined),
+      left: 0,
+      leftAlone,
+      apply: (list) => {
+        // Changed elsewhere since it was sent: drawn as stored.
+        if (!action.ids.length) return [...list]
+        const done = place ? moveTodo(list, id, 'done', place.beforeId, now, { answer: true }) : updateTodo(list, id, { status: 'done' }, now, { answer: true })
+        return done ? done.todos : [...list]
+      },
+      send: sendTick
+    }
+    return keep(todos, action)
+  }
+
   return {
+    holdTick,
+    /** Whether what is held is the tick of `id`. */
+    ticked: (id: string): boolean => !!held?.ticked && held.ids[0] === id,
     id: (): string | null => held?.ids[0] ?? null,
     /** Holds the delete of `id` and returns the list as it shows meanwhile; an earlier action is sent first. */
     hold(todos: readonly Todo[], id: string, leftAlone?: Held['leftAlone']): Todo[] {
@@ -126,6 +172,7 @@ export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unkn
     /** A list just read from storage, as it shows; one that has none of the held to-dos left to change ends the window. */
     hide(todos: Todo[]): Todo[] {
       stored = new Map(todos.map((t) => [t.id, t.updatedAt]))
+      statuses = new Map(todos.map((t) => [t.id, t.status]))
       for (const t of todos) read.set(t.id, (read.get(t.id) ?? new Set()).add(t.updatedAt))
       let shown = todos
       for (const action of sending) {
@@ -139,7 +186,9 @@ export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unkn
       const before = action.ids
       action.ids = before.filter((id) => here.has(id) && !stale.has(id))
       free(action, before.filter((id) => !action.ids.includes(id)))
-      if (stale.size) action.leftAlone?.((action.left += stale.size), action.ids.length)
+      // A tick someone else already made is nothing to tell of.
+      const lost = [...stale].filter((id) => !action.ticked || statuses.get(id) !== 'done').length
+      if (lost) action.leftAlone?.((action.left += lost), action.ids.length)
       if (action.ids.length) return action.apply(shown)
       take()
       ended()

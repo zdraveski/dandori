@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { acceptEdit, clampSplit, fitsNote, isMarkdownFile, makeNote, NOTE_BYTES, noteBytes, parseNotes, parseNotesUi, pinnedFirst, setPinned, titleOf, updateNote, type Note } from './notes'
+import { acceptEdit, clampSplit, fitsNote, handTitle, isMarkdownFile, makeNote, NOTE_BYTES, noteBytes, parseNotes, parseNotesUi, pinnedFirst, setPinned, titleOf, updateNote, type Note } from './notes'
 
 test('a title comes from the first heading, else the first line, without marks', () => {
   assert.equal(titleOf('intro line\n\n## Release **plan**'), 'Release plan')
@@ -156,4 +156,15 @@ test('pin: set and cleared without touching updatedAt; stored only while true; p
   const input = [b, setPinned(c, true)]
   pinnedFirst(input)
   assert.deepEqual(input.map((n) => n.id), ['b', 'c'], 'the list given is not reordered')
+})
+
+test('handTitle: empty for a derived title, else the title set by hand; clearing it derives again', () => {
+  const made = makeNote({ body: '# Plan\nmore' }, 'a', 1)
+  assert.equal(handTitle(made), '')
+  const named = updateNote(made, { title: 'Mine' }, 2)
+  assert.equal(handTitle(named), 'Mine')
+  assert.equal(updateNote(named, { body: '# Other' }, 3).title, 'Mine', 'a hand-set title stays')
+  const cleared = updateNote(named, { title: '' }, 4)
+  assert.equal(handTitle(cleared), '')
+  assert.equal(updateNote(cleared, { body: '# Other' }, 5).title, 'Other', 'derived again, follows the body')
 })

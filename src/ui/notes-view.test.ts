@@ -113,4 +113,7 @@ test('the Notes pane markup: a labelled search box, the polite status, and CSS f
   assert.match(forced, /\.notes-search input \{[^}]*border-color: ButtonText;/)
   assert.match(forced, /\.note-pin\[aria-pressed='true'\] \{[^}]*color: Highlight;/)
   assert.match(css, /\.note-pin\[aria-pressed='true'\] svg \{[^}]*fill: currentcolor;/, 'a pinned pin is filled, a shape cue')
+  // The open note's Pin has the same class: a margin meant for the list row would set it below Copy and Delete.
+  assert.match(css, /\n\.note-line > \.note-pin \{\n {2}margin-top: 6px;\n\}/)
+  assert.doesNotMatch(css, /\n\.note-pin \{[^}]*margin/, 'no margin on every pin button')
 })
