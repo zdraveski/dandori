@@ -18,6 +18,7 @@ afterEach(async () => {
   workerModule.runTiming.ms = 5000
   workerModule.runTiming.graceMs = 300_000
   workerModule.runTiming.quietMs = 30_000
+  workerModule.runTiming.tickHoldMs = 600_000
   if (dir) await rm(dir, { recursive: true, force: true })
   dir = undefined
 })
@@ -278,6 +279,39 @@ test('an undone tick, and a tick dropped into Done, both let go of the to-do', a
   await worker!.request('runs.unticked', { ids: [a.id] })
   await worker!.request('queue.start', {})
   await until(() => creates() === 2, 'both starts')
+})
+
+test('the queue starts nothing on to-dos a bulk Done holds, nor between that and the save', async () => {
+  refuse = false
+  agents = {}
+  await mount()
+  const [a, b] = await addTodos('One', 'Two')
+  await worker!.request('queue.add', { id: a.id, agent: 'claude' })
+  await worker!.request('queue.add', { id: b.id, agent: 'claude' })
+  await worker!.request('runs.ticking', { ids: [a.id, b.id] })
+  await worker!.request('queue.start', {})
+  await pause()
+  assert.equal(creates(), 0)
+  await worker!.request('todos.bulk', { ids: [a.id, b.id], status: 'done', ticked: true })
+  await until(() => queue().items.length === 0, 'the done to-dos to leave the queue')
+  assert.equal(creates(), 0)
+  // The save ended the holds: unticked and queued again, it starts.
+  await worker!.request('todos.update', { id: a.id, status: 'ready' })
+  await worker!.request('queue.add', { id: a.id, agent: 'claude' })
+  await worker!.request('queue.start', {})
+  await until(() => creates() === 1, 'the start')
+})
+
+test('a held tick whose save never comes lets go after a while', async () => {
+  refuse = false
+  agents = {}
+  workerModule.runTiming.tickHoldMs = 60
+  await mount()
+  const [a] = await addTodos('One')
+  await worker!.request('queue.add', { id: a.id, agent: 'claude' })
+  await worker!.request('runs.ticking', { ids: [a.id] })
+  await worker!.request('queue.start', {})
+  await until(() => creates() === 1, 'the start once the hold ran out')
 })
 
 test('deleting the blocker starts nothing', async () => {

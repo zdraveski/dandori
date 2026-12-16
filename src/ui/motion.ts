@@ -13,6 +13,37 @@ export const freedIds = (before: ReadonlySet<string>, todos: readonly Todo[]): s
 export const enteredRows = (before: ReadonlySet<string> | null, rows: readonly string[]): string[] =>
   before === null ? [] : rows.filter((r) => !before.has(r))
 
+type EnteringRow = { classList: { add: (name: string) => void }; style: { animationDelay: string } }
+
+/** The rows sliding in now, by `data-row`: when each began, and the element and delay that show it. */
+export type Entering = Map<string, { el: EnteringRow; at: number; delay: string }>
+
+/**
+ * Marks the `fresh` rows as sliding in, and keeps those already sliding (for `ms`) where they were through another draw:
+ * an updated element gets its class and delay back, a new one starts as far in as the old one was. Returns the elements
+ * marked for the first time.
+ */
+export function keepEntering<E extends EnteringRow>(state: Entering, rows: readonly (readonly [string, E])[], fresh: ReadonlySet<string>, now: number, ms: number): E[] {
+  const marked: E[] = []
+  const shown = new Set(rows.map(([key]) => key))
+  for (const key of state.keys()) if (!shown.has(key)) state.delete(key)
+  for (const [key, el] of rows) {
+    if (fresh.has(key)) state.set(key, { el, at: now, delay: '' })
+    const one = state.get(key)
+    if (!one) continue
+    if (now - one.at >= ms) {
+      state.delete(key)
+      continue
+    }
+    const replaced = one.el !== el
+    if (replaced) Object.assign(one, { el, delay: `-${now - one.at}ms` })
+    if (replaced || fresh.has(key)) marked.push(el)
+    el.classList.add('is-entering')
+    el.style.animationDelay = one.delay
+  }
+  return marked
+}
+
 /** Where an element sat, relative to the region that holds it. */
 export type Box = { x: number; y: number; w: number; h: number }
 

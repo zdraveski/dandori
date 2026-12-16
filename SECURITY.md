@@ -32,7 +32,7 @@ It asks Orca for:
 | --- | --- |
 | `storage:own` | Keep to-dos, notes, addresses, label colours, saved views (their names and filters, search words included) and view state in Dandori's own storage. |
 | `workspace:read` | List workspaces and the agents running in them, for Start, Send, Focus and file storage. **Not on a to-do** also shows the title (or task) and state of agents on no open to-do; they are stored only when you press **Make to-do**, which keeps that title. |
-| `workspace:write` | Open a linked session's workspace and focus its terminal. **Toggle Checks** also runs one built-in Orca action, the Checks panel toggle, and no other. |
+| `workspace:write` | Open a workspace and focus its terminal, for a linked session or an agent you pick (**Agents now**, **Not on a to-do**, **Send**, **Go to the agent that needs you**). Open the large view, or a to-do’s or list’s file, in an editor tab. **Toggle Checks** also runs one built-in Orca action, the Checks panel toggle, and no other. |
 | `agent:read` | Hear agent status changes, to show live state and move to-dos. |
 | `agent:launch` | Start an agent on a to-do and resume a linked session. **Run steps** starts one after another on a to-do's sub-issues (see above). The queue starts one for each queued to-do (see below). **Retry with another agent** starts one in the workspace of a to-do whose newest session stopped; only the panel can ask for it, not the CLI. |
 | `history:read` | List past agent sessions so one can be linked (titles and metadata, never the conversation). |

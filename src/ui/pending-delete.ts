@@ -19,6 +19,8 @@ type Held = {
   seen: ReadonlyMap<string, number>
   /** A tick to Done: the statuses its to-do had when ticked, as shown and as last read. Only a change of status drops it. */
   ticked?: readonly Status[]
+  /** A bulk change to Done: told as a tick, so no agent starts on its to-dos. */
+  done?: boolean
   /** How many to-dos were changed elsewhere while held, and so left out. */
   left: number
   /** Told when `left` grows, with how many are still held. */
@@ -89,13 +91,13 @@ export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unkn
   }
   /** Says that these ids of a held delete will not be sent. */
   const free = (action: Held, ids: string[]): void => {
-    if ((action.ticked || !action.edits) && ids.length) told?.freed(ids, !!action.ticked)
+    if ((action.ticked || action.done || !action.edits) && ids.length) told?.freed(ids, !!(action.ticked || action.done))
   }
   const keep = (todos: readonly Todo[], action: Held): Todo[] => {
     commit()
     held = action
     start()
-    if (action.ticked || !action.edits) told?.held([...action.ids], !!action.ticked)
+    if (action.ticked || action.done || !action.edits) told?.held([...action.ids], !!(action.ticked || action.done))
     return action.apply(todos)
   }
 
@@ -114,6 +116,7 @@ export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unkn
     const action: Held = {
       ids: [...ids],
       edits: !('delete' in change),
+      done: 'patch' in change && change.patch.status === 'done',
       seen: new Map(todos.filter((t) => ids.includes(t.id)).map((t) => [t.id, stored.get(t.id) ?? t.updatedAt])),
       left: 0,
       leftAlone,

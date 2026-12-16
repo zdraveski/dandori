@@ -102,6 +102,7 @@ export function startSections(
   // The list's height as the panel would show it: past its least height the top overflows, which counts against it.
   function fit(): void {
     if (settling !== undefined || container.hidden || list.offsetParent === null) return
+    // What the sections' height cap hides does not count: they scroll it, and take no more from the list.
     const room = list.clientHeight - Math.max(0, top.scrollHeight - top.clientHeight)
     const all = keys()
     const i = foldFor(room, all.map((k) => !shut.has(k)))

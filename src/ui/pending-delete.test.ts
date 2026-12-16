@@ -200,8 +200,8 @@ test('app: every change to one to-do tells the delete what the worker made of it
 function telling() {
   const told: string[] = []
   const pending = pendingDelete(() => {}, () => {}, { set: () => 0, clear: () => {} }, {
-    held: (ids) => void told.push(`held ${ids.join()}`),
-    freed: (ids) => void told.push(`freed ${ids.join()}`)
+    held: (ids, tick) => void told.push(`held ${ids.join()}${tick ? ' true' : ''}`),
+    freed: (ids, tick) => void told.push(`freed ${ids.join()}${tick ? ' true' : ''}`)
   })
   return { pending, told }
 }
@@ -226,11 +226,31 @@ test('a held delete is told at once, and freed only when it is never sent', () =
   assert.deepEqual(gone.told, ['held a,b', 'freed a', 'freed b'])
 })
 
-test('a held edit is no delete: nothing is told', () => {
+test('a held edit that ticks nothing is no delete: nothing is told', () => {
   const s = telling()
-  s.pending.holdBulk([todo('a')], ['a'], { patch: { status: 'done' } }, () => {})
+  s.pending.holdBulk([todo('a')], ['a'], { patch: { status: 'doing' } }, () => {})
   s.pending.undo()
   assert.deepEqual(s.told, [])
+})
+
+test('a held bulk Done is told as a tick, and freed only when it is never sent', () => {
+  const stored = [todo('a'), todo('b')]
+  const undone = telling()
+  undone.pending.holdBulk(stored, ['a', 'b'], { patch: { status: 'done' } }, () => {})
+  assert.deepEqual(undone.told, ['held a,b true'])
+  const id = undone.pending.undo()
+  assert.equal(id, 'a')
+  assert.deepEqual(undone.told, ['held a,b true', 'freed a,b true'])
+
+  const sent = telling()
+  sent.pending.holdBulk(stored, ['a', 'b'], { patch: { status: 'done' } }, () => {})
+  sent.pending.commit()
+  assert.deepEqual(sent.told, ['held a,b true'], 'the save ends the hold in the worker')
+})
+
+test('app: a bulk Done says it is a tick, so its save ends the hold', async () => {
+  const app = await readFile('src/ui/app.ts', 'utf8')
+  assert.match(app, /change\.patch\.status === 'done'\s+const sent = orca\.plugin\.request\('todos\.bulk', done \? \{ \.\.\.request, ticked: true \}/)
 })
 
 test('app: the worker is told of every held delete and of each one let go', async () => {

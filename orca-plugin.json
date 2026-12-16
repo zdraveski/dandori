@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "dandori",
   "name": "Dandori",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "Mission Control for Agent To-Dos. A to-do list and kanban board for Orca, with projects, labels, priorities, markdown notes and tasks you can hand to your coding agents.",
   "icon": "images/icon.png",
   "author": {
@@ -22,7 +22,7 @@
     "panels": [
       {
         "id": "dandori",
-        "title": "Dandori",
+        "title": "Dandori - Mission Control",
         "icon": {
           "path": "M4 16H12A2.5 2.5 0 0 1 12 21H4A2.5 2.5 0 0 1 4 16Z M8 9.5H16A2.5 2.5 0 0 1 16 14.5H8A2.5 2.5 0 0 1 8 9.5Z M12 3H20A2.5 2.5 0 0 1 20 8H12A2.5 2.5 0 0 1 12 3Z",
           "mode": "fill"

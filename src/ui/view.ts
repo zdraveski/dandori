@@ -349,7 +349,7 @@ export const addedNoteHtml = (todo: Todo): string =>
  * them go. The order matters because done moves a to-do to the top of Done: without it the row would jump within its old group.
  * `held`: already drawn once as leaving, so a redraw in the beat keeps the done moment's end state instead of playing it again.
  */
-export type Leaving = ReadonlyMap<string, Status | { status: Status; order: number; held?: boolean }>
+export type Leaving = ReadonlyMap<string, Status | { status: Status; order: number; held?: boolean; gone?: boolean }>
 
 /** The classes of a leaving to-do's row or card (none when it is not leaving). */
 const leaveClass = (leaving: Leaving, id: string, isLeaving: boolean): string => {
@@ -358,12 +358,13 @@ const leaveClass = (leaving: Leaving, id: string, isLeaving: boolean): string =>
   return typeof from === 'object' && from.held ? ' is-leaving is-held' : ' is-leaving'
 }
 
-/** Places leaving to-dos under the status they had, at the order they had; the others are returned as they are. */
+/** Places leaving to-dos under the status they had, at the order they had; the others are returned as they are. One whose fold has begun (`gone`) is left out. */
 const placed = (todos: readonly Todo[], leaving: Leaving): Todo[] =>
-  todos.map((t) => {
+  todos.flatMap((t) => {
     const from = leaving.get(t.id)
-    if (!from || !isDone(t)) return t
-    return typeof from === 'string' ? { ...t, status: from, doneAt: null } : { ...t, status: from.status, order: from.order, doneAt: null }
+    if (!from || !isDone(t)) return [t]
+    if (typeof from === 'string') return [{ ...t, status: from, doneAt: null }]
+    return from.gone ? [] : [{ ...t, status: from.status, order: from.order, doneAt: null }]
   })
 
 export type Layout = 'list' | 'board'
@@ -2219,7 +2220,7 @@ export function detailsAgentHtml(todo: Todo, p: AgentPanel, now: number): string
         .map((s) => {
           const key = esc(sessionKey(s))
           const agent = esc(agentName(s.agent))
-          return `<li class="session">${agentDot(s)}<span class="session-text"><span class="session-head"><span class="session-agent">${agent}</span><span class="session-state">${esc(sessionStateName(s, now))}</span></span><span class="session-sub">${esc(whereOf(s))} · ${ago(s.at, now)}</span></span><button class="text-btn session-open" type="button" data-action="session-open" data-id="${id}" data-key="${key}">Open</button><button class="label-x" type="button" data-action="session-unlink" data-id="${id}" data-key="${key}" aria-label="Unlink the ${agent} session" title="Unlink">${X_ICON}</button></li>`
+          return `<li class="session">${agentDot(s)}<span class="session-text"><span class="session-head"><span class="session-agent">${agent}</span><span class="session-state">${esc(sessionStateName(s, now))}</span></span><span class="session-sub"><span>${esc(s.workspace)}</span>${s.branch && s.branch !== s.workspace ? `<span> · ${esc(s.branch)}</span>` : ''}<span class="session-ago"> · ${ago(s.at, now)}</span></span></span><button class="text-btn session-open" type="button" data-action="session-open" data-id="${id}" data-key="${key}">Open</button><button class="label-x" type="button" data-action="session-unlink" data-id="${id}" data-key="${key}" aria-label="Unlink the ${agent} session" title="Unlink">${X_ICON}</button></li>`
         })
         .join('')}</ul><button class="text-btn session-checks" type="button" data-action="session-checks" data-id="${id}" data-key="${esc(sessionKey(todo.sessions[0]))}" title="Shows ${esc(whereOf(todo.sessions[0]))}, then toggles Orca’s Checks panel: an open one closes">Toggle Checks</button>`
     : '<p class="agent-empty">No agent on this yet.</p>'

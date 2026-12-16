@@ -10,6 +10,7 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| [0.10.1](#0101---2026-12-16) | 2026-12-16 | 🐛 No lost clicks or jumping rows, ⭐ new header |
 | [0.10.0](#0100---2026-12-16) | 2026-12-16 | 📋 Standup report, 🔖 saved views, ⏯️ resume after a usage limit |
 | [0.9.0](#090---2026-12-16) | 2026-12-16 | 🔁 Retry with another agent, 📌 pin and search notes |
 | [0.8.1](#081---2026-12-15) | 2026-12-15 | 🏷️ Clear a label's colour |
@@ -27,7 +28,26 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 | [0.2.0](#020---2026-12-03) | 2026-12-03 | 🗂️ Manage projects, Settings |
 | [0.1.0](#010---2026-12-03) | 2026-12-03 | 🎉 First version |
 
-## [Unreleased]
+## [0.10.1] - 2026-12-16
+
+### 💅 Improved
+
+- 🎨 **Gold star link.** **Star us on GitHub** is gold and has a star.
+- 🎨 **Clearer header.** The sidebar title reads **Dandori - Mission Control**. Under it: the star link on the left, **Agentic To-dos** and the version on the right.
+- 🎨 **Calmer switching.** Changing the filter, the project or list and board shows the new view at once, with no animation. Coming back from a to-do no longer replays the list's entrance.
+- 📁 **Offers bar at the bottom.** The offer to connect repo folders sits at the foot of the list, so your to-dos stay put when it appears.
+
+### 🐛 Fixed
+
+- ✅ **No lost clicks.** A click still counts when an agent changes the list while you hold the mouse button.
+- ⌨️ **Focus stays put.** When the list changes, the keyboard stays on the control you were on.
+- ✅ **No jumping rows.** A ticked to-do no longer reappears while it folds away, a new row keeps fading in smoothly when the list changes again, and closing the search quickly no longer makes the list jump.
+- 🤖 **Queue waits for Undo.** Setting several to-dos to **Done** at once no longer lets the queue start an agent on one while **Undo** is still open.
+- 🤖 **No stuck ticks.** If the sidebar closes before a tick is saved, the queue and **Run steps** can use that to-do again after 10 minutes.
+- 🤖 **Steady sections.** Agent news that arrives while the pointer is over the bottom sections waits until you move away or rest the pointer for 3 seconds.
+- 🤖 **Long agent names.** They are cut short on rows and board cards. In a narrow panel the session card shows more of the name and branch.
+- 🎨 **Narrow panels.** Long names in **Done today**, the note buttons and waiting dates fit. With many agents running, the bottom sections scroll, without folding, and leave room for your to-dos.
+- ♿ **Right-to-left titles.** Hebrew and Arabic titles read in the right order.
 
 ## [0.10.0] - 2026-12-16
 

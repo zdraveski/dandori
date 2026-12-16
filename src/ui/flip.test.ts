@@ -151,17 +151,49 @@ test('play: a settling element springs in and is marked landing; a landing one s
   assert.equal(keep.played.length, 0)
 })
 
-test('play: skipped keys neither glide nor enter, so another animation can own them', () => {
+test('play: a glide still under way is stopped before the new place is measured, so it turns back without a jump', () => {
   const root = new Fake(box(0, 0, 400, 400))
   const a = new Fake(box(0, 0), { k: 'a' })
   root.add(a)
+  // Where the old glide holds it: 26px above its place.
   const before = measure(asEl(root), '[k]', keyOf)
-  a.rect = box(0, 80)
-  const n = new Fake(box(0, 0), { k: 'n' })
-  root.add(n)
-  play(before, asEl(root), '[k]', keyOf, { skip: new Set(['a', 'n']) })
-  assert.equal(a.played.length, 0)
-  assert.equal(n.played.length, 0)
+  a.rect = box(0, 30)
+  let gliding = true
+  a.getBoundingClientRect = () => (gliding ? box(0, 4) : a.rect)
+  a.getAnimations = () => (gliding ? [{ id: 'flip', cancel: () => (gliding = false) } as never] : [])
+  play(before, asEl(root), '[k]', keyOf)
+  assert.equal(a.played[0]?.frames[0]?.transform, 'translate(0px, -30px)')
+})
+
+test('play: a row still fading in when the list is drawn again goes on from there', () => {
+  const root = new Fake(box(0, 0, 400, 400))
+  const keep = new Fake(box(0, 0), { k: 'keep' })
+  root.add(keep)
+  const before = measure(asEl(root), '[k]', keyOf)
+  const fresh = new Fake(box(0, 30), { k: 'new' })
+  root.add(fresh)
+  play(before, asEl(root), '[k]', keyOf)
+  assert.equal(fresh.played[0]?.id, 'enter')
+
+  // 70 ms in, the list is drawn again with a new element for the row.
+  fresh.getAnimations = () => [{ id: 'enter', playState: 'running', currentTime: 70 } as never]
+  const mid = measure(asEl(root), '[k]', keyOf)
+  const again = new Fake(box(0, 30), { k: 'new' })
+  root.children = [keep, again]
+  let resumed = {} as { currentTime?: number }
+  const animate = again.animate.bind(again)
+  again.animate = (frames, options) => (resumed = animate(frames, options) as never)
+  play(mid, asEl(root), '[k]', keyOf)
+  assert.equal(again.played.length, 1)
+  assert.equal(again.played[0]?.frames[0]?.opacity, 0)
+  assert.equal(resumed.currentTime, 70)
+
+  // The element was kept: its fade goes on by itself.
+  const same = measure(asEl(root), '[k]', keyOf)
+  again.getAnimations = () => [{ id: 'enter', playState: 'running', currentTime: 90, cancel: () => assert.fail('cancelled') } as never]
+  const kept = measure(asEl(root), '[k]', keyOf)
+  play(kept ?? same, asEl(root), '[k]', keyOf)
+  assert.equal(again.played.length, 1)
 })
 
 test('play: a gone element fades as an inert copy that keeps its colour and status, never its id or other data', () => {

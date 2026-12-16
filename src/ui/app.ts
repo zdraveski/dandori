@@ -214,6 +214,7 @@ import { failureHtml } from './failure'
 import { esc } from './markdown'
 import { dragMove, grabbed, keyMove } from './reorder'
 import type { NotesNav } from './notes'
+import { startPress, waitWhileOver } from './hold'
 import { morphTo, repaint } from './paint'
 import { navPane, type Pane } from './panes'
 import { pendingDelete } from './pending-delete'
@@ -226,8 +227,8 @@ import { CLOCK_MS, startClock } from './clock'
 import { readEach, together } from './startup'
 import { startLiveTools } from './livetools'
 import { controlsOf, needsRead, NO_READING, parseSince, type WorkingReading } from './working'
-import { enteredRows, freedIds, waitingIds } from './motion'
-import { barShot, calm, dotStates, exitGhost, growBar, measure, play, popChangedDots, slidePill, stop, tokens, type KeyOf, type PlayOptions, type Shot } from './flip'
+import { enteredRows, freedIds, keepEntering, waitingIds, type Entering } from './motion'
+import { barShot, calm, dotStates, exitGhost, growBar, measure, play, popChangedDots, tokens, type KeyOf, type PlayOptions, type Shot } from './flip'
 import { startSwipe, swipeArmed, swipeDirection, swipeProgress, swipeWheel, type Direction } from './swipe'
 
 /** Links in typed text, and the first word that is not one. */
@@ -653,7 +654,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** The colour of the new project being named, or null when + New project shows. */
   let adding: TagColor | null = null
   /** To-dos just ticked done, still shown under the status and at the place they had (see `toggle`). */
-  const leaving = new Map<string, { status: Status; order: number; held?: boolean }>()
+  const leaving = new Map<string, { status: Status; order: number; held?: boolean; gone?: boolean }>()
   /** Agents now: terminals agents.list no longer showed when the panel opened, at `staleSince` (the worker's open tools are `liveTools`). */
   let staleAgents: ReadonlySet<string> = new Set()
   let staleSince = 0
@@ -674,6 +675,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let reconciled = false
   /** The Agents now rows of the last draw; null before the first, so opening the panel animates none. */
   let agentRowsBefore: Set<string> | null = null
+  const entering: Entering = new Map()
   const leaveTimers = new Map<string, ReturnType<typeof setTimeout>>()
   /** The selected to-dos; null outside selection. Never one whose row is not drawn (`drawPicks`). */
   let picked: Set<string> | null = null
@@ -692,11 +694,19 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
    * shown when render began. A region whose HTML did not change is neither redrawn nor measured.
    */
   let shots: { from: ReadonlySet<HTMLElement>; taken: Map<HTMLElement, Shot | null> } | null = null
+  /** A region pressed on is redrawn once the pointer lets go: replaced under it, the press would be no click. */
+  const press = startPress(document, () => render())
+  // Window blur only: a capture listener on the document would also hear the blur a press itself causes.
+  window.addEventListener('blur', () => press.release())
   function paint(el: HTMLElement, html: string): void {
-    if (drawn.get(el) === html) return
+    if (drawn.get(el) === html || press.holds(el)) return
     if (shots?.from.has(el)) shots.taken.set(el, measure(el, ITEMS, itemKey))
+    // The redraw replaces the focused control: its copy takes the focus, which would else fall to the page (WCAG 2.4.3).
+    const active = document.activeElement
+    const held = active instanceof HTMLElement && el.contains(active) ? holdFocus(markOf(active), active, shownAll) : null
     repaint(el, html)
     drawn.set(el, html)
+    if (held && document.hasFocus() && (!document.activeElement || document.activeElement === document.body)) refocusOr(held, shownAll)?.focus({ preventScroll: true })
   }
 
   /** The scope in effect: the one the open workspace gives while following, else the one picked. */
@@ -882,14 +892,26 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** Rows and cards (by item key) that arrive with a settle on the next render: a done one reaching Done, a dropped one. */
   const settling = new Set<string>()
 
+  /** The scope, filters and layout last drawn; null before the first draw. */
+  let viewingDrawn: string | null = null
+
   /**
    * Draws, then plays what changed: rows and cards glide to their new places, the blocks under an opening search row or error bar
-   * glide down, the progress bar grows, the tab pill slides and a changed agent dot pops. Positions are read before and after the
-   * draw; the draw itself is never held back.
+   * glide down, the progress bar grows and a changed agent dot pops. Positions are read before and after the draw; only a region
+   * under a pressed pointer is held back (`paint`).
    */
   function render(typing = false): void {
     pruneReviewPicks()
-    if (typing && !calm()) {
+    const viewing = `${scopeNow()}|${listFilter()}|${priority}|${due}|${layoutNow()}`
+    // Another scope, filter or layout is another view of the same to-dos, not a change to them: it shows at once, nothing moves.
+    const switched = viewingDrawn !== null && viewingDrawn !== viewing
+    viewingDrawn = viewing
+    if (switched) {
+      agentRowsBefore = null
+      landing = null
+      settling.clear()
+    }
+    if ((typing || switched) && !calm()) {
       // Typing in the search box: the rows change on every key, so nothing glides (a drop point or settle asked for stays queued).
       draw()
       clock.sync()
@@ -911,8 +933,6 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const first = !regions.some((el) => el.querySelector(ITEMS) !== null)
     const bar = barShot(head.querySelector<HTMLElement>('.bar'))
     const dots = dotStates(document)
-    const pill = tabs?.querySelector('[aria-selected="true"]')?.getBoundingClientRect() ?? null
-    const shownBefore = listShown()
     shots = { from: new Set(regions), taken: new Map() }
     const { taken } = shots
     try {
@@ -926,22 +946,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     landing = null
     settling.clear()
     if (first) return
-    const shownNow = listShown()
-    // List and board trade places: the one coming in rises and fades in, and the blocks' glide leaves it to that.
-    const swapIn = shownBefore !== null && shownNow !== null && shownBefore !== shownNow ? shownNow : null
-    play(blocks, app, BLOCKS, blockKey, { skip: new Set(swapIn ? [swapIn] : []) })
+    play(blocks, app, BLOCKS, blockKey)
     for (const [el, shot] of taken) play(shot, el, ITEMS, itemKey, options)
     growBar(bar, head.querySelector<HTMLElement>('.bar'))
     popChangedDots(dots, document)
-    slidePill(pill, tabs?.querySelector<HTMLElement>('[aria-selected="true"]') ?? null)
-    if (swapIn) {
-      const t = tokens()
-      const el = swapIn === 'board' ? board : list
-      if (el) {
-        stop(el)
-        el.animate([{ opacity: 0, transform: 'translateY(8px) scale(0.99)' }, { opacity: 1, transform: 'none' }], { duration: t.d3 + t.d1, easing: t.out }).id = 'flip'
-      }
-    }
   }
 
   /** Rows shown per list group or board column (`col-` keys) past the first PAGE_ROWS; kept while the panel is open, never saved. */
@@ -965,27 +973,28 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     return group ? group.items.map((i) => ({ id: i.t.id, child: i.child, leaving: leaving.has(i.t.id) })) : null
   }
 
-  /** Which of the list and the board shows, if either. */
-  function listShown(): 'list' | 'board' | null {
-    if (!board.hidden && board.getClientRects().length) return 'board'
-    if (list && !list.hidden && list.getClientRects().length) return 'list'
-    return null
-  }
-
   /** New Agents now rows slide in once (CSS under prefers-reduced-motion: no-preference). */
   function enterAgentRows(box: HTMLElement): void {
     const rows = [...box.querySelectorAll<HTMLElement>('.ag-row')]
     const keys = rows.map((r) => r.dataset.row ?? '')
     const fresh = new Set(enteredRows(agentRowsBefore, keys))
     agentRowsBefore = new Set(keys)
-    for (const row of rows) {
-      if (!fresh.has(row.dataset.row ?? '')) continue
-      row.classList.add('is-entering')
-      row.addEventListener('animationend', () => row.classList.remove('is-entering'), { once: true })
+    const marked = keepEntering(entering, rows.map((row) => [row.dataset.row ?? '', row] as const), fresh, Date.now(), tokens().d3)
+    for (const row of marked) {
+      row.addEventListener(
+        'animationend',
+        () => {
+          row.classList.remove('is-entering')
+          entering.delete(row.dataset.row ?? '')
+        },
+        { once: true }
+      )
     }
   }
 
   function glowFreed(): void {
+    // A held redraw still shows the old rows: the glow waits for the one that shows them freed.
+    if (press.pending) return
     const freed = freedIds(waitedBefore, todos)
     waitedBefore = waitingIds(todos)
     // The glow is CSS under prefers-reduced-motion: no-preference; without motion the class does nothing.
@@ -1072,7 +1081,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       if (focusedRow) uncap(focusedRow)
       // A list change from elsewhere redraws the rows: the one being selected keeps the focus.
       const focusedPick = document.activeElement?.closest<HTMLElement>('#list [data-action="pick"]')?.dataset.id
-      paintHeld(list, (l) => offersBarHtml(offers, offersBusy) + problemsBarHtml(scopedProblems(scope), problemsShown) + listHtml(inScope, ui.filter, query, narrow(), colors, showProject, l, marks, ui.subs === 'parent', todos, offer, undefined, menu, limits, picked))
+      // The offers bar arrives late: after the rows, and stuck to the list's foot, so it moves none of them.
+      paintHeld(list, (l) => problemsBarHtml(scopedProblems(scope), problemsShown) + listHtml(inScope, ui.filter, query, narrow(), colors, showProject, l, marks, ui.subs === 'parent', todos, offer, undefined, menu, limits, picked) + offersBarHtml(offers, offersBusy))
       if (focusedPick && picked && document.activeElement === document.body) focusPick(focusedPick)
       drawPicks()
       const footer = asBoard ? '' : footHtml({ done: inScope.filter((t) => t.status === 'done').length, clearing: confirmingClear, none: scope === 'none' ? inScope.length : 0, confirmingNone: confirmingDeleteAll })
@@ -1172,7 +1182,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
    * redraw that would change nothing else (a storage echo of the tick) leaves their done moment playing.
    */
   function paintHeld(el: HTMLElement, html: (l: typeof leaving) => string): void {
-    if (leaving.size > 0 && drawn.get(el) === html(new Map([...leaving].map(([id, e]) => [id, { ...e, held: false }])))) return
+    if (leaving.size > 0 && drawn.get(el) === html(new Map([...leaving].map(([id, e]) => [id, { ...e, held: false, gone: false }])))) return
     paint(el, html(leaving))
   }
 
@@ -1198,6 +1208,13 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (layoutNow() !== 'board' && document.visibilityState === 'visible' && (liveDirty || behind || needsRead(inScope.flatMap((t) => (isDone(t) ? [] : t.sessions)), liveAsked, Date.now()))) readLive()
   }
 
+  /** An answer that arrives while the pointer is over the sections or footer waits: its rows would move what is under it. */
+  const underSections = waitWhileOver(() => [sectionsBox, foot].some((el) => el?.matches(':hover')))
+  for (const el of [sectionsBox, foot]) {
+    el?.addEventListener('pointerleave', () => underSections.left())
+    el?.addEventListener('pointermove', () => underSections.moved())
+  }
+
   /** Reads which agents Orca lists and since when each working one has worked. The first answer also drops the gone ones. */
   function readLive(): void {
     if (liveBusy) return
@@ -1209,15 +1226,17 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         liveBusy = false
         const live = parseLive(result)
         if (!live) return
-        working = { asked, since: parseSince(result) }
-        listed = { asked, agents: parseLoose(result) }
-        if (!reconciled) {
-          // Reconcile once on opening: a session whose terminal no agent list shows has no row. A failed list drops nothing.
-          reconciled = true
-          staleAgents = staleTerminals(todos, live)
-          staleSince = Date.now()
-          render()
-        } else if (dragId === null) drawSections()
+        underSections.run(() => {
+          working = { asked, since: parseSince(result) }
+          listed = { asked, agents: parseLoose(result) }
+          if (!reconciled) {
+            // Reconcile once on opening: a session whose terminal no agent list shows has no row. A failed list drops nothing.
+            reconciled = true
+            staleAgents = staleTerminals(todos, live)
+            staleSince = Date.now()
+            render()
+          } else if (dragId === null) drawSections()
+        })
       },
       () => {
         liveBusy = false
@@ -1285,6 +1304,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         // A long page starts at its top, wherever the view before was scrolled.
         if ((kind === 'guide' && !guideSection) || kind === 'report') for (const el of mode === 'board' ? [detailsView] : [document.scrollingElement, document.getElementById('top')]) el?.scrollTo(0, 0)
       } else if (drawn.get(detailsView) !== html) {
+        // Pressed on: left as drawn, so the release redraws it.
+        if (press.holds(detailsView)) return
         // A to-do done elsewhere can move the report's rows: focus stays with the to-do it was on.
         const row = kind === 'report' && document.activeElement instanceof HTMLElement && document.activeElement.matches('.report .dn-row') ? document.activeElement.dataset.id : undefined
         morphTo(detailsView, html)
@@ -2606,6 +2627,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     item.inert = true
     item.removeAttribute('draggable')
     delete item.dataset.dragId
+    // Any redraw from here on leaves the row out, so it cannot stand up again at full height mid-fold.
+    const entry = leaving.get(id)
+    if (entry) entry.gone = true
     if (reducedMotion.matches) {
       item.animate([{ opacity: 0 }], { duration: 120, fill: 'forwards' }).finished.then(() => finish(), () => finish())
       return
@@ -2811,7 +2835,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       change,
       (held, stamps) => {
         let answered: { changed?: number; missing?: unknown[]; skipped?: unknown[] } | null = null
-        const sent = orca.plugin.request('todos.bulk', { ids: [...held], ...('delete' in change ? { delete: true } : change.patch), ...stamps }).then((answer) => {
+        // A bulk Done ends its hold with this save, as a tick does (see `overTick` in worker.ts).
+        const request = { ids: [...held], ...('delete' in change ? { delete: true } : change.patch), ...stamps }
+        const done = !('delete' in change) && change.patch.status === 'done'
+        const sent = orca.plugin.request('todos.bulk', done ? { ...request, ticked: true } : request).then((answer) => {
           answered = answer as typeof answered
         })
         run(sent, () => {
@@ -3049,8 +3076,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   }
 
   /** Every control `selector` finds that is shown: not hidden, not inert, not a sliding copy. */
-  const shownAll = (selector: string): HTMLElement[] =>
-    [...document.querySelectorAll<HTMLElement>(selector)].filter((el) => !el.closest('[hidden], [inert], [aria-hidden="true"]') && el.getClientRects().length > 0)
+  function shownAll(selector: string): HTMLElement[] {
+    return [...document.querySelectorAll<HTMLElement>(selector)].filter((el) => !el.closest('[hidden], [inert], [aria-hidden="true"]') && el.getClientRects().length > 0)
+  }
 
   /**
    * Runs `act` (a click's work, which redraws the region the control is in) and, when `target` had focus, gives it back to the redrawn

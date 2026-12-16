@@ -19,6 +19,8 @@ function setup(keys: string[], opts: { notesOpen?: boolean } = {}) {
   let onEnd: (e: { target: unknown }) => void = () => {}
   const container = {
     hidden: false,
+    scrollHeight: 0,
+    clientHeight: 0,
     querySelectorAll: () => keys.map((key) => ({ dataset: { key } })),
     addEventListener: (_type: string, fn: (e: { target: unknown }) => void) => void (onEnd = fn)
   }
@@ -40,6 +42,8 @@ function setup(keys: string[], opts: { notesOpen?: boolean } = {}) {
     s,
     /** The list's height: what the next resize measures. */
     room: (px: number) => (list.clientHeight = px),
+    /** How much of the sections their height cap hides, to be scrolled to. */
+    hides: (px: number) => (container.scrollHeight = px),
     resize: () => resized(),
     notes: (open: boolean) => (open ? classes.delete('is-collapsed') : classes.add('is-collapsed'), mutated()),
     flush: () => {
@@ -104,6 +108,14 @@ test('the 120 px rule folds the lowest open section, redrawing on the next frame
   assert.equal(t.pendingFrames(), 1, 'one frame pending at most')
   t.flush()
   assert.equal(t.redraws(), 1)
+})
+
+test('sections held to their height cap scroll, they do not fold: the list keeps its room', () => {
+  const t = setup(['agents', 'today'])
+  t.room(150)
+  t.hides(60)
+  t.resize()
+  assert.deepEqual(t.shut(), [])
 })
 
 test('no cascade: while a fold eases, resizes are ignored; once it ends the list is measured again', () => {

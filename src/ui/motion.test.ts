@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import type { Todo } from '../model'
-import { changedKeys, enteredRows, flipPlan, glideMs, parseMs, type Box, freedIds, waitingIds } from './motion'
+import { changedKeys, enteredRows, flipPlan, glideMs, parseMs, type Box, freedIds, waitingIds, keepEntering, type Entering } from './motion'
 
 const todo = (over: Partial<Todo>): Todo => ({
   id: 'x',
@@ -112,4 +112,32 @@ test('parseMs reads CSS times and falls back on anything else', () => {
   assert.equal(parseMs(' 0.3s ', 1), 300)
   assert.equal(parseMs('', 120), 120)
   assert.equal(parseMs('fast', 120), 120)
+})
+
+test('a row still sliding in goes on from where it was after another draw', () => {
+  const made = () => {
+    const classes = new Set<string>()
+    return { classes, classList: { add: (c: string) => void classes.add(c) }, style: { animationDelay: '' } }
+  }
+  const state: Entering = new Map()
+  const first = made()
+  assert.deepEqual(keepEntering(state, [['a', first]], new Set(['a']), 1000, 260), [first])
+  assert.ok(first.classes.has('is-entering'))
+  assert.equal(first.style.animationDelay, '')
+
+  // The same element, its class stripped by an in-place update: the same delay, so it does not jump ahead.
+  first.classes.clear()
+  assert.deepEqual(keepEntering(state, [['a', first]], new Set(), 1100, 260), [], 'no second listener')
+  assert.ok(first.classes.has('is-entering'))
+  assert.equal(first.style.animationDelay, '')
+
+  // A new element: it starts as far in as the old one was.
+  const second = made()
+  assert.deepEqual(keepEntering(state, [['a', second]], new Set(), 1100, 260), [second])
+  assert.equal(second.style.animationDelay, '-100ms')
+
+  const third = made()
+  assert.deepEqual(keepEntering(state, [['a', third]], new Set(), 1300, 260), [])
+  assert.ok(!third.classes.has('is-entering'), 'the slide is over')
+  assert.equal(state.size, 0)
 })

@@ -57,10 +57,24 @@ function tagged(a: Animation, id: string): Animation {
   return a
 }
 
+/** A fade-in under way on `el`: its time so far. */
+function risingAt(el: Element): number | undefined {
+  const a = el.getAnimations().find((one) => one.id === 'enter' && one.playState === 'running')
+  return typeof a?.currentTime === 'number' ? a.currentTime : undefined
+}
+
+/** A new element fades and lifts in; `from` ms into it when a redraw replaced one part way through. */
+function rise(el: HTMLElement, from = 0): void {
+  const t = tokens()
+  const a = tagged(el.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: t.d2, easing: t.out, fill: 'backwards' }), 'enter')
+  if (from) a.currentTime = from
+}
+
 /** Names the elements worth following in a region; null skips one. */
 export type KeyOf = (el: HTMLElement) => string | null
 
-type Entry = { el: HTMLElement; box: Box; parent: string | null }
+/** `rising`: how far into its fade-in (ms) an element that entered at the last draw was. */
+type Entry = { el: HTMLElement; box: Box; parent: string | null; rising?: number }
 
 /** Where a region's followed elements stood, relative to the region (scroll included), so moving the region itself is not a move. */
 export type Shot = { items: Map<string, Entry> }
@@ -83,7 +97,8 @@ export function measure(root: HTMLElement | null, selector: string, keyOf: KeyOf
     items.set(key, {
       el,
       box: { x: r.left - rr.left + root.scrollLeft - root.clientLeft, y: r.top - rr.top + root.scrollTop - root.clientTop, w: r.width, h: r.height },
-      parent: null
+      parent: null,
+      rising: risingAt(el)
     })
     keys.set(el, key)
   }
@@ -105,8 +120,6 @@ export type PlayOptions = {
   landing?: { key: string; left: number; top: number } | null
   /** Elements that arrive with a small settle: a done row reaching Done, a dropped card. */
   settle?: ReadonlySet<string>
-  /** Elements another animation owns this time (the list or board coming in for the other): they neither glide nor enter. */
-  skip?: ReadonlySet<string>
 }
 
 /** Data a copy keeps: its colours and status icon are styled by these. The rest (ids, actions, drag) would make it live. */
@@ -142,6 +155,8 @@ const MAX_ONE_BY_ONE = 12
 /** Plays the change from `before` to how `root` shows now. */
 export function play(before: Shot | null, root: HTMLElement | null, selector: string, keyOf: KeyOf, options: PlayOptions = {}): void {
   if (!before || !root || calm()) return
+  // A glide still under way would be measured as part of the new place: stop it first, so the new one starts from where `before` saw it.
+  for (const el of root.querySelectorAll<HTMLElement>(selector)) stop(el)
   const after = measure(root, selector, keyOf)
   if (!after) return
   const t = tokens()
@@ -156,8 +171,12 @@ export function play(before: Shot | null, root: HTMLElement | null, selector: st
     from,
     new Map([...after.items].map(([k, e]) => [k, e.box]))
   )
-  const skip = options.skip ?? new Set<string>()
   const moved = new Map(plan.moves.map((m) => [m.key, m]))
+  // Before the glides, so a row that also moved glides: the later animation has the transform, the fade keeps the opacity.
+  for (const [key, entry] of after.items) {
+    const was = before.items.get(key)
+    if (was?.rising !== undefined && was.el !== entry.el) rise(entry.el, was.rising)
+  }
   const reach = innerHeight
   const onScreen = (y: number, h: number): boolean => {
     const top = rr.top - root.scrollTop + root.clientTop + y
@@ -165,14 +184,13 @@ export function play(before: Shot | null, root: HTMLElement | null, selector: st
   }
   for (const m of plan.moves) {
     const entry = after.items.get(m.key)
-    if (!entry || skip.has(m.key)) continue
+    if (!entry) continue
     const parent = entry.parent ? moved.get(entry.parent) : undefined
     const dx = m.dx - (parent?.dx ?? 0)
     const dy = m.dy - (parent?.dy ?? 0)
     if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue
     // Far off screen at both ends: nobody sees the trip.
     if (!onScreen(entry.box.y, entry.box.h) && !onScreen(entry.box.y + dy, entry.box.h)) continue
-    stop(entry.el)
     const settle = options.settle?.has(m.key) ?? false
     const at = `translate(${dx}px, ${dy}px)`
     const frames: Keyframe[] = settle
@@ -194,15 +212,8 @@ export function play(before: Shot | null, root: HTMLElement | null, selector: st
   if (plan.enters.length <= MAX_ONE_BY_ONE) {
     plan.enters.forEach((key) => {
       const entry = after.items.get(key)
-      if (!entry || entry.parent || skip.has(key)) return
-      tagged(
-        entry.el.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], {
-          duration: t.d2,
-          easing: t.out,
-          fill: 'backwards'
-        }),
-        'flip'
-      )
+      if (!entry || entry.parent) return
+      rise(entry.el)
     })
   }
   // Gone: each fades where it stood while the rest closes up under it.
@@ -296,17 +307,4 @@ export function popChangedDots(before: Map<string, string>, root: ParentNode): v
     tagged(dot.animate([{ transform: 'scale(2.2)', opacity: 0.4 }, { transform: 'none', opacity: 1 }], { duration: t.d4, easing: t.spring }), 'flip')
     changed.delete(`${row.dataset.dragId}`)
   }
-}
-
-/** The selected tab's pill slides from the tab selected before (`from`, a client rect) to the new one. */
-export function slidePill(from: DOMRect | null, to: HTMLElement | null): void {
-  if (!from || !to || calm()) return
-  const now = to.getBoundingClientRect()
-  if (Math.abs(from.left - now.left) < 1 && Math.abs(from.width - now.width) < 1) return
-  const t = tokens()
-  to.animate([{ transform: `translateX(${from.left - now.left}px) scaleX(${now.width > 0 ? from.width / now.width : 1})` }, { transform: 'none' }], {
-    duration: t.d3,
-    easing: t.spring,
-    pseudoElement: '::before'
-  })
 }

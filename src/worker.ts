@@ -385,7 +385,7 @@ export const folderCheck: { stat: (path: string) => Promise<{ isDirectory(): boo
  * How often a run of steps is looked at; how long its agent may stay unlisted or idle before that counts as gone; and how
  * long it must stay done, with nothing reported, to count as finished. Tests shorten all three.
  */
-export const runTiming = { ms: 5000, graceMs: 5 * 60 * 1000, quietMs: 30_000 }
+export const runTiming = { ms: 5000, graceMs: 5 * 60 * 1000, quietMs: 30_000, tickHoldMs: 10 * 60 * 1000 }
 
 /** Stops looking at the folders and its wait timer, and writes pending files before the worker stops. */
 export async function deactivate(): Promise<void> {
@@ -1079,7 +1079,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   // `seen` maps an id to the `updatedAt` values its sender knows: a to-do stored with any other was changed since, so it is
   // left as it is and named in `skipped`. `at` is the time to stamp the changed ones with, so the sender knows it too.
   orca.panels.handle('todos.bulk', (input) => {
-    const { ids, delete: remove, seen, at, ...set } = fields(input)
+    const { ids, delete: remove, seen, at, ticked, ...set } = fields(input)
     if (!Array.isArray(ids) || !ids.length || !ids.every((id): id is string => typeof id === 'string' && !!id)) {
       throw invalid('ids must be a list of to-do ids or addresses')
     }
@@ -1109,12 +1109,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       return { todos: done.todos, result: { changed: done.found.length, missing, ...(stale.length ? { skipped: stale.map((n) => n.key) } : {}) } }
     }, now)
     // A held delete is over once it reached the list, whatever became of each to-do (see runs.deleting).
-    return remove === true
-      ? saved.finally(() => runner.release(ids))
-      : saved.then((result) => {
-          unblocked(before, after, true)
-          return result
-        })
+    if (remove === true) return saved.finally(() => runner.release(ids))
+    const done = saved.then((result) => {
+      unblocked(before, after, true)
+      return result
+    })
+    // A held bulk Done ends its hold with the save, saved or failed (see `overTick`).
+    return ticked === true ? done.finally(() => runner.release(ids, true)) : done
   })
 
   // `none`: deletes every to-do without a project; sub-issues of a deleted one keep theirs as plain to-dos.

@@ -35,6 +35,7 @@
   /* The panel's side inset, shared by the to-dos and the Notes pane. */
   --inset: 14px;
   --done: #3d8a57;
+  --gold: #8f6400;
   /* Motion: one set of times and curves for every animation, here and in app.ts (flip.ts reads them). Exits take the shorter
      times, so what is going is out of the way before what is coming has settled. */
   --dur-1: 110ms;
@@ -103,6 +104,7 @@ html.dark[data-appearance='auto'] {
   --notes-active: color-mix(in srgb, var(--text) 16%, var(--bg));
   --notes-edge: 0 -6px 14px -10px rgba(1, 4, 9, 0.6);
   --done: #3fb950;
+  --gold: #e3b341;
   --lift-shadow: 0 14px 32px -8px rgba(1, 4, 9, 0.7), 0 2px 6px rgba(1, 4, 9, 0.4);
   color-scheme: dark;
 }
@@ -206,15 +208,45 @@ svg {
   white-space: nowrap;
 }
 
+/* The sidebar's own header already names the plugin; the board tab has no such header. */
+body:not(.mode-board) .brand-name {
+  display: none;
+}
+
+/* Without the name, the star link sits at the left edge and the version at the right. */
+body:not(.mode-board) .brand-meta {
+  display: flex;
+  flex: 1;
+  justify-content: space-between;
+}
+
+body:not(.mode-board) .brand-sep {
+  display: none;
+}
+
+/* The board tab's full name already says what this is. */
+body.mode-board .brand-tag {
+  display: none;
+}
+
 .brand a {
   border-radius: 3px;
-  color: inherit;
+  color: var(--gold);
+  font-weight: 600;
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
+.brand a svg {
+  width: 11px;
+  height: 11px;
+  margin-right: 3px;
+  vertical-align: -1px;
+  fill: currentColor;
+}
+
 .brand a:hover {
-  color: var(--accent);
+  text-decoration-thickness: 2px;
 }
 
 /* Header */
@@ -1028,7 +1060,9 @@ html.dark[data-appearance='auto'] .menu-list {
   text-overflow: ellipsis;
 }
 
+/* The date and the time left are short and say the most: what else waits is cut first. */
 .wait-part[data-kind='until'] {
+  flex: none;
   color: var(--doing-ink);
 }
 
@@ -1193,9 +1227,12 @@ html.dark[data-appearance='auto'] .menu-list {
   flex: none;
 }
 
-/* A real button beside the title button, above the part of it that stretches over the box. */
+/* A real button beside the title button, above the part of it that stretches over the box. A long agent name is cut, not the list. */
 .title-chips .session-chip {
   z-index: 1;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* The chips with a tooltip or a hover style sit above it too, so the pointer reaches them; a click on one is handed to the title button (app.ts). */
@@ -2224,11 +2261,6 @@ html.dark[data-appearance='auto'] [data-color] {
     animation: fade-in var(--dur-3) var(--ease-out);
   }
 
-  .mode-panel .details:not([hidden]),
-  .mode-panel #list-view:not([hidden]) {
-    animation: rise-in var(--dur-3) var(--ease-out);
-  }
-
   .md-editor {
     transition: height var(--dur-2) var(--ease-out);
   }
@@ -2454,7 +2486,8 @@ html.dark[data-appearance='auto'] [data-color] {
     animation: rise-in var(--dur-3) var(--ease-out);
   }
 
-  .filter-note:not([hidden]) {
+  /* The notes a filter or the board brings (#filter-note, #board-hint) show at once: switching those moves nothing. */
+  .filter-note:not([hidden], #filter-note, #board-hint) {
     animation: rise-in var(--dur-3) var(--ease-out);
   }
 }
@@ -3239,8 +3272,13 @@ html.dark[data-appearance='auto'] [data-color] {
   opacity: 0.5;
 }
 
+.title-chips .session-agent,
 .card-foot .session-agent {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  line-height: 16px;
+  text-overflow: ellipsis;
 }
 
 .agent-edit {
@@ -3273,6 +3311,22 @@ html.dark[data-appearance='auto'] [data-color] {
   margin-top: 6px;
 }
 
+/* In a narrow panel Open and × go under the text, which gets the row's width for the agent's name and the branch. */
+.sessions {
+  container-type: inline-size;
+}
+
+@container (max-width: 280px) {
+  .session {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .session > .session-text {
+    flex-basis: calc(100% - 20px);
+  }
+}
+
 .session:hover {
   background: var(--hover);
 }
@@ -3286,6 +3340,7 @@ html.dark[data-appearance='auto'] [data-color] {
 
 .session-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 6px;
   min-width: 0;
@@ -3303,12 +3358,23 @@ html.dark[data-appearance='auto'] [data-color] {
   white-space: nowrap;
 }
 
+/* Workspace and branch are cut short each on its own, so a long name does not push the branch out of sight. */
 .session-sub {
-  overflow: hidden;
+  display: flex;
+  min-width: 0;
   color: var(--text-3);
   font-size: 12px;
-  white-space: nowrap;
+  white-space: pre;
+}
+
+.session-sub > span {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.session-sub > .session-ago {
+  flex: none;
 }
 
 .session-open {
@@ -3986,6 +4052,12 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   flex: none;
 }
 
+/* Many live agents do not squeeze the to-dos out: past this the sections scroll on their own. */
+.mode-panel #list-view > .sections {
+  max-height: 25vh;
+  overflow-y: auto;
+}
+
 /* The board's quiet scrollbar: no track, a thumb only while the list is under the pointer. */
 .mode-panel #list::-webkit-scrollbar {
   width: 8px;
@@ -4082,7 +4154,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   }
 }
 
-/* Sections pinned under the list (Agents now, Done today): at most three rows and a "+N more" line, never a scrollbar. */
+/* Sections pinned under the list (Agents now, Done today): at most three rows and a "+N more" line each. */
 .sections {
   margin: 8px calc(-1 * var(--inset)) 0;
 }
@@ -4318,7 +4390,7 @@ button.sec-more:hover {
 /* Done today: a quiet check, the ref and title cut to one line, the time done (and who) on the right. */
 .dn-row {
   display: grid;
-  grid-template-columns: 12px minmax(0, 1fr) auto;
+  grid-template-columns: 12px minmax(0, 1fr) fit-content(45%);
   align-items: baseline;
   gap: 6px;
   width: 100%;
@@ -4355,8 +4427,27 @@ button.sec-more:hover {
   font-variant-numeric: tabular-nums;
 }
 
+/* A title reads in the direction of its own first letter, so a right-to-left one keeps its word order. */
+.title-text,
+.card-title,
+.dn-title,
+.d-title,
+.ag-title,
+.parent-title,
+.note-row-title,
+.note-title {
+  unicode-bidi: plaintext;
+}
+/* The address before a title must not decide its direction. */
+.dn-ref,
+.ag-ref {
+  unicode-bidi: isolate;
+}
+/* Who finished it can be a long address: cut here, so the ref and title keep their room. */
 .dn-when {
+  overflow: hidden;
   white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* Agents now: the state chip, the ref and title cut to one line, time on task on the right; the tool it runs below the title. */
@@ -4751,6 +4842,7 @@ body.has-notes .split-top {
 /* An open note: back, Copy and Delete (the details' back-button style), its dates, then the text. */
 .note-nav {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-bottom: 12px;
@@ -5998,16 +6090,27 @@ html.dark[data-appearance='auto'] .segmented::before {
   font-size: inherit;
 }
 
-/* Repos that declare a to-do folder: one quiet line over the list. */
+/* Repos that declare a to-do folder: one quiet line at the list's foot. It arrives late, so it takes no room above the rows. */
 .offers {
+  position: sticky;
+  z-index: 2;
+  bottom: 0;
   display: flex;
+  flex: none;
   align-items: baseline;
   gap: 6px;
   min-width: 0;
-  margin: 2px 0 8px;
-  padding: 0 4px 0 8px;
+  margin-top: 8px;
+  padding: 4px 4px 4px 8px;
+  background: var(--bg);
   color: var(--text-3);
   font-size: 12px;
+}
+
+/* The list's bottom fade would take the bar with it; a focused row scrolls clear of it. */
+.mode-panel #list-view > #list:has(> .offers) {
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top));
+  scroll-padding-bottom: 32px;
 }
 
 .offers-text {

@@ -86,7 +86,7 @@ export type RunDeps = {
   link: (stepId: string, workspaceId: string, agent: string, terminalId: string) => Promise<void>
   notify: (notice: Notice) => Promise<void>
   log: (line: string) => void
-  timing: { ms: number; graceMs: number; quietMs: number }
+  timing: { ms: number; graceMs: number; quietMs: number; tickHoldMs: number }
 }
 
 export function createRunner(deps: RunDeps) {
@@ -95,7 +95,14 @@ export function createRunner(deps: RunDeps) {
   /** To-dos a panel holds a delete of, for Undo: the list still has them. Counted, as two panels may hold one. */
   const held = new Map<string, number>()
   /** Those whose tick to Done a panel holds: the list still has them as not done. Unlike a delete, it ends no run. */
-  const ticking = new Map<string, number>()
+  /** A held tick by to-do id: when each hold runs out, so one whose panel closed and lost its save does not last. */
+  const ticking = new Map<string, number[]>()
+  const isTicking = (id: string): boolean => {
+    const open = ticking.get(id)?.filter((until) => until > Date.now())
+    if (open?.length) ticking.set(id, open)
+    else ticking.delete(id)
+    return !!open?.length
+  }
   let timer: ReturnType<typeof setTimeout> | undefined
   let stopped = false
   const said = (error: unknown): string => (error instanceof Error ? error.message : String(error))
@@ -189,7 +196,7 @@ export function createRunner(deps: RunDeps) {
     if (run.reported) return `${step.ref} was reported done before its agent started`
     for (const { id, ref } of [{ id: run.parentId, ref: run.ref }, step]) {
       if (held.has(id)) return `${ref} was deleted`
-      if (ticking.has(id)) return `${ref} is being marked done`
+      if (isTicking(id)) return `${ref} is being marked done`
       const todo = todos.find((t) => t.id === id)
       if (todo && !(await deps.inFile(todo))) return `${ref} is no longer in its file`
     }
@@ -250,7 +257,7 @@ export function createRunner(deps: RunDeps) {
       if ('why' in pick) return void (await end(run, pick.why))
       if (run.view.started >= run.view.limit) return void (await end(run, `it reached its limit of ${run.view.limit} steps`))
       // A held tick may yet be undone: wait until it is saved or taken back. The timer looks again.
-      if (ticking.has(parent.id) || ticking.has(pick.step.id)) return null
+      if (isTicking(parent.id) || isTicking(pick.step.id)) return null
       take(run, pick.step)
       await persist()
       return pick.step
@@ -416,9 +423,12 @@ export function createRunner(deps: RunDeps) {
      */
     hold(ids: readonly string[], tick = false): Promise<void> {
       // At once, not in the queue: a launch queued before this asks `held` too.
-      const counts = tick ? ticking : held
-      for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1)
-      if (tick) return Promise.resolve()
+      if (tick) {
+        const until = Date.now() + deps.timing.tickHoldMs
+        for (const id of ids) ticking.set(id, [...(ticking.get(id) ?? []), until])
+        return Promise.resolve()
+      }
+      for (const id of ids) held.set(id, (held.get(id) ?? 0) + 1)
       return deps.serial(async () => {
         for (const run of [...live.values()]) {
           if (ids.includes(run.parentId) || (run.view.step && ids.includes(run.view.step.id))) await end(run, 'it or its step was deleted')
@@ -426,12 +436,17 @@ export function createRunner(deps: RunDeps) {
       })
     },
     release(ids: readonly string[], tick = false): void {
-      const counts = tick ? ticking : held
       for (const id of ids) {
-        const count = counts.get(id)
+        if (tick) {
+          const [, ...rest] = ticking.get(id) ?? []
+          if (rest.length) ticking.set(id, rest)
+          else ticking.delete(id)
+          continue
+        }
+        const count = held.get(id)
         if (count === undefined) continue
-        if (count > 1) counts.set(id, count - 1)
-        else counts.delete(id)
+        if (count > 1) held.set(id, count - 1)
+        else held.delete(id)
       }
     },
 
@@ -446,7 +461,7 @@ export function createRunner(deps: RunDeps) {
 
     running: (): boolean => live.size > 0,
     /** A panel holds a delete or a tick of it: no agent starts on it. */
-    isHeld: (todoId: string): boolean => held.has(todoId) || ticking.has(todoId),
+    isHeld: (todoId: string): boolean => held.has(todoId) || isTicking(todoId),
     verify,
     remark,
     reported,
