@@ -54,7 +54,11 @@
     <div id="notes-divider" class="notes-divider" role="separator" aria-orientation="horizontal" aria-label="Resize notes" tabindex="0" hidden></div>
     <section id="notes" class="notes" aria-label="Notes" hidden>
       <header id="notes-head" class="notes-head"></header>
+      <div id="notes-search-row" class="notes-search" hidden>
+        <input id="notes-search" type="search" autocomplete="off" maxlength="200" placeholder="Search notes" aria-label="Search notes" />
+      </div>
       <div id="notes-body" class="notes-body" tabindex="-1"></div>
+      <div id="notes-alert" class="notes-alert" role="alert" hidden></div>
       <div id="notes-undo" class="notes-undo" role="status" hidden></div>
       <input id="notes-file" type="file" accept=".md,.markdown,text/markdown" multiple hidden />
     </section>

@@ -8,6 +8,7 @@
 import { ANSWERED_LINE, CHECK_LINE, checklist, DONE_BY_MAX, edgeOrder, isDone, NEEDS_YOU_LINE, TEXT_MAX, updateTodo, type Todo, fencedLines, toggleChecklistItem } from './model'
 import { BAD_BOX } from './listfile'
 import { findByRef } from './refs'
+import { doneGate } from './done-gate'
 
 /** The setting that adds the footer and reads the inbox; on by default. */
 export const REPORTS_SETTING = 'reports.enabled'
@@ -156,9 +157,20 @@ export function unsavedLog(ref: string, texts: readonly string[]): string[] {
   return logEntries(`The notes of ${ref} are full, review findings not saved:`, texts)
 }
 
-/** The log entries holding every `desc` and `item` line a to-do had no room for. */
+/** The log entries holding every `desc` and `item` line a to-do had no room for, and a held done's text the notes had no room for. */
 export function droppedLog(reports: readonly Report[]): string[] {
   return logEntries('No room in the to-do, not added:', reports.map((r) => `${r.kind} ${r.ref.slice(0, REF_LOG_MAX)} ${r.text}`))
+}
+
+/** The most characters of cut notes that share one log entry part. */
+const TRIMMED_PART = 4000
+
+/** The log entries holding the `text` that went from the full notes of `ref` to make room for a Needs you line, in parts that fit an entry. */
+export function trimmedLog(ref: string, text: string): string[] {
+  const chars = [...text]
+  const parts: string[] = []
+  for (let at = 0; at < chars.length; at += TRIMMED_PART) parts.push(chars.slice(at, at + TRIMMED_PART).join(''))
+  return logEntries(`The notes of ${ref} were full, this oldest text was cut to make room for a Needs you line:`, parts)
 }
 
 /** The log entries holding every report line that `file` does not take. */
@@ -189,6 +201,66 @@ const withLine = (notes: string, line: string): string => {
   if (notes.split(/\r?\n/).includes(line)) return notes
   const next = notes.trim() ? `${notes.trimEnd()}\n\n${line}` : line
   return next.length > TEXT_MAX ? notes : next
+}
+
+/** The first line of notes the done gate cut: how many characters went to the plugin log. */
+export const trimMark = (count: number): string => `(${count} characters of older notes moved to the plugin log)`
+const TRIM_MARK = /^\(\d+ characters of older notes moved to the plugin log\)/
+/** A Needs you line the done gate wrote (done-gate.ts): while one is unanswered the to-do is held, and its notes are not cut again. */
+const GATE_NEED = /^Needs you: \d+ checklist items? still open:/
+/** Lines Dandori or an agent wrote, which the gate's cut takes before yours. */
+const AGENT_LINE = /^(?:Done by |Reported done by |Review: )/
+/** Lines the cut never takes: what needs you, and what you answered (a leftover stuck is skipped by its Answered line). */
+const isProtected = (line: string): boolean => line.startsWith(NEEDS_YOU_LINE) || line.startsWith(ANSWERED_LINE)
+
+/**
+ * The cut that makes room for the held done's Needs you `line` and a `trimMark` of `digits` digits at the top:
+ * agent lines first, then the others, oldest first, and of the last one only its head; never a protected line, and never
+ * more than needed. Null when the protected lines leave no room.
+ */
+function gateCut(notes: string, line: string, digits: number): { notes: string; cut: string } | null {
+  const body = notes.trimEnd()
+  const budget = TEXT_MAX - trimMark(10 ** (digits - 1)).length - 4 - line.length
+  let need = body.length - budget
+  if (budget < 0) return null
+  // Each piece keeps its own line end, so what stays is as it was (CRLF included).
+  const pieces = body.split(/(?<=\n)/)
+  const order = [...pieces.keys()].filter((i) => !isProtected(pieces[i]))
+  const agent = (i: number): boolean => AGENT_LINE.test(pieces[i]) || TRIM_MARK.test(pieces[i])
+  const cut = new Map<number, string>()
+  for (const i of [...order.filter(agent), ...order.filter((i) => !agent(i))]) {
+    if (need <= 0) break
+    const piece = pieces[i]
+    let n = Math.min(need, piece.length)
+    // Never half of an emoji.
+    if (n < piece.length && /[\uD800-\uDBFF]/.test(piece[n - 1])) n += 1
+    cut.set(i, piece.slice(0, n))
+    pieces[i] = piece.slice(n)
+    need -= n
+  }
+  if (need > 0) return null
+  const kept = pieces.join('').replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd()
+  const went = [...cut.entries()].sort(([a], [b]) => a - b).map(([, text]) => text).join('')
+  const mark = trimMark([...went].length)
+  return { notes: kept ? `${mark}\n\n${kept}\n\n${line}` : `${mark}\n\n${line}`, cut: went }
+}
+
+/**
+ * `notes` with the held done's Needs you `line` added, as `withLine` does, except that notes with no room for it give some
+ * up (see gateCut), and say so on their first line, so a held to-do says why. Only once per held episode: notes that hold
+ * an unanswered gate line already (a repeated done, or one after a tick) are never cut again. `cut` is the text that went.
+ */
+const withHeldNeed = (notes: string, line: string): { notes: string; cut: string } => {
+  const added = withLine(notes, line)
+  const lines = notes.split(/\r?\n/)
+  if (added !== notes || lines.includes(line) || lines.some((l) => GATE_NEED.test(l))) return { notes: added, cut: '' }
+  // The mark's number of digits is part of the room; the first count that fits its own width is used.
+  for (let digits = 1; digits <= String(TEXT_MAX).length; digits++) {
+    const plan = gateCut(notes, line, digits)
+    if (!plan) break
+    if ([...plan.cut].length < 10 ** digits) return plan
+  }
+  return { notes, cut: '' }
 }
 
 /**
@@ -294,6 +366,8 @@ function withFlesh(todo: Todo, kind: 'desc' | 'item', said: string, listed: bool
 /**
  * Applies the reports in order: done ticks the to-do done by its agent and adds the text as a note; stuck
  * moves an open to-do to review with a `Needs you:` line; step adds a sub-issue (see withStep); note adds a `Review:` line to the notes and nothing else, and one the notes have no room for comes back in `full`; desc and item add text and unchecked items to the description and nothing else; tick checks one item off (see withTick; see withFlesh; `from.listed`: the ids held in list files), and one with no room comes back in `dropped`. Applying the same report again changes nothing; with `leftover` (lines from a `.taken` a stopped run left), a stuck one whose line you already answered is skipped too.
+ * `from.gate` (the Hold unfinished checklists setting, with ticks on) turns a done of a to-do with an unchecked checklist item into review with a `Needs you:` line naming them (done-gate.ts).
+ * A held done's `Needs you:` line is not left out when the notes are full: once per held episode, agent lines and then the oldest text make room for it (withHeldNeed), and what went comes back in `trimmed` (see trimmedLog); the agent's own text with no room comes back in `dropped`. A stuck report never cuts the notes.
  * `from.moved` (RefState.moved) lets the address a to-do had before it changed project still find it.
  * A report naming no to-do (by address or id), or one not in `sent` (the to-dos this install handed a
  * footer), changes nothing; its ref comes back in `unknown`. With `from.takes` (the lines the inbox read takes), a
@@ -304,11 +378,12 @@ export function applyReports(
   reports: readonly Report[],
   now: number,
   sent: ReadonlySet<string>,
-  from: { leftover?: boolean; moved?: Readonly<Record<string, string>>; takes?: readonly Report['kind'][]; listed?: ReadonlySet<string> } = {}
-): { todos: Todo[]; changed: boolean; unknown: string[]; full: { ref: string; text: string }[]; refused: Report[]; dropped: Report[] } {
+  from: { leftover?: boolean; moved?: Readonly<Record<string, string>>; takes?: readonly Report['kind'][]; listed?: ReadonlySet<string>; gate?: boolean } = {}
+): { todos: Todo[]; changed: boolean; unknown: string[]; full: { ref: string; text: string }[]; refused: Report[]; dropped: Report[]; trimmed: { ref: string; text: string }[] } {
   const refused: Report[] = []
   const dropped: Report[] = []
   const full: { ref: string; text: string }[] = []
+  const trimmed: { ref: string; text: string }[] = []
   let next = [...todos]
   let changed = false
   const unknown: string[] = []
@@ -357,6 +432,23 @@ export function applyReports(
       changed = true
     } else if (report.kind === 'done') {
       const by = agentOf(todo)
+      // With the gate on, an unfinished checklist sends the done to review for you to look at (done-gate.ts).
+      const held = isDone(todo) ? ({ hold: false } as const) : doneGate(todo, !!from.gate, 'agent')
+      if (held.hold) {
+        // Its line is kept even when the notes are full (once, see withHeldNeed); the agent's own text only when there
+        // is room, else it comes back in `dropped` for the log.
+        const need = withHeldNeed(todo.notes, `${NEEDS_YOU_LINE} ${held.line}`)
+        const said = `Reported done by ${by}: ${report.text}`
+        const notes = report.text ? withLine(need.notes, said) : need.notes
+        if (report.text && notes === need.notes && !need.notes.split(/\r?\n/).includes(said)) dropped.push(report)
+        if (todo.status === 'review' && notes === todo.notes) continue
+        const updated = updateTodo(next, todo.id, { status: 'review', notes }, now)
+        if (!updated) continue
+        next = updated.todos
+        changed = true
+        if (need.cut) trimmed.push({ ref: todo.ref || todo.id, text: need.cut })
+        continue
+      }
       const notes = report.text ? withLine(todo.notes, `Done by ${by}: ${report.text}`) : todo.notes
       if (isDone(todo) && notes === todo.notes) continue
       const patch = isDone(todo) ? { notes } : { status: 'done' as const, doneBy: by, notes }
@@ -369,6 +461,7 @@ export function applyReports(
       const said = report.text || 'the agent is stuck'
       // A leftover read again after you answered it (a crash or a failed delete): already applied. Fresh, the same text is a new need.
       if (from.leftover && todo.notes.split(/\r?\n/).includes(`${ANSWERED_LINE} ${said}`)) continue
+      // Full notes are never cut for it: an agent that loops on stuck could wipe them (the to-do still moves).
       const notes = withLine(todo.notes, `${NEEDS_YOU_LINE} ${said}`)
       if (todo.status === 'review' && notes === todo.notes) continue
       const updated = updateTodo(next, todo.id, { status: 'review', notes }, now)
@@ -377,7 +470,7 @@ export function applyReports(
       changed = true
     }
   }
-  return { todos: changed ? next : (todos as Todo[]), changed, unknown, full, refused, dropped }
+  return { todos: changed ? next : (todos as Todo[]), changed, unknown, full, refused, dropped, trimmed }
 }
 
 // Agents append from any shell: bash writes UTF-8, but Windows PowerShell 5 `>>` writes UTF-16LE whatever the

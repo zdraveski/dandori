@@ -37,7 +37,16 @@ export function notesFullNotice(ref: string, texts: readonly string[]): Notice {
   return { title: TITLE, body: clip(body) }
 }
 
-export const resetNotice = (ref: string, title: string): Notice => ({ title: TITLE, body: clip(`The usage limit has reset. ${ref} can be resumed: ${title}`) })
+/**
+ * What is shown when the done gate cut `count` characters of a to-do's full notes to make room for its Needs you line
+ * (trimmedLog has them); `findings`, review findings of the same read that did not fit either: one notice for the to-do.
+ */
+export function notesTrimmedNotice(ref: string, count: number, findings: readonly string[] = []): Notice {
+  const more = findings.length ? ` ${findings.length} review finding${findings.length === 1 ? '' : 's'} not saved either.` : ''
+  return { title: TITLE, body: clip(`${ref} notes were full: ${count} characters of older notes moved to the plugin log to make room for its Needs you line.${more}`) }
+}
+
+export const resetNotice =(ref: string, title: string): Notice => ({ title: TITLE, body: clip(`The usage limit has reset. ${ref} can be resumed: ${title}`) })
 
 /** The stored record; null when there is none yet (the first run). */
 export function parseNotified(value: unknown): Notified | null {

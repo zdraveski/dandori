@@ -65,7 +65,7 @@ type World = {
 }
 let world: World
 
-async function mount(todos: Todo[] = THREE, extra: Record<string, unknown> = {}): Promise<void> {
+async function mount(todos: Todo[] = THREE, extra: Record<string, unknown> = {}, settings: Record<string, boolean> = {}): Promise<void> {
   if (!dir) {
     dir = await mkdtemp(`${tmpdir()}/dandori-run-`)
     await mkdir(`${dir}/.dandori/${ID}`, { recursive: true })
@@ -79,7 +79,7 @@ async function mount(todos: Todo[] = THREE, extra: Record<string, unknown> = {})
   worker = await mountWorker(workerModule, {
     host: mockHost({
       storage: { todos, 'reports.instance': ID, ...extra } as never,
-      settings: { 'reports.enabled': true },
+      settings: { 'reports.enabled': true, ...settings },
       results: {
         'workspace.list': WORKSPACES,
         'agents.list': () => ({ agents: world.agents.map((a) => ({ ...a, title: 'Claude', agent: 'claude', stateStartedAt: 1 })) }),
@@ -195,6 +195,25 @@ test('a stuck line ends the run, also with a done line after it', async () => {
   await say('stuck K-2 need a key', 'done K-2 anyway')
   await ended(/K-2 is stuck/)
   await onlyLaunched(1)
+})
+
+test('a done the gate holds ends the run with the open count, and starts nothing more', async () => {
+  await mount([stored({}), step(1, { description: '- [x] a\n- [ ] b\n- [ ] c' }), step(2)], {}, { 'reports.gate': true })
+  await run()
+  await say('done K-2 first')
+  await ended(/^held: 2 checklist items still open$/)
+  assert.equal((await todo('s1'))!.status, 'review')
+  assert.match((await todo('s1'))!.notes, /Needs you: 2 checklist items still open: b; c/)
+  await onlyLaunched(1)
+  assert.equal((await todo('s2'))!.status, 'backlog')
+})
+
+test('a done the gate lets through, or with the gate off, starts the next step as before', async () => {
+  await mount([stored({}), step(1, { description: '- [ ] b' }), step(2)])
+  await run()
+  await say('done K-2 first')
+  await launched(2)
+  assert.equal((await todo('s1'))!.status, 'done')
 })
 
 test('an agent that finishes without reporting ends the run', async () => {

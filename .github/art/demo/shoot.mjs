@@ -2,7 +2,7 @@
 // node shoot.mjs captures <bundle dir> <captures dir> [scene…]   — each scene (or those named) in both themes, from the esbuild bundles of panel.ts and board.ts
 // node shoot.mjs images <captures dir> <images dir>     — board-*.png and settings-*.png
 // node shoot.mjs render <page.html[#hash]> <width> <height> <scale> <png>   — one art page, such as hero.html#dark or cover.html
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
@@ -120,17 +120,15 @@ const SCENES = {
   list: { page: 'panel', size: HERO, notesUi: { split: 0.24 }, steps: hideUnread },
   // The cover's panel: the whole Active list.
   cover: { page: 'panel', size: TALL, notesUi: { collapsed: true }, steps: hideUnread },
-  details: {
+  // Hand it to agents: the queue with two agents at work and two waiting, over Agents now; its list folded so the to-dos above stay in view.
+  agents: {
     page: 'panel',
     size: HERO,
+    agents: true,
     notesUi: { collapsed: true },
     steps: async (tab) => {
-      await tab.click('#list [data-action="open"][data-id="web-7"] .title-text', '#d-agent')
-      await tab.waitFor(() => !document.querySelector('#d-agent')?.textContent.includes('Loading'))
-      await tab.click('[data-action="menu"][data-value="send-session"]')
-      await tab.waitFor(() => document.querySelectorAll('.send-pick .menu-list .menu-item').length === 2)
-      await tab.fit('.send-pick .menu-list')
-      // The click may have scrolled the page; the header stays level with the other two panels.
+      await hideUnread(tab)
+      await tab.click('[data-action="section-fold"][data-key="agents"]', '[data-action="section-fold"][data-key="agents"][aria-expanded="false"]')
       await tab.call(() => document.querySelectorAll('*').forEach((el) => (el.scrollTop = 0)))
     }
   },
@@ -334,7 +332,19 @@ async function openChrome() {
       const found = /DevTools listening on (ws:\/\/\S+)/.exec(log)
       if (found) ok(found[1])
     })
-    chrome.on('exit', () => fail(new Error(`Chrome exited:\n${log}`)))
+    // On Windows the first chrome.exe may hand over to a detached browser and exit 0: the DevToolsActivePort poll below finds it.
+    chrome.on('exit', (code) => (process.platform === 'win32' && code === 0 ? undefined : fail(new Error(`Chrome exited (${code}):\n${log}`))))
+    // Chrome on Windows prints nothing to stderr: its DevToolsActivePort file in the profile says where it listens.
+    const poll = setInterval(() => {
+      try {
+        const [port, path] = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')
+        if (port && path) {
+          clearInterval(poll)
+          ok(`ws://127.0.0.1:${port}${path}`)
+        }
+      } catch {}
+    }, 200)
+    setTimeout(() => (clearInterval(poll), fail(new Error(`Chrome gave no DevTools address:\n${log}`))), 30000).unref()
   })
   const { host } = new URL(browserUrl)
   const targets = await (await fetch(`http://${host}/json/list`)).json()
@@ -437,9 +447,16 @@ async function openChrome() {
     },
     async close() {
       ws.close()
-      const gone = new Promise((ok) => chrome.once('exit', ok))
-      chrome.kill()
-      await gone
+      if (process.platform === 'win32') {
+        // The browser is detached from the spawned process: stop the processes that were started with this profile, by id.
+        const ids = spawnSync('powershell', ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*${profile}*' }).ProcessId`], { encoding: 'utf8' }).stdout.split(/\s+/).filter(Boolean)
+        for (const id of ids) spawnSync('taskkill', ['/PID', id, '/T', '/F'])
+        await sleep(500)
+      } else {
+        const gone = new Promise((ok) => chrome.once('exit', ok))
+        chrome.kill()
+        await gone
+      }
       rmSync(profile, { recursive: true, force: true, maxRetries: 5 })
     }
   }
@@ -465,7 +482,7 @@ async function captures(bundles, out, only = []) {
     for (const [name, scene] of Object.entries(SCENES)) {
       if (only.length && !only.includes(name)) continue
       for (const theme of THEMES) {
-        const seed = encodeURIComponent(JSON.stringify({ theme, ui: scene.ui, notesUi: scene.notesUi, offers: scene.offers, live: scene.live }))
+        const seed = encodeURIComponent(JSON.stringify({ theme, ui: scene.ui, notesUi: scene.notesUi, offers: scene.offers, live: scene.live, agents: scene.agents }))
         await tab.open(`${pages[scene.page]}#${seed}`, scene.size ?? PANEL, scene.scale)
         if (!scene.ready) await tab.waitFor(() => document.querySelector('[data-action="open"]'))
         else await tab.waitFor((s) => document.querySelector(s), scene.ready)

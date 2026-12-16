@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { clampSplit, isMarkdownFile, makeNote, parseNotes, parseNotesUi, titleOf, updateNote, type Note } from './notes'
+import { acceptEdit, clampSplit, fitsNote, isMarkdownFile, makeNote, NOTE_BYTES, noteBytes, parseNotes, parseNotesUi, pinnedFirst, setPinned, titleOf, updateNote, type Note } from './notes'
 
 test('a title comes from the first heading, else the first line, without marks', () => {
   assert.equal(titleOf('intro line\n\n## Release **plan**'), 'Release plan')
@@ -55,4 +55,105 @@ test('only markdown files open as notes', () => {
   assert.ok(isMarkdownFile('clip', 'text/markdown'))
   assert.ok(!isMarkdownFile('photo.png', 'image/png'))
   assert.ok(!isMarkdownFile('data.json', 'text/plain'))
+})
+
+test('the note cap counts UTF-8 bytes of the stored text: CJK 3, emoji 4, newline and quote 2', () => {
+  assert.equal(noteBytes('abc'), 3)
+  assert.equal(noteBytes('\u6f22'), 3)
+  assert.equal(noteBytes('\u{1F600}'), 4)
+  assert.equal(noteBytes('\n"'), 4)
+  const cjk = NOTE_BYTES / 3
+  assert.ok(fitsNote('\u6f22'.repeat(cjk)), 'exactly at the cap fits')
+  assert.ok(!fitsNote('\u6f22'.repeat(cjk + 1)), 'one character over does not')
+  assert.ok(fitsNote('\u{1F600}'.repeat(NOTE_BYTES / 4)))
+  assert.ok(!fitsNote('\u{1F600}'.repeat(NOTE_BYTES / 4 + 1)))
+  assert.ok(fitsNote('\n'.repeat(NOTE_BYTES / 2)) && !fitsNote('\n'.repeat(NOTE_BYTES / 2 + 1)))
+  assert.ok(fitsNote('a'.repeat(NOTE_BYTES)) && !fitsNote('a'.repeat(NOTE_BYTES + 1)))
+  assert.ok(fitsNote('# short note\n- [ ] one'), 'existing short notes are unchanged')
+})
+
+test('a note at the cap with its envelope stays under one stored value (262142 bytes)', () => {
+  const note = makeNote({ title: 'T'.repeat(200), body: '\n'.repeat(NOTE_BYTES / 2), source: 's'.repeat(300) }, 'id-0123456789', 1)
+  assert.ok(new TextEncoder().encode(JSON.stringify(note)).length <= 262_142)
+})
+
+test('acceptEdit: an edit that fits is kept; an insertion past the cap is cut and the rest is untouched', () => {
+  assert.deepEqual(acceptEdit('ab', 'abc'), { text: 'abc', cut: false, caret: 3 })
+  const full = 'a'.repeat(NOTE_BYTES - 3)
+  const pasted = acceptEdit(full, `${full.slice(0, 10)}${'\u6f22'.repeat(100)}${full.slice(10)}`)
+  assert.ok(pasted.cut && fitsNote(pasted.text))
+  assert.equal(pasted.text, `${full.slice(0, 10)}\u6f22${full.slice(10)}`, 'one 3-byte character still fit; the existing text is whole')
+  assert.equal(pasted.caret, 11)
+  const emoji = acceptEdit('x'.repeat(NOTE_BYTES - 1), `${'x'.repeat(NOTE_BYTES - 1)}\u{1F600}`)
+  assert.equal(emoji.text, 'x'.repeat(NOTE_BYTES - 1), 'half an emoji is never kept')
+  assert.ok(emoji.cut)
+})
+
+test('acceptEdit: a text already over the cap may shrink but not grow', () => {
+  const over = 'a'.repeat(NOTE_BYTES + 50)
+  assert.equal(acceptEdit(over, over.slice(0, -1)).cut, false)
+  assert.equal(acceptEdit(over, `${over}b`).text, over)
+})
+
+/** A high surrogate with no low one after it, or a low one with no high one before it. */
+const loneSurrogate = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
+
+test('acceptEdit: an edit never ends or starts on half a surrogate pair', () => {
+  // U+1F600 and U+1F601 share their high surrogate (D83D): the shared head ends between the halves.
+  const prev = `${'x'.repeat(NOTE_BYTES - 4)}\u{1F600}`
+  const swapped = acceptEdit(prev, `${'x'.repeat(NOTE_BYTES - 4)}\u{1F601}\u{1F601}`)
+  assert.equal(swapped.text, `${'x'.repeat(NOTE_BYTES - 4)}\u{1F601}`)
+  assert.ok(swapped.cut && !loneSurrogate.test(swapped.text) && fitsNote(swapped.text))
+  // U+1F600 and U+1FA00 share their low surrogate (DE00): the shared tail starts between the halves.
+  const front = `\u{1F600}${'x'.repeat(NOTE_BYTES - 4)}`
+  const before = acceptEdit(front, `\u{1FA00}\u{1FA00}${'x'.repeat(NOTE_BYTES - 4)}`)
+  assert.equal(before.text, `\u{1FA00}${'x'.repeat(NOTE_BYTES - 4)}`)
+  assert.ok(before.cut && !loneSurrogate.test(before.text) && fitsNote(before.text))
+  assert.equal(before.caret, 2)
+})
+
+test('acceptEdit: property check, random edits at the cap always fit, keep the rest, and never leave a lone surrogate', () => {
+  let seed = 20261215
+  const random = (n: number): number => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return Math.floor((seed / 2 ** 32) * n)
+  }
+  const pieces = ['a', '\n', '"', '\u6f22', '\u{1F600}', '\u{1F601}', '\u{1F602}', '\u{1FA00}', '\u{1F64F}']
+  const some = (max: number): string => Array.from({ length: random(max + 1) }, () => pieces[random(pieces.length)]).join('')
+  for (let i = 0; i < 200; i++) {
+    const cluster = some(6)
+    const prev = `${'a'.repeat(NOTE_BYTES - noteBytes(cluster) - random(9))}${cluster}`
+    assert.ok(fitsNote(prev))
+    let start = Math.max(0, prev.length - random(14))
+    let end = Math.min(prev.length, start + random(8))
+    if (/[\ud800-\udbff]/.test(prev[start - 1] ?? '')) start--
+    if (/[\ud800-\udbff]/.test(prev[end - 1] ?? '')) end++
+    const next = `${prev.slice(0, start)}${some(6)}${prev.slice(end)}`
+    const got = acceptEdit(prev, next)
+    const label = `edit ${i}: ${JSON.stringify([start, end, next.slice(start, start + 12)])}`
+    assert.ok(fitsNote(got.text), `${label} fits`)
+    assert.ok(!loneSurrogate.test(got.text), `${label} has no lone surrogate`)
+    assert.ok(got.caret >= 0 && got.caret <= got.text.length, `${label} caret`)
+    assert.ok(got.text.startsWith(prev.slice(0, start)), `${label} keeps what comes before the edit`)
+    assert.ok(got.caret >= start, `${label} caret is not before the edit`)
+    if (!got.cut) assert.equal(got.text, next, label)
+    else assert.ok(next.endsWith(got.text.slice(got.caret)), `${label} keeps what follows the edit`)
+  }
+})
+
+
+test('pin: set and cleared without touching updatedAt; stored only while true; pinned notes sort first, stably', () => {
+  const a = makeNote({ body: 'A' }, 'a', 1)
+  const pinnedA = setPinned(a, true)
+  assert.deepEqual(pinnedA, { ...a, pinned: true })
+  assert.equal(pinnedA.updatedAt, a.updatedAt, 'a pin is not an edit')
+  assert.deepEqual(setPinned(pinnedA, false), a)
+  assert.ok(!('pinned' in setPinned(pinnedA, false)))
+  assert.equal(updateNote(pinnedA, { body: 'A2' }, 9).pinned, true, 'an edit keeps the pin')
+  const [b, c, d, e] = ['b', 'c', 'd', 'e'].map((id, i) => makeNote({ body: id }, id, i))
+  assert.deepEqual(pinnedFirst([b, setPinned(c, true), d, setPinned(e, true)]).map((n) => n.id), ['c', 'e', 'b', 'd'])
+  assert.deepEqual(pinnedFirst([]), [])
+  const input = [b, setPinned(c, true)]
+  pinnedFirst(input)
+  assert.deepEqual(input.map((n) => n.id), ['b', 'c'], 'the list given is not reordered')
 })

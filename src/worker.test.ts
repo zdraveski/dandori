@@ -1,7 +1,7 @@
 import type { JsonValue } from 'orca'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import type { Todo } from './model'
-import type { Note } from './notes'
+import { NOTE_BYTES, type Note } from './notes'
 import * as workerModule from './worker'
 
 let worker: TestWorker | undefined
@@ -387,4 +387,126 @@ test('todos.update with by records who ticked it done; it is stored and cleared 
   const reopened = (await worker.request('todos.update', { id: added.id, status: 'ready' })) as Todo
   assert.equal('doneBy' in reopened, false)
   await assert.rejects(worker.request('todos.update', { id: added.id, status: 'done', by: 42 }))
+})
+
+test('notes: the cap is bytes; a note exactly at it saves and reads back, one byte more is refused before storage', async () => {
+  worker = await mountWorker(workerModule, { host: mockHost() })
+  const cjk = '\u6f22'.repeat(NOTE_BYTES / 3)
+  const added = (await worker.request('notes.add', { body: cjk })) as Note
+  assert.equal(((await worker.request('notes.list')) as Note[])[0].body, cjk)
+  const emoji = '\u{1F600}'.repeat(NOTE_BYTES / 4)
+  assert.equal(((await worker.request('notes.update', { id: added.id, body: emoji })) as Note).body, emoji)
+  const newlines = '\n'.repeat(NOTE_BYTES / 2)
+  await worker.request('notes.update', { id: added.id, body: newlines })
+  for (const body of ['\u6f22'.repeat(NOTE_BYTES / 3 + 1), '\u{1F600}'.repeat(NOTE_BYTES / 4 + 1), 'a'.repeat(NOTE_BYTES + 1), '"'.repeat(NOTE_BYTES / 2 + 1)]) {
+    await assert.rejects(worker.request('notes.add', { body }), (e: unknown) => e instanceof Error && 'code' in e && e.code === 'invalid_params' && /at most 240000 bytes/.test(e.message))
+    await assert.rejects(worker.request('notes.update', { id: added.id, body }), (e: unknown) => e instanceof Error && 'code' in e && e.code === 'invalid_params')
+  }
+  assert.equal(((await worker.request('notes.list')) as Note[]).length, 1, 'a refused add kept nothing')
+  assert.equal(((await worker.request('notes.list')) as Note[])[0].body, newlines, 'a refused update left the stored text')
+})
+
+test('notes.update: a note already over the cap can be ticked, shortened and retitled, never made longer', async () => {
+  const stored = { id: 'big', title: 'Big', body: `- [ ] first\n${'a'.repeat(NOTE_BYTES + 3000)}`, source: null, createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000 }
+  worker = await mountWorker(workerModule, { host: mockHost({ storage: { notes: [stored] } }) })
+  const invalid = (e: unknown): boolean => e instanceof Error && 'code' in e && e.code === 'invalid_params'
+  const bodyNow = async (): Promise<string> => ((await worker!.request('notes.list')) as Note[])[0].body
+
+  const ticked = stored.body.replace('[ ]', '[x]')
+  assert.equal(((await worker.request('notes.update', { id: 'big', body: ticked })) as Note).body, ticked, 'the same size: a checkbox tick')
+  const shorter = ticked.slice(0, -100)
+  assert.equal(((await worker.request('notes.update', { id: 'big', body: shorter })) as Note).body, shorter, 'still over the cap, but shorter')
+  assert.equal(((await worker.request('notes.update', { id: 'big', title: 'Renamed' })) as Note).title, 'Renamed', 'a retitle leaves the body alone')
+  assert.equal(await bodyNow(), shorter)
+
+  await assert.rejects(worker.request('notes.update', { id: 'big', body: `${shorter}b` }), (e: unknown) => invalid(e) && /can only get shorter/.test((e as Error).message))
+  // Longer in bytes even though shorter in characters: bytes decide.
+  await assert.rejects(worker.request('notes.update', { id: 'big', body: `${shorter.slice(0, -1)}\u{1F600}` }), invalid)
+  assert.equal(await bodyNow(), shorter, 'a refused update left the stored text')
+
+  const fits = 'a'.repeat(NOTE_BYTES)
+  assert.equal(((await worker.request('notes.update', { id: 'big', body: fits })) as Note).body, fits, 'shortened to the cap')
+  // Once at the cap it is a normal note again, and a new note over the cap is still refused.
+  await assert.rejects(worker.request('notes.update', { id: 'big', body: `${fits}a` }), invalid)
+  await assert.rejects(worker.request('notes.add', { body: `${fits}a` }), invalid)
+})
+
+test('notes.update: an update that would make the stored item too big for one value is refused', async () => {
+  const note = (body: string): Record<string, unknown> => ({ id: 'edge', title: 'T', body, source: null, createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000 })
+  const size = (body: string): number => new TextEncoder().encode(JSON.stringify(note(body))).length
+  const body = 'a'.repeat(262_142 - size(''))
+  assert.equal(size(body), 262_142, 'the stored item is exactly as big as one value takes')
+  worker = await mountWorker(workerModule, { host: mockHost({ storage: { notes: [note(body)] as unknown as JsonValue } }) })
+  await assert.rejects(
+    worker.request('notes.update', { id: 'edge', title: '\u6f22'.repeat(100) }),
+    (e: unknown) => e instanceof Error && 'code' in e && e.code === 'invalid_params' && /one stored value/.test(e.message)
+  )
+  assert.equal(((await worker.request('notes.list')) as Note[])[0].title, 'T', 'nothing was stored')
+  assert.equal(((await worker.request('notes.update', { id: 'edge', body: body.slice(0, -1), title: 'U' })) as Note).title, 'U')
+})
+
+test('notes.update pinned: sets and clears the pin without touching updatedAt; stored only while true', async () => {
+  worker = await mountWorker(workerModule, { host: mockHost() })
+  const invalid = (e: unknown): boolean => e instanceof Error && 'code' in e && e.code === 'invalid_params'
+  const a = (await worker.request('notes.add', { body: '# A' })) as Note
+  const b = (await worker.request('notes.add', { body: '# B' })) as Note
+  assert.ok(!('pinned' in a), 'a new note is not pinned and has no key for it')
+  const stored = async (): Promise<Note[]> => (await worker!.request('notes.list')) as Note[]
+
+  const pinned = (await worker.request('notes.update', { id: a.id, pinned: true })) as Note
+  assert.equal(pinned.pinned, true)
+  assert.equal(pinned.updatedAt, a.updatedAt, 'a pin is not an edit')
+  assert.deepEqual((await stored()).map((n) => [n.id, n.pinned]), [[b.id, undefined], [a.id, true]], 'the stored order is not changed by a pin')
+  const cleared = (await worker.request('notes.update', { id: a.id, pinned: false })) as Note
+  assert.ok(!('pinned' in cleared), 'cleared means absent, not false')
+  assert.equal(cleared.updatedAt, a.updatedAt)
+  assert.deepEqual(await worker.request('notes.update', { id: a.id, pinned: true }), pinned, 'pinning twice is the same')
+
+  // A text edit of a pinned note keeps the pin; one request may edit and pin.
+  const edited = (await worker.request('notes.update', { id: a.id, body: '# A2' })) as Note
+  assert.equal(edited.pinned, true)
+  assert.ok(edited.updatedAt >= a.updatedAt)
+  const both = (await worker.request('notes.update', { id: b.id, body: '# B2', pinned: true })) as Note
+  assert.deepEqual([both.title, both.pinned], ['B2', true])
+  const off = (await worker.request('notes.update', { id: b.id, title: 'Named', pinned: false })) as Note
+  assert.deepEqual([off.title, 'pinned' in off], ['Named', false])
+
+  for (const bad of [{ id: a.id, pinned: 'yes' }, { id: a.id, pinned: 1 }, { id: a.id, pinned: null }, { id: 'missing', pinned: true }, { pinned: true }])
+    await assert.rejects(worker.request('notes.update', bad as JsonValue), invalid)
+  assert.equal((await stored()).find((n) => n.id === a.id)?.pinned, true, 'refused requests changed nothing')
+})
+
+test('notes.update pinned: a note at the edge of one stored value cannot be pinned, but can always be unpinned; one over the text cap can be pinned', async () => {
+  const note = (body: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({ id: 'edge', title: 'T', body, source: null, createdAt: 1_700_000_000_000, updatedAt: 1_700_000_000_000, ...extra })
+  const size = (n: Record<string, unknown>): number => new TextEncoder().encode(JSON.stringify(n)).length
+  const body = 'a'.repeat(262_142 - size(note('')))
+  assert.equal(size(note(body)), 262_142)
+  worker = await mountWorker(workerModule, { host: mockHost({ storage: { notes: [note(body)] as unknown as JsonValue } }) })
+  await assert.rejects(worker.request('notes.update', { id: 'edge', pinned: true }), (e: unknown) => e instanceof Error && 'code' in e && e.code === 'invalid_params' && /one stored value/.test(e.message))
+  assert.ok(!('pinned' in ((await worker.request('notes.list')) as Note[])[0]), 'nothing was stored')
+  await worker.deactivate()
+
+  const over = note(`x${'a'.repeat(NOTE_BYTES + 3000)}`)
+  worker = await mountWorker(workerModule, { host: mockHost({ storage: { notes: [over] as unknown as JsonValue } }) })
+  assert.equal(((await worker.request('notes.update', { id: 'edge', pinned: true })) as Note).pinned, true, 'a note over the text cap can still be pinned')
+  assert.ok(!('pinned' in ((await worker.request('notes.update', { id: 'edge', pinned: false })) as Note)))
+})
+
+test('notes.update pinned: saves in flight at once all land; the pin and the text of each survive', async () => {
+  worker = await mountWorker(workerModule, { host: mockHost() })
+  const a = (await worker.request('notes.add', { body: 'one' })) as Note
+  const b = (await worker.request('notes.add', { body: 'two' })) as Note
+  await Promise.all([
+    worker.request('notes.update', { id: a.id, pinned: true }),
+    worker.request('notes.update', { id: a.id, body: 'one edited' }),
+    worker.request('notes.update', { id: b.id, pinned: true }),
+    worker.request('notes.update', { id: b.id, pinned: false }),
+    worker.request('notes.add', { body: 'three' }),
+    worker.request('notes.update', { id: b.id, body: 'two edited' })
+  ])
+  const list = (await worker.request('notes.list')) as Note[]
+  assert.equal(list.length, 3)
+  const [one, two] = [list.find((n) => n.id === a.id), list.find((n) => n.id === b.id)]
+  assert.deepEqual([one?.body, one?.pinned], ['one edited', true], 'the text edit after the pin kept it')
+  assert.deepEqual([two?.body, two && 'pinned' in two], ['two edited', false], 'the last of pin and unpin won')
 })

@@ -34,7 +34,7 @@ let refuse = false
 /** `terminalId` to state, for `agents.list`. */
 let agents: Record<string, string> = {}
 
-async function mount(storage: Record<string, unknown> = {}, reports = true): Promise<TestWorker> {
+async function mount(storage: Record<string, unknown> = {}, reports = true, settings: Record<string, boolean> = {}): Promise<TestWorker> {
   if (!dir) {
     dir = await mkdtemp(`${tmpdir()}/dandori-queue-`)
     await mkdir(`${dir}/.dandori/${ID}`, { recursive: true })
@@ -47,7 +47,7 @@ async function mount(storage: Record<string, unknown> = {}, reports = true): Pro
   worker = await mountWorker(workerModule, {
     host: mockHost({
       storage: { 'reports.instance': ID, ...storage } as never,
-      settings: { 'reports.enabled': reports },
+      settings: { 'reports.enabled': reports, ...settings },
       results: {
         'workspace.list': WORKSPACES,
         'project.list': PROJECTS,
@@ -100,6 +100,25 @@ test('the queue runs two at once, and the next when one reports done', async () 
   agents.term_1 = 'done'
   await until(() => creates() === 3, 'the third')
   assert.deepEqual(queue().active.map((x) => x.id).sort(), [b.id, c.id].sort())
+})
+
+test('a done the gate holds frees the slot of the queue, and the to-do waits in review', async () => {
+  refuse = false
+  agents = {}
+  await mount({}, true, { 'reports.gate': true })
+  const [a, b] = await addTodos('One', 'Two')
+  await worker!.request('todos.update', { id: a.id, description: '- [ ] still open' })
+  for (const todo of [a, b]) await worker!.request('queue.add', { id: todo.id, agent: 'claude' })
+  await worker!.request('queue.start', { limit: 1 })
+  await until(() => creates() === 1, 'the first')
+  // The queue marks an agent as having worked only when it sees it busy.
+  await pause()
+  await writeFile(inboxOf(dir!, ID), `done ${a.ref || a.id}\n`)
+  agents.term_1 = 'done'
+  await until(() => creates() === 2, 'the second')
+  const held = ((await worker!.request('todos.list', { filter: 'all' })) as Todo[]).find((t) => t.id === a.id)!
+  assert.equal(held.status, 'review')
+  assert.match(held.notes, /Needs you: 1 checklist item still open: still open/)
 })
 
 test('an agent that finishes without reporting leaves its slot to the next', async () => {

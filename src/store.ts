@@ -25,13 +25,16 @@ const isIndex = (value: JsonValue | null): value is Index => {
 const encoder = new TextEncoder()
 const bytesOf = (value: JsonValue): number => encoder.encode(JSON.stringify(value)).length
 
+/** Whether `item` can be stored: an item is never split, so it must fit one value on its own (`writeChunked` refuses it otherwise). */
+export const fitsItem = (item: JsonValue): boolean => bytesOf(item) + 2 <= VALUE_BYTES
+
 /** `value` in parts of at most `PART_BYTES`; an item is never split, and a bigger one is a part of its own. */
 function split(key: string, value: JsonValue[]): JsonValue[][] {
   const parts: JsonValue[][] = [[]]
   let size = 2
   for (const item of value) {
     const bytes = bytesOf(item)
-    if (bytes + 2 > VALUE_BYTES) throw new Error(`One ${key} item is ${bytes} bytes; at most ${VALUE_BYTES - 2} fit. Shorten it and try again.`)
+    if (!fitsItem(item)) throw new Error(`One ${key} item is ${bytes} bytes; at most ${VALUE_BYTES - 2} fit. Shorten it and try again.`)
     if (parts[parts.length - 1].length && size + bytes + 1 > PART_BYTES) {
       parts.push([])
       size = 2

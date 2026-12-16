@@ -3,6 +3,7 @@ import type { Scope } from '../model'
 import { TAG_COLORS, parseQuickAdd, tagColor, type Session, type Status, type Todo } from '../model'
 import type { FileTodo } from '../todofile'
 import { linkIcon } from './links'
+import { REPLY_CHIPS } from '../reply-chips'
 import { renderMarkdown } from './markdown'
 import {
   ago,
@@ -14,6 +15,9 @@ import {
   subChipHtml,
   subIssuesHtml,
   detailsAgentHtml,
+  reviewerItems,
+  agentItems,
+  agentName,
   detailsDatesHtml,
   detailsHtml,
   detailsLabelsHtml,
@@ -1787,4 +1791,75 @@ test('focus menu: one repo spelled two ways is listed once; two repos of one nam
   const kept: Scope = 'repo:C:\\x\\dandori'
   assert.deepEqual(repos(same, kept).map((i) => i.value), [kept])
   assert.deepEqual(repos([rec('A', 'C:/x/dandori'), rec('B', 'C:/y/dandori')]).map((i) => i.label), ['x/dandori', 'y/dandori'])
+})
+
+test('the review line and picker show beside Review, and the chips sit in the reply box', () => {
+  const t = todo({ status: 'review' })
+  const on = detailsAgentHtml(t, panel({ review: { reports: true, busy: false, reviewer: { agent: 'codex', line: 'Reviewer: Codex (different from the builder, Claude)' } } }), 0)
+  assert.match(on, /id="reviewer-line">Reviewer: Codex \(different from the builder, Claude\)</)
+  assert.match(on, /data-action="session-review"[^>]*aria-describedby="reviewer-line"/)
+  assert.match(on, /data-menu="reviewer"/)
+  assert.match(on, /aria-label="Reviewing agent"/)
+  assert.ok(!detailsAgentHtml(t, panel({ review: { reports: false, busy: false, reviewer: { agent: 'codex', line: 'x' } } }), 0).includes('reviewer-line'), 'off with reports')
+  assert.ok(!detailsAgentHtml(t, panel({ review: { reports: true, busy: false } }), 0).includes('reviewer-line'), 'no builder, no line')
+  assert.ok(reviewerItems('gemini').some((i) => i.value === 'gemini'))
+  assert.equal(reviewerItems('claude').length, agentItems().length)
+  assert.equal(reviewerItems('Claude Code').length, agentItems().length, 'a free-text built-in name adds no second entry')
+  assert.equal(reviewerItems(' Codex ').length, agentItems().length)
+  assert.deepEqual(reviewerItems('  Gemini ').at(-1), { value: 'Gemini', label: 'Gemini' }, 'an unknown name is trimmed')
+  assert.equal(agentName('Codex'), 'Codex')
+  assert.equal(agentName(' codex '), 'Codex')
+  assert.equal(agentName('Claude Code'), 'Claude')
+  assert.equal(agentName(' My Agent '), 'My Agent')
+  assert.equal(agentName(null), 'Agent')
+  const html = detailsHtml(t, 'panel')
+  for (const chip of REPLY_CHIPS) assert.match(html, new RegExp(`<button class="text-btn reply-chip" type="button" data-action="reply-chip" data-value="${chip}">${chip}</button>`))
+  assert.ok(html.indexOf('id="d-reply"') < html.indexOf('reply-chip') && html.indexOf('reply-chip') < html.indexOf('id="d-file-row"'), 'inside the reply box, which hides them')
+})
+
+test('Retry with another agent: the line and button, off and busy states, the agent menu, and everything escaped', () => {
+  const t = todo({ id: 'a<1', sessions: [] })
+  const retry = { agent: 'codex', line: 'Retry with Codex (Claude stopped: usage limit until 14:30)', key: 'term<1', stoppedAgent: 'claude', busy: false, gone: null, canResume: false, blocked: null, confirming: false }
+  assert.ok(!detailsAgentHtml(t, panel({}), 0).includes('agent-retry'), 'absent unless the newest session is stopped')
+  const on = detailsAgentHtml(t, panel({ retry }), 0)
+  assert.match(on, /id="retry-line">Retry with Codex \(Claude stopped: usage limit until 14:30\)</)
+  assert.match(on, /<button class="split-btn" type="button" data-action="session-retry" data-id="a&lt;1" data-key="term&lt;1" aria-describedby="retry-line">Retry with Codex<\/button>/)
+  assert.match(on, /data-menu="retry-agent"/)
+  assert.match(on, /aria-label="Retrying agent"/)
+  assert.ok(!on.includes('retry-warn'), 'no warning when the old session cannot be resumed')
+  const busy = detailsAgentHtml(t, panel({ retry: { ...retry, busy: true } }), 0)
+  assert.match(busy, /data-action="session-retry"[^>]*aria-describedby="retry-line" aria-disabled="true">Retrying…</)
+  assert.ok(!/data-action="session-retry"[^>]* disabled[ >]/.test(busy), 'aria-disabled, not disabled: the button keeps the focus the click gave it')
+  const gone = detailsAgentHtml(t, panel({ retry: { ...retry, gone: 'we<b>b' } }), 0)
+  assert.match(gone, /data-action="session-retry"[^>]*aria-disabled="true" aria-describedby="retry-why">Retry with Codex</)
+  assert.match(gone, /id="retry-why">we&lt;b&gt;b is not open in Orca any more/)
+  assert.ok(!gone.includes('we<b>'), 'the workspace name is escaped')
+  const odd = detailsAgentHtml(t, panel({ retry: { ...retry, agent: '<x>', line: 'a<b' } }), 0)
+  assert.ok(!odd.includes('<x>') && !odd.includes('a<b'))
+})
+
+test('Retry warning: plain text, a group named by it, and three real buttons that name the agents', () => {
+  const t = todo({ id: 'a1', sessions: [] })
+  const retry = { agent: 'codex', line: 'x', key: 'term_1', stoppedAgent: 'claude', busy: false, gone: null, canResume: true, blocked: null, confirming: true }
+  const html = detailsAgentHtml(t, panel({ retry }), 0)
+  assert.match(html, /<div class="agent-run is-confirm" role="group" aria-labelledby="retry-warn">/)
+  assert.match(html, /id="retry-warn">Claude(?:'|&#39;|&apos;)s session here may still be open or can be resumed\. A second agent in the same worktree may edit the same files\.</)
+  assert.match(html, /<button class="text-btn" type="button" data-action="retry-cancel" data-id="a1">Cancel<\/button>/)
+  assert.match(html, /<button class="text-btn" type="button" data-action="retry-resume" data-id="a1" data-key="term_1">Resume Claude instead<\/button>/)
+  assert.match(html, /<button class="text-btn" type="button" data-action="retry-confirm" data-id="a1" data-key="term_1">Retry with Codex anyway<\/button>/)
+  assert.ok(!html.includes('data-action="session-retry"'), 'the button is replaced while the warning is up, so nothing starts without it')
+  const unknown = detailsAgentHtml(t, panel({ retry: { ...retry, stoppedAgent: '' } }), 0)
+  assert.match(unknown, /The agent(?:'|&#39;|&apos;)s session here/)
+  assert.match(unknown, />Resume it instead</)
+})
+
+test('Retry blocked by another agent in the same workspace: a plain reason line, no button, no menu, no warning', () => {
+  const t = todo({ id: 'a1', sessions: [] })
+  const retry = { agent: 'codex', line: 'x', key: 'term_1', stoppedAgent: 'claude', busy: false, gone: null, canResume: true, blocked: 'another agent is still working on this to-do in we<b>b', confirming: false }
+  const html = detailsAgentHtml(t, panel({ retry }), 0)
+  assert.match(html, /<p class="agent-split-why" id="retry-why">Retry with another agent is off: another agent is still working on this to-do in we&lt;b&gt;b\. Wait for it, stop it, or unlink its session first\.<\/p>/)
+  assert.ok(!html.includes('data-action="session-retry"') && !html.includes('retry-agent') && !html.includes('retry-line'), 'nothing to click')
+  assert.ok(!html.includes('we<b>'), 'escaped')
+  const warned = detailsAgentHtml(t, panel({ retry: { ...retry, confirming: true } }), 0)
+  assert.ok(!warned.includes('retry-warn') && !warned.includes('data-action="retry-confirm"'), 'a block beats a warning that was up')
 })

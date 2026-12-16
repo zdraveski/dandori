@@ -368,6 +368,14 @@ test('Review with agent hands over the to-do and its branches, links nothing, an
   assert.deepEqual([now.status, now.notes, now.sessions.length], ['review', '- [x] form\n\nReview: No test for a blank name', 3])
 })
 
+test('Review with agent launches exactly the agent asked for, the builder or one the picker does not list', async () => {
+  await home()
+  worker = await mountWorker(workerModule, { host: splitHost({ storage: { todos: [reviewed()], ...SENT, 'reports.todos': [] } }) })
+  for (const agent of ['codex', 'gemini']) await worker.request('todos.review', { id: 'a1', workspaceId: 'wt1', agent })
+  assert.deepEqual((worker.host.callsOf('agent.launch') as { agent: string }[]).map((c) => c.agent), ['codex', 'gemini'])
+  await assert.rejects(worker.request('todos.review', { id: 'a1', workspaceId: 'wt1' }), /agent/)
+})
+
 test('a review finding that does not fit the notes shows a notification', async () => {
   const inbox = await home()
   workerModule.reportInbox.ms = 20

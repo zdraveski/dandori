@@ -44,6 +44,9 @@ import { cleanCodeFolder, type CodeFolder } from '../codefolder'
 import { isDate } from '../due'
 import { repeatInput } from '../repeat'
 import { NOTES_SETTING } from '../notes'
+import { AGENTS, builderOf, chosenReviewer, isSeen, reviewerLine, seenAgents, suggestReviewer, type AgentChoice, type Sighting } from '../agent-choice'
+import { askStands, retryPlan, retryStep, type RetryAction, type RetryPlan } from '../retry'
+import { fillReply } from '../reply-chips'
 import { NOTIFICATIONS_SETTING } from '../notify'
 import { REPORTS_SETTING } from '../reports'
 import { parseRuns, runLimit, RUNS_KEY, type Runs } from '../run-state'
@@ -78,7 +81,9 @@ import { agentBrief, guideHtml } from './guide'
 import { continueList, lineBox, lineEndOffset } from './markdown'
 import {
   agentItems,
+  reviewerItems,
   agentName,
+  clockOf,
   boardGroups,
   boardHintHtml,
   boardHtml,
@@ -187,6 +192,7 @@ import {
   type Ui,
   type WorkspaceOption,
   type StartWorktree,
+  type RetryPanel,
   type RunPanel,
   startsWorktree
 } from './view'
@@ -522,6 +528,13 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let sendingId: string | null = null
   let splittingId: string | null = null
   let reviewingId: string | null = null
+  /** The reviewer the user picked, by to-do id, in memory only (gone when the panel reloads); a to-do without one: the suggestion. */
+  const reviewPicks = new Map<string, string>()
+  /** The agent the user picked to retry a to-do with, by to-do id, in memory only; none: the plan's default. */
+  const retryPicks = new Map<string, string>()
+  /** The to-do a retry is starting for, and the retry whose warning is up (the session it was asked for and the agent). */
+  let retryingId: string | null = null
+  let confirmingRetry: { id: string; key: string; agent: string } | null = null
   let fleshingId: string | null = null
   /** The last send's outcome, a quiet line that fades. */
   let sendNote: SendNote | null = null
@@ -689,7 +702,61 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     ;(item?.querySelector<HTMLElement>('.title') ?? item ?? addInput).focus()
   }
 
+  /** The agent to review `todo`: the user's pick, else another agent than its builder, among the agents seen in sessions. */
+  function reviewerOf(todo: Todo): { choice: AgentChoice; chosen: boolean } {
+    const builder = builderOf(todo.sessions)
+    const pick = reviewPicks.get(todo.id)
+    if (pick) return { choice: chosenReviewer(builder, pick), chosen: true }
+    return { choice: suggestReviewer({ builder, picked: ui.agentPicked ? ui.agent : null, seen: agentsSeen() }), chosen: false }
+  }
+
+  /** What Retry with another agent would do on `todo`: null unless its newest session is stopped and it is not Done (or the workspace list has not loaded). */
+  function retryOf(todo: Todo): RetryPlan | null {
+    if (!workspaceList) return null
+    return retryPlan({
+      sessions: todo.sessions,
+      seen: agentsSeen(),
+      workspaceIds: workspaceList.workspaces.map((w) => w.id),
+      picked: retryPicks.get(todo.id),
+      fallback: ui.agent,
+      done: isDone(todo),
+      now: Date.now(),
+      name: agentName,
+      clock: clockOf
+    })
+  }
+
+  /** The agents on every to-do's linked sessions, and on the past sessions the Link menu has listed (`recent`, once it was opened). */
+  function agentsSeen(): string[] {
+    const sightings: Sighting[] = [...todos.flatMap((t) => t.sessions), ...(recent ?? []).map((r) => ({ agent: r.agent, at: r.updatedAt }))]
+    return seenAgents(sightings)
+  }
+
+  /** A pick is dropped when its to-do is gone or its agent is neither a built-in agent nor seen any more. */
+  function pruneReviewPicks(): void {
+    // The retry picks go the same way.
+    if (retryPicks.size) {
+      const kept = new Set(todos.map((t) => t.id))
+      const known = agentsSeen()
+      for (const [id, agent] of retryPicks) if (!kept.has(id) || !(AGENTS.some((a) => a === agent) || isSeen(known, agent))) retryPicks.delete(id)
+    }
+    if (reviewPicks.size === 0) return
+    const ids = new Set(todos.map((t) => t.id))
+    const seen = agentsSeen()
+    for (const [id, agent] of reviewPicks) if (!ids.has(id) || !(AGENTS.some((a) => a === agent) || isSeen(seen, agent))) reviewPicks.delete(id)
+  }
+
   function menuOf(name: string): { items: MenuItem[]; current: string; empty?: string } {
+    if (name === 'reviewer') {
+      const todo = selected()
+      const agent = todo ? reviewerOf(todo).choice.agent : null
+      return { items: reviewerItems(agent), current: agent ?? '' }
+    }
+    if (name === 'retry-agent') {
+      const todo = selected()
+      const agent = (todo ? retryOf(todo)?.agent : null) ?? null
+      return { items: reviewerItems(agent), current: agent ?? '' }
+    }
     if (name.startsWith('pick:')) return { items: bulkItems(name, todos, projects), current: '' }
     if (name === 'scope') return { items: scopeItems(todos, scopeNow(), projects), current: ui.follow ? FOLLOW_WORKSPACE : ui.scope }
     // The same items the menu draws, so the arrow keys walk them.
@@ -773,6 +840,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
    * draw; the draw itself is never held back.
    */
   function render(typing = false): void {
+    pruneReviewPicks()
     if (typing && !calm()) {
       // Typing in the search box: the rows change on every key, so nothing glides (a drop point or settle asked for stays queued).
       draw()
@@ -1281,8 +1349,16 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
           running,
           sending: sendingId === todo.id,
           split: todo.parentId ? undefined : { reports: reportsEnabled, busy: splittingId === todo.id },
-          review: { reports: reportsEnabled, busy: reviewingId === todo.id },
+          review: {
+            reports: reportsEnabled,
+            busy: reviewingId === todo.id,
+            reviewer: (() => {
+              const { choice, chosen } = reviewerOf(todo)
+              return choice.agent ? { agent: choice.agent, line: reviewerLine(choice, chosen, agentName) } : undefined
+            })()
+          },
           flesh: { reports: reportsEnabled, busy: fleshingId === todo.id },
+          retry: retryPanelOf(todo),
           run: runPanelOf(todo),
           after:
             folderInfo?.worktree && !folderInfo.worktree.reason && todo.wait?.by
@@ -2670,6 +2746,68 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   const openSteps = (id: string): number => childrenOf(todos, id).filter((t) => t.status !== 'done').length
 
+  /**
+   * Retry with another agent in `todo`'s details; absent unless its newest session is stopped (and the to-do is not Done). A warning
+   * that no longer fits what the panel would do (another to-do, session, agent, a closed workspace, an agent active there) is
+   * dropped here, so no warning is held that is not shown.
+   */
+  function retryPanelOf(todo: Todo): RetryPanel | undefined {
+    const plan = retryOf(todo)
+    if (confirmingRetry && (confirmingRetry.id !== todo.id || !askStands(plan, confirmingRetry))) confirmingRetry = null
+    if (!plan || (!plan.agent && !plan.blocked)) return undefined
+    return {
+      agent: plan.agent ?? '',
+      line: plan.line,
+      key: plan.key,
+      stoppedAgent: plan.stoppedAgent,
+      busy: retryingId === todo.id,
+      gone: plan.workspaceOpen ? null : plan.session.workspace,
+      canResume: plan.canResume,
+      blocked: plan.blocked,
+      confirming: !!confirmingRetry
+    }
+  }
+
+  /** The selected to-do, when its Retry warning is up. */
+  function retryWarned(): Todo | null {
+    const todo = selected()
+    return todo && retryPanelOf(todo)?.confirming ? todo : null
+  }
+
+  /** Puts the focus back on Retry (or on the warning's Cancel), else on the details, so a click that changes the panel does not drop it. */
+  function focusRetry(button: 'session-retry' | 'retry-cancel'): void {
+    const found = detailsView.querySelector<HTMLElement>(`[data-action="${button}"]`) ?? detailsView.querySelector<HTMLElement>('[data-action="session-retry"]')
+    ;(found ?? detailsView).focus()
+  }
+
+  /** A click in Retry with another agent: `retryStep` says what happens, this does it. */
+  function retryClick(todo: Todo, action: RetryAction): void {
+    const asked = confirmingRetry && confirmingRetry.id === todo.id ? confirmingRetry : null
+    const step = retryStep({ plan: retryOf(todo), asked, action, busy: retryingId === todo.id })
+    confirmingRetry = step.ask ? { id: todo.id, ...step.ask } : null
+    if (step.launch) retryNow(todo, step.launch.key, step.launch.agent)
+    else render()
+    if (step.resume) openIt('the session', orca.plugin.request('sessions.open', { id: todo.id, key: step.resume }))
+    focusRetry(step.ask ? 'retry-cancel' : 'session-retry')
+  }
+
+  /** Starts `agent` on `todo` in its stopped session's workspace (the worker checks the session `key` is still the newest). */
+  function retryNow(todo: Todo, key: string, agent: string): void {
+    const load = agentLoads
+    const name = todo.ref || todo.title
+    retryingId = todo.id
+    render()
+    run(
+      orca.plugin.request('todos.retry', { id: todo.id, key, agent }).finally(() => {
+        retryingId = null
+        render()
+        // Retry is gone once the new agent is the newest session: the focus it had goes to the details, not to nothing.
+        if (!detailsView.hidden && (!document.activeElement || document.activeElement === document.body)) focusRetry('session-retry')
+      }),
+      () => load === agentLoads && say(`${agentName(agent)} is retrying ${name}`, false)
+    )
+  }
+
   /** Run steps in `todo`'s details; absent for a to-do with no sub-issues. */
   function runPanelOf(todo: Todo): RunPanel | undefined {
     if (todo.parentId || isDone(todo) || !childrenOf(todos, todo.id).length) return undefined
@@ -2771,6 +2909,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       editing = null
       confirmingClear = false
       confirmingDeleteAll = false
+      confirmingRetry = null
       repoMenu = false
       if (to !== 'connect') connectPage = null
       else if (!connectPage) connectPage = freshConnect(null)
@@ -3057,6 +3196,12 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       saveUi({ sort: parseUi({ sort: value }).sort })
     } else if (name === 'due-filter') {
       due = value === 'overdue' || value === 'today' || value === 'week' ? value : 'any'
+    } else if (name === 'reviewer') {
+      const todo = selected()
+      if (todo && value) reviewPicks.set(todo.id, value)
+    } else if (name === 'retry-agent') {
+      const todo = selected()
+      if (todo && value) retryPicks.set(todo.id, value)
     } else if (name === 'agent') {
       saveUi({ agent: parseUi({ agent: value, agentPicked: true }).agent, agentPicked: true })
     } else if (name === 'workspace' && value !== startWorkspace()) {
@@ -3499,7 +3644,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         reviewingId = todo.id
         render()
         run(
-          orca.plugin.request('todos.review', { id: todo.id, workspaceId, agent: ui.agent }).finally(() => {
+          orca.plugin.request('todos.review', { id: todo.id, workspaceId, agent: reviewerOf(todo).choice.agent ?? ui.agent }).finally(() => {
             reviewingId = null
             render()
           }),
@@ -3523,6 +3668,20 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         )
         break
       }
+      // Retry with another agent: `retryStep` decides (a resumable old session means the warning first, nothing starts before Confirm).
+      // The workspace is the old session's own, not the picker's.
+      case 'session-retry':
+        if (todo) retryClick(todo, 'retry')
+        break
+      case 'retry-cancel':
+        if (todo) retryClick(todo, 'cancel')
+        break
+      case 'retry-confirm':
+        if (todo) retryClick(todo, 'confirm')
+        break
+      case 'retry-resume':
+        if (todo) retryClick(todo, 'resume')
+        break
       case 'run-ask': {
         const workspaceId = startWorkspace()
         if (!todo || !workspaceId || !reportsEnabled || startsWorktree(folderInfo?.worktree) || runningAsk) break
@@ -3567,6 +3726,15 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       case 'template-delete': {
         const name = detailsView.querySelector<HTMLInputElement>('#d-template-name')?.value.trim() || detailsView.querySelector<HTMLSelectElement>('#d-template')?.value
         if (name) saveTemplates(templates.filter((t) => t.name !== name))
+        break
+      }
+      case 'reply-chip': {
+        // Fills the box and leaves the sending to the user.
+        const box = detailsView.querySelector<HTMLTextAreaElement>('#d-reply-text')
+        if (!box || !value) break
+        box.value = fillReply(box.value, value, box.maxLength > 0 ? box.maxLength : undefined)
+        box.focus()
+        box.setSelectionRange(box.value.length, box.value.length)
         break
       }
       case 'reply-send': {
@@ -4260,6 +4428,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         confirmingDeleteAll = false
         render()
         document.querySelector<HTMLElement>('[data-action="delete-none"]')?.focus()
+      } else if (retryWarned()) {
+        // Only a warning that is shown takes the press.
+        retryClick(retryWarned()!, 'cancel')
       } else if (confirmingRun && confirmingRun.id === selectedId) {
         confirmingRun = null
         render()

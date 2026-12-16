@@ -51,6 +51,7 @@ orca plugin release-entry .                     # the catalog entry builds
 | `src/ui/app.ts` | Controller for the panel and the board: events, menus, navigation. |
 | `src/ui/view.ts` | Pure HTML builders for the list, board and details. |
 | `src/ui/notes.ts`, `notes-view.ts` | The Notes pane: controller and HTML builders. |
+| `src/ui/notes-pane.ts`, `notes-search.ts` | The Notes pane's decisions as pure functions (focus kept across a repaint, when the search box shows, pending pins), and the search over notes with the row snippets and highlights. |
 | `src/ui/history.ts`, `panes.ts`, `swipe.ts` | Back/forward history, per pane, and two-finger swipes. |
 | `src/ui/guide.ts` | The Guide page's text, and the instructions for agents. |
 | `src/ui/markdown.ts` | A small, safe markdown renderer. |

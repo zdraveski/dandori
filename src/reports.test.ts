@@ -18,6 +18,7 @@ import {
   REPORT_TEXT_MAX,
   reportFooter,
   REPORTS_TODOS_MAX,
+  trimmedLog,
   unsavedLog,
   withSent
 } from './reports'
@@ -256,8 +257,27 @@ test('a report that would take the notes past their limit still ticks or moves t
   assert.equal(a.status, 'done')
   assert.equal(a.notes, full)
   assert.equal(b.status, 'review')
+  // A stuck report never cuts your notes (only the done gate makes room, once: done-gate.test.ts).
   assert.equal(b.notes, full)
+  assert.deepEqual(result.trimmed, [])
   assert.ok(result.todos.every((t) => t.notes.length <= TEXT_MAX))
+})
+
+test('a looping agent’s stuck lines on full notes change nothing in them, whatever their text', () => {
+  // One long pasted line, and notes of many lines with an earlier Needs you line: neither loses a character.
+  const pasted = 'p'.repeat(TEXT_MAX - 10)
+  const lines = `${NEEDS_YOU_LINE} an older question\n\n${Array.from({ length: 70 }, (_, i) => `user line ${i} `.padEnd(280, '.')).join('\n')}`
+  assert.ok(lines.length > TEXT_MAX - 400 && lines.length <= TEXT_MAX)
+  for (const notes of [pasted, lines]) {
+    let todos = [todo({ id: 'b', ref: 'AR-2', notes })]
+    for (let i = 0; i < 20; i++) {
+      const result = applyReports(todos, [{ kind: 'stuck', ref: 'AR-2', text: `need thing ${i} `.padEnd(300, '!') }], 9 + i, new Set(['b']))
+      assert.deepEqual(result.trimmed, [])
+      todos = result.todos
+    }
+    assert.equal(todos[0].notes, notes)
+    assert.equal(todos[0].status, 'review')
+  }
 })
 
 test('each install has its own random id, and its inbox is a folder of that id', () => {
@@ -446,6 +466,15 @@ test('unsaved findings share plugin log entries, each whole, and no entry is lon
   assert.ok(entries.every((e) => e.length <= 8192 && e.startsWith('The notes of K-1 are full')), 'within the limit, each naming the to-do')
   assert.deepEqual(entries.flatMap((e) => e.split('\n').slice(1)), texts.map((t) => `- ${t}`))
   assert.deepEqual(unsavedLog('K-1', ['one']), ['The notes of K-1 are full, review findings not saved:\n- one'])
+})
+
+test('cut notes go to the log whole, in parts that each fit an entry, never inside an emoji', () => {
+  const text = '😀'.repeat(TEXT_MAX / 2)
+  const entries = trimmedLog('K-1', text)
+  assert.ok(entries.length > 1)
+  assert.ok(entries.every((e) => e.length <= 8192 && e.startsWith('The notes of K-1 were full')), 'within the limit, each naming the to-do')
+  assert.equal(entries.flatMap((e) => e.split('\n').slice(1).map((l) => l.slice(2))).join(''), text)
+  assert.deepEqual(trimmedLog('K-1', 'one'), ['The notes of K-1 were full, this oldest text was cut to make room for a Needs you line:\n- one'])
 })
 
 test('the review footer names the branches, asks for no changes and no done or stuck, and gives the note lines', () => {

@@ -4024,6 +4024,25 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   display: none;
 }
 
+.d-reply-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.agent-reviewer,
+.agent-retry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0;
+}
+
+.agent-reviewer-line {
+  color: var(--text-2);
+}
+
 .queue-head,
 .queue-row {
   display: flex;
@@ -4399,11 +4418,19 @@ body.has-notes .split-top {
   margin: 0 -8px;
 }
 
+/* A row: its open button (title, snippet, dates) with the pin button beside it. */
+.note-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+}
+
 .note-row {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 2px;
-  width: 100%;
+  min-width: 0;
   padding: 8px;
   border-radius: var(--radius);
   text-align: left;
@@ -4415,6 +4442,77 @@ body.has-notes .split-top {
 
 .note-row.is-on {
   background: var(--active);
+}
+
+.note-row-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* Pinned is said in words, in a box: colour is not the only cue. */
+.note-pinned {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid currentcolor;
+  border-radius: 4px;
+  color: var(--text-2);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+/* At most two lines of the text; the ellipsis is the snippet's own. */
+.note-snippet {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.note-pin {
+  flex: none;
+  margin-top: 6px;
+}
+
+.note-pin[aria-pressed='true'] {
+  color: var(--text);
+}
+
+.note-pin[aria-pressed='true'] svg {
+  fill: currentcolor;
+}
+
+/* Search matches: marked by a tint and also by weight and an underline, so they show without colour. */
+.note-row-title mark,
+.note-snippet mark {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.notes-search {
+  flex: none;
+  padding: 0 var(--inset) 8px;
+}
+
+.notes-search input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--notes-bg);
+  color: var(--text);
 }
 
 .note-row-title,
@@ -4694,6 +4792,61 @@ body.has-notes .split-top {
 
 .notes-undo button:hover {
   background: rgba(127, 127, 127, 0.25);
+}
+
+/* A note that could not be saved: stays until a save works, with the draft kept in the editor above it. */
+.notes-alert {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 var(--inset) 8px;
+  padding: 8px 8px 8px 12px;
+  border-radius: 8px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 12px;
+}
+
+.notes-alert[hidden] {
+  display: none;
+}
+
+.notes-alert .notes-undo-text {
+  white-space: normal;
+}
+
+.notes-alert button {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.notes-alert button:hover {
+  background: rgba(127, 127, 127, 0.25);
+}
+
+/* Retry or Save as new note while one runs: it does nothing until it answers. */
+.notes-alert button[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* The size line under the editor near the limit. */
+.notes-limit {
+  margin-top: 4px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.notes-limit:empty {
+  display: none;
 }
 
 /* A deleted to-do's Undo: the notes toast, over the window, above the notes' own when both show. */
@@ -6495,5 +6648,38 @@ html.dark[data-appearance='auto'] .segmented::before {
   .swatch.is-on {
     outline: 2px solid CanvasText;
     outline-offset: 2px;
+  }
+
+  /* The failed-save banner is a filled box with buttons that are bare text: a border draws the box, a border and an outline the buttons. */
+  .notes-alert {
+    border: 1px solid CanvasText;
+  }
+
+  .notes-alert button {
+    border: 1px solid ButtonText;
+  }
+
+  .notes-alert button:hover,
+  .notes-alert button:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+
+  /* Search matches keep their underline and weight; the tint becomes the system highlight. A pinned note keeps its word, its box and the filled pin. */
+  .note-row-title mark,
+  .note-snippet mark {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  .notes-search input {
+    border-color: ButtonText;
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  .note-pin[aria-pressed='true'] {
+    color: Highlight;
   }
 }

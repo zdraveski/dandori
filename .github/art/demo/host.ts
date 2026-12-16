@@ -3,13 +3,18 @@ import type { Note, NotesUi } from '../../../src/notes'
 import type { Project } from '../../../src/projects'
 import type { Todo } from '../../../src/model'
 
-type Seed = { theme?: 'light' | 'dark'; ui?: Record<string, unknown>; notesUi?: Partial<NotesUi>; offers?: boolean; live?: boolean }
+type Seed = { theme?: 'light' | 'dark'; ui?: Record<string, unknown>; notesUi?: Partial<NotesUi>; offers?: boolean; live?: boolean; agents?: boolean }
 const seed: Seed = location.hash.length > 1 ? JSON.parse(decodeURIComponent(location.hash.slice(1))) : {}
 document.documentElement.classList.add(seed.theme === 'dark' ? 'dark' : 'light')
 
 const now = Date.now()
 const min = 60_000
 const day = 24 * 60 * min
+
+const ymd = (offset: number): string => {
+  const d = new Date(now + offset * day)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 
 let order = 0
 function todo(ref: string, title: string, status: Todo['status'], fields: Partial<Todo> = {}): Todo {
@@ -43,11 +48,15 @@ const todos: Todo[] = [
     description: 'Follow the Orca theme in every view.\n\n- [x] Check contrast in light mode\n- [ ] Screenshot both themes',
     sessions: [{ workspaceId: 'ws-web', workspace: 'web', branch: 'feat/login', agent: 'claude', terminalId: 'term-claude', sessionId: 'session-claude', state: 'working', at: now - 4 * min }]
   }),
-  todo('WEB-3', 'Fix flaky integration tests', 'ready', { priority: 'med', tags: ['ci'], links: ['https://github.com/tailwindlabs/tailwindcss/pull/20752'] }),
+  todo('WEB-3', 'Fix flaky integration tests', 'ready', { priority: 'med', tags: ['ci'], due: ymd(0), links: ['https://github.com/tailwindlabs/tailwindcss/pull/20752'] }),
   todo('WEB-4', 'Set up preview deploys', 'done', { tags: ['ci'] }),
   todo('API-1', 'Rate-limit public endpoints', 'review', { priority: 'med', tags: ['security'] }),
-  todo('API-2', 'Pin Vitest until the spy fix lands', 'ready', { priority: 'low', tags: ['ci'], links: ['https://github.com/vitest-dev/vitest/issues/12188'] }),
-  todo('API-3', 'Retry webhooks with backoff', 'backlog', { priority: 'med', tags: ['backend'] }),
+  todo('API-2', 'Pin Vitest until the spy fix lands', 'ready', { priority: 'low', tags: ['ci'], due: ymd(-1), links: ['https://github.com/vitest-dev/vitest/issues/12188'] }),
+  todo('API-3', 'Retry webhooks with backoff', 'doing', {
+    priority: 'med',
+    tags: ['backend'],
+    sessions: [{ workspaceId: 'ws-api', workspace: 'api', branch: 'feat/webhook-retry', agent: 'codex', terminalId: 'term-codex', sessionId: 'session-codex', state: 'working', at: now - 9 * min }]
+  }),
   todo('API-4', 'Migrate to Postgres 17', 'done', { tags: ['backend'] }),
   todo('DOC-1', 'Write the getting-started guide', 'ready', { priority: 'med', tags: ['docs'] }),
   todo('DOC-2', 'Add search to the docs', 'backlog', { tags: ['docs'] }),
@@ -80,6 +89,22 @@ const storage: Record<string, unknown> = {
   projects,
   notes,
   tagColors: {},
+  // The queue (only where a scene asks): two agents at work, two to-dos waiting for a slot.
+  queue: !seed.agents ? null : {
+    on: true,
+    why: null,
+    limit: 2,
+    started: 2,
+    items: [
+      { id: 'api-2', agent: 'codex' },
+      { id: 'doc-1', agent: 'claude' }
+    ],
+    active: [
+      { id: 'web-7', agent: 'claude', workspaceId: 'ws-web', terminalId: 'term-claude', since: now - 2 * min, worked: true, quiet: null },
+      { id: 'api-3', agent: 'codex', workspaceId: 'ws-api', terminalId: 'term-codex', since: now - 9 * min, worked: true, quiet: null }
+    ],
+    after: []
+  },
   refs: { prefixes: { web: 'WEB', api: 'API', docs: 'DOC', mobile: 'MOB' }, next: { WEB: 8, API: 3, DOC: 2 } },
   'folders.status': {
     web: {
@@ -112,7 +137,7 @@ const storage: Record<string, unknown> = {
   ui: { filter: 'active', appearance: 'auto', scope: 'all', layout: 'list', tabLayout: 'board', agent: 'claude', ...seed.ui },
   notesUi: { split: 0.35, collapsed: false, selected: null, ...seed.notesUi }
 }
-const settings: Record<string, unknown> = { 'notes.enabled': true, 'storage.mode': 'orca' }
+const settings: Record<string, unknown> = { 'notes.enabled': true, 'notifications.enabled': true, 'reports.enabled': true, 'reports.tick': true, 'cli.enabled': false }
 
 const requests: Record<string, unknown> = {
   'workspaces.list': {
@@ -126,8 +151,10 @@ const requests: Record<string, unknown> = {
   'sessions.recent': [],
   'agents.running': [
     { terminalId: 'term-claude', agent: 'claude', title: 'Ship dark mode', state: 'working', workspace: 'web', branch: 'feat/login' },
-    { terminalId: 'term-codex', agent: 'codex', title: null, state: 'done', workspace: 'api', branch: 'main' }
-  ]
+    { terminalId: 'term-codex', agent: 'codex', title: 'Retry webhooks', state: 'working', workspace: 'api', branch: 'feat/webhook-retry' }
+  ],
+  'agents.live': { terminals: ['term-claude', 'term-codex'], failed: [] },
+  'agents.tools': { 'term-claude': 'Edit src/theme.ts', 'term-codex': 'Run npm test' }
 }
 
 const info = (name: string) => {

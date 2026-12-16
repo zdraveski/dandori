@@ -53,3 +53,13 @@ test('app: the reply button names the agent, every menu scrolls into view, and a
   // announce() speaks it; a live region on the line itself would say it twice.
   assert.ok(!/send-note[^\n]*role="status"/.test(await file('src/ui/view.ts')))
 })
+
+test('app: reviewer picks are a per-to-do map in memory, dropped with the to-do or an agent no longer a choice', async () => {
+  const app = await file('src/ui/app.ts')
+  assert.match(app, /const reviewPicks = new Map<string, string>\(\)/)
+  assert.match(app, /reviewPicks\.set\(todo\.id, value\)/)
+  assert.match(app, /reviewPicks\.get\(todo\.id\)/)
+  assert.match(app, /function render\(typing = false\): void \{\n {4}pruneReviewPicks\(\)/)
+  assert.match(app.slice(app.indexOf('function pruneReviewPicks')), /!ids\.has\(id\) \|\| !\(AGENTS\.some\(\(a\) => a === agent\) \|\| isSeen\(seen, agent\)\)\) reviewPicks\.delete\(id\)/)
+  assert.ok(!app.includes('reviewPick '), 'no single slot left')
+})

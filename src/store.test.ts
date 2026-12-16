@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import type { JsonValue } from 'orca'
-import { PART_BYTES, readChunked, readMap, writeChunked, writeMap, type Storage, coalesceReload } from './store'
+import { fitsItem, PART_BYTES, readChunked, readMap, writeChunked, writeMap, type Storage, coalesceReload } from './store'
 
 /** A promise and its resolver, for gating a reload without real-time waits (lib is ES2022: no `Promise.withResolvers`). */
 function deferred(): { promise: Promise<void>; resolve: () => void } {
@@ -277,4 +277,11 @@ test('a map past 256 KB is split too, and a small one stays a plain object', asy
   assert.deepEqual(await readMap(storage, 'files'), big)
   await writeMap(storage, 'files', small)
   assert.deepEqual([...storage.data.keys()], ['files'])
+})
+
+test('fitsItem: one value takes 262142 bytes of an item, no more', () => {
+  const item = (text: string): { text: string } => ({ text })
+  const empty = new TextEncoder().encode(JSON.stringify(item(''))).length
+  assert.ok(fitsItem(item('a'.repeat(262_142 - empty))))
+  assert.ok(!fitsItem(item('a'.repeat(262_143 - empty))))
 })

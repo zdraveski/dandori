@@ -1,6 +1,9 @@
 // The Notes pane under the panel's to-dos: reads storage, writes through the worker's notes.* requests.
 import { toggleChecklistItem } from '../model'
-import { clampSplit, isMarkdownFile, NOTES_KEY, NOTES_SETTING, NOTES_UI_KEY, parseNotesUi, readNotes, type Note, type NotesUi } from '../notes'
+import { clampSplit, isMarkdownFile, NOTES_KEY, NOTES_SETTING, NOTES_UI_KEY, parseNotesUi, pinnedFirst, readNotes, setPinned, type Note, type NotesUi } from '../notes'
+import { createAnnouncer } from './announcer'
+import { createSearchIndex, foundText } from './notes-search'
+import { escClearsSearch, focusMarkOf, heldPins, overlayPins, pinStatus, refocusPlan, searchHidden, searchOutdated, toastHiddenFromReaders, type FocusMark } from './notes-pane'
 import { coalesceReload } from '../store'
 import { back, canBack, canForward, currentId, forward, LIST, previous, prune, push, startHistory, type History } from './history'
 import { copyText } from './clipboard'
@@ -11,10 +14,28 @@ import { continueList, lineBox, lineEndOffset } from './markdown'
 import { notesFold, notesHeadHtml, notesListHtml, notesToggleTitle, noteViewHtml, splitAria, undoHtml } from './notes-view'
 import { COPIED } from './view'
 import { exitGhost } from './flip'
+import {
+  afterFailure,
+  alertFocus,
+  alertHtml,
+  alertUpdate,
+  announcement,
+  createDrafts,
+  inputStep,
+  limitOf,
+  retryDraft,
+  retryFailedStatus,
+  savePlan,
+  tooBig,
+  type Draft,
+  type Level
+} from './notes-save'
 import type { Direction } from './swipe'
 
 const UNDO_MS = 5000
 const SAVE_MS = 400
+/** A search is shown this long after the last key, so a burst of keys over many notes is one repaint. */
+const SEARCH_MS = 100
 const EASE_OUT = 'cubic-bezier(0.2, 0.8, 0.2, 1)'
 /** Opening and closing the pane: its height moves for FOLD_MS, the body and divider fade for FADE_MS. */
 const FOLD_MS = 220
@@ -43,17 +64,50 @@ export function startNotes(): NotesNav {
   const head = element('notes-head')
   const body = element('notes-body')
   const bar = element('notes-undo')
+  const alert = element('notes-alert')
   const divider = element('notes-divider')
   const fileInput = element<HTMLInputElement>('notes-file')
+  const searchRow = element('notes-search-row')
+  const searchBox = element<HTMLInputElement>('notes-search')
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+  const announcer = createAnnouncer(document.querySelector<HTMLElement>('#announce'), { set: (run, ms) => setTimeout(run, ms), clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>) })
 
+  /** The search text as shown on the bars: panel memory only (a build that does not know it must not find it in storage). The box may hold newer text for up to SEARCH_MS. */
+  let query = ''
+  /** The folded text of each note, kept between searches: only the first search over a note reads all of it. */
+  const searchIndex = createSearchIndex()
+  /** The count of notes the bars last listed, for "3 of 12 notes". */
+  let listed = 0
+  /** The wait before typed words are shown (SEARCH_MS), and the one before a screen reader is told the count. */
+  let searchRender: ReturnType<typeof setTimeout> | undefined
+  let searchTimer: ReturnType<typeof setTimeout> | undefined
+  /** Pins asked for and not yet answered, by note: shown over what a read finds until the request ends. `pinRuns` counts the requests of a note still running. */
+  const pendingPins = new Map<string, boolean>()
+  const pinRuns = new Map<string, number>()
+  /** Reads started so far, and for an answered pin the count when it answered: the pin is held until a read that started after that has landed (`heldPins`), or PIN_HOLD_MS has passed. */
+  let loadsStarted = 0
+  const pinAnswered = new Map<string, number>()
+  const pinTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  const PIN_HOLD_MS = 4000
+  function dropPin(id: string): void {
+    clearTimeout(pinTimers.get(id))
+    pinTimers.delete(id)
+    pinAnswered.delete(id)
+    pendingPins.delete(id)
+  }
   let notes: Note[] = []
   let ui: NotesUi = parseNotesUi(null)
   let enabled = true
   let history: History = startHistory()
   /** The note last left, highlighted among the bars. */
   let last: string | null = null
-  let editing: { id: string; area: HTMLTextAreaElement; timer?: ReturnType<typeof setTimeout> } | null = null
+  /** `limit` is the size line as seen (hidden from screen readers), `live` what they are told of it, only when its level changes. */
+  let editing: { id: string; area: HTMLTextAreaElement; limit: HTMLElement; live: HTMLElement; level: Level; prev: string; timer?: ReturnType<typeof setTimeout> } | null = null
+  /** The text of saves that failed, by note: kept in memory (closing the panel loses it) until a save works or it is discarded, and shown over any older stored text. */
+  const drafts = createDrafts()
+  /** The banner as painted: its region is only rewritten when it changes, so a screen reader does not read it again. */
+  let shownAlert = ''
+  /** A deleted note waiting for its Undo; its draft is held in `drafts` meanwhile. */
   let removing: { note: Note; history: History; timer: ReturnType<typeof setTimeout> } | null = null
   let leaving = false
   /** Whether the stored notes have been read once; until then the pane does not count as empty. */
@@ -70,15 +124,20 @@ export function startNotes(): NotesNav {
   const shown = (): Note[] => notes.filter((n) => n.id !== removing?.note.id)
   const exists = (id: string): boolean => shown().some((n) => n.id === id)
   const current = (): Note | null => shown().find((n) => n.id === currentId(history)) ?? null
+  /** The note the pane is on: the one being edited, else the one shown. */
+  const openId = (): string | null => editing?.id ?? current()?.id ?? null
 
   function saveUi(patch: Partial<NotesUi>): void {
     ui = { ...ui, ...patch }
     void orca.storage.set(NOTES_UI_KEY, ui)
   }
 
-  function say(html: string, ms: number): void {
+  /** `announced`: the words were spoken elsewhere already, so the toast is seen only (hidden from screen readers). */
+  function say(html: string, ms: number, announced = false): void {
     clearTimeout(barTimer)
     bar.innerHTML = html
+    if (toastHiddenFromReaders(announced)) bar.setAttribute('aria-hidden', 'true')
+    else bar.removeAttribute('aria-hidden')
     bar.hidden = false
     barTimer = setTimeout(hideBar, ms)
   }
@@ -92,9 +151,11 @@ export function startNotes(): NotesNav {
     bar.hidden = true
   }
 
+  const failText = (error: unknown): string => (error instanceof Error ? error.message : 'The note could not be saved.')
+
   const run = <T>(call: Promise<T>): Promise<T | null> =>
     call.catch((error: unknown) => {
-      say(`<span class="notes-undo-text">${esc(error instanceof Error ? error.message : 'The note could not be saved.')}</span>`, 6000)
+      say(`<span class="notes-undo-text">${esc(failText(error))}</span>`, 6000)
       void load()
       return null
     })
@@ -115,6 +176,87 @@ export function startNotes(): NotesNav {
     pane.classList.toggle('is-empty', at.empty)
     body.hidden = at.collapsed
     body.inert = at.collapsed
+    paintSearch(at)
+  }
+
+  /** The search box shows above the bars only: not collapsed, not empty, no note open (the rule is `searchHidden`). */
+  function paintSearch(at: { collapsed: boolean; empty: boolean }): void {
+    const hide = searchHidden({ enabled, collapsed: at.collapsed, empty: at.empty, loaded, count: shown().length, editing: editing !== null, noteOpen: current() !== null })
+    // Focus is not left on a box that goes away.
+    if (hide && searchRow.contains(document.activeElement)) body.focus({ preventScroll: true })
+    searchRow.hidden = hide
+  }
+
+  /** The bars as they show: pinned first, then the search applied (each group keeps its order). */
+  const visibleNotes = (): Note[] => searchIndex.search(pinnedFirst(shown()), query)
+
+  function clearSearch(): void {
+    // Words typed and still waiting are dropped with the box's text.
+    clearTimeout(searchRender)
+    searchRender = undefined
+    clearTimeout(searchTimer)
+    searchTimer = undefined
+    query = ''
+    searchBox.value = ''
+    searchIndex.clear()
+  }
+
+  /** What a screen reader is told of the search, a moment after typing stops (not if the box has gone away meanwhile). */
+  function announceFound(): void {
+    clearTimeout(searchTimer)
+    searchTimer = setTimeout(() => {
+      searchTimer = undefined
+      if (!searchRow.hidden) announcer.say(foundText(listed, shown().length, query))
+    }, 500)
+  }
+
+  /** Shows the words in the box: the bars filter and are told. Nothing is said while the box is away (a note opened meanwhile). */
+  function applySearch(): void {
+    searchRender = undefined
+    if (searchBox.value === query) return
+    query = searchBox.value
+    render()
+    if (!searchRow.hidden) announceFound()
+  }
+
+  /** Words typed and not yet shown are shown now: before any note action or page change, so the pane never acts on bars that are about to change. */
+  function flushSearch(): void {
+    if (searchRender === undefined) return
+    clearTimeout(searchRender)
+    applySearch()
+  }
+
+  /** Where focus is in the pane, as plain data: a repaint replaces the buttons. null when it is elsewhere. */
+  function focusMark(): FocusMark | null {
+    const active = document.activeElement
+    if (!(active instanceof HTMLElement)) return null
+    const inSearch = active === searchBox
+    const inBody = body.contains(active)
+    const holder = inBody ? active.closest<HTMLElement>('[data-note-action]') : null
+    const { selectionStart: start, selectionEnd: end, selectionDirection: direction } = searchBox
+    return focusMarkOf({
+      inSearch,
+      inBody,
+      action: holder?.dataset.noteAction ?? null,
+      id: holder?.dataset.id ?? null,
+      selection: inSearch && start !== null && end !== null ? { start, end, direction: direction ?? 'none' } : null
+    })
+  }
+
+  /** After a repaint, focus goes back to the same button (or the search box with its caret), else to a sensible neighbour (see `refocusPlan`). */
+  function restoreFocus(mark: FocusMark | null): void {
+    if (!mark) return
+    const rows = [...body.querySelectorAll<HTMLElement>('[data-note-action][data-id]')].map((el) => ({ action: el.dataset.noteAction ?? '', id: el.dataset.id ?? '' }))
+    const plan = refocusPlan(mark, { rows, search: !searchRow.hidden })
+    if (!plan) return
+    if (plan.kind === 'search') {
+      if (document.activeElement === searchBox) return
+      searchBox.focus({ preventScroll: true })
+      const end = searchBox.value.length
+      searchBox.setSelectionRange(plan.start ?? end, plan.end ?? end, plan.direction)
+      return
+    }
+    body.querySelector<HTMLElement>(`[data-note-action="${plan.action}"][data-id="${CSS.escape(plan.id)}"]`)?.focus({ preventScroll: true })
   }
 
   /** Ends a running fold at its destination. */
@@ -180,20 +322,36 @@ export function startNotes(): NotesNav {
   }
 
   function render(): void {
+    // The repaint replaces the buttons, and focus on one would drop to the page: where it is now is noted, and put back after.
+    const mark = focusMark()
     document.body.classList.toggle('has-notes', enabled)
     showSplit(ui.split)
     pane.hidden = !enabled
     if (!enabled) settleFold()
     if (!folding.length) showFold()
     paintHead()
+    showAlert()
     if (editing) return
+    // No notes left to search: the box is empty again for the next one.
+    if (searchOutdated({ loaded, count: shown().length, query })) clearSearch()
     const note = current()
-    body.innerHTML = note ? noteViewHtml(note, Date.now()) : notesListHtml(shown(), last, Date.now())
+    if (note) body.innerHTML = noteViewHtml(note, Date.now())
+    else {
+      const list = visibleNotes()
+      listed = list.length
+      body.innerHTML = notesListHtml(list, last, Date.now(), query)
+    }
+    restoreFocus(mark)
   }
 
   /** Shows the current page of `next` (deleted notes dropped); `direction` slides the new page in from its side, as the to-dos do. */
   function navigate(next: History, direction?: Direction): void {
+    flushSearch()
+    // A count not yet spoken is dropped: the page changes, so it would be told over the note.
+    clearTimeout(searchTimer)
+    searchTimer = undefined
     const from = currentId(history)
+    // A kept draft does not hold the editor: its note stays reachable, with the banner, until it is saved or discarded.
     if (editing) closeEditor()
     history = prune(next, exists)
     const id = currentId(history)
@@ -220,7 +378,14 @@ export function startNotes(): NotesNav {
   }
 
   async function loadNow(): Promise<void> {
-    notes = await readNotes(orca.storage)
+    const started = ++loadsStarted
+    const stored = await readNotes(orca.storage)
+    drafts.settle(stored)
+    // A pin still being saved shows as asked, so a read that lands meanwhile does not flip it back and forth.
+    // It is held until a read that started after its answer lands: an older read may have read before the write.
+    const held = heldPins(pendingPins, pinAnswered, started)
+    for (const id of [...pendingPins.keys()]) if (!held.has(id)) dropPin(id)
+    notes = drafts.apply(overlayPins(stored, held))
     loaded = true
     history = prune(history, exists)
     render()
@@ -230,6 +395,11 @@ export function startNotes(): NotesNav {
   const reloadNotes = coalesceReload(load)
 
   async function add(text: string, source: string | null, edit = false): Promise<void> {
+    const big = tooBig(text)
+    if (big) {
+      say(`<span class="notes-undo-text">${esc(big)}</span>`, 6000)
+      return
+    }
     const note = (await run(orca.plugin.request('notes.add', { body: text, source }))) as Note | null
     if (!note) return
     notes = [note, ...notes.filter((n) => n.id !== note.id)]
@@ -242,13 +412,137 @@ export function startNotes(): NotesNav {
     if (!editing) return
     clearTimeout(editing.timer)
     const { id, area } = editing
-    const note = notes.find((n) => n.id === id)
-    if (!note || note.body === area.value) return
-    notes = notes.map((n) => (n.id === id ? { ...n, body: area.value, updatedAt: Date.now() } : n))
-    void run(orca.plugin.request('notes.update', { id, body: area.value }))
+    const text = area.value
+    switch (savePlan(notes.find((n) => n.id === id)?.body, text, drafts.get(id)?.text)) {
+      case 'send':
+        send(id, text, true)
+        break
+      case 'gone':
+        // A reload dropped the note (it was deleted elsewhere): the text waits behind the banner for Save as new note.
+        drafts.keepGone(id, text)
+        showAlert()
+        break
+      case 'forget':
+        drafts.take(id)
+        showAlert()
+        break
+    }
   }
 
-  function openEditor(note: Note, line: number | null): void {
+  /** Saves a note's text: on screen at once, and kept as a draft with the banner if the save fails. `fromEditor`: the editor's text (not a checkbox tick). */
+  function send(id: string, text: string, fromEditor: boolean): void {
+    const attempt = drafts.begin(id)
+    notes = notes.map((n) => (n.id === id ? { ...n, body: text, updatedAt: Date.now() } : n))
+    orca.plugin.request('notes.update', { id, body: text }).then(
+      () => {
+        if (drafts.saved(id, attempt)) showAlert()
+      },
+      (error: unknown) => keepDraft(drafts.failed(id, attempt, text, error), fromEditor)
+    )
+  }
+
+  /** Paints the banner for the open note's draft, else the oldest; nothing is written when it reads the same as before. */
+  function showAlert(): void {
+    const banner = drafts.banner(openId())
+    const next = alertUpdate(shownAlert, banner ? alertHtml(banner) : '')
+    if (next !== null) {
+      const active = document.activeElement
+      const held = active instanceof HTMLElement && alert.contains(active) ? active : null
+      shownAlert = next
+      alert.innerHTML = next
+      alert.hidden = !next
+      // The button that held focus is gone: focus goes to the new one with the same action, else stays in the pane (on the editor if one is open).
+      if (held) {
+        const action = alertFocus(held.dataset.noteAction ?? null, next)
+        const button = action ? alert.querySelector<HTMLElement>(`[data-note-action="${action}"]`) : null
+        ;(button ?? editing?.area ?? body).focus({ preventScroll: true })
+      }
+    }
+    // While a Retry or Save as new note of the note runs, its button does nothing more (set in place: the alert is not read again).
+    const button = alert.querySelector<HTMLElement>('[data-note-action="retry"]')
+    if (button && banner) button.setAttribute('aria-disabled', String(drafts.busy(banner.draft.id)))
+  }
+
+  /** A save failed: the text stays in memory, the banner says why and a reload cannot replace it. A late failure of the editor's save reopens the editor of the note shown, without taking focus from elsewhere. */
+  function keepDraft(draft: Draft | null, fromEditor: boolean): void {
+    if (!draft) return
+    showAlert()
+    if (draft.gone) {
+      // Nothing stored to show it on: the editor, if open, keeps the text; closed, it waits behind Save as new note.
+      void load()
+      return
+    }
+    notes = drafts.apply(notes)
+    // A deleted note waiting for its Undo keeps the draft for it, and its fade is left alone: no repaint, no editor.
+    if (drafts.isHeld(draft.id)) return
+    render()
+    const shownNote = current()
+    const { reopen, focus } = afterFailure(draft, shownNote?.id ?? null, editing?.id ?? null, pane.contains(document.activeElement), fromEditor)
+    if (reopen && shownNote) openEditor(shownNote, null, focus)
+  }
+
+  /** Retry from the banner, one at a time per note: the text as it is now (the editor's, when it is open on that note) again; a note that is gone gets it as a new note. */
+  async function retry(): Promise<void> {
+    const banner = drafts.banner(openId())
+    if (!banner) return
+    const kept = banner.draft
+    if (drafts.busy(kept.id)) return
+    // The pending save would only send older text over this.
+    if (editing?.id === kept.id) clearTimeout(editing.timer)
+    const before = shownAlert
+    const running = retryDraft(drafts, kept, () => (editing?.id === kept.id ? editing.area.value : null), (method, input) => orca.plugin.request(method, input))
+    showAlert()
+    const outcome = await running
+    switch (outcome.kind) {
+      case 'busy':
+        return
+      case 'failed': {
+        keepDraft(outcome.draft, false)
+        showAlert()
+        // The banner reads as before, so it is not read again: the status line says the Retry failed.
+        const status = outcome.draft ? retryFailedStatus(before, shownAlert) : null
+        if (status) say(`<span class="notes-undo-text">${esc(status)}</span>`, 4000)
+        return
+      }
+      case 'stale':
+        showAlert()
+        return
+      case 'updated':
+        notes = notes.map((n) => (n.id === outcome.note.id ? outcome.note : n))
+        render()
+        return
+      case 'added': {
+        // The editor of the deleted note has done its job: its text is the new note now, and text typed meanwhile follows on it.
+        const typing = editing?.id === kept.id && document.activeElement === editing.area
+        if (editing?.id === kept.id) {
+          clearTimeout(editing.timer)
+          editing = null
+        }
+        notes = [outcome.note, ...notes.filter((n) => n.id !== outcome.note.id)]
+        openNote(outcome.note.id)
+        if (outcome.follow !== null) {
+          send(outcome.note.id, outcome.follow, true)
+          render()
+        }
+        const opened = current()
+        if (typing && opened) openEditor(opened, null)
+        return
+      }
+    }
+  }
+
+  /** Discard on the banner: the draft of that note only is dropped, its editor closes without saving, and the stored text shows again. */
+  function discard(id: string): void {
+    drafts.take(id)
+    if (editing?.id === id) {
+      clearTimeout(editing.timer)
+      editing = null
+    }
+    render()
+    void load()
+  }
+
+  function openEditor(note: Note, line: number | null, focus = true): void {
     closeEditor()
     const view = body.querySelector('.note-md')
     if (!view) return
@@ -257,10 +551,24 @@ export function startNotes(): NotesNav {
     area.value = note.body
     area.placeholder = 'Write in markdown…'
     area.setAttribute('aria-label', 'Note')
+    // The size line is seen, not read: the live region next to it says it only when the level changes (not at every KB).
+    const limit = document.createElement('div')
+    limit.className = 'notes-limit'
+    limit.setAttribute('aria-hidden', 'true')
+    const live = document.createElement('div')
+    live.className = 'sr-only'
+    live.setAttribute('role', 'status')
+    live.setAttribute('aria-live', 'polite')
     view.replaceWith(area)
-    editing = { id: note.id, area }
+    area.after(limit)
+    limit.after(live)
+    // A note already near or over the limit says so as it opens.
+    const size = limitOf(area.value)
+    limit.textContent = size.message
+    live.textContent = size.message
+    editing = { id: note.id, area, limit, live, level: size.level, prev: area.value }
     fit(area)
-    area.focus({ preventScroll: true })
+    if (focus) area.focus({ preventScroll: true })
     const at = line === null ? area.value.length : lineEndOffset(area.value, line)
     area.setSelectionRange(at, at)
   }
@@ -270,13 +578,14 @@ export function startNotes(): NotesNav {
     area.style.height = `${area.scrollHeight}px`
   }
 
-  /** Saves and shows the note again; a note left empty is removed, and the bars come back. */
+  /** Saves and shows the note again; a note left empty is removed, and the bars come back. A failed save keeps its draft, not the editor. */
   function closeEditor(): void {
     if (!editing) return
     save()
     const { id, area } = editing
     editing = null
     if (!area.value.trim() && notes.some((n) => n.id === id)) {
+      drafts.take(id)
       notes = notes.filter((n) => n.id !== id)
       history = prune(history, exists)
       if (last === id) last = null
@@ -290,6 +599,8 @@ export function startNotes(): NotesNav {
     const { note, timer } = removing
     clearTimeout(timer)
     removing = null
+    // Removed for good: its draft goes, and answers still to come are ignored.
+    drafts.take(note.id)
     notes = notes.filter((n) => n.id !== note.id)
     void run(orca.plugin.request('notes.remove', { id: note.id }))
   }
@@ -298,6 +609,10 @@ export function startNotes(): NotesNav {
   async function remove(note: Note): Promise<void> {
     if (leaving) return
     leaving = true
+    // No editor is left open under the fade. The pane's click closed it before this (or this does): its text was sent then,
+    // as the newest save of the note, so the draft held for Undo is decided by that answer, never by older text.
+    closeEditor()
+    drafts.hold(note.id)
     const reduce = reducedMotion.matches
     const frames = reduce
       ? [{ opacity: 1 }, { opacity: 0 }]
@@ -321,15 +636,65 @@ export function startNotes(): NotesNav {
     say(undoHtml(), UNDO_MS)
   }
 
-  /** Puts the note back as it was, open again with the same history. */
+  /**
+   * Pins or unpins a note: shown at once, saved through notes.update (which leaves its `updatedAt` alone), and said aloud
+   * once the request has answered: the result, or the reason it was refused (and then the note goes back as it was). Until
+   * it answers, the pin shows as asked over any read of the store. The row moves, so its pin button keeps the focus
+   * (every repaint keeps it), and the row is scrolled into view.
+   */
+  async function pin(id: string): Promise<void> {
+    const note = notes.find((n) => n.id === id)
+    if (!note) return
+    const pinned = note.pinned !== true
+    notes = notes.map((n) => (n.id === id ? setPinned(n, pinned) : n))
+    pendingPins.set(id, pinned)
+    // Asked again: it is not answered any more.
+    clearTimeout(pinTimers.get(id))
+    pinTimers.delete(id)
+    pinAnswered.delete(id)
+    pinRuns.set(id, (pinRuns.get(id) ?? 0) + 1)
+    render()
+    const button = body.querySelector<HTMLElement>(`[data-note-action="pin"][data-id="${CSS.escape(id)}"]`)
+    if (button && document.activeElement !== button) button.focus({ preventScroll: true })
+    button?.scrollIntoView({ block: 'nearest' })
+    let failure: string | null = null
+    try {
+      await orca.plugin.request('notes.update', { id, pinned })
+    } catch (error) {
+      failure = failText(error)
+    } finally {
+      // The pin counts as asked until the last request of the note has answered.
+      const left = (pinRuns.get(id) ?? 1) - 1
+      if (left > 0) pinRuns.set(id, left)
+      else {
+        pinRuns.delete(id)
+        // Held until a read that starts from now has landed, and for PIN_HOLD_MS at most.
+        pinAnswered.set(id, loadsStarted)
+        clearTimeout(pinTimers.get(id))
+        pinTimers.set(id, setTimeout(() => dropPin(id), PIN_HOLD_MS))
+      }
+    }
+    announcer.say(pinStatus(pinned, note.title, failure))
+    if (failure === null) return
+    // The announcer has said it: the toast is seen, not read out a second time.
+    say(`<span class="notes-undo-text">${esc(failure)}</span>`, 6000, true)
+    // Nothing was saved: the stored note, as it was, is shown again.
+    void load()
+  }
+
+  /** Puts the note back, open again with the same history, with the newest text it had: its draft, if a save failed meanwhile. Nothing is written. */
   function undo(): void {
     if (!removing) return
     clearTimeout(removing.timer)
-    const restored = removing.history
+    const { history: restored, note } = removing
     removing = null
+    drafts.release(note.id)
+    notes = drafts.apply(notes)
     clearTimeout(barTimer)
     hideBar()
     navigate(restored, 'forward')
+    // A read drops a draft whose text is already stored.
+    void load()
   }
 
   function readFiles(files: Iterable<File>): void {
@@ -351,18 +716,18 @@ export function startNotes(): NotesNav {
     if (!target) return
     const action = target.closest<HTMLElement>('[data-note-action]')
     const name = action?.dataset.noteAction
+    // Words typed a moment ago are shown before the action, which then acts on the pane as it will look.
+    if (name) flushSearch()
     // Copying keeps the editor open; any other action saves and closes it first.
-    if (editing && action && name !== 'copy' && name !== 'copy-code') closeEditor()
+    if (editing && action && name !== 'copy' && name !== 'copy-code' && name !== 'retry' && name !== 'discard') closeEditor()
     const note = current()
     // The words of a checklist line tick it, as its box does; selecting them does not.
     const check =
       target.closest<HTMLElement>('[data-action="check-item"][data-field="note"]') ??
       (window.getSelection()?.toString() ? null : lineBox(target))
     if (check && note) {
-      const body = toggleChecklistItem(note.body, Number(check.dataset.index))
-      notes = notes.map((n) => (n.id === note.id ? { ...n, body, updatedAt: Date.now() } : n))
+      send(note.id, toggleChecklistItem(note.body, Number(check.dataset.index)), false)
       render()
-      void run(orca.plugin.request('notes.update', { id: note.id, body }))
       return
     }
     switch (name) {
@@ -395,9 +760,22 @@ export function startNotes(): NotesNav {
       case 'delete':
         if (note) void remove(note)
         break
+      case 'pin': {
+        const id = action?.dataset.id ?? note?.id
+        if (id) void pin(id)
+        break
+      }
       case 'undo':
         undo()
         break
+      case 'retry':
+        void retry()
+        break
+      case 'discard': {
+        const banner = drafts.banner(openId())
+        if (banner) discard(banner.draft.id)
+        break
+      }
       case 'edit': {
         // Links, and selecting text, are not a click to edit.
         if (!note || target.closest('a, button:not(.md-empty)') || window.getSelection()?.toString()) break
@@ -408,11 +786,39 @@ export function startNotes(): NotesNav {
     }
   })
 
-  body.addEventListener('input', (event) => {
-    if (!editing || event.target !== editing.area) return
-    fit(editing.area)
+  /** The editor's text changed: cut to the limit (typing, a paste, or an IME composition once it ends), shown, and saved after a pause. */
+  function edited(composing: boolean): void {
+    if (!editing) return
+    const { area } = editing
+    const step = inputStep(editing.prev, area.value, composing)
+    if (step.patch) {
+      // Only the part past the limit is replaced, so the rest of the text and the view stay as they are. A script change
+      // of a textarea may drop the browser's undo history (not checked in Orca's webview): undo after a cut may not go back.
+      area.setRangeText(step.patch.text, step.patch.start, step.patch.end, 'end')
+      if (step.caret !== null) area.setSelectionRange(step.caret, step.caret)
+    }
+    editing.prev = step.prev
+    if (!composing) paintLimit(step.cut)
+    fit(area)
     clearTimeout(editing.timer)
-    editing.timer = setTimeout(save, SAVE_MS)
+    if (step.save) editing.timer = setTimeout(save, SAVE_MS)
+  }
+
+  /** The size line, and its live region only when the level changed. */
+  function paintLimit(cut: boolean): void {
+    if (!editing) return
+    const size = limitOf(editing.area.value, cut)
+    if (editing.limit.textContent !== size.message) editing.limit.textContent = size.message
+    const said = announcement(editing.level, size)
+    editing.level = size.level
+    if (said !== null) editing.live.textContent = said
+  }
+
+  body.addEventListener('input', (event) => {
+    if (editing && event.target === editing.area) edited((event as InputEvent).isComposing === true)
+  })
+  body.addEventListener('compositionend', (event) => {
+    if (editing && event.target === editing.area) edited(false)
   })
   body.addEventListener('keydown', (event) => {
     const area = editing?.area
@@ -447,6 +853,21 @@ export function startNotes(): NotesNav {
     if (!text.trim()) return
     event.preventDefault()
     void add(text, null)
+  })
+
+  // The search: the bars filter as you type; Escape empties the box first (and only then goes on to its usual job).
+  // The bars filter SEARCH_MS after the last key (a note action or Esc does not wait for it).
+  searchBox.addEventListener('input', () => {
+    clearTimeout(searchRender)
+    searchRender = setTimeout(applySearch, SEARCH_MS)
+  })
+  searchBox.addEventListener('keydown', (event) => {
+    if (!escClearsSearch({ key: event.key, composing: event.isComposing, value: searchBox.value })) return
+    event.preventDefault()
+    event.stopPropagation()
+    clearSearch()
+    render()
+    announceFound()
   })
 
   fileInput.addEventListener('change', () => {

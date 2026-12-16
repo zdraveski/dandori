@@ -4,7 +4,12 @@ import { readChunked, type Storage } from './store'
 export const NOTES_KEY = 'notes'
 export const NOTES_UI_KEY = 'notesUi'
 export const NOTES_SETTING = 'notes.enabled'
-export const NOTE_MAX = 500_000
+/**
+ * The most one note's text may take, in UTF-8 bytes of its stored (JSON) form, so a newline or a quote counts 2 and
+ * an emoji 4. Orca keeps one value under 262142 bytes (store.ts); a note is one item, so this leaves about 22 KB for
+ * its id, title (120 characters), source (200) and brackets. The one number: worker, panel, tests and docs use it.
+ */
+export const NOTE_BYTES = 240_000
 const TITLE_MAX = 120
 
 export type Note = {
@@ -14,6 +19,8 @@ export type Note = {
   source: string | null
   createdAt: number
   updatedAt: number
+  /** Kept only while true (absent = not pinned), so a build that does not know the field reads the note as it always did. */
+  pinned?: true
 }
 
 export type NotesUi = { split: number; collapsed: boolean; selected: string | null }
@@ -27,6 +34,54 @@ const cut = (text: string, max: number): string => {
   if (text.length <= max) return text
   const head = text.slice(0, max - 1)
   return `${(/[\ud800-\udbff]$/.test(head) ? head.slice(0, -1) : head).trimEnd()}…`
+}
+
+const encoder = new TextEncoder()
+
+/** What `text` takes in storage: its UTF-8 bytes once JSON-escaped, without the two quotes. */
+export const noteBytes = (text: string): number => encoder.encode(JSON.stringify(text)).length - 2
+
+/** Whether a note's text is within `NOTE_BYTES`. */
+export const fitsNote = (text: string): boolean => noteBytes(text) <= NOTE_BYTES
+
+const isHigh = (unit: string | undefined): boolean => unit !== undefined && unit >= '\ud800' && unit <= '\udbff'
+const isLow = (unit: string | undefined): boolean => unit !== undefined && unit >= '\udc00' && unit <= '\udfff'
+
+/** The first `length` units of `text`, without a high surrogate whose low half the cut left behind. */
+const wholePrefix = (text: string, length: number): string => (isHigh(text[length - 1]) ? text.slice(0, length - 1) : text.slice(0, length))
+
+/** The longest start of `text` that fits `fits`, never ending between the halves of a surrogate pair. */
+function longestFit(text: string, fits: (candidate: string) => boolean): string {
+  let low = 0
+  let high = text.length
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2)
+    // Whole pairs only, so the candidates only grow with `mid` and the search stays sound.
+    if (fits(wholePrefix(text, mid))) low = mid
+    else high = mid - 1
+  }
+  return wholePrefix(text, low)
+}
+
+/**
+ * An edit of a note's text from `prev` to `next`: kept as typed while it fits, else the inserted part is cut so the
+ * whole fits (the rest of the text is never touched). A text already over the limit may still shrink.
+ * The text kept before and after the edit never ends or starts inside a surrogate pair (two emoji can share one half).
+ */
+export function acceptEdit(prev: string, next: string): { text: string; cut: boolean; caret: number } {
+  if (fitsNote(next) || noteBytes(next) <= noteBytes(prev)) return { text: next, cut: false, caret: next.length }
+  let head = 0
+  const most = Math.min(prev.length, next.length)
+  while (head < most && prev[head] === next[head]) head++
+  let tail = 0
+  while (tail < most - head && prev[prev.length - 1 - tail] === next[next.length - 1 - tail]) tail++
+  // A shared half-pair belongs to the edit: its other half is what changed.
+  if (isHigh(next[head - 1])) head--
+  if (tail > 0 && isLow(next[next.length - tail])) tail--
+  const before = next.slice(0, head)
+  const after = next.slice(next.length - tail)
+  const kept = longestFit(next.slice(head, next.length - tail), (part) => fitsNote(before + part + after))
+  return { text: before + kept + after, cut: true, caret: before.length + kept.length }
 }
 
 /** The first heading, else the first non-empty line, with its block marks and link syntax gone (emphasis marks still in). */
@@ -72,7 +127,14 @@ const isNote = (n: unknown): n is Note => {
   )
 }
 
-export const parseNotes = (raw: unknown): Note[] => (Array.isArray(raw) ? raw.filter(isNote) : [])
+/** A stored `pinned` that is not exactly `true` is dropped, so a hand-edited value cannot pin or break a note. */
+const clean = (n: Note): Note => {
+  if (n.pinned === undefined || n.pinned === true) return n
+  const { pinned: _dropped, ...rest } = n
+  return rest
+}
+
+export const parseNotes = (raw: unknown): Note[] => (Array.isArray(raw) ? raw.filter(isNote).map(clean) : [])
 
 /** The stored notes; a list past one key's size is read from its parts. */
 export const readNotes = async (storage: Storage): Promise<Note[]> => parseNotes(await readChunked(storage, NOTES_KEY))
@@ -110,6 +172,15 @@ export function updateNote(note: Note, patch: { title?: string; body?: string },
   const title = patch.title !== undefined ? cut(patch.title.trim(), TITLE_MAX) || titleOf(body) : derived ? titleOf(body) : note.title
   return { ...note, title, body, updatedAt: now }
 }
+
+/** The note pinned or not, nothing else changed: `updatedAt` stays (a pin is not an edit, so "Edited" and the order by edit do not move). */
+export function setPinned(note: Note, pinned: boolean): Note {
+  const { pinned: _was, ...rest } = note
+  return pinned ? { ...rest, pinned: true } : rest
+}
+
+/** Pinned notes first, each group in the order it came in. */
+export const pinnedFirst = (notes: readonly Note[]): Note[] => [...notes.filter((n) => n.pinned === true), ...notes.filter((n) => n.pinned !== true)]
 
 /** Markdown files only: by extension, or by type when the name has none. */
 export const isMarkdownFile = (name: string, type: string): boolean =>

@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "dandori",
   "name": "Dandori",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "description": "Mission Control for Agent To-Dos. A to-do list and kanban board for Orca, with projects, labels, priorities, markdown notes and tasks you can hand to your coding agents.",
   "icon": "images/icon.png",
   "author": {
@@ -113,6 +113,13 @@
         "default": true
       },
       {
+        "key": "reports.gate",
+        "title": "Hold unfinished checklists",
+        "description": "With Agent reports and Agents check off items on, an agent’s done report or dandori done on a to-do that still has unchecked checklist items moves it to In review with a Needs you line naming them, so you look first. Your own tick is never held. Does nothing while Agents check off items is off.",
+        "type": "boolean",
+        "default": false
+      },
+      {
         "key": "cli.enabled",
         "title": "Agent CLI",
         "description": "Let agents list, add and update to-dos from a terminal (node bin/dandori.mjs). Requests go through files in ~/.dandori that Dandori reads.",
@@ -158,30 +165,30 @@
   ],
   "cover": {
     "path": "images/cover.png",
-    "alt": "Dandori, Mission Control for Agent To-Dos: the sidebar's Active list of to-dos, with two agents working"
+    "alt": "Dandori, Mission Control for Agent To-Dos: the sidebar's Active list of to-dos, with three agents working"
   },
   "screenshots": [
     {
       "path": "images/hero-dark.png",
-      "alt": "The sidebar three ways: the list with notes, a to-do sent to a running agent, and projects with a markdown note",
-      "caption": "List, agents and projects",
+      "alt": "The sidebar three ways: the list with due dates and notes, the queue with two agents working and two waiting, and a project's menu in Settings",
+      "caption": "List, queue and projects",
       "theme": "dark"
     },
     {
       "path": "images/hero-light.png",
-      "alt": "The sidebar three ways: the list with notes, a to-do sent to a running agent, and projects with a markdown note",
-      "caption": "List, agents and projects",
+      "alt": "The sidebar three ways: the list with due dates and notes, the queue with two agents working and two waiting, and a project's menu in Settings",
+      "caption": "List, queue and projects",
       "theme": "light"
     },
     {
       "path": "images/board-dark.png",
-      "alt": "The board: five status columns of to-do cards with projects, priorities, labels, links, addresses and a running agent",
+      "alt": "The board: five status columns of to-do cards with projects, priorities, labels, links, addresses and running agents",
       "caption": "The board",
       "theme": "dark"
     },
     {
       "path": "images/board-light.png",
-      "alt": "The board: five status columns of to-do cards with projects, priorities, labels, links, addresses and a running agent",
+      "alt": "The board: five status columns of to-do cards with projects, priorities, labels, links, addresses and running agents",
       "caption": "The board",
       "theme": "light"
     },

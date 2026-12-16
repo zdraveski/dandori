@@ -349,6 +349,10 @@ export async function run(argv, { request, env = {}, out, err }) {
         }
         try {
           const ticked = await update(t.id, { status: 'done', ...(by ? { by } : {}) })
+          if (ticked?.held) {
+            out(`Not ticked: ${t.ref} still has unchecked checklist items, so it moved to review with a "Needs you:" line for the user. Finish and check off the items, or ask the user.`)
+            return 0
+          }
           if (ticked?.checking) {
             out(`Not ticked yet: ${t.ref} is ticked once its project’s check command passes, and the next step is then made ready; else it moves to review. Run \`dandori get ${t.ref}\` to see which.`)
             return 0
