@@ -79,6 +79,7 @@ import {
 import { parseRefState, REFS_KEY, type RefState } from '../refs'
 import { CONFLICTS_KEY, FOLDER_STATUS_KEY, parseConflicts, parseFolderStatuses, TODO_DIR, type Conflict, type FolderStatuses, type RefreshSummary } from '../todofile'
 import { coalesceReload, readChunked } from '../store'
+import { brandHtml } from './brand'
 import { copyText } from './clipboard'
 import { periodLabel, periodOf, reportHtml, reportMarkdown, type Span } from './report'
 import { focusAfterMake, looseAgents, madeNote, NO_LISTED, parseLoose, type Listed } from './loose'
@@ -448,6 +449,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** Sends a held bulk edit now; set once the holding starts. */
   let settle = (): void => {}
   const orca = sendingAfter(() => settle())
+  element('#brand').innerHTML = brandHtml()
   const head = element('#head')
   const errorBar = element('#error')
   /** The failure the bar shows, and what its Retry button sends again. */

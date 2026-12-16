@@ -8,6 +8,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- **A header strip** at the top of the sidebar and the large view: the plugin’s name and version, and **Star us on GitHub**, which opens the repository after Orca’s own confirmation. No new access; Dandori still makes no network requests.
 - **Resume after a usage limit** (setting `queue.resume`, off by default): a queue that a usage limit paused starts again by itself once the limit resets, with no press. The paused line says when, with **Don’t resume**, and a notification says it resumed. It resumes once until your next Start, never after a restart or your Pause, never Run steps, and not at all when the reset time is missing, past, more than 6 hours away or missed by more than 10 minutes.
 - **Standup report**, in the header's More menu: what was done by day or by week (Monday to Sunday), grouped by project, within the focus, with **Copy as markdown**. To-dos removed by **Clear done** or deleted are not in it.
 - **Saved views, with a built-in Today view.** A bookmark button on the filter line saves the status tab, project focus, priority, due, sort and search under a name, and applies, updates, renames or deletes (with Undo) your views. **Today** shows every open to-do due today or overdue. Up to 20 views, stored under their own key, so 0.9.0 and 0.8.1 ignore them.

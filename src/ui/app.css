@@ -188,6 +188,35 @@ svg {
   color: var(--text-3);
 }
 
+/* The plugin's name, version and repository link, over the header: quiet, on one line where it fits and two in a narrow sidebar. */
+.brand {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 1px 10px;
+  margin: -8px 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-3);
+}
+
+.brand-meta {
+  white-space: nowrap;
+}
+
+.brand a {
+  border-radius: 3px;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.brand a:hover {
+  color: var(--accent);
+}
+
 /* Header */
 
 .head {
