@@ -69,14 +69,14 @@ test('the Guide has its sections in order, with the back button and title', () =
   assert.ok(!/\{\w+\}/.test(html), 'every icon placeholder is filled')
 })
 
-test('the files section explains front matter and .kansoignore', () => {
+test('the files section explains front matter and .dandoriignore', () => {
   const ids = GUIDE_SECTIONS.map((s) => s.id)
   assert.equal(ids.indexOf('files'), ids.indexOf('agents') + 1)
   const html = guideHtml('', null)
   assert.match(html, /<section class="guide-sec" id="g-files"/)
   const files = GUIDE_SECTIONS.find((s) => s.id === 'files')!
   const text = [files.lead, ...files.items].join(' ')
-  assert.ok(text.includes('front matter') && text.includes('`.kansoignore`'))
+  assert.ok(text.includes('front matter') && text.includes('`.dandoriignore`'))
   const parsed = parseTodoFile(files.code!.join('\n') + '\n')
   assert.ok(typeof parsed === 'object' && parsed.title === 'Fix login on Safari', 'the example is a to-do file')
 })
@@ -86,13 +86,13 @@ test('the list files section shows a list file as Dandori reads it; the files se
   assert.equal(ids.indexOf('lists'), ids.indexOf('files') + 1)
   const lists = GUIDE_SECTIONS.find((s) => s.id === 'lists')!
   const text = [lists.lead, ...lists.items].join(' ')
-  for (const part of ['`kanso: list`', '`## Backlog`', '`## Done`', '`[x]`', 'sub-issue', '`!high`', '`#label`', '`key:value`', '**Move to its own file**', 'separate files'])
+  for (const part of ['`dandori: list`', '`## Backlog`', '`## Done`', '`[x]`', 'sub-issue', '`!high`', '`#label`', '`key:value`', '**Move to its own file**', 'separate files'])
     assert.ok(text.includes(part), part)
   for (const part of ['A `Notes:` line', '`done:2026-12-06`', '`created:`', 'within a few seconds', 'a bar at the top of the list', '`- [] `', '`!urgent`', '`@done`', 'renumbering addresses', 'deleting a finished line'])
     assert.ok(text.includes(part), part)
   assert.ok(guideHtml('', null).includes('<summary>Common mistakes</summary>'))
   const files = GUIDE_SECTIONS.find((s) => s.id === 'files')!.items.join(' ')
-  for (const part of ['`.kanso/config.json`', '**Default folder**', '**Use as list**', '`prefix`', '`project`', 'existing ones keep their addresses']) {
+  for (const part of ['`.dandori/config.json`', '**Default folder**', '**Use as list**', '`prefix`', '`project`', 'existing ones keep their addresses']) {
     assert.ok(files.includes(part), part)
   }
   const example = LIST_EXAMPLE.join('\n') + '\n'
@@ -132,7 +132,7 @@ test('the agent instructions match the hand-off and the file format', () => {
   assert.equal(head, 'Dandori to-do WEB-12: Fix login')
   assert.ok(AGENT_BRIEF.includes('`Dandori to-do <ADDRESS>: <title>`'))
   for (const part of ['Notes:', 'Links:']) assert.ok(handoffText(todo).includes(part) && AGENT_BRIEF.includes(`\`${part}\``), part)
-  assert.ok(handoffText(todo, '/r/.kanso/todos/WEB-12.md').includes('File: /r/.kanso/todos/WEB-12.md'))
+  assert.ok(handoffText(todo, '/r/.dandori/todos/WEB-12.md').includes('File: /r/.dandori/todos/WEB-12.md'))
   assert.ok(AGENT_BRIEF.includes('connected to a folder') && AGENT_BRIEF.includes('`<ADDRESS>.md`'), 'names the connected folder and the file names')
   assert.match(AGENT_BRIEF, /Files keep their names/)
   assert.match(AGENT_BRIEF, /An address a file already has is kept as written/)
@@ -151,7 +151,7 @@ test('the agent instructions explain adding and updating a line in a list file',
   assert.ok(isListFile(fences[1]))
   assert.equal(parseList(fences[1]).items.length, 4)
   for (const part of [
-    '`kanso: list`',
+    '`dandori: list`',
     '`## Backlog`, `## Ready`, `## Doing`, `## Review` or `## Done`',
     '`- [ ] <ADDRESS> <title>`',
     '`!high`',

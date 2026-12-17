@@ -6,7 +6,7 @@ export const REFS_KEY = 'refs'
 /** Prefix of to-dos without a project. */
 export const NO_PROJECT_PREFIX = 'K'
 
-/** A prefix given in Settings or `.kanso/config.json`: 2–6 uppercase letters or digits, starting with a letter. */
+/** A prefix given in Settings or `.dandori/config.json`: 2–6 uppercase letters or digits, starting with a letter. */
 export const PREFIX_PATTERN = /^[A-Z][A-Z0-9]{1,5}$/
 
 /**

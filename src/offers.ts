@@ -1,10 +1,15 @@
-// Repo-declared folders: a repo's `.kanso/config.json` (or the personal default folder) names where its to-dos live; Dandori offers to connect it.
+// Repo-declared folders: a repo's `.dandori/config.json` (or the personal default folder) names where its to-dos live; Dandori offers to connect it.
 import { PROJECT_MAX } from './model'
 import { cleanFolder, cleanProjectName, findProject, isConnected, repoOwner, type Project } from './projects'
+import { LEGACY_CONFIG_FILE } from './legacy'
 import { PREFIX_PATTERN } from './refs'
 
 /** Repo-relative path of the committed config. */
-export const CONFIG_FILE = '.kanso/config.json'
+export const CONFIG_FILE = '.dandori/config.json'
+/** The config files read in a repo, the old one second. */
+export const CONFIG_FILES = [CONFIG_FILE, LEGACY_CONFIG_FILE] as const
+/** Whether `file` is a repo config, under either name. */
+export const isConfigFile = (file: string): boolean => (CONFIG_FILES as readonly string[]).includes(file)
 /** Storage key of the personal fallback folder, a folder name or null. */
 export const DEFAULT_FOLDER_KEY = 'folders.default'
 /** Storage key of the repo names whose offer was dismissed. */
@@ -15,24 +20,24 @@ export type Offer = { repo: string; folder: string; project: string; source: Off
 /** An open local repo with the folder it declares (or the default gives it) and whether that folder exists. */
 export type RepoFolder = { repo: string; folder: string; source: OfferSource; exists: boolean; project?: string }
 
-/** The folder and names `.kanso/config.json` declares, or why it cannot be read. */
-export function parseConfig(text: string): { todos: string | null; prefix?: string; project?: string } | { error: string } {
+/** The folder and names a repo's config (`file`, `.dandori/config.json` by default) declares, or why it cannot be read. */
+export function parseConfig(text: string, file: string = CONFIG_FILE): { todos: string | null; prefix?: string; project?: string } | { error: string } {
   let value: unknown
   try {
     value = JSON.parse(text)
   } catch {
-    return { error: `${CONFIG_FILE} is not valid JSON` }
+    return { error: `${file} is not valid JSON` }
   }
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return { error: `${CONFIG_FILE} must be an object, such as { "todos": "agent/todos" }` }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return { error: `${file} must be an object, such as { "todos": "agent/todos" }` }
   const { todos, prefix, project } = value as Record<string, unknown>
   if (prefix !== undefined && prefix !== null && !(typeof prefix === 'string' && PREFIX_PATTERN.test(prefix))) {
-    return { error: `${CONFIG_FILE}: prefix: 2 to 6 uppercase letters or digits, starting with a letter` }
+    return { error: `${file}: prefix: 2 to 6 uppercase letters or digits, starting with a letter` }
   }
   const name = project === undefined || project === null ? null : typeof project === 'string' ? cleanProjectName(project) : ''
-  if (name !== null && !name) return { error: `${CONFIG_FILE}: project: must be a project name` }
-  if (name !== null && name.length > PROJECT_MAX) return { error: `${CONFIG_FILE}: project: at most ${PROJECT_MAX} characters` }
+  if (name !== null && !name) return { error: `${file}: project: must be a project name` }
+  if (name !== null && name.length > PROJECT_MAX) return { error: `${file}: project: at most ${PROJECT_MAX} characters` }
   const folder = todos === undefined || todos === null ? null : cleanFolder(todos)
-  if (folder !== null && typeof folder !== 'string') return { error: `${CONFIG_FILE}: todos: ${folder.error}` }
+  if (folder !== null && typeof folder !== 'string') return { error: `${file}: todos: ${folder.error}` }
   return { todos: folder, ...(typeof prefix === 'string' ? { prefix } : {}), ...(name ? { project: name } : {}) }
 }
 

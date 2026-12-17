@@ -151,7 +151,7 @@ test('todos.send takes a ref and links the agent to the to-do it names', async (
 })
 
 test('todos.openFile takes a ref', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   await mkdir(`${dir}/web/agent/todos`, { recursive: true })
   await writeFile(`${dir}/web/agent/todos/fix-login.md`, '---\ntitle: Fix login\n---\nSafari only.\n')
   const listing = {

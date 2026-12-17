@@ -7,7 +7,7 @@ import { mergeFiles, parseTodoFile, planWrites, type FileTodo, type RefreshSumma
 import * as workerModule from './worker'
 
 const LIST = `---
-kanso: list
+dandori: list
 ---
 
 ## Ready
@@ -49,7 +49,7 @@ const refresh = async (): Promise<RefreshSummary> => (await worker!.request('tod
 const lineOf = (text: string, title: string): string => text.split('\n').find((l) => l.includes(title)) ?? ''
 
 async function connected(files: Record<string, string>): Promise<string> {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   const folder = `${dir}/gen/agent/todos`
   await mkdir(folder, { recursive: true })
   for (const [name, text] of Object.entries(files)) await writeFile(`${folder}/${name}`, text)
@@ -140,7 +140,7 @@ test('a due date changed in Dandori and on the line: the line wins, and the to-d
 
 for (const from of ['the line', 'Dandori'] as const) {
   test(`ticking a repeating to-do in ${from} makes the next one once, in the same list file`, async () => {
-    const other = '---\nkanso: list\n---\n\n## Ready\n- [ ] GEN-8 Water plants due:2027-01-01 repeat:weekly\n'
+    const other = '---\ndandori: list\n---\n\n## Ready\n- [ ] GEN-8 Water plants due:2027-01-01 repeat:weekly\n'
     const folder = await connected({ 'todo-list.md': LIST, 'z.md': other })
     const file = `${folder}/z.md`
     if (from === 'the line') {
@@ -227,7 +227,7 @@ const PATH = '/f/todo-list.md#GEN-1'
 const asRead = (line: string): { path: string; project: string; text: string } => ({
   path: PATH,
   project: 'gen',
-  text: listItemFile(parseList(`---\nkanso: list\n---\n${line}\n`).items[0])
+  text: listItemFile(parseList(`---\ndandori: list\n---\n${line}\n`).items[0])
 })
 /** The record as the old code left it after reading `line`. */
 const oldRecord = (line: string): Synced => {
@@ -292,7 +292,7 @@ test('a held value changed to one no word can say leaves no word reading as curr
 })
 
 test('the next one of a repeating to-do whose list is no longer a list still gets a file', async () => {
-  const other = '---\nkanso: list\n---\n\n## Ready\n- [ ] GEN-8 Water plants due:2027-01-01 repeat:weekly\n'
+  const other = '---\ndandori: list\n---\n\n## Ready\n- [ ] GEN-8 Water plants due:2027-01-01 repeat:weekly\n'
   const folder = await connected({ 'todo-list.md': LIST, 'z.md': other })
   await writeFile(`${folder}/z.md`, 'Just notes now.\n')
   await refresh()
@@ -303,7 +303,7 @@ test('the next one of a repeating to-do whose list is no longer a list still get
 })
 
 test('quoted words are one word, written back as they were', () => {
-  const text = '---\nkanso: list\n---\n- [x] GEN-1 Old done_by:"Ann B" waiting_for:"a \\"b\\" #c"\n'
+  const text = '---\ndandori: list\n---\n- [x] GEN-1 Old done_by:"Ann B" waiting_for:"a \\"b\\" #c"\n'
   const [item] = parseList(text).items
   assert.equal(item.title, 'Old')
   assert.deepEqual(item.tags, [])

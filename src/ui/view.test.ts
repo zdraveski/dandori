@@ -795,7 +795,7 @@ test('manage projects: a prefix is a quiet tag in the row, edited from its menu 
   assert.ok(!projectRowsHtml(view).includes('proj-prefix'), 'nothing without prefixes')
 })
 
-const suggestion = (path: string, files: number, todos: number, convert = 0) => ({ path, files, todos, kanso: 0, convert })
+const suggestion = (path: string, files: number, todos: number, convert = 0) => ({ path, files, todos, own: 0, convert })
 
 type Problem = { file: string; error: string; level?: 'error' | 'warning'; line?: number; ref?: string; tasks?: number }
 
@@ -830,7 +830,7 @@ test('connect: the page opens on the given project, else the focused one; repo a
   assert.equal(connectFolderFor(api, '/r/api', null), 'agent/todos', 'its own folder, even while scanning')
   assert.equal(connectFolderFor(api, '/r/other', found), 'todos', 'another repo: the first with to-dos')
   assert.equal(connectFolderFor(web, '/r/web', null), null, 'scanning')
-  assert.equal(connectFolderFor(web, '/r/web', [suggestion('notes', 3, 0, 3)]), '.kanso/todos', 'none with to-dos: the default')
+  assert.equal(connectFolderFor(web, '/r/web', [suggestion('notes', 3, 0, 3)]), '.dandori/todos', 'none with to-dos: the default')
 })
 
 test('connect: menu items for projects, repos, folders and agents', () => {
@@ -959,7 +959,7 @@ test('details: a File row with Open for a connected to-do only', () => {
   const html = detailsFileHtml(t, web, '/Users/sam/acme/web/agent/todos/fix-login.md')
   assert.match(html, /<span class="file-path" title="agent\/todos\/fix-login\.md"><bdi>agent\/todos\/fix-login\.md<\/bdi><\/span>/)
   assert.match(html, /data-action="file-open" data-id="a">Open<\/button>/)
-  assert.equal(detailsFileHtml(t, { ...web, folder: null }, '/x/fix-login.md'), '', 'kept only in Kanso')
+  assert.equal(detailsFileHtml(t, { ...web, folder: null }, '/x/fix-login.md'), '', 'kept only in Dandori')
   assert.equal(detailsFileHtml(t, undefined, null), '', 'no project')
   assert.equal(detailsFileHtml(t, web, null), '', 'no file yet')
   assert.match(detailsHtml(t, 'panel'), /<div class="prop" id="d-file-row" hidden><span class="prop-name">File<\/span>/)
@@ -985,7 +985,7 @@ test('a config problem is a folder error, not a file to convert', () => {
     createdAt: 0,
     open: 0,
     total: 0,
-    sync: sync('ok', [{ file: '.kanso/config.json', error: '.kanso/config.json: prefix: 2 to 6 uppercase letters or digits' }])
+    sync: sync('ok', [{ file: '.dandori/config.json', error: '.dandori/config.json: prefix: 2 to 6 uppercase letters or digits' }])
   }
   const html = projectStatusHtml(web, null)
   assert.match(html, />1 file not read</)
@@ -1157,7 +1157,7 @@ test('offers bar: one quiet line naming the repo or the count and the folder, wi
   const two = offersBarHtml([web, api])
   assert.match(two, />2 repos keep to-dos in agent\/todos</)
   assert.match(two, /title="web\/agent\/todos → Web\napi\/agent\/todos → api"/, 'each repo, its folder and project on hover')
-  assert.match(offersBarHtml([web, { ...api, folder: '.kanso/todos' }]), />2 repos keep to-do folders</, 'different folders')
+  assert.match(offersBarHtml([web, { ...api, folder: '.dandori/todos' }]), />2 repos keep to-do folders</, 'different folders')
   const busy = offersBarHtml([web, api], true)
   assert.match(busy, /data-action="offers-connect" disabled>Connecting…</)
   assert.match(busy, /data-action="offers-dismiss"[^>]* disabled>/)
@@ -1288,7 +1288,7 @@ test('details: a list item’s File row names its list and address, with Open an
 
 test('convert block: Use as list only for a file read as several tasks', () => {
   const problems = [
-    { file: 'plan.md', error: 'holds 4 tasks; add "kanso: list" to its front matter to read it as a list, or split it into files', tasks: 4 },
+    { file: 'plan.md', error: 'holds 4 tasks; add "dandori: list" to its front matter to read it as a list, or split it into files', tasks: 4 },
     { file: 'notes.md', error: 'no title' }
   ]
   const web = { name: 'Web', color: 'teal' as const, repo: '/r/web', folder: 'agent/todos', createdAt: 0, open: 0, total: 0, sync: sync('ok', problems) }
@@ -1311,16 +1311,16 @@ test('folder hints: list files count their items', () => {
 
 test('folder suggestions parse: lists and sampled survive, malformed entries go', () => {
   const parsed = parseSuggestions([
-    { path: 'agent/todos', files: 1, todos: 12, kanso: 0, convert: 0, lists: 1 },
-    { path: 'docs', files: 19, todos: 10, kanso: 0, convert: 2, sampled: 12 },
+    { path: 'agent/todos', files: 1, todos: 12, own: 0, convert: 0, lists: 1 },
+    { path: 'docs', files: 19, todos: 10, own: 0, convert: 2, sampled: 12 },
     { path: 'plain', files: 'x' },
     { files: 3 },
     null
   ])
   assert.deepEqual(parsed, [
-    { path: 'agent/todos', files: 1, todos: 12, kanso: 0, convert: 0, lists: 1 },
-    { path: 'docs', files: 19, todos: 10, kanso: 0, convert: 2, sampled: 12 },
-    { path: 'plain', files: 0, todos: 0, kanso: 0, convert: 0 }
+    { path: 'agent/todos', files: 1, todos: 12, own: 0, convert: 0, lists: 1 },
+    { path: 'docs', files: 19, todos: 10, own: 0, convert: 2, sampled: 12 },
+    { path: 'plain', files: 0, todos: 0, own: 0, convert: 0 }
   ])
   assert.deepEqual(parsed.map(folderHint), ['1 list · 12 to-dos', '19 files · some need converting', 'Empty — new folder'])
   assert.deepEqual(parseSuggestions('nope'), [])
@@ -1458,7 +1458,7 @@ test('Done today section: ref, title, HH:MM and who only when recorded; 3 rows a
   assert.match(html, /<span class="dn-when">09:05 · Claude<\/span>/)
   assert.ok(!html.includes('sec-more'))
   const nobody = doneTodayHtml([todo({ id: 'b', status: 'done', doneAt: at(17, 45) })], at(18, 0), false)
-  assert.match(nobody, /<span class="dn-when">17:45<\/span>/, 'a tick in Kanso: no name')
+  assert.match(nobody, /<span class="dn-when">17:45<\/span>/, 'a tick in Dandori: no name')
   assert.ok(!nobody.includes('dn-ref'), 'no address: no ref')
   const five = [1, 2, 3, 4, 5].map((n) => todo({ id: `t${n}`, ref: `AR-${n}`, status: 'done', doneAt: at(8 + n, 0) }))
   const many = doneTodayHtml(five, at(20, 0), true)
@@ -1618,14 +1618,14 @@ test('details: a Code folder field below Project, its placeholder naming the fol
 
 test('details: under Start, where the agent opens and the folder it works in', () => {
   const t = todo({ id: 'a' })
-  const path = 'C:\\Users\\Sam Lee\\Documents\\Projects\\todo-kanso'
+  const path = 'C:\\Users\\Sam Lee\\Documents\\Projects\\todo-dandori'
   const html = detailsAgentHtml(t, panel({ folder: { path, from: 'project' } }), 0)
   // The path stays on one line; when it is still too wide it loses its start (dir="rtl"), never its last folder.
   assert.match(
     html,
-    /<div class="agent-actions">.*<\/div><p class="agent-folder" title="C:\\Users\\Sam Lee\\Documents\\Projects\\todo-kanso"><span class="agent-folder-label">Opens in web · works in<\/span> <span class="agent-folder-path" dir="rtl"><bdi>C:\\…\\Projects\\todo-kanso<\/bdi><\/span><\/p>/s
+    /<div class="agent-actions">.*<\/div><p class="agent-folder" title="C:\\Users\\Sam Lee\\Documents\\Projects\\todo-dandori"><span class="agent-folder-label">Opens in web · works in<\/span> <span class="agent-folder-path" dir="rtl"><bdi>C:\\…\\Projects\\todo-dandori<\/bdi><\/span><\/p>/s
   )
-  assert.equal(shortPath(path), 'C:\\…\\Projects\\todo-kanso')
+  assert.equal(shortPath(path), 'C:\\…\\Projects\\todo-dandori')
   assert.equal(shortPath('/src/web'), '/src/web', 'short paths stay whole')
   assert.ok(!detailsAgentHtml(t, panel({}), 0).includes('agent-folder'), 'no folder, no line')
   assert.ok(!detailsAgentHtml(t, panel({ folder: { path: '<b>', from: 'todo' } }), 0).includes('<b>'), 'escaped')
@@ -1642,7 +1642,7 @@ test('projects page: each project has a Code folder field with a hint, and a war
 })
 
 test('a long inherited folder shows short in the placeholder', () => {
-  assert.equal(codeFolderPlaceholder({ path: 'C:\\Users\\Sam Lee\\Documents\\Projects\\todo-kanso', from: 'project' }), 'From its project: C:\\…\\Projects\\todo-kanso')
+  assert.equal(codeFolderPlaceholder({ path: 'C:\\Users\\Sam Lee\\Documents\\Projects\\todo-dandori', from: 'project' }), 'From its project: C:\\…\\Projects\\todo-dandori')
 })
 
 test('a stored link with a bad % escape still renders in the list, the details and markdown', () => {

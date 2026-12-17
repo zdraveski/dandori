@@ -18,7 +18,7 @@ import { BLOCK, childrenOf, firstFree, isoTime, nextStep, splitHead, stepOf, wai
 /** The plugin key: Orca names a development plugin `local.<manifest id>`. */
 export const DEFAULT_PLUGIN = 'local.dandori'
 
-/** The key to talk to: $DANDORI_PLUGIN when set (e.g. local.todo-kanso), else the default. */
+/** The key to talk to: $DANDORI_PLUGIN when set (e.g. local.dandori-dev), else the default. */
 export const pluginKey = (env) => String(env.DANDORI_PLUGIN ?? '').trim() || DEFAULT_PLUGIN
 
 /** How long one orca.exe request may run before dandori gives up with "Orca is not answering" (exit 2). */

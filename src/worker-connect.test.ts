@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { LEGACY_TODO_DIR } from './legacy'
 import { tmpdir } from 'node:os'
 import type { JsonValue } from 'orca'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
@@ -63,7 +64,7 @@ const FIX_LOGIN = '---\ntitle: Fix login\nassignee: sam\n---\nSafari only.\n'
 const BROKEN = '---\ntitle: Broken\nstatus: whenever\ncreated: soon\n---\n'
 
 test('connecting agent/todos imports its files under their own names, keeps unknown keys, and leaves a broken file alone', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   const folder = `${dir}/web/agent/todos`
   await mkdir(folder, { recursive: true })
   await writeFile(`${folder}/fix-login.md`, FIX_LOGIN)
@@ -86,7 +87,7 @@ test('connecting agent/todos imports its files under their own names, keeps unkn
   assert.equal(await readFile(`${folder}/README.md`, 'utf8'), '# Our to-dos\n')
   const fix = (await todos()).find((t) => t.title === 'Fix login')!
   assert.equal(fix.ref, 'WEB-2')
-  // Connecting leaves the file as it was; it gains front matter on its first edit in Kanso.
+  // Connecting leaves the file as it was; it gains front matter on its first edit in Dandori.
   assert.equal(await readFile(`${folder}/fix-login.md`, 'utf8'), FIX_LOGIN)
   assert.equal(((await worker.request('todos.get', { id: ship.id })) as { file?: string }).file, `${folder}/WEB-1.md`)
   assert.equal(((await worker.request('todos.get', { id: fix.id })) as { file?: string }).file, `${folder}/fix-login.md`)
@@ -107,7 +108,7 @@ test('connecting agent/todos imports its files under their own names, keeps unkn
 })
 
 test('folders scans a repo with no project, marks a connected project\'s folder, and refuses a repo not open here', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   await mkdir(`${dir}/web/agent/todos`, { recursive: true })
   await mkdir(`${dir}/web/plans`, { recursive: true })
   await writeFile(`${dir}/web/agent/todos/fix-login.md`, FIX_LOGIN)
@@ -116,7 +117,7 @@ test('folders scans a repo with no project, marks a connected project\'s folder,
   const paths = (s: Scan) => s.suggestions.map((f) => f.path)
 
   const bare = (await worker.request('projects.folders', { repo: 'web' })) as Scan
-  assert.deepEqual([bare.repo, bare.root, paths(bare)], ['web', `${dir}/web`, ['agent/todos', '.kanso/todos']])
+  assert.deepEqual([bare.repo, bare.root, paths(bare)], ['web', `${dir}/web`, ['agent/todos', '.dandori/todos']])
 
   await worker.request('projects.add', { name: 'Web', repo: 'web' })
   await worker.request('projects.add', { name: 'API', repo: 'api' })
@@ -124,7 +125,7 @@ test('folders scans a repo with no project, marks a connected project\'s folder,
   // The empty folder shows only as the current one, of the project connected to this repo.
   assert.ok(paths((await worker.request('projects.folders', { repo: 'web', name: 'Web' })) as Scan).includes('plans'))
   assert.ok(paths((await worker.request('projects.folders', { name: 'Web' })) as Scan).includes('plans'))
-  assert.deepEqual(paths((await worker.request('projects.folders', { repo: 'web', name: 'API' })) as Scan), ['agent/todos', '.kanso/todos'])
+  assert.deepEqual(paths((await worker.request('projects.folders', { repo: 'web', name: 'API' })) as Scan), ['agent/todos', '.dandori/todos'])
 
   await assert.rejects(
     worker.request('projects.folders', { repo: 'ops' }),
@@ -134,8 +135,8 @@ test('folders scans a repo with no project, marks a connected project\'s folder,
 })
 
 test('disconnect and delete keep the files; reconnecting matches by id', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
-  const folder = `${dir}/web/.kanso/todos`
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const folder = `${dir}/web/.dandori/todos`
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
   await worker.request('todos.add', { text: 'Fix +web' })
   assert.equal(((await worker.request('projects.connect', { name: 'web' })) as Connected).written, 1)
@@ -160,7 +161,7 @@ test('disconnect and delete keep the files; reconnecting matches by id', async (
 })
 
 test('connecting matches files without records by id, then by address, and reading the folder again adds no duplicates', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   const folder = `${dir}/web/agent/todos`
   await mkdir(folder, { recursive: true })
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
@@ -170,7 +171,7 @@ test('connecting matches files without records by id, then by address, and readi
   assert.deepEqual([byId.ref, byAddress.ref, listed.ref], ['WEB-1', 'WEB-2', 'WEB-3'])
   await writeFile(`${folder}/by-id.md`, `---\nid: ${byId.id}\nref: WEB-1\ntitle: By id\nstatus: ready\n---\n`)
   await writeFile(`${folder}/by-address.md`, '---\nref: WEB-2\ntitle: By address\nstatus: ready\n---\n')
-  await writeFile(`${folder}/todo-list.md`, '---\nkanso: list\n---\n\n## Ready\n- [ ] WEB-3 From the list\n')
+  await writeFile(`${folder}/todo-list.md`, '---\ndandori: list\n---\n\n## Ready\n- [ ] WEB-3 From the list\n')
 
   const first = (await worker.request('projects.connect', { name: 'web', folder: 'agent/todos' })) as Connected
   // Dandori is newer than the two hand-written files: each is rewritten, its old text saved beside it.
@@ -189,7 +190,7 @@ test('connecting matches files without records by id, then by address, and readi
 })
 
 test('connect refuses a taken repo or folder, a folder outside the repo, a file, and a repo not open here', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   await mkdir(`${dir}/api`, { recursive: true })
   await writeFile(`${dir}/api/notes.md`, '# Notes\n')
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web', 'api') } }) })
@@ -200,7 +201,7 @@ test('connect refuses a taken repo or folder, a folder outside the repo, a file,
   await worker.request('projects.connect', { name: 'Web' })
   for (const input of [
     { name: 'API', repo: 'web' },
-    { name: 'API', repo: 'web', folder: '.kanso/todos' },
+    { name: 'API', repo: 'web', folder: '.dandori/todos' },
     { name: 'API', folder: '../x' },
     { name: 'API', folder: '/abs' },
     { name: 'API', folder: 'a/../b' },
@@ -220,13 +221,13 @@ test('connect refuses a taken repo or folder, a folder outside the repo, a file,
   const projects = (await worker.request('projects.list')) as ProjectInfo[]
   assert.deepEqual(
     projects.map((p) => [p.name, p.repo, p.folder]),
-    [['API', 'api', null], ['Docs', null, null], ['Ops', 'ops', null], ['Web', 'web', '.kanso/todos']]
+    [['API', 'api', null], ['Docs', null, null], ['Ops', 'ops', null], ['Web', 'web', '.dandori/todos']]
   )
   assert.deepEqual(await readdir(`${dir}/api`), ['notes.md'])
 })
 
 test('Refresh is refused with no connected project, and with a project reads only its folder', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web', 'api') } }) })
   await worker.request('projects.add', { name: 'web' })
   await worker.request('projects.add', { name: 'api' })
@@ -234,10 +235,10 @@ test('Refresh is refused with no connected project, and with a project reads onl
   await worker.request('projects.connect', { name: 'web' })
   await assert.rejects(worker.request('todos.refresh', { project: 'api' }), invalid)
   await worker.request('projects.connect', { name: 'api' })
-  await mkdir(`${dir}/web/.kanso/todos`, { recursive: true })
-  await mkdir(`${dir}/api/.kanso/todos`, { recursive: true })
-  await writeFile(`${dir}/web/.kanso/todos/new.md`, '---\ntitle: New in web\n---\n')
-  await writeFile(`${dir}/api/.kanso/todos/other.md`, '---\ntitle: New in api\n---\n')
+  await mkdir(`${dir}/web/.dandori/todos`, { recursive: true })
+  await mkdir(`${dir}/api/.dandori/todos`, { recursive: true })
+  await writeFile(`${dir}/web/.dandori/todos/new.md`, '---\ntitle: New in web\n---\n')
+  await writeFile(`${dir}/api/.dandori/todos/other.md`, '---\ntitle: New in api\n---\n')
   assert.deepEqual(await worker.request('todos.refresh', { project: 'web' }), { added: 1, updated: 0, removed: 0, errors: [] })
   assert.deepEqual((await todos()).map((t) => [t.title, t.project]), [['New in web', 'web']])
   assert.deepEqual(await worker.request('todos.refresh'), { added: 1, updated: 0, removed: 0, errors: [] })
@@ -246,8 +247,8 @@ test('Refresh is refused with no connected project, and with a project reads onl
 })
 
 test('a folder deleted after a sync reads no-folder and is not created again until it is reconnected', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
-  const folder = `${dir}/web/.kanso/todos`
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const folder = `${dir}/web/.dandori/todos`
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
   const a = (await worker.request('todos.add', { text: 'Fix +web' })) as Todo
   await worker.request('projects.connect', { name: 'web' })
@@ -265,13 +266,13 @@ test('a folder deleted after a sync reads no-folder and is not created again unt
   assert.deepEqual(await readdir(folder), ['WEB-1.md'])
 })
 
-test('migration: the old files setting or file records connect .kanso/todos without rewriting a file', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
-  const folder = `${dir}/web/.kanso/todos`
+test('migration: the old files setting or file records connect their old folder without rewriting a file', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const folder = `${dir}/web/${LEGACY_TODO_DIR}`
   const results = { 'workspace.list': listing('web') }
   worker = await mountWorker(workerModule, { host: mockHost({ results }) })
   await worker.request('todos.add', { text: 'Fix +web' })
-  await worker.request('projects.connect', { name: 'web' })
+  await worker.request('projects.connect', { name: 'web', folder: LEGACY_TODO_DIR })
   const { projects, ...rest } = worker.host.data().storage
   await worker.deactivate()
   worker = undefined
@@ -287,7 +288,7 @@ test('migration: the old files setting or file records connect .kanso/todos with
 
   for (const settings of [{ 'storage.mode': 'files' }, {}] as Record<string, JsonValue>[]) {
     worker = await mountWorker(workerModule, { host: mockHost({ results, settings, storage: before }) })
-    assert.deepEqual(await connected(worker), [['web', 'web', '.kanso/todos']], JSON.stringify(settings))
+    assert.deepEqual(await connected(worker), [['web', 'web', LEGACY_TODO_DIR]], JSON.stringify(settings))
     assert.deepEqual(await worker.request('todos.refresh'), { added: 0, updated: 0, removed: 0, errors: [] })
     await pastDebounce()
     assert.equal(await readFile(`${folder}/WEB-1.md`, 'utf8'), text)
@@ -299,7 +300,7 @@ test('migration: the old files setting or file records connect .kanso/todos with
   // The setting alone, with nothing written yet, connects the folder and writes it.
   await rm(folder, { recursive: true })
   worker = await mountWorker(workerModule, { host: mockHost({ results, settings: { 'storage.mode': 'files' }, storage: { ...before, files: {} } }) })
-  assert.deepEqual(await connected(worker), [['web', 'web', '.kanso/todos']])
+  assert.deepEqual(await connected(worker), [['web', 'web', LEGACY_TODO_DIR]])
   assert.match(await settledText(`${folder}/WEB-1.md`, /ref: WEB-1/), /\nref: WEB-1\n/)
   await worker.deactivate()
 
@@ -310,7 +311,7 @@ test('migration: the old files setting or file records connect .kanso/todos with
 })
 
 test('projects.convert pastes the brief for the files that need converting into a running agent', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   const folder = `${dir}/web/agent/todos`
   await mkdir(folder, { recursive: true })
   await writeFile(`${folder}/broken.md`, BROKEN)
@@ -360,8 +361,8 @@ test('projects.convert pastes the brief for the files that need converting into 
 })
 
 test('a root todo.txt is listed with its count, imports as kebab-named files, and is listed again only once it changes', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
-  const folder = `${dir}/web/.kanso/todos`
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const folder = `${dir}/web/.dandori/todos`
   const txt = '(A) 2024-03-01 Call bank about card +finance @phone due:2024-03-05\nx 2024-03-04 2024-03-01 Renew domain +web\nBuy printer ink\n'
   await mkdir(folder, { recursive: true })
   await writeFile(`${dir}/web/TODO.txt`, txt)
@@ -397,13 +398,13 @@ test('a root todo.txt is listed with its count, imports as kebab-named files, an
   assert.deepEqual(statusOf(worker).web.imports, [{ file: 'TODO.txt', tasks: 1 }])
 })
 
-test('a .md the folder .kansoignore lists is never read', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
-  const folder = `${dir}/web/.kanso/todos`
+test('a .md the folder .dandoriignore lists is never read', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const folder = `${dir}/web/.dandori/todos`
   await mkdir(folder, { recursive: true })
   await writeFile(`${folder}/fix-login.md`, FIX_LOGIN)
   await writeFile(`${folder}/plan.md`, '- [ ] one\n- [ ] two\n')
-  await writeFile(`${folder}/.kansoignore`, '# lists\nPlan.md\n')
+  await writeFile(`${folder}/.dandoriignore`, '# lists\nPlan.md\n')
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
   await worker.request('projects.add', { name: 'web' })
   const connected = (await worker.request('projects.connect', { name: 'web' })) as Connected
@@ -413,7 +414,7 @@ test('a .md the folder .kansoignore lists is never read', async () => {
 })
 
 test('projects.setup connects an empty repo folder and pastes the setup brief into a running agent', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   await mkdir(`${dir}/web`, { recursive: true })
   worker = await mountWorker(workerModule, {
     host: mockHost({
@@ -445,7 +446,7 @@ test('projects.setup connects an empty repo folder and pastes the setup brief in
 })
 
 test('todos.openFile opens the file in its checkout and refuses a to-do without one', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   const folder = `${dir}/web/agent/todos`
   await mkdir(folder, { recursive: true })
   await writeFile(`${folder}/fix-login.md`, FIX_LOGIN)
@@ -464,11 +465,11 @@ test('todos.openFile opens the file in its checkout and refuses a to-do without 
 })
 
 test('addresses read from a connected folder are kept as written, and an edit leaves the file’s ref', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   const folder = `${dir}/prefix-test/todos`
   await mkdir(folder, { recursive: true })
   await writeFile(`${folder}/task-one.md`, '---\nref: TASK-1\ntitle: One\n---\n')
-  const listText = '---\nkanso: list\n---\n\n## Ready\n- [ ] TASK-2 Two\n'
+  const listText = '---\ndandori: list\n---\n\n## Ready\n- [ ] TASK-2 Two\n'
   await writeFile(`${folder}/list.md`, listText)
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('prefix-test') } }) })
   await worker.request('projects.add', { name: 'Prefix Test' })
@@ -485,12 +486,12 @@ test('addresses read from a connected folder are kept as written, and an edit le
 })
 
 test('a config prefix applies on connect; Settings writes it back keeping the config’s keys and order', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   const folder = `${dir}/acme/todos`
   await mkdir(folder, { recursive: true })
   await writeFile(`${folder}/one.md`, '---\ntitle: One\n---\n')
-  await mkdir(`${dir}/acme/.kanso`, { recursive: true })
-  const config = `${dir}/acme/.kanso/config.json`
+  await mkdir(`${dir}/acme/.dandori`, { recursive: true })
+  const config = `${dir}/acme/.dandori/config.json`
   await writeFile(config, '{\n  "todos": "todos",\n  "other": true,\n  "prefix": "TASK"\n}\n')
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('acme') } }) })
   await worker.request('projects.add', { name: 'Acme' })
@@ -505,22 +506,22 @@ test('a config prefix applies on connect; Settings writes it back keeping the co
 })
 
 test('a config prefix used by another project is a folder problem, not a renumbering', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   await mkdir(`${dir}/acme/todos`, { recursive: true })
-  await mkdir(`${dir}/acme/.kanso`, { recursive: true })
-  await writeFile(`${dir}/acme/.kanso/config.json`, '{ "todos": "todos", "prefix": "TASK" }')
+  await mkdir(`${dir}/acme/.dandori`, { recursive: true })
+  await writeFile(`${dir}/acme/.dandori/config.json`, '{ "todos": "todos", "prefix": "TASK" }')
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('acme') } }) })
   await worker.request('projects.add', { name: 'Acme' })
   await worker.request('projects.add', { name: 'Other' })
   await worker.request('projects.setPrefix', { name: 'Other', prefix: 'TASK' })
   const connected = (await worker.request('projects.connect', { name: 'Acme', folder: 'todos' })) as Connected
-  const problem = connected.project.sync?.problems.find((p) => p.file === '.kanso/config.json')
+  const problem = connected.project.sync?.problems.find((p) => p.file === '.dandori/config.json')
   assert.equal(problem?.level, 'error')
   assert.match(problem?.error ?? '', /used by Other/)
 })
 
 test('a to-do kept when its project was removed keeps its address through a reconnect and an outside edit', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   const folder = `${dir}/fix-test/todos`
   await mkdir(folder, { recursive: true })
   const file = `${folder}/FT-1.md`
@@ -538,7 +539,7 @@ test('a to-do kept when its project was removed keeps its address through a reco
   const after = await todos()
   assert.deepEqual(after.map((t) => [t.project, t.ref]), [['Fix Test', 'FT-1']], 'the file is read back, not renamed')
 
-  // An outside edit and then a Kanso write keep the file's address.
+  // An outside edit and then a Dandori write keep the file's address.
   await writeFile(file, '---\nref: FT-1\ntitle: One\nstatus: doing\n---\n')
   await worker.request('todos.refresh')
   assert.equal((await todos())[0].ref, 'FT-1')
@@ -550,8 +551,8 @@ test('a to-do kept when its project was removed keeps its address through a reco
 })
 
 test('importing a changed todo.txt writes only its new tasks; a retry after a failed import adds nothing twice', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
-  const folder = `${dir}/web/.kanso/todos`
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const folder = `${dir}/web/.dandori/todos`
   await mkdir(folder, { recursive: true })
   await writeFile(`${dir}/web/TODO.txt`, 'Buy ink\nCall bank\n')
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
@@ -575,8 +576,8 @@ test('importing a changed todo.txt writes only its new tasks; a retry after a fa
 })
 
 test('an import that stopped halfway (first task written, its record kept, no file hash) is finished by a retry without duplicates', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
-  const folder = `${dir}/web/.kanso/todos`
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const folder = `${dir}/web/.dandori/todos`
   await mkdir(folder, { recursive: true })
   await writeFile(`${dir}/web/TODO.txt`, 'Buy ink\nCall bank\n')
   await writeFile(`${folder}/buy-ink.md`, '---\ntitle: Buy ink\n---\n')
@@ -589,8 +590,8 @@ test('an import that stopped halfway (first task written, its record kept, no fi
 })
 
 test('ticking or re-dating a line of an imported todo.txt offers nothing; a new task with the same text is offered once', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
-  const folder = `${dir}/web/.kanso/todos`
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const folder = `${dir}/web/.dandori/todos`
   await mkdir(folder, { recursive: true })
   await writeFile(`${dir}/web/TODO.txt`, 'Buy ink\nCall bank\n')
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
@@ -617,8 +618,8 @@ test('ticking or re-dating a line of an imported todo.txt offers nothing; a new 
 
 /** A worker whose one todo.txt was imported by the version that recorded only the whole-file hash; `edit` then changes the file before it starts. */
 async function legacyImport(edit?: string): Promise<string> {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
-  const folder = `${dir}/web/.kanso/todos`
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const folder = `${dir}/web/.dandori/todos`
   await mkdir(folder, { recursive: true })
   await writeFile(`${dir}/web/TODO.txt`, 'Buy ink\nCall bank\n')
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
@@ -658,7 +659,7 @@ test('a todo.txt imported before per-task records and edited before the first re
 // The test host's storage drops a `__proto__` key, so that project's status is not read back here; it must still save without a crash and keep its ref.
 for (const name of ['constructor', '__proto__']) {
   test(`a connected project named ${name} saves its status and keeps its ref`, async () => {
-    dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+    dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
     await mkdir(`${dir}/${name}/agent/todos`, { recursive: true })
     worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing(name) } }) })
     await worker.request('projects.add', { name })
@@ -683,7 +684,7 @@ for (const name of ['constructor', '__proto__']) {
 // M1: the Connect page sends the project's own folder (or a scanned one) back as it is; connecting it again must not re-point it.
 for (const stored of ['a?b', 'a:b/c*d', 'notes: old', 'con']) {
   test(`connecting a project to its own stored folder ${stored} keeps it as saved, not made Windows-safe`, async () => {
-    dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+    dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
     // A folder Windows cannot create stays absent there; on macOS or Linux it is a real folder with a to-do.
     const made = await mkdir(`${dir}/web/${stored}`, { recursive: true }).then(
       () => true,

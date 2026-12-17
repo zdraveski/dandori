@@ -68,7 +68,7 @@ import {
 import { ToolTracker } from './tools'
 import { clip, DUE_TOLD_KEY, NOTIFICATIONS_SETTING, NOTIFIED_KEY, notesFullNotice, notesTrimmedNotice, parseNotified, planDue, planNotices, resetNotice, sameNotified, type Notice } from './notify'
 import { fitsNote, makeNote, NOTE_BYTES, noteBytes, NOTES_KEY, readNotes, setPinned, updateNote, type Note } from './notes'
-import { CONFIG_FILE, decideOffers, declaredFolder, DEFAULT_FOLDER_KEY, DISMISSED_KEY, parseConfig, parseDefaultFolder, parseDismissed, type RepoFolder } from './offers'
+import { CONFIG_FILE, CONFIG_FILES, decideOffers, declaredFolder, DEFAULT_FOLDER_KEY, DISMISSED_KEY, parseConfig, parseDefaultFolder, parseDismissed, type RepoFolder } from './offers'
 import { nextStep } from '../bin/next.mjs'
 import { createRunner, runLimit, RUNS_KEY } from './run'
 import { createQueue } from './queue'
@@ -165,7 +165,7 @@ import {
   FOLDER_STATUS_KEY,
   ignoreList,
   isSkippedFile,
-  KANSO_IGNORE,
+  IGNORE_FILES,
   markList,
   mergeFiles,
   MIGRATED_KEY,
@@ -273,9 +273,9 @@ const focusedIn = <W extends { id: string; name: string; branch: string | null }
   list.find((w) => w.id === context?.workspaceId) ?? list.find((w) => w.name === context?.displayName && w.branch === context?.branch)
 
 /** The large view's tab: an empty file the board editor opens by name (the manifest's `filenames`), the same path in every workspace. */
-export const BOARD_FILE = '.kanso/To-dos'
+export const BOARD_FILE = '.dandori/To-dos'
 /** Keeps that file, and itself, out of git; written once and never overwritten. */
-const BOARD_IGNORE = '.kanso/.gitignore'
+const BOARD_IGNORE = '.dandori/.gitignore'
 const BOARD_IGNORE_TEXT = '# Dandori: the large view opens To-dos as a tab; it stays empty and out of git.\nTo-dos\n.gitignore\n'
 
 const FILES_DEBOUNCE_MS = 300
@@ -690,20 +690,31 @@ export default function activate(orca: OrcaWorkerApi): void {
     return cleaned
   }
 
-  /** Writes `prefix` into the repo's `.kanso/config.json`, keeping other keys and their order; creates the file. */
+  /** The repo's config: the first of its names that exists, with its text; null when there is none. */
+  const readConfig = async (root: string): Promise<{ file: string; text: string } | null> => {
+    for (const file of CONFIG_FILES) {
+      const text = await readText(`${root.replace(/[\\/]+$/, '')}/${file}`).catch(() => null)
+      if (text !== null) return { file, text }
+    }
+    return null
+  }
+
+  /** Writes `prefix` into the repo's `.dandori/config.json` (or its old name, when only that exists), keeping other keys and their order; creates the file. */
   const writeConfigPrefix = async (root: string, prefix: string): Promise<void> => {
-    const path = `${root.replace(/[\\/]+$/, '')}/${CONFIG_FILE}`
-    const text = await readText(path)
+    const found = await readConfig(root)
+    const file = found?.file ?? CONFIG_FILE
+    const path = `${root.replace(/[\\/]+$/, '')}/${file}`
+    const text = found?.text ?? null
     let value: unknown = {}
     if (text !== null) {
       try {
         value = JSON.parse(text)
       } catch {
-        throw invalid(`${CONFIG_FILE} is not valid JSON`)
+        throw invalid(`${file} is not valid JSON`)
       }
     }
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-      throw invalid(`${CONFIG_FILE} must be an object, such as { "prefix": "TASK" }`)
+      throw invalid(`${file} must be an object, such as { "prefix": "TASK" }`)
     }
     await writeAtomic(path, `${JSON.stringify({ ...(value as Record<string, unknown>), prefix }, null, 2)}\n`)
   }
@@ -809,7 +820,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { repo, root, suggestions: rankFolders(dirs, current), truncated }
   })
 
-  // Syncs the project with `folder` (default .kanso/todos) in its repo: reads it, then writes its to-dos there; the same folder again reads it.
+  // Syncs the project with `folder` (default .dandori/todos) in its repo: reads it, then writes its to-dos there; the same folder again reads it.
   const connect = (input: unknown) =>
     serial(async () => {
       await migrate()
@@ -847,7 +858,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     }).then(withFound)
   )
 
-  // Repo-declared folders: open repos whose `.kanso/config.json`, or the default folder, names a folder that exists are offered for connecting.
+  // Repo-declared folders: open repos whose `.dandori/config.json`, or the default folder, names a folder that exists are offered for connecting.
   const loadDefaultFolder = async (): Promise<string | null> => parseDefaultFolder(await orca.storage.get(DEFAULT_FOLDER_KEY))
   const loadDismissed = async (): Promise<string[]> => parseDismissed(await orca.storage.get(DISMISSED_KEY))
 
@@ -860,8 +871,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       const place = resolveFolders([{ name: repo, color: 'gray', repo, folder: TODO_DIR, createdAt: 0 }], list).get(repo.toLowerCase())
       if (!place) continue
       const root = place.root.replace(/[\\/]+$/, '')
-      const text = await readText(`${root}/${CONFIG_FILE}`).catch(() => null)
-      const declared = text === null ? { todos: null } : parseConfig(text)
+      const config = await readConfig(root)
+      const declared = config === null ? { todos: null } : parseConfig(config.text, config.file)
       if ('error' in declared) continue
       const folder = declared.todos ?? fallback
       if (!folder) continue
@@ -1180,7 +1191,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { workspaces: list, focused: focusedIn(list, context)?.id ?? null }
   })
 
-  // The large view: the board editor in a tab of the focused workspace, on an empty `.kanso/To-dos` kept out of git.
+  // The large view: the board editor in a tab of the focused workspace, on an empty `.dandori/To-dos` kept out of git.
   orca.panels.handle('board.open', async () => {
     const [{ workspaces: rows }, context] = await Promise.all([
       host('list workspaces', orca.host.call('workspace.list')),
@@ -1915,11 +1926,11 @@ export default function activate(orca: OrcaWorkerApi): void {
       : {}
   }
 
-  /** The `.md` names in `dir` its `.kansoignore` does not list, or null when it does not exist. */
+  /** The `.md` names in `dir` its `.dandoriignore` does not list, or null when it does not exist. */
   const listFolder = async (dir: string): Promise<string[] | null> => {
     const names = await listMarkdown(dir)
     if (names === null) return null
-    const ignored = ignoreList(await readText(`${dir}/${KANSO_IGNORE}`))
+    const ignored = ignoreList((await Promise.all(IGNORE_FILES.map((file) => readText(`${dir}/${file}`)))).join('\n'))
     return names.filter((name) => !ignored(name))
   }
 
@@ -1985,7 +1996,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   let migrated = false
-  /** Once: users of the old `storage.mode` files setting, or with files written, get each mapped project connected to .kanso/todos. */
+  /** Once: users of the old `storage.mode` files setting, or with files written, get each mapped project connected to .dandori/todos. */
   const migrate = async (): Promise<void> => {
     if (migrated) return
     if ((await orca.storage.get(MIGRATED_KEY)) !== true) {
@@ -2312,7 +2323,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     for (const [key, folder] of map) {
       if (only !== undefined && key !== only) continue
       try {
-        // Every name, `.kansoignore`d ones too: a new file must not take one's place.
+        // Every name, `.dandoriignore`d ones too: a new file must not take one's place.
         const names = await listMarkdown(folder.dir)
         // A folder that held synced files and is gone pauses writes; a new one is created on its first write.
         if (names === null && Object.entries(stored).some(([path, rec]) => !rec.left && rec.project === key && inDir(path, folder.dir))) gone.add(key)
@@ -2656,13 +2667,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     for (const [key, folder] of map) {
       if (only !== undefined && key !== only) continue
       const root = folder.root.replace(/[\\/]+$/, '')
-      const text = await readText(`${root}/${CONFIG_FILE}`).catch(() => null)
-      if (text !== null) {
-        const config = parseConfig(text)
-        if ('error' in config) configProblems.set(key, [{ file: CONFIG_FILE, error: config.error, level: 'error' }])
+      const found = await readConfig(root)
+      if (found !== null) {
+        const config = parseConfig(found.text, found.file)
+        if ('error' in config) configProblems.set(key, [{ file: found.file, error: config.error, level: 'error' }])
         else if (config.prefix) {
           const applied = setPrefix(refs, folder.name, config.prefix, (await loadProjects()).map((p) => p.name))
-          if ('error' in applied) configProblems.set(key, [{ file: CONFIG_FILE, error: applied.error, level: 'error' }])
+          if ('error' in applied) configProblems.set(key, [{ file: found.file, error: applied.error, level: 'error' }])
           else if (applied !== refs) {
             refs = applied
             refsChanged = true
@@ -2958,7 +2969,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (project !== undefined && !name) throw invalid('project must be a project name from projects.list')
     return (await refreshFiles(name)).summary
   })
-  orca.commands.register('kanso.refresh', async () => {
+  orca.commands.register('dandori.refresh', async () => {
     const { summary, map } = await refreshFiles()
     const { added, updated, removed, errors } = summary
     const groups = new Map<string, string[]>()
@@ -3070,7 +3081,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  // Opts a file the project status reports as holding tasks in as a list file (`kanso: list` in its front matter), then reads the folder.
+  // Opts a file the project status reports as holding tasks in as a list file (`dandori: list` in its front matter), then reads the folder.
   orca.panels.handle('projects.makeList', (input) =>
     serial(async () => {
       await migrate()
@@ -3965,7 +3976,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       orca.log(`Could not show a notification (${errorCode(error)})`)
     )
   }
-  orca.commands.register('kanso.needsYou', async () => {
+  orca.commands.register('dandori.needsYou', async () => {
     try {
       // As the status bar counts them: an agent whose terminal is gone needs no one.
       const needing = (await forNotices()).shown.filter(needsYou)
@@ -3984,7 +3995,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       await reply(message(error))
     }
   })
-  orca.commands.register('kanso.startQueue', async () => {
+  orca.commands.register('dandori.startQueue', async () => {
     try {
       const found = await agentQueue.startIfIdle()
       if (found === 'running') return reply('The queue is already running')

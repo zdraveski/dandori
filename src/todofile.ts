@@ -20,10 +20,11 @@ import {
   type Todo,
   type Wait
 } from './model'
+import { LEGACY_IGNORE_FILE, LEGACY_TODO_DIR } from './legacy'
 import { LIST_MARKER, listPath, splitListPath } from './listfile'
 import { isConnected, type Project } from './projects'
 
-export const TODO_DIR = '.kanso/todos'
+export const TODO_DIR = '.dandori/todos'
 
 /** Storage key of the files last written or read, by absolute path. */
 export const FILES_KEY = 'files'
@@ -943,7 +944,7 @@ export function resolveFolders(projects: readonly Project[], checkouts: readonly
 }
 
 /**
- * Each project the old storage mode synced becomes connected to `.kanso/todos` with its repo pinned
+ * Each project the old storage mode synced becomes connected to its old folder, `.dandori/todos` under the earlier name, with its repo pinned
  * (its linked repo, else the repo named like it unless another project links that repo); a project
  * with records but no checkout open keeps them, connected by its linked or guessed repo.
  */
@@ -960,7 +961,7 @@ export function migrateToFolders(projects: readonly Project[], synced: Synced, c
   return projects.map((p) => {
     if (isConnected(p)) return p
     const repo = legacyRepo(p) ?? (recorded.has(p.name.toLowerCase()) ? (p.repo ?? p.name) : null)
-    return repo ? { ...p, repo, folder: TODO_DIR } : p
+    return repo ? { ...p, repo, folder: LEGACY_TODO_DIR } : p
   })
 }
 
@@ -1480,8 +1481,10 @@ export function mergeFiles(
   return { todos: next, synced: nextSynced, summary, copies }
 }
 
-/** Names a folder's `.kansoignore` asks Dandori not to read. */
-export const KANSO_IGNORE = '.kansoignore'
+/** Names a folder's `.dandoriignore` asks Dandori not to read. */
+export const IGNORE_FILE = '.dandoriignore'
+/** The ignore files read in a folder, the old one too. */
+export const IGNORE_FILES = [IGNORE_FILE, LEGACY_IGNORE_FILE] as const
 
 /** Whether a file name is listed: one name per line, `#` comments, case-insensitive, trailing `*` = prefix. */
 export function ignoreList(text: string | null): (name: string) => boolean {

@@ -170,9 +170,9 @@ test('plugin key defaults to local.dandori', () => {
   assert.equal(pluginKey({ DANDORI_PLUGIN: '' }), 'local.dandori')
 })
 
-test('DANDORI_PLUGIN points the CLI at another key, such as local.todo-kanso', () => {
-  assert.equal(pluginKey({ DANDORI_PLUGIN: 'local.todo-kanso' }), 'local.todo-kanso')
-  assert.equal(pluginKey({ DANDORI_PLUGIN: '  local.todo-kanso  ' }), 'local.todo-kanso')
+test('DANDORI_PLUGIN points the CLI at another key, such as local.dandori-dev', () => {
+  assert.equal(pluginKey({ DANDORI_PLUGIN: 'local.dandori-dev' }), 'local.dandori-dev')
+  assert.equal(pluginKey({ DANDORI_PLUGIN: '  local.dandori-dev  ' }), 'local.dandori-dev')
 })
 
 test('list shows active tasks, one plain line each, parent shown', async () => {
@@ -710,11 +710,11 @@ test('unknown command exits 1 with usage', async () => {
 
 // orcaRequest against a fake orca.exe (a node script) that prints canned answers.
 const fakeOrca = fileURLToPath(new URL('./fake-orca.mjs', import.meta.url))
-const viaFake = (answer) => orcaRequest('local.todo-kanso', process.execPath, [fakeOrca, answer])
+const viaFake = (answer) => orcaRequest('local.dandori-dev', process.execPath, [fakeOrca, answer])
 
 test('orcaRequest returns the nested result', async () => {
   assert.deepEqual(await viaFake('ok')('todos.get', { ref: 'AR-1' }), {
-    seen: ['plugin', 'dev', 'request', 'local.todo-kanso', 'todos.get', '--data', '{"ref":"AR-1"}', '--json']
+    seen: ['plugin', 'dev', 'request', 'local.dandori-dev', 'todos.get', '--data', '{"ref":"AR-1"}', '--json']
   })
 })
 
@@ -728,13 +728,13 @@ test('orcaRequest maps failures to codes', async () => {
 
 test('orcaRequest gives up after its timeout: Orca is not answering, code down', async () => {
   const started = Date.now()
-  const hang = orcaRequest('local.todo-kanso', process.execPath, [fakeOrca, 'hang'], { timeout: 300 })
+  const hang = orcaRequest('local.dandori-dev', process.execPath, [fakeOrca, 'hang'], { timeout: 300 })
   await assert.rejects(hang('todos.list', {}), (e) => e.code === 'down' && /^Orca is not answering/.test(e.message) && /0\.3 s/.test(e.message))
   assert.ok(Date.now() - started < 5000, 'killed at the timeout, not when the fake ends')
 })
 
 test('a timed-out request makes the command exit 2', async () => {
-  const request = orcaRequest('local.todo-kanso', process.execPath, [fakeOrca, 'hang'], { timeout: 300 })
+  const request = orcaRequest('local.dandori-dev', process.execPath, [fakeOrca, 'hang'], { timeout: 300 })
   const { code, err } = await dandori(['status'], { request })
   assert.equal(code, 2)
   assert.match(err, /Orca is not answering/)

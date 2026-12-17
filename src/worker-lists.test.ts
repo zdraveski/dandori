@@ -11,7 +11,7 @@ import * as workerModule from './worker'
 type Connected = { project: ProjectInfo; read: RefreshSummary; written: number }
 
 const LIST = `---
-kanso: list
+dandori: list
 ---
 
 ## Doing
@@ -54,7 +54,7 @@ const byRef = async (ref: string): Promise<Todo> => (await todos()).find((t) => 
 
 /** A repo `gen` whose `agent/todos` holds `files`, and a worker with the project `gen` connected to it. */
 async function connected(files: Record<string, string>, host: MockHostOptions = {}): Promise<{ folder: string; read: RefreshSummary; project: ProjectInfo }> {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   const folder = `${dir}/gen/agent/todos`
   await mkdir(folder, { recursive: true })
   for (const [name, text] of Object.entries(files)) await writeFile(`${folder}/${name}`, text)
@@ -177,14 +177,14 @@ test('Use as list opts a file reported as holding tasks in, and reads its items'
   const tasks = '# Tasks\n\n## Doing\n- [ ] Migrate the database #infra\n\n## Later\n- [ ] Dark mode\n'
   const { folder, project } = await connected({ 'TODO.md': tasks })
   assert.deepEqual(project.sync?.problems, [
-    { file: 'TODO.md', error: 'holds 2 tasks; add "kanso: list" to its front matter to read it as a list, or split it into files', level: 'error', tasks: 2 }
+    { file: 'TODO.md', error: 'holds 2 tasks; add "dandori: list" to its front matter to read it as a list, or split it into files', level: 'error', tasks: 2 }
   ])
   await assert.rejects(worker!.request('projects.makeList', { name: 'gen', file: 'other.md' }), invalid)
   const made = (await worker!.request('projects.makeList', { name: 'gen', file: 'TODO.md' })) as Connected
   assert.deepEqual([made.read.added, made.read.errors, made.project.sync?.problems], [2, [], []])
   assert.equal(
     await readFile(`${folder}/TODO.md`, 'utf8'),
-    '---\nkanso: list\n---\n\n# Tasks\n\n## Doing\n- [ ] GEN-1 Migrate the database #infra\n\n## Later\n- [ ] GEN-2 Dark mode\n'
+    '---\ndandori: list\n---\n\n# Tasks\n\n## Doing\n- [ ] GEN-1 Migrate the database #infra\n\n## Later\n- [ ] GEN-2 Dark mode\n'
   )
   assert.deepEqual(
     (await todos()).map((t) => [t.ref, t.title, t.status, t.tags]).sort(),
@@ -194,8 +194,8 @@ test('Use as list opts a file reported as holding tasks in, and reads its items'
 })
 
 test('with two list files, new to-dos go to todo-list.md', async () => {
-  const other = '---\nkanso: list\n---\n\n- [ ] GEN-1 First\n'
-  const { folder } = await connected({ 'a-list.md': other, 'todo-list.md': '---\nkanso: list\n---\n\n## Ready\n- [ ] GEN-2 Second\n' })
+  const other = '---\ndandori: list\n---\n\n- [ ] GEN-1 First\n'
+  const { folder } = await connected({ 'a-list.md': other, 'todo-list.md': '---\ndandori: list\n---\n\n## Ready\n- [ ] GEN-2 Second\n' })
   const third = (await worker!.request('todos.add', { text: 'Third +gen' })) as Todo
   assert.equal(third.ref, 'GEN-3')
   const text = await settledText(`${folder}/todo-list.md`, (t) => t.includes('GEN-3'))

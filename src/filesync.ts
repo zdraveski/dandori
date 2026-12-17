@@ -1,7 +1,7 @@
-// File storage, Node side: reads, atomic writes and deletes under each repo's .kanso/todos.
+// File storage, Node side: reads, atomic writes and deletes under each repo's .dandori/todos.
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { type DirSample, SCAN_LIMITS, skipDir } from './folders'
-import { ignoreList, KANSO_IGNORE } from './todofile'
+import { ignoreList, IGNORE_FILES } from './todofile'
 
 const missing = (error: unknown): boolean => (error as { code?: string } | null)?.code === 'ENOENT'
 
@@ -106,8 +106,9 @@ export async function scanTree(root: string, limits: typeof SCAN_LIMITS = SCAN_L
         } else if (item.isFile() && item.name.endsWith('.md')) md.push(item.name)
       }
       if (!rel || md.length === 0) continue
-      if (seen.some((item) => item.name === KANSO_IGNORE)) {
-        const ignored = ignoreList(await readText(`${base}/${rel}/${KANSO_IGNORE}`))
+      const ignoreFiles = IGNORE_FILES.filter((file) => seen.some((item) => item.name === file))
+      if (ignoreFiles.length > 0) {
+        const ignored = ignoreList((await Promise.all(ignoreFiles.map((file) => readText(`${base}/${rel}/${file}`)))).join('\n'))
         md.splice(0, md.length, ...md.filter((n) => !ignored(n)))
         if (md.length === 0) continue
       }

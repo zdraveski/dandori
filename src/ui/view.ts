@@ -49,7 +49,7 @@ import { REPLY_CHIPS } from '../reply-chips'
 import { AGENTS, canonicalAgent, type Agent } from '../agent-choice'
 import { repeatText } from '../repeat'
 import type { FolderSuggestion } from '../folders'
-import { CONFIG_FILE } from '../offers'
+import { isConfigFile } from '../offers'
 import { folderOwner, isConnected, projectColors, type Project, type ProjectInfo } from '../projects'
 import { TODO_DIR, type FileTodo, type FolderStatus, type RefreshSummary } from '../todofile'
 import { linkIcon, linkChip } from './links'
@@ -1563,8 +1563,8 @@ export function parseSuggestions(value: unknown): FolderSuggestion[] {
   return value.flatMap((v: unknown): FolderSuggestion[] => {
     const s: Record<string, unknown> = typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {}
     if (typeof s.path !== 'string') return []
-    const [files, todos, kanso, convert] = [s.files, s.todos, s.kanso, s.convert].map((n) => (isNum(n) ? n : 0))
-    return [{ path: s.path, files, todos, kanso, convert, ...(isNum(s.lists) ? { lists: s.lists } : {}), ...(isNum(s.sampled) ? { sampled: s.sampled } : {}) }]
+    const [files, todos, own, convert] = [s.files, s.todos, s.own, s.convert].map((n) => (isNum(n) ? n : 0))
+    return [{ path: s.path, files, todos, own, convert, ...(isNum(s.lists) ? { lists: s.lists } : {}), ...(isNum(s.sampled) ? { sampled: s.sampled } : {}) }]
   })
 }
 
@@ -1717,7 +1717,7 @@ export function connectRepoItems(repos: readonly string[], p: Project | null, al
 /** The suggestions with what they hold (one held by another project names it), the picked folder when not suggested, then Other folder…; empty while scanning. */
 export function connectFolderItems(suggestions: readonly FolderSuggestion[] | null, picked: string | null, p: Project | null, repo: string | null, all: readonly Project[]): MenuItem[] {
   if (suggestions === null) return []
-  const list = picked && !suggestions.some((s) => s.path === picked) ? [{ path: picked, files: 0, todos: 0, kanso: 0, convert: 0 }, ...suggestions] : suggestions
+  const list = picked && !suggestions.some((s) => s.path === picked) ? [{ path: picked, files: 0, todos: 0, own: 0, convert: 0 }, ...suggestions] : suggestions
   const sameRepo = Boolean(repo && p?.repo?.toLowerCase() === repo.toLowerCase())
   return [
     ...list.map((s) => {
@@ -1926,8 +1926,8 @@ export function projectStatusHtml(p: ProjectInfo, c: ConvertView | null, imp: Im
   const open = c?.open ?? false
   // Whole files that could not be read need converting, apart from the repo config and those that only need the list marker; line problems count as lines.
   const listable = new Set(s.problems.filter((f) => f.tasks).map((f) => f.file)).size
-  const convert = new Set(s.problems.filter((f) => f.file !== CONFIG_FILE && !f.tasks && !f.line && !isWarning(f)).map((f) => f.file)).size
-  const rest = problemCounts(s.problems.filter((f) => f.file === CONFIG_FILE || f.line || isWarning(f)))
+  const convert = new Set(s.problems.filter((f) => !isConfigFile(f.file) && !f.tasks && !f.line && !isWarning(f)).map((f) => f.file)).size
+  const rest = problemCounts(s.problems.filter((f) => isConfigFile(f.file) || f.line || isWarning(f)))
   const said = [convert ? `${plural(convert, 'file')} need${convert === 1 ? 's' : ''} converting` : '', ...rest, listable ? `${listable} can be ${listable === 1 ? 'a list' : 'lists'}` : '']
     .filter(Boolean)
     .join(' · ')

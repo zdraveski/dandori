@@ -7,7 +7,7 @@ import type { Conflict, FolderStatuses } from './todofile'
 import * as workerModule from './worker'
 
 const LIST = `---
-kanso: list
+dandori: list
 ---
 
 ## Doing
@@ -47,7 +47,7 @@ const conflicts = (): Record<string, Conflict> => (worker!.host.data().storage['
 
 /** A repo `project` whose `agent/todos/todo-list.md` holds `text`, connected to the project of that name; the list file's path. */
 async function connected(text = LIST, project = 'gen'): Promise<string> {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   const folder = `${dir}/${project}/agent/todos`
   await mkdir(folder, { recursive: true })
   await writeFile(`${folder}/todo-list.md`, text)
@@ -87,7 +87,7 @@ test('a file still being written is not read until it has been still', async () 
   assert.ok(await byRef('GEN-10'))
 })
 
-test("Kanso's own write does not make it read the file again; an outside one does", async () => {
+test("Dandori's own write does not make it read the file again; an outside one does", async () => {
   const file = await connected()
   await worker!.request('todos.update', { id: (await byRef('GEN-9'))!.id, priority: 'low' })
   await until(async () => (await readFile(file, 'utf8')).includes('GEN-9 Rotate the token !low'), 'the edit is written')
@@ -115,7 +115,7 @@ test('a malformed line with an address keeps its to-do and reports an error with
   assert.equal((await byRef('GEN-9'))?.title, 'Rotate both tokens')
 })
 
-test('an outside edit and a Kanso edit of another field on a list item are both kept, no conflict', async () => {
+test('an outside edit and a Dandori edit of another field on a list item are both kept, no conflict', async () => {
   const file = await connected()
   const id = (await byRef('GEN-9'))!.id
   await writeFile(file, LIST.replace('Rotate the token', 'Rotate both tokens'))
@@ -125,7 +125,7 @@ test('an outside edit and a Kanso edit of another field on a list item are both 
   assert.deepEqual([(await byRef('GEN-9'))?.title, (await byRef('GEN-9'))?.priority], ['Rotate both tokens', 'low'])
 })
 
-test('a Kanso edit and an outside edit to the same field are a conflict: the file wins, mine or file resolves it', async () => {
+test('a Dandori edit and an outside edit to the same field are a conflict: the file wins, mine or file resolves it', async () => {
   const file = await connected()
   const id = (await byRef('GEN-9'))!.id
   await writeFile(file, LIST.replace('Rotate the token', 'Rotate both tokens'))
@@ -152,8 +152,8 @@ test('a Kanso edit and an outside edit to the same field are a conflict: the fil
   await assert.rejects(worker!.request('todos.resolveConflict', { id, use: 'file' }))
 })
 
-test('Use mine applies only the fields edited in Kanso: a title changed in the file meanwhile stays', async () => {
-  const head = '---\nkanso: list\n---\n\n'
+test('Use mine applies only the fields edited in Dandori: a title changed in the file meanwhile stays', async () => {
+  const head = '---\ndandori: list\n---\n\n'
   const file = await connected(`${head}- [ ] EEL-1 Fix login on Safari !high\n`, 'eel')
   const id = (await byRef('EEL-1'))!.id
   await writeFile(file, `${head}- [ ] EEL-1 Fix login on Safari 17 !med\n`)
@@ -167,7 +167,7 @@ test('Use mine applies only the fields edited in Kanso: a title changed in the f
   assert.deepEqual([(await byRef('EEL-1'))?.title, (await byRef('EEL-1'))?.priority], ['Fix login on Safari 17', 'low'])
 })
 
-test('a warning on a line Kanso just addressed names its new address', async () => {
+test('a warning on a line Dandori just addressed names its new address', async () => {
   const file = await connected()
   await writeFile(file, `${LIST}- [ ] Check docs !urgent\n`)
   await until(() => status()?.problems.some((p) => p.ref === 'GEN-11') ?? false, 'the warning names GEN-11')

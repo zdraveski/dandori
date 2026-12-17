@@ -391,7 +391,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 /** Headless Chrome with one tab, spoken to over its DevTools WebSocket. */
 async function openChrome() {
-  const profile = mkdtempSync(join(tmpdir(), 'kanso-chrome-'))
+  const profile = mkdtempSync(join(tmpdir(), 'dandori-chrome-'))
   const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', '--disable-gpu', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
   const browserUrl = await new Promise((ok, fail) => {
     let log = ''

@@ -97,7 +97,7 @@ test('code folder: .. is resolved before a workspace is matched; //server/share 
 })
 
 test('the prompt begins with the folder line, the path quoted whole even with two spaces', () => {
-  const path = 'C:\\Users\\Sam Lee\\Documents\\Projects\\todo-kanso'
+  const path = 'C:\\Users\\Sam Lee\\Documents\\Projects\\todo-dandori'
   assert.equal(quotePath(path), `"${path}"`)
   assert.equal(quotePath("/tmp/it's"), `"/tmp/it's"`, 'always double quotes')
   assert.equal(folderLine(path), `Work in "${path}": change to that folder before anything else.`)

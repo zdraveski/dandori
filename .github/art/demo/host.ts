@@ -83,7 +83,7 @@ if (seed.story) {
 
 const projects: Project[] = [
   { name: 'Web', color: 'teal', repo: 'acme/web', folder: 'agent/todos', createdAt: now - 30 * day },
-  { name: 'API', color: 'yellow', repo: 'acme/api', folder: '.kanso/todos', createdAt: now - 30 * day },
+  { name: 'API', color: 'yellow', repo: 'acme/api', folder: '.dandori/todos', createdAt: now - 30 * day },
   { name: 'Docs', color: 'green', repo: null, folder: null, createdAt: now - 30 * day },
   { name: 'Mobile', color: 'blue', repo: null, folder: null, createdAt: now - 2 * day }
 ]
@@ -129,7 +129,7 @@ const storage: Record<string, unknown> = {
             { file: 'todo-list.md', error: '`!urgent` is not a priority; priority is !high, !med or !low', level: 'warning', line: 7, ref: 'WEB-3' }
           ]
         : [
-            { file: 'TODO.md', error: 'holds 7 tasks; add "kanso: list" to its front matter to read it as a list, or split it into files', tasks: 7 },
+            { file: 'TODO.md', error: 'holds 7 tasks; add "dandori: list" to its front matter to read it as a list, or split it into files', tasks: 7 },
             { file: 'old-plan.md', error: 'missing frontmatter: add a --- block with a title' },
             { file: 'notes/ideas.md', error: 'unknown status "someday": use backlog, ready, doing, review or done' }
           ],
@@ -187,11 +187,11 @@ const read = {
   updated: 0,
   removed: 0,
   errors: [
-    { file: 'TODO.md', error: 'holds 7 tasks; add "kanso: list" to its front matter to read it as a list, or split it into files', tasks: 7 },
+    { file: 'TODO.md', error: 'holds 7 tasks; add "dandori: list" to its front matter to read it as a list, or split it into files', tasks: 7 },
     ...['docs/plan.md', 'notes/ideas.md'].map((file) => ({ file, error: 'missing frontmatter: add a --- block with a title' }))
   ]
 }
-// Repos declaring their folder in .kanso/config.json, until connected or dismissed; only scenes that ask show them.
+// Repos declaring their folder in .dandori/config.json, until connected or dismissed; only scenes that ask show them.
 let offers = seed.offers === true ? [
   { repo: 'acme/api', folder: 'agent/todos', project: 'API', source: 'config' },
   { repo: 'acme/docs', folder: 'agent/todos', project: 'Docs', source: 'config' }
@@ -216,10 +216,10 @@ const replies: Record<string, (input: Record<string, unknown>) => unknown> = {
       repo: 'acme/web',
       root: '/Users/demo/code/web',
       suggestions: [
-        { path: 'agent/todos', files: 4, todos: 12, kanso: 12, convert: 0, lists: 1 },
-        { path: 'todo', files: 1, todos: 12, kanso: 0, convert: 0, lists: 1 },
-        { path: 'docs/tasks', files: 8, todos: 5, kanso: 0, convert: 3 },
-        { path: '.kanso/todos', files: 0, todos: 0, kanso: 0, convert: 0 }
+        { path: 'agent/todos', files: 4, todos: 12, own: 12, convert: 0, lists: 1 },
+        { path: 'todo', files: 1, todos: 12, own: 0, convert: 0, lists: 1 },
+        { path: 'docs/tasks', files: 8, todos: 5, own: 0, convert: 3 },
+        { path: '.dandori/todos', files: 0, todos: 0, own: 0, convert: 0 }
       ],
       truncated: false
     }

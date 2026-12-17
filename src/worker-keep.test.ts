@@ -7,7 +7,7 @@ import type { Conflict, RefreshSummary } from './todofile'
 import * as workerModule from './worker'
 
 const LIST = `---
-kanso: list
+dandori: list
 ---
 
 ## Ready
@@ -75,7 +75,7 @@ type Project = { folder: string; file: string; id: string }
 /** One to-do `Fix login` in a connected project, as a file of its own or as a list line. `poll`: how often auto-reload looks. */
 async function connected(kind: 'file' | 'list', poll = 600_000): Promise<Project> {
   workerModule.folderPoll.ms = poll
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   const folder = `${dir}/web/agent/todos`
   await mkdir(folder, { recursive: true })
   if (kind === 'list') await writeFile(`${folder}/todo-list.md`, LIST.replace('GEN-1', 'WEB-1'))

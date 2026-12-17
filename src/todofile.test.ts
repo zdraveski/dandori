@@ -1,4 +1,5 @@
 import { assert, test } from 'orca/testing'
+import { LEGACY_TODO_DIR } from './legacy'
 import { listPath } from './listfile'
 import { normalizeLink, releaseWaits, type Todo } from './model'
 import type { Project } from './projects'
@@ -293,7 +294,7 @@ test('refresh: new files add, changed files update, deleted files remove; both c
     [`${dir}/WEB-2.md`]: { id: 'b', hash: fileHash(b), project: 'web' },
     [`${dir}/WEB-3.md`]: { id: 'c', hash: fileHash(c), project: 'web' },
     [`${dir}/WEB-4.md`]: { id: 'k', hash: fileHash({ ...keep, title: 'Synced' }), project: 'web' },
-    '/elsewhere/.kanso/todos/X-1.md': { id: 'x', hash: 'h', project: 'x' },
+    '/elsewhere/.dandori/todos/X-1.md': { id: 'x', hash: 'h', project: 'x' },
     bad: 'dropped'
   })
   const files = [
@@ -323,7 +324,7 @@ test('refresh: new files add, changed files update, deleted files remove; both c
   const note = `WEB-4 changed in Dandori and in this file; Dandori's version stays, and the file's text is saved in ${copy.path.slice(dir.length + 1)}`
   assert.deepEqual(merged.summary, { added: 1, updated: 1, removed: 1, errors: [{ file: `${dir}/broken.md`, error: parseTodoFile('---\ntitle: x\nstatus: soon\n---\n') as string }], kept: [{ file: `${dir}/WEB-4.md`, note }] })
   assert.deepEqual(Object.keys(merged.synced).sort(), [
-    '/elsewhere/.kanso/todos/X-1.md',
+    '/elsewhere/.dandori/todos/X-1.md',
     `${dir}/WEB-1.md`,
     `${dir}/WEB-2.md`,
     `${dir}/WEB-4.md`,
@@ -368,7 +369,7 @@ test('sub-issues: parent round-trips, Refresh resolves it, an unknown address is
   assert.match(merged.summary.errors[0].error, /WEB-99/)
 })
 
-test('files Kanso did not write keep their bytes until their to-do changes in Kanso', () => {
+test('files Dandori did not write keep their bytes until their to-do changes in Dandori', () => {
   const dir = '/repo/web/todos'
   const plainPath = `${dir}/launch-checklist.md`
   const frontPath = `${dir}/ship-docs.md`
@@ -399,9 +400,9 @@ test('files Kanso did not write keep their bytes until their to-do changes in Ka
   assert.ok(shouldWrite(files[2].text, plan.write[0].todo, read.synced[frontPath]))
   assert.match(plan.write[0].text, new RegExp(`^---\\nid: n2\\nref: ${ship.ref}\\ntitle: Ship docs\\nstatus: doing\\n`))
   assert.match(plan.write[0].text, /\nowner: sam\n---\n\nWrite the guide\.\n\n## Notes\n$/)
-  assert.equal(plan.write[0].record.kept, undefined, 'once written in Kanso’s format it syncs like any other')
+  assert.equal(plan.write[0].record.kept, undefined, 'once written in Dandori’s format it syncs like any other')
 
-  // An outside edit to a kept file wins while Kanso has not changed its to-do.
+  // An outside edit to a kept file wins while Dandori has not changed its to-do.
   const changed = files.map((f) => (f.path === plainPath ? { ...f, text: '# Launch checklist\n\nBook the venue and the caterer.\n' } : f))
   const pulled = mergeFiles(saved, changed, [dir], read.synced, T0 + 20, () => 'x')
   assert.deepEqual(pulled.summary, { added: 0, updated: 1, removed: 0, errors: [] })
@@ -472,7 +473,7 @@ test('lenient reading: a title from the heading or the file name, and aliases ot
   assert.deepEqual((parseTodoFile('---\ntitle: x\ntags:\n  - one\n  - two\n---\n') as FileTodo).tags, ['one', 'two'])
 })
 
-test('unknown keys survive parse, serialize, parse and a Kanso edit; the hash ignores them', () => {
+test('unknown keys survive parse, serialize, parse and a Dandori edit; the hash ignores them', () => {
   const text = '---\ntitle: Ship it\nassignee: sam\nmilestone:\n  name: v2\n  due: 2026-12-20\nwatchers:\n- ann\n- bo\nstatus: doing\n---\nBody\n'
   const parsed = parseTodoFile(text, 'ship.md') as FileTodo
   const extra = 'assignee: sam\nmilestone:\n  name: v2\n  due: 2026-12-20\nwatchers:\n- ann\n- bo'
@@ -518,7 +519,7 @@ test('a renamed project keeps its records, so deleting a to-do still deletes its
   assert.deepEqual(Object.keys(dropSynced(renamed, 'SITE')), ['/x/K-1.md'])
 })
 
-test('migration: projects the old storage mode synced connect to .kanso/todos with their repo pinned', () => {
+test('migration: projects the old storage mode synced connect to their old folder with their repo pinned', () => {
   const projects = [
     project('Website', { repo: 'Web' }),
     project('web'),
@@ -527,22 +528,22 @@ test('migration: projects the old storage mode synced connect to .kanso/todos wi
     project('Old'),
     project('Pinned', { repo: 'tools', folder: 'notes' })
   ]
-  const synced = { '/gone/old/.kanso/todos/OLD-1.md': { id: 'o', hash: 'h', project: 'old' } }
+  const synced = { '/gone/old/.dandori/todos/OLD-1.md': { id: 'o', hash: 'h', project: 'old' } }
   const out = migrateToFolders(projects, synced, [checkout('web', '/src/web'), checkout('API', '/src/api'), checkout('tools', '/src/tools')])
   assert.deepEqual(
     out.map((p) => [p.name, p.repo, p.folder]),
     [
-      ['Website', 'Web', '.kanso/todos'],
+      ['Website', 'Web', LEGACY_TODO_DIR],
       ['web', null, null],
-      ['api', 'API', '.kanso/todos'],
+      ['api', 'API', LEGACY_TODO_DIR],
       ['Docs', null, null],
-      ['Old', 'Old', '.kanso/todos'],
+      ['Old', 'Old', LEGACY_TODO_DIR],
       ['Pinned', 'tools', 'notes']
     ]
   )
 })
 
-const msg = (n: number): string => `holds ${n} tasks; add "kanso: list" to its front matter to read it as a list, or split it into files`
+const msg = (n: number): string => `holds ${n} tasks; add "dandori: list" to its front matter to read it as a list, or split it into files`
 
 test('files holding several tasks ask to become a list or be split', () => {
   const todoMd = '# Tasks\n\n## Doing\n- [ ] Migrate DB #infra\n  - [x] Dump staging\n  - [ ] Test restore\n\n## Later\n- [ ] Dark mode\n\n## Done\n- [x] Ship v1\n'
@@ -599,10 +600,10 @@ test('a file holding tasks is reported with their count, and the count survives 
 })
 
 test('list files: opting in keeps the rest of the file, and new to-dos go to todo-list.md, else the first by name', () => {
-  assert.equal(markList('# Tasks\n- [ ] a\n'), '---\nkanso: list\n---\n\n# Tasks\n- [ ] a\n')
-  assert.equal(markList('---\nowner: sam\n---\n- [ ] a\n'), '---\nkanso: list\nowner: sam\n---\n- [ ] a\n')
-  assert.equal(markList('---\r\nowner: sam\r\n---\r\n'), '---\r\nkanso: list\r\nowner: sam\r\n---\r\n')
-  assert.equal(markList('---\nno closing line\n'), '---\nkanso: list\n---\n\n---\nno closing line\n')
+  assert.equal(markList('# Tasks\n- [ ] a\n'), '---\ndandori: list\n---\n\n# Tasks\n- [ ] a\n')
+  assert.equal(markList('---\nowner: sam\n---\n- [ ] a\n'), '---\ndandori: list\nowner: sam\n---\n- [ ] a\n')
+  assert.equal(markList('---\r\nowner: sam\r\n---\r\n'), '---\r\ndandori: list\r\nowner: sam\r\n---\r\n')
+  assert.equal(markList('---\nno closing line\n'), '---\ndandori: list\n---\n\n---\nno closing line\n')
   assert.equal(pickList(['plan.md']), 'plan.md')
   assert.equal(pickList(['b.md', 'TODO-LIST.md', 'a.md']), 'TODO-LIST.md')
   assert.equal(pickList(['b.md', 'a.md']), 'a.md')
@@ -620,7 +621,7 @@ test('list items: the list wins where it changed, notes and dates included, and 
   const dir = '/repo/web/todos'
   const file = `${dir}/todo-list.md`
   const item = (title: string): string => `---\nref: WEB-1\ntitle: ${title}\nstatus: ready\n---\n`
-  const local = todo({ id: 'a1', notes: 'from Kanso', createdAt: T0, updatedAt: T0 + 5 })
+  const local = todo({ id: 'a1', notes: 'from Dandori', createdAt: T0, updatedAt: T0 + 5 })
   const at = { path: listPath(file, 'WEB-1'), project: 'web' }
   const first = mergeFiles([local], [{ ...at, text: item('Fix login on Safari') }], [dir], {}, T0 + 10, () => 'new')
   // No record says what Dandori had when the list was last read, so what the list replaces is saved beside it.
@@ -631,29 +632,29 @@ test('list items: the list wins where it changed, notes and dates included, and 
   assert.match(kept?.[0].note ?? '', /the file replaced: title "Fix login"\. Dandori's version is saved in _WEB-1-/)
   assert.deepEqual(
     first.todos.map((t) => [t.id, t.title, t.notes, t.createdAt, t.updatedAt]),
-    [['a1', 'Fix login on Safari', 'from Kanso', T0, T0 + 10]]
+    [['a1', 'Fix login on Safari', 'from Dandori', T0, T0 + 10]]
   )
   const again = mergeFiles(first.todos, [{ ...at, text: item('Fix login on Safari') }], [dir], first.synced, T0 + 20, () => 'new')
   assert.equal(again.summary.updated, 0)
-  // Connecting rewrites nothing: Kanso's notes go into the list with its next edit there. A notes-only change is a change; the completion time within its day is not.
+  // Connecting rewrites nothing: Dandori's notes go into the list with its next edit there. A notes-only change is a change; the completion time within its day is not.
   assert.deepEqual(planWrites(again.todos, folders, again.synced, new Set()).write, [])
-  const withNotes = mergeFiles(again.todos, [{ ...at, text: `${item('Fix login on Safari')}\n## Notes\n\nfrom Kanso\n` }], [dir], again.synced, T0 + 25, () => 'new')
+  const withNotes = mergeFiles(again.todos, [{ ...at, text: `${item('Fix login on Safari')}\n## Notes\n\nfrom Dandori\n` }], [dir], again.synced, T0 + 25, () => 'new')
   assert.equal(withNotes.summary.updated, 0)
   assert.deepEqual(planWrites(withNotes.todos, folders, withNotes.synced, new Set()).write, [])
   assert.deepEqual(planWrites([{ ...withNotes.todos[0], notes: 'more', updatedAt: T0 + 30 }], folders, withNotes.synced, new Set()).write.map((w) => w.path), [at.path])
   const done = { ...withNotes.todos[0], status: 'done' as const, doneAt: Date.parse('2026-12-01T15:30:00.000Z') }
-  const doneText = `---\nref: WEB-1\ntitle: Fix login on Safari\nstatus: done\ncompleted: 2026-12-01\n---\n\n## Notes\n\nfrom Kanso\n`
+  const doneText = `---\nref: WEB-1\ntitle: Fix login on Safari\nstatus: done\ncompleted: 2026-12-01\n---\n\n## Notes\n\nfrom Dandori\n`
   const doneRead = mergeFiles([done], [{ ...at, text: doneText }], [dir], withNotes.synced, T0 + 35, () => 'new')
   assert.equal(doneRead.todos[0].doneAt, done.doneAt, 'the same day keeps the exact time')
   assert.deepEqual(planWrites(doneRead.todos, folders, doneRead.synced, new Set()).write, [])
   const redated = mergeFiles(doneRead.todos, [{ ...at, text: doneText.replace('2026-12-01', '2026-11-30') }], [dir], doneRead.synced, T0 + 40, () => 'new')
   assert.equal(redated.todos[0].doneAt, Date.parse('2026-11-30'))
-  assert.equal(redated.todos[0].notes, 'from Kanso')
-  const edited = planWrites([{ ...again.todos[0], title: 'Kanso title' }], folders, again.synced, new Set()).write
+  assert.equal(redated.todos[0].notes, 'from Dandori')
+  const edited = planWrites([{ ...again.todos[0], title: 'Dandori title' }], folders, again.synced, new Set()).write
   assert.deepEqual(edited.map((w) => [w.path, w.text]), [[at.path, '']])
 
   // Both changed: a list has no `updated`, so the list wins.
-  const both = mergeFiles([{ ...again.todos[0], title: 'Kanso title', updatedAt: T0 + 40 }], [{ ...at, text: item('List title') }], [dir], again.synced, T0 + 50, () => 'new')
+  const both = mergeFiles([{ ...again.todos[0], title: 'Dandori title', updatedAt: T0 + 40 }], [{ ...at, text: item('List title') }], [dir], again.synced, T0 + 50, () => 'new')
   assert.equal(both.todos[0].title, 'List title')
 
   // A list with lines that do not read keeps its missing items; otherwise a missing item is a removed to-do.
@@ -881,7 +882,7 @@ test('a file holds the blocker’s address; Refresh resolves it, reports an unkn
   assert.match(merged.summary.errors[0].error, /WEB-99/)
   assert.match(merged.summary.errors[1].error, /loop/)
 
-  // The file lost its wait keys by hand (Kanso did not change the to-do): the wait goes.
+  // The file lost its wait keys by hand (Dandori did not change the to-do): the wait goes.
   const path = plan.write.find((w) => w.todo.id === 'w')!.path
   const bare = serializeTodo({ ...fileFields(waiter), wait: undefined })
   const cleared = mergeFiles([blocker, waiter], [{ path, project: 'web', text: bare }], [dir], synced, T0 + 5, () => 'n')
@@ -1174,7 +1175,7 @@ test('a file with no record whose to-do moved elsewhere is never deleted, and is
 // The to-do was renamed in Dandori after the file was last written: the file is older and holds the old title.
 const heldOf = (): ReturnType<typeof mergeFiles>['synced'] => read1([todo({ id: 'k', project: null, updatedAt: T0 + 100 })], typed).synced
 
-const renamed = todo({ id: 'k', title: 'Renamed in Kanso', updatedAt: T0 + 500 })
+const renamed = todo({ id: 'k', title: 'Renamed in Dandori', updatedAt: T0 + 500 })
 
 test('a kept older file never replaces newer Dandori edits when its to-do comes back: the to-do gets a new file', () => {
   const held = heldOf()
@@ -1193,8 +1194,8 @@ test('a kept older file edited and newer than its returned to-do is read', () =>
   assert.deepEqual([merged.todos[0].title, merged.todos[0].notes, merged.summary.updated], ['Fix login', 'typed again', 1])
   assert.equal(merged.synced[kept1].left, undefined)
   assert.equal(merged.summary.kept?.length, 1)
-  assert.match(merged.summary.kept![0].note, /^WEB-1 was read from its kept file, which replaced: title "Renamed in Kanso"\. Dandori's version is saved in _WEB-1-[0-9a-f]{8}\.md$/)
-  assert.match(merged.copies[0].text, /title: Renamed in Kanso/)
+  assert.match(merged.summary.kept![0].note, /^WEB-1 was read from its kept file, which replaced: title "Renamed in Dandori"\. Dandori's version is saved in _WEB-1-[0-9a-f]{8}\.md$/)
+  assert.match(merged.copies[0].text, /title: Renamed in Dandori/)
 })
 
 test('a kept older file whose to-do was deleted brings it back once, without claiming an edit', () => {
@@ -1217,20 +1218,20 @@ test('a file with no record that moved elsewhere by hand does not take its to-do
 })
 
 test('an older file with no record that differs from its to-do has its text saved first', () => {
-  const merged = read1([todo({ id: 'k', title: 'Renamed in Kanso', updatedAt: T0 + 500 })], typed)
-  assert.equal(merged.todos[0].title, 'Renamed in Kanso')
+  const merged = read1([todo({ id: 'k', title: 'Renamed in Dandori', updatedAt: T0 + 500 })], typed)
+  assert.equal(merged.todos[0].title, 'Renamed in Dandori')
   assert.deepEqual(merged.copies.map((c) => c.text), [typed])
-  // Once the to-do holds what the file does, the file is one Kanso has read.
+  // Once the to-do holds what the file does, the file is one Dandori has read.
   const same = read1([todo({ id: 'k', notes: 'typed in an editor' })], typed)
   assert.equal(unchangedFile(kept1, typed, same.synced[kept1]), true)
 })
 
 test('moving back onto a kept file says which newer Dandori values the file replaced', () => {
   const rec = { [kept1]: { id: 'k', hash: fileHash({ ...todo({ id: 'k' }), parent: null }), project: 'web', raw: 'stale', left: true } }
-  const merged = read1([todo({ id: 'k', title: 'Renamed in Kanso later', updatedAt: T0 + 500 })], typed, rec)
+  const merged = read1([todo({ id: 'k', title: 'Renamed in Dandori later', updatedAt: T0 + 500 })], typed, rec)
   assert.deepEqual([merged.todos[0].title, merged.todos[0].notes], ['Fix login', 'typed in an editor'])
   assert.equal(merged.summary.kept?.length, 1)
-  assert.match(merged.summary.kept![0].note, /^WEB-1 was read from its kept file, which replaced: title "Renamed in Kanso later"\. Dandori's version is saved in _WEB-1-[0-9a-f]{8}\.md$/)
+  assert.match(merged.summary.kept![0].note, /^WEB-1 was read from its kept file, which replaced: title "Renamed in Dandori later"\. Dandori's version is saved in _WEB-1-[0-9a-f]{8}\.md$/)
   // Nothing changed in Dandori since the file was left: nothing to say.
   assert.equal(read1([todo({ id: 'k' })], typed, rec).summary.kept, undefined)
 })

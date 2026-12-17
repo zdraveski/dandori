@@ -29,6 +29,9 @@ const same = (a: string | null | undefined, b: string | null | undefined): boole
   return key !== '' && key === agentKey(canonicalAgent(b))
 }
 
+/** Whether a session's agent ran: Orca gave it an id, or its state changed after the launch. One that did neither never started (an agent not installed here). */
+export const reachedAgent = (s: { sessionId: string | null; at: number; startedAt: number }): boolean => !!s.sessionId || s.at > s.startedAt
+
 /** The agents seen, each once (by `agentKey` of `canonicalAgent`; a built-in agent under its id), the most recently seen first; equal times keep the order given. */
 export function seenAgents(sightings: readonly Sighting[]): string[] {
   const latest = new Map<string, { agent: string; at: number; order: number }>()

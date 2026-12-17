@@ -62,13 +62,13 @@ test('the format examples in the brief parse: two single files and a list file',
 test('both briefs carry the list file rules', () => {
   for (const brief of [convertBrief(input), setupBrief({ repo: '/work/acme', folder: 'agent/todos', project: 'Web' })]) {
     for (const part of [
-      '`kanso: list` in the front matter',
+      '`dandori: list` in the front matter',
       '`## Backlog`, `## Ready`, `## Doing`, `## Review`, `## Done` set the status',
       'An item is one `- [ ] title` line',
       '`key:value` for any other value',
       'No address: Dandori adds one on Refresh.',
       'a checkbox indented two spaces is a sub-issue',
-      'A list file has `kanso: list` in its front matter'
+      'A list file has `dandori: list` in its front matter'
     ])
       assert.ok(brief.includes(part), part)
   }
@@ -88,8 +88,8 @@ test('both briefs explain notes and dates in a list file, and the common mistake
 })
 
 test('the convert brief makes a checklist a list file and splits only other files', () => {
-  const brief = convertBrief({ ...input, files: [{ file: 'TODO.md', error: 'holds 5 tasks; add "kanso: list" to its front matter to read it as a list, or split it into files' }] })
-  assert.ok(brief.includes('- `TODO.md`: holds 5 tasks; add "kanso: list" to its front matter'))
+  const brief = convertBrief({ ...input, files: [{ file: 'TODO.md', error: 'holds 5 tasks; add "dandori: list" to its front matter to read it as a list, or split it into files' }] })
+  assert.ok(brief.includes('- `TODO.md`: holds 5 tasks; add "dandori: list" to its front matter'))
   assert.ok(brief.includes('that is a checklist: make it a list file in place, with no new files.'))
   assert.ok(brief.includes("keep each item's text and nesting as written"))
   assert.ok(brief.includes('Only when it is not a checklist (a plan with phases, long tasks), split it'))
@@ -128,10 +128,10 @@ test('every expected conversion parses', () => {
   }
 })
 
-test('the brief asks to list split files in .kansoignore', () => {
+test('the brief asks to list split files in .dandoriignore', () => {
   assert.ok(
     convertBrief(input).includes(
-      "add the original's file name on its own line to `docs/tasks/.kansoignore` (create it if missing) so Dandori stops reading it."
+      "add the original's file name on its own line to `docs/tasks/.dandoriignore` (create it if missing) so Dandori stops reading it."
     )
   )
 })
@@ -172,7 +172,7 @@ test('the setup brief names the place, what to look for, and the rules', () => {
   for (const target of ['`TODO`', '`TASKS`', '`PLAN`', '`ROADMAP`', '`todo.txt`', '`todos/`', '`tasks/`', '`agent/todos/`', 'issue-like markdown']) {
     assert.ok(brief.includes(target), target)
   }
-  assert.ok(brief.includes('`agent/todos/.kansoignore`'))
+  assert.ok(brief.includes('`agent/todos/.dandoriignore`'))
   assert.ok(brief.includes('Do not commit, stage, delete or move files.'))
   assert.ok(brief.includes('Never change, move or delete any file outside it'))
   assert.ok(brief.includes('Dandori reads the files within a few seconds.'))

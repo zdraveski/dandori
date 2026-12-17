@@ -109,21 +109,21 @@ test('collisions and bad input are refused and change nothing', async () => {
 })
 
 test('a new repo reconnects the same folder there, leaving the old files; a repo focus includes its to-dos; repo null disconnects', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   const workspace = (id: string, project: string) => ({ id, kind: 'worktree', name: 'main', project, projectId: id, path: `${dir}/${project}`, branch: 'main', hostId: 'local' })
   worker = await mountWorker(workerModule, {
     host: mockHost({ results: { 'workspace.list': { workspaces: [workspace('w1', 'web'), workspace('w2', 'site')], truncated: false } } })
   })
   const a = (await worker.request('todos.add', { text: 'Fix +web' })) as Todo
   await worker.request('projects.connect', { name: 'web' })
-  assert.equal(((await worker.request('todos.get', { id: a.id })) as { file?: string }).file, `${dir}/web/.kanso/todos/WEB-1.md`)
+  assert.equal(((await worker.request('todos.get', { id: a.id })) as { file?: string }).file, `${dir}/web/.dandori/todos/WEB-1.md`)
   const moved = (await worker.request('projects.update', { name: 'web', repo: 'site' })) as ProjectInfo
-  assert.deepEqual([moved.repo, moved.folder, moved.sync?.state], ['site', '.kanso/todos', 'ok'])
-  assert.equal(((await worker.request('todos.get', { id: a.id })) as { file?: string }).file, `${dir}/site/.kanso/todos/WEB-1.md`)
-  assert.deepEqual(await readdir(`${dir}/site/.kanso/todos`), ['WEB-1.md'])
+  assert.deepEqual([moved.repo, moved.folder, moved.sync?.state], ['site', '.dandori/todos', 'ok'])
+  assert.equal(((await worker.request('todos.get', { id: a.id })) as { file?: string }).file, `${dir}/site/.dandori/todos/WEB-1.md`)
+  assert.deepEqual(await readdir(`${dir}/site/.dandori/todos`), ['WEB-1.md'])
   // Past the write debounce (mountWorker has no fake clock): the old repo's file stays.
   await new Promise((resolve) => setTimeout(resolve, 600))
-  assert.deepEqual(await readdir(`${dir}/web/.kanso/todos`), ['WEB-1.md'])
+  assert.deepEqual(await readdir(`${dir}/web/.dandori/todos`), ['WEB-1.md'])
   const inRepo = (await worker.request('todos.list', { repo: 'site' })) as Todo[]
   assert.deepEqual(inRepo.map((t) => t.id), [a.id])
   const scopes = (await worker.request('todos.projects')) as { repos: { name: string; open: number }[] }
@@ -131,12 +131,12 @@ test('a new repo reconnects the same folder there, leaving the old files; a repo
 
   const unlinked = (await worker.request('projects.update', { name: 'web', repo: null })) as ProjectInfo
   assert.deepEqual([unlinked.repo, unlinked.folder, unlinked.sync], [null, null, null])
-  assert.deepEqual(await readdir(`${dir}/site/.kanso/todos`), ['WEB-1.md'])
+  assert.deepEqual(await readdir(`${dir}/site/.dandori/todos`), ['WEB-1.md'])
   assert.deepEqual(worker.refusals, [])
 })
 
 test('renaming a project links the repo named like it; a connected one keeps its file records', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   worker = await mountWorker(workerModule, {
     host: mockHost({
       results: {
@@ -153,9 +153,9 @@ test('renaming a project links the repo named like it; a connected one keeps its
   assert.equal('file' in ((await worker.request('todos.get', { id: a.id })) as object), false, 'not connected yet')
   await worker.request('projects.connect', { name: 'Website' })
   await worker.request('projects.update', { name: 'Website', rename: 'Site' })
-  assert.equal(((await worker.request('todos.get', { id: a.id })) as { file?: string }).file, `${dir}/.kanso/todos/WEB-1.md`)
+  assert.equal(((await worker.request('todos.get', { id: a.id })) as { file?: string }).file, `${dir}/.dandori/todos/WEB-1.md`)
   // A file deleted outside still removes its to-do after the rename.
-  await rm(`${dir}/.kanso/todos/WEB-1.md`)
+  await rm(`${dir}/.dandori/todos/WEB-1.md`)
   assert.deepEqual(await worker.request('todos.refresh', { project: 'site' }), { added: 0, updated: 0, removed: 1, errors: [] })
   assert.deepEqual(await todos(), [])
 })

@@ -16,11 +16,11 @@ afterEach(async () => {
 const invalid = (e: unknown): boolean => e instanceof Error && 'code' in e && e.code === 'invalid_params'
 const HOME = 'Q:\\Users\\Sam Lee'
 // On no real drive, so `found` is false on every computer.
-const CODE = 'Q:\\Users\\Sam Lee\\Documents\\Projects\\todo-kanso'
+const CODE = 'Q:\\Users\\Sam Lee\\Documents\\Projects\\todo-dandori'
 const WORKSPACES = {
   workspaces: [
     { id: 'home', kind: 'folder', name: '~', project: null, path: HOME, branch: null, hostId: null },
-    { id: 'kanso', kind: 'worktree', name: 'main', project: 'todo-kanso', projectId: 'p1', path: CODE, branch: 'main', hostId: 'local' }
+    { id: 'own', kind: 'worktree', name: 'main', project: 'todo-dandori', projectId: 'p1', path: CODE, branch: 'main', hostId: 'local' }
   ],
   truncated: false
 }
@@ -42,7 +42,7 @@ test('a to-do’s folder is set and cleared with todos.update; a part path is re
 })
 
 test('a project’s folder is set with projects.update, listed, and said whether it is found on this computer', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-code-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-code-`)
   worker = await mountWorker(workerModule, { host: mockHost() })
   await worker.request('projects.add', { name: 'Web' })
   const found = (await worker.request('projects.update', { name: 'web', codeFolder: dir })) as ProjectInfo
@@ -64,7 +64,7 @@ test('Start tells the agent the folder first: a sub-task without its own uses it
   await worker.request('todos.update', { id: parent.id, codeFolder: CODE })
   const child = (await worker.request('todos.add', { text: 'Write tests', parent: parent.id })) as Todo
   const where = placeOf(await worker.request('todos.folder', { id: child.id }))
-  assert.deepEqual(where, { folder: CODE, from: 'parent', workspaceId: 'kanso', found: false })
+  assert.deepEqual(where, { folder: CODE, from: 'parent', workspaceId: 'own', found: false })
   await worker.request('todos.start', { id: child.id, workspaceId: 'home', agent: 'claude' })
   const [launch] = worker.host.callsOf('agent.launch') as { workspaceId: string; prompt: string }[]
   assert.equal(launch.workspaceId, 'home', 'the picked workspace stays the one used')
@@ -79,7 +79,7 @@ test('Start in a workspace on another computer leaves the local folder out of th
   const added = (await worker.request('todos.add', { text: 'Fix login' })) as Todo
   await worker.request('todos.update', { id: added.id, codeFolder: CODE })
   await worker.request('todos.start', { id: added.id, workspaceId: 'box', agent: 'claude' })
-  await worker.request('todos.start', { id: added.id, workspaceId: 'kanso', agent: 'claude' })
+  await worker.request('todos.start', { id: added.id, workspaceId: 'own', agent: 'claude' })
   const [onBox, here] = worker.host.callsOf('agent.launch') as { prompt: string }[]
   assert.equal(onBox.prompt, 'Dandori to-do K-1: Fix login')
   assert.equal(here.prompt, `Work in "${CODE}": change to that folder before anything else.\n\nDandori to-do K-1: Fix login`)
@@ -129,9 +129,9 @@ test('a project linked to a repo works in that repo’s folder by default; with 
   worker = await mountWorker(workerModule, {
     host: mockHost({ results: { 'workspace.list': WORKSPACES, 'agent.launch': { terminalId: 'term_1' } } })
   })
-  await worker.request('projects.add', { name: 'Kanso', repo: 'todo-kanso' })
-  const linked = (await worker.request('todos.add', { text: 'Tidy +kanso' })) as Todo
-  assert.deepEqual(placeOf(await worker.request('todos.folder', { id: linked.id })), { folder: CODE, from: 'repo', workspaceId: 'kanso', found: false })
+  await worker.request('projects.add', { name: 'Dandori', repo: 'todo-dandori' })
+  const linked = (await worker.request('todos.add', { text: 'Tidy +dandori' })) as Todo
+  assert.deepEqual(placeOf(await worker.request('todos.folder', { id: linked.id })), { folder: CODE, from: 'repo', workspaceId: 'own', found: false })
   const loose = (await worker.request('todos.add', { text: 'Loose' })) as Todo
   assert.deepEqual(placeOf(await worker.request('todos.folder', { id: loose.id })), { folder: null, from: null, workspaceId: null, found: null })
   await worker.request('todos.start', { id: loose.id, workspaceId: 'home', agent: 'claude' })

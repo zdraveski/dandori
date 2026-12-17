@@ -1,7 +1,7 @@
 // Auto-review: with the setting on, an agent's `done` that ticks a to-do starts a second agent on it, a different one than the
 // builder, as Review with agent does; a finding takes the to-do back to review (reports.ts reopenOnFindings). Pure: the worker
 // reads the setting and starts the agent.
-import { builderOf, seenAgents, suggestReviewer } from './agent-choice'
+import { builderOf, reachedAgent, seenAgents, suggestReviewer } from './agent-choice'
 import { isDone, type Todo } from './model'
 
 /** Off unless turned on; it also needs Agent reports, which carry the review findings back. */
@@ -24,11 +24,15 @@ export function finishedByAgent(before: readonly Todo[], after: readonly Todo[],
 
 export type AutoPick = { ok: true; agent: string; workspaceId: string } | { ok: false; why: string }
 
-/** Who reviews `todo`: another agent than its builder, among those seen on any to-do, in the workspace its latest session worked in. */
+/**
+ * Who reviews `todo`: another agent than its builder, among those seen on any to-do, in the workspace its latest session worked in.
+ * An agent counts as seen only by a session that reached it, one with an id or one that changed after its launch: a launch that
+ * never reached an agent (one not installed here) has neither, and a review sent to it would never run.
+ */
 export function pickAutoReview(todo: Todo, all: readonly Todo[]): AutoPick {
   const workspaceId = todo.sessions[0]?.workspaceId
   if (!workspaceId) return { ok: false, why: 'it has no agent session to review in' }
-  const choice = suggestReviewer({ builder: builderOf(todo.sessions), picked: null, seen: seenAgents(all.flatMap((t) => t.sessions)) })
+  const choice = suggestReviewer({ builder: builderOf(todo.sessions), picked: null, seen: seenAgents(all.flatMap((t) => t.sessions).filter(reachedAgent)) })
   if (!choice.agent || !choice.differs) return { ok: false, why: 'no agent other than its builder has been seen yet' }
   return { ok: true, agent: choice.agent, workspaceId }
 }

@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import type { JsonValue } from 'orca'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
+import { LEGACY_CONFIG_FILE, LEGACY_DIR } from './legacy'
 import type { Todo } from './model'
 import type { Offer } from './offers'
 import type { ProjectInfo } from './projects'
@@ -38,18 +39,18 @@ const pastDebounce = (): Promise<unknown> => new Promise((resolve) => setTimeout
 
 const FIX_LOGIN = '---\ntitle: Fix login\nassignee: sam\n---\nSafari only.\n'
 
-/** `repo` with `.kanso/config.json` holding `config` (none when null) and the folders in `dirs`. */
+/** `repo` with `.dandori/config.json` holding `config` (none when null) and the folders in `dirs`. */
 async function makeRepo(repo: string, config: string | null, dirs: string[]): Promise<void> {
   await mkdir(`${dir}/${repo}`, { recursive: true })
   if (config !== null) {
-    await mkdir(`${dir}/${repo}/.kanso`, { recursive: true })
-    await writeFile(`${dir}/${repo}/.kanso/config.json`, config)
+    await mkdir(`${dir}/${repo}/.dandori`, { recursive: true })
+    await writeFile(`${dir}/${repo}/.dandori/config.json`, config)
   }
   for (const d of dirs) await mkdir(`${dir}/${repo}/${d}`, { recursive: true })
 }
 
 test('offers repos by their config or the default folder and connects them, creating projects, without rewriting files', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   await makeRepo('web', '{ "todos": "agent/todos" }', ['agent/todos', 'plans'])
   await writeFile(`${dir}/web/agent/todos/fix-login.md`, FIX_LOGIN)
   await makeRepo('api', null, ['plans'])
@@ -85,8 +86,21 @@ test('offers repos by their config or the default folder and connects them, crea
   assert.deepEqual(worker.refusals, [])
 })
 
+test('a repo config under the old hidden folder is still read; the new one wins when both exist', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  await makeRepo('web', null, ['agent/todos', 'tasks'])
+  await mkdir(`${dir}/web/${LEGACY_DIR}`, { recursive: true })
+  await writeFile(`${dir}/web/${LEGACY_CONFIG_FILE}`, '{ "todos": "agent/todos" }')
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
+  assert.deepEqual(await offers(), [{ repo: 'web', folder: 'agent/todos', project: 'web', source: 'config' }])
+  await mkdir(`${dir}/web/.dandori`, { recursive: true })
+  await writeFile(`${dir}/web/.dandori/config.json`, '{ "todos": "tasks" }')
+  assert.deepEqual(await offers(), [{ repo: 'web', folder: 'tasks', project: 'web', source: 'config' }])
+  assert.deepEqual(worker.refusals, [])
+})
+
 test('a dismissed offer and the default folder persist; the linked project is offered; bad input is refused', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   await makeRepo('web', '{ "todos": "agent/todos" }', ['agent/todos'])
   await makeRepo('api', null, ['agent/todos'])
   const results = { 'workspace.list': listing('web', 'api') }

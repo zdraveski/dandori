@@ -511,8 +511,8 @@ test('the agent prompt carries the address and title, description, notes and lin
 test('the hand-off names the ref and title, the file in file mode, then the details; never a CLI line', () => {
   const t = todo({ id: 'a1', ref: 'WEB-12', title: 'Fix login', description: 'Steps', notes: 'Asked Sam', links: ['https://x.dev/a'] })
   assert.equal(
-    handoffText(t, '/src/web/.kanso/todos/WEB-12.md'),
-    ['Dandori to-do WEB-12: Fix login', 'File: /src/web/.kanso/todos/WEB-12.md', 'Steps', 'Notes:\nAsked Sam', 'Links:\n- https://x.dev/a'].join('\n\n')
+    handoffText(t, '/src/web/.dandori/todos/WEB-12.md'),
+    ['Dandori to-do WEB-12: Fix login', 'File: /src/web/.dandori/todos/WEB-12.md', 'Steps', 'Notes:\nAsked Sam', 'Links:\n- https://x.dev/a'].join('\n\n')
   )
   assert.equal(handoffText(t), ['Dandori to-do WEB-12: Fix login', 'Steps', 'Notes:\nAsked Sam', 'Links:\n- https://x.dev/a'].join('\n\n'))
   assert.equal(handoffText(t, null), handoffText(t))

@@ -34,7 +34,7 @@ Anything learned along the way.
 // A list file without addresses, as an agent writes one.
 const LIST = `\`\`\`md
 ---
-kanso: list
+dandori: list
 ---
 
 ## Doing
@@ -78,7 +78,7 @@ A list file holds many small to-dos, one checkbox line each:
 ${LIST}
 
 Rules of a list file:
-- \`kanso: list\` in the front matter at the very top; keep its other front-matter lines.
+- \`dandori: list\` in the front matter at the very top; keep its other front-matter lines.
 - Sections \`## Backlog\`, \`## Ready\`, \`## Doing\`, \`## Review\`, \`## Done\` set the status; \`[x]\` is done. Items before any section are ready.
 - An item is one \`- [ ] title\` line, then \`!high\`/\`!med\`/\`!low\`, \`#label\`, links, and \`key:value\` for any other value (no spaces in it, e.g. \`due:2024-06-01\`). No address: Dandori adds one on Refresh.
 - Lines indented two spaces under an item are its description; a checkbox indented two spaces is a sub-issue.
@@ -110,7 +110,7 @@ const selfCheck = (scope: string[]): string =>
     '`status` and `priority`, if present, use only the values above; dates are ISO.',
     'No `id`, `ref`, `parent` or address you added.',
     'Every source task appears exactly once, as a file or a list line; no source value was dropped.',
-    'A list file has `kanso: list` in its front matter, and each item is one `- [ ]` or `- [x]` line under a status section.',
+    'A list file has `dandori: list` in its front matter, and each item is one `- [ ]` or `- [x]` line under a status section.',
     ...scope,
     "Each new title is the task's first sentence, word for word, at most about 80 characters; the rest of a longer task is word for word at the top of the body.",
     'Every label is lower-case kebab-case: no spaces or punctuation besides `-`.'
@@ -127,7 +127,7 @@ export function convertBrief({ repo, folder, project, files }: ConvertInput): st
 Repository: \`${repo}\`
 Folder: \`${folder}\` (project **${project}**)
 
-Dandori reads this folder as one to-do per \`.md\` file, or one per line in a list file (front matter \`kanso: list\`). The files below do not parse yet. Convert them so every file in the folder parses. Do not commit; the user reviews with \`git diff\`.
+Dandori reads this folder as one to-do per \`.md\` file, or one per line in a list file (front matter \`dandori: list\`). The files below do not parse yet. Convert them so every file in the folder parses. Do not commit; the user reviews with \`git diff\`.
 
 Before you start:
 - Change only the files listed under Files that fail and the new files you create. Every other file already reads fine: leave it exactly as it is, byte for byte, even if it looks different from the format below.
@@ -143,10 +143,10 @@ ${formatSection()}
 ## Mapping
 Dandori already reads a file without front matter (title from the first \`# heading\`, else the file name) and the aliases \`state\`, \`tags\`, \`url\`, \`created_at\`, \`closed_at\`. A file that fails has something else wrong; fix only that and keep the file name.
 ${MAPPING_RULES}
-- A file reported as holding tasks (\`holds N tasks\`) that is a checklist: make it a list file in place, with no new files. Add \`kanso: list\` to its front matter (or a front matter at the top) and move each item under its status section; keep each item's text and nesting as written. Only when it is not a checklist (a plan with phases, long tasks), split it: one new file per top-level task in \`${folder}\`, named from the title in kebab-case, and the original goes in \`.kansoignore\` (see Safety).
+- A file reported as holding tasks (\`holds N tasks\`) that is a checklist: make it a list file in place, with no new files. Add \`dandori: list\` to its front matter (or a front matter at the top) and move each item under its status section; keep each item's text and nesting as written. Only when it is not a checklist (a plan with phases, long tasks), split it: one new file per top-level task in \`${folder}\`, named from the title in kebab-case, and the original goes in \`.dandoriignore\` (see Safety).
 
 ## Safety
-- Edit only inside \`${folder}\`. A file that is one task, or a checklist you make a list file: fix it in place and keep its name. A file you split: leave the original untouched, add new files, and add the original's file name on its own line to \`${folder}/.kansoignore\` (create it if missing) so Dandori stops reading it.
+- Edit only inside \`${folder}\`. A file that is one task, or a checklist you make a list file: fix it in place and keep its name. A file you split: leave the original untouched, add new files, and add the original's file name on its own line to \`${folder}/.dandoriignore\` (create it if missing) so Dandori stops reading it.
 ${SAFETY_RULES}
 
 ## Self-check before you finish
@@ -173,7 +173,7 @@ Dandori reads this folder as one to-do per \`.md\` file, or one per line in a li
 1. Look through the repository for existing to-do lists: \`TODO\`, \`TASKS\`, \`PLAN\`, \`ROADMAP\`, \`CHECKLIST\` and \`BACKLOG\` files (any case, any extension, anywhere in a name such as \`launch-checklist.md\`), \`todo.txt\`, folders like \`todos/\`, \`tasks/\` and \`agent/todos/\`, issue-like markdown (one task or bug per file), and any markdown file whose content is mostly a task checklist (lines starting with \`- [ ]\`, \`- [x]\` or \`* [ ]\`). Design notes, plans written as prose, brainstorms and docs are not to-do lists unless they hold task checkboxes.
 2. List what you found, with the number of tasks in each, before you write anything. If you found more than one source, convert them all only when each is clearly a task list; when unsure about one, list it and skip it.
 3. Convert every open and done task: each small one (one or two lines) becomes an item of one list file, \`${folder}/todo-list.md\`; each bigger one (a longer description, notes, its own steps) becomes its own \`.md\` file in \`${folder}\`, named from the title in kebab-case. Both formats are below. ${TITLE_RULE}
-4. A source list that lives inside \`${folder}\`: add its file name on its own line to \`${folder}/.kansoignore\` (create it if missing) so Dandori stops reading it.
+4. A source list that lives inside \`${folder}\`: add its file name on its own line to \`${folder}/.dandoriignore\` (create it if missing) so Dandori stops reading it.
 
 ${formatSection()}
 
@@ -189,7 +189,7 @@ ${SAFETY_RULES}
 For every file you created, confirm:
 ${selfCheck([
   `\`git status\` shows changes only inside \`${folder}\`; no file outside it was touched.`,
-  `Every source list inside \`${folder}\` is named in \`${folder}/.kansoignore\`; \`todo-list.md\` is not.`
+  `Every source list inside \`${folder}\` is named in \`${folder}/.dandoriignore\`; \`todo-list.md\` is not.`
 ])}
 
 ${TABLE}

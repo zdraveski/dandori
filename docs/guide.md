@@ -220,17 +220,18 @@ On a to-do that waits on another, **Start when … is done** queues it the momen
 
 ## Connect folder
 
-A project lives in Dandori only, or is connected to a folder in its repo and syncs both ways with it: each `.md` file in the folder is one to-do. Open the **Connect a folder** page from **More** (`⋯`) › **Connect a folder** in the header, **Connect folder** in Settings › Projects, a project's `⋯` › **Folder**, or the line in an empty project. Pick the project, its repo and the folder, then **Connect**, or **Let an agent set it up**: a running agent (or **Copy prompt**) looks through the repo for existing to-do lists and turns each task into a file in the folder (request `projects.setup`: `name`, `repo?`, `folder?`, `terminalId`). The Guide's **To-dos as files** section explains it in short. Dandori scans the repo and suggests folders that hold to-dos: files with front matter, or files in folders named like `todos` or `tasks` (`12 to-dos`, `8 files · 3 to convert`), plus `.kanso/todos` as a new folder. **Other folder…** takes any path inside the repo. Connecting reads the folder's files and writes the project's to-dos there; **Disconnect folder** in a project's `⋯` menu disconnects it. Neither deletes a file, and Dandori never commits.
+A project lives in Dandori only, or is connected to a folder in its repo and syncs both ways with it: each `.md` file in the folder is one to-do. Open the **Connect a folder** page from **More** (`⋯`) › **Connect a folder** in the header, **Connect folder** in Settings › Projects, a project's `⋯` › **Folder**, or the line in an empty project. Pick the project, its repo and the folder, then **Connect**, or **Let an agent set it up**: a running agent (or **Copy prompt**) looks through the repo for existing to-do lists and turns each task into a file in the folder (request `projects.setup`: `name`, `repo?`, `folder?`, `terminalId`). The Guide's **To-dos as files** section explains it in short. Dandori scans the repo and suggests folders that hold to-dos: files with front matter, or files in folders named like `todos` or `tasks` (`12 to-dos`, `8 files · 3 to convert`), plus `.dandori/todos` as a new folder. **Other folder…** takes any path inside the repo. Connecting reads the folder's files and writes the project's to-dos there; **Disconnect folder** in a project's `⋯` menu disconnects it. Neither deletes a file, and Dandori never commits.
 
-- A file whose front matter has `kanso: list` holds many to-dos, one checkbox line each; see [List files](#list-files).
+- A file whose front matter has `dandori: list` holds many to-dos, one checkbox line each; see [List files](#list-files).
 - Files keep their names. Only to-dos created in Dandori get `<ADDRESS>.md` (`<ADDRESS>-2.md` on a clash).
 - An address a file already has (`ref`, or a list line's) is kept as written; Dandori adds one only when it is missing.
 - Front-matter keys Dandori does not know are kept when it writes the file.
 - A file without front matter still reads: the title comes from its first `# heading`, else from the file name, and common keys such as `state`, `tags` or `url` are understood.
 - `README`, `INDEX`, `CHANGELOG`, `LICENSE`, `CONTRIBUTING`, `AGENTS` and `CLAUDE` files, and names starting with `_` or `.`, are not to-dos.
 - A file Dandori cannot read is never overwritten. Manage projects shows `3 files need converting` under the project; click it for the files and their reasons, then **Send to agent** (a running agent) or **Copy brief**. The brief asks the agent to convert those files in place. Dandori reads them as they change; the list shrinks until it is gone.
-- A file without front matter that holds several tasks (at least two `- [ ]` lines at the start of a line, and no `# heading` on top, a list name such as `todo.md` or `backlog.md`, or tasks under two or more `## ` headings) shows to convert as `holds 5 tasks; add "kanso: list" to its front matter to read it as a list, or split it into files`. **Use as list** (`projects.makeList`: `name`, `file`) adds the marker and reads it as a [list file](#list-files). A `# Title` file whose checklist is its steps stays one to-do.
-- `.kansoignore` in the folder lists files Dandori never reads, one name per line (`#` comments; a trailing `*` matches a prefix). The brief asks agents to make a checklist a list file in place; a file they split instead stays untouched, with its name added there. Dandori never writes it.
+- A file without front matter that holds several tasks (at least two `- [ ]` lines at the start of a line, and no `# heading` on top, a list name such as `todo.md` or `backlog.md`, or tasks under two or more `## ` headings) shows to convert as `holds 5 tasks; add "dandori: list" to its front matter to read it as a list, or split it into files`. **Use as list** (`projects.makeList`: `name`, `file`) adds the marker and reads it as a [list file](#list-files). A `# Title` file whose checklist is its steps stays one to-do.
+- `.dandoriignore` in the folder lists files Dandori never reads, one name per line (`#` comments; a trailing `*` matches a prefix). The brief asks agents to make a checklist a list file in place; a file they split instead stays untouched, with its name added there. Dandori never writes it.
+- Files, folders and configs made before version 0.13 under Dandori's earlier name still work: Dandori reads the old hidden folder's config, the old skip-list file and the old list key, and keeps each as it is. New ones use the names above.
 - A `todo.txt` in the folder or at the repo root (with `done.txt` next to it) shows under the project as `todo.txt · 3 tasks` with **Import**: one new `.md` per task, named from its title, with a `Source:` line in its notes. Priorities, dates, `+project` and `@context` labels, `key:value` pairs and links carry over (`due:2027-01-20` becomes the to-do's due date); the `.txt` is never changed. When the file changes, Import offers and writes only its new tasks; a line you ticked or edited (priority, dates) is not imported again. The request is `projects.importTodoTxt` (`name`, `file`, repo-relative).
 - The details of a to-do in a connected project show its **File** (repo-relative) with **Open**, which opens it in the editor (`todos.openFile`, `id`).
 - Under a connected project Manage projects also says when the folder is missing (**Reconnect**) or its repo is not open in Orca.
@@ -266,11 +267,11 @@ Deleting a to-do, **Clear done**, or moving it to another project also removes i
 
 ### List files
 
-Many small to-dos can share one markdown checklist. A file in the folder whose front matter has the line `kanso: list` is read as one (its other front-matter lines are kept):
+Many small to-dos can share one markdown checklist. A file in the folder whose front matter has the line `dandori: list` is read as one (its other front-matter lines are kept):
 
 ```md
 ---
-kanso: list
+dandori: list
 ---
 
 ## Doing
@@ -329,7 +330,7 @@ kanso: list
 
 ### Repo-declared folders
 
-A repo can declare its to-do folder in a committed `.kanso/config.json`, so everyone who opens it gets the same setup:
+A repo can declare its to-do folder in a committed `.dandori/config.json`, so everyone who opens it gets the same setup:
 
 ```json
 { "todos": "agent/todos", "prefix": "WEB", "project": "Web" }
@@ -343,7 +344,7 @@ When an open repo's declared folder exists and no project is connected to that r
 
 The expand button in the panel's header opens Dandori in a tab of the focused workspace, with the list or the board; the tab keeps its own choice, so the panel's stays as it was. Close the tab to go back.
 
-Orca opens tabs only for files in a workspace, so the tab is an empty file, `.kanso/To-dos`, created there once and reused. A `.kanso/.gitignore` beside it keeps both out of git; an existing one is left alone.
+Orca opens tabs only for files in a workspace, so the tab is an empty file, `.dandori/To-dos`, created there once and reused. A `.dandori/.gitignore` beside it keeps both out of git; an existing one is left alone.
 
 ## Notes pane
 
@@ -376,8 +377,8 @@ Change them in Orca's Settings, or on Dandori's own Settings page, behind the ge
 | **Sub-issues** | In their status | Where sub-issues show in the list: **In their status** groups, or **Under their parent**. |
 | **Theme** | Match Orca | **Match Orca** or **Light**; also in the header's **More** (`⋯`) menu. |
 
-**Default folder** on Dandori's own Settings page: repos with this folder and no `.kanso/config.json` are offered for connecting (see [Repo-declared folders](#repo-declared-folders)).
+**Default folder** on Dandori's own Settings page: repos with this folder and no `.dandori/config.json` are offered for connecting (see [Repo-declared folders](#repo-declared-folders)).
 
 ## Moving from the Storage setting
 
-The **Storage** setting is gone; each project now has its own folder. If Storage was `files`, every project that wrote to `<repo>/.kanso/todos` is connected to `.kanso/todos` on update, with no file rewritten. If it was `orca`, nothing changes.
+The **Storage** setting is gone; each project now has its own folder. If Storage was `files`, every project that wrote its files into its repo is connected to that same folder on update, with no file rewritten. If it was `orca`, nothing changes.

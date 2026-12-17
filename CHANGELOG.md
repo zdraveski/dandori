@@ -10,6 +10,7 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| [0.13.0](#0130---2026-12-17) | 2026-12-17 | 📁 The old name is gone from files and folders (old ones still work), 🐛 reviewer fix, ⌨️ command ids |
 | [0.12.0](#0120---2026-12-17) | 2026-12-17 | 🤖 Review by another agent, 🏷️ Triage with agent, 📝 Notes with agent |
 | [0.11.0](#0110---2026-12-17) | 2026-12-17 | 📖 A Guide you can scan, ✅ easier first run, 🎨 new header |
 | [0.10.1](#0101---2026-12-16) | 2026-12-16 | 🐛 No lost clicks or jumping rows, ⭐ new header |
@@ -29,6 +30,22 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 | [0.2.1](#021---2026-12-03) | 2026-12-03 | ↗️ Open large |
 | [0.2.0](#020---2026-12-03) | 2026-12-03 | 🗂️ Manage projects, Settings |
 | [0.1.0](#010---2026-12-03) | 2026-12-03 | 🎉 First version |
+
+## [0.13.0] - 2026-12-17
+
+### 💅 Improved
+
+- 📁 **The old name is gone from what you see and write.** The default to-do folder is `.dandori/todos`, the repo config is `.dandori/config.json`, the list of files to skip is `.dandoriignore`, a list file starts with `dandori: list`, and the large view's empty file is `.dandori/To-dos`. The agent prompts and the Guide use these names.
+- 📁 **Nothing you have breaks.** Folders you connected keep their folder, and Dandori still reads a repo config under the old hidden folder, the old skip-list file and the old list key. New files use the new names; a file that already has an old name keeps it.
+
+### 🐛 Fixed
+
+- 🤖 **Review by another agent no longer picks an agent that never started.** It chose the reviewer among agents seen on any to-do, so a launch of an agent not installed on this computer (a session with no id) could be picked, and the review never ran. Only an agent that ran counts now, in the automatic setting and in the suggested reviewer and retry agent.
+- ⌨️ **Command and shortcut ids say dandori.** Orca's plugin page listed `kanso.needsYou` and `kanso.refresh` beside the shortcuts, left from the old name. They are `dandori.needsYou`, `dandori.refresh`, `dandori.toggleSidebar` and `dandori.startQueue` now. The keys are the same; a shortcut you rebound yourself in Orca goes back to its default once.
+
+### 🔑 Needs your approval
+
+- Renames the four command ids, so Orca asks you to approve the plugin again.
 
 ## [0.12.0] - 2026-12-17
 

@@ -84,7 +84,7 @@ More: [Agents and the CLI →](docs/guide.md#cli)
 
 - **Connect folder**: two-way sync between a project and a folder of `.md` to-dos in its repo. [Connect folder →](docs/guide.md#connect-folder)
 - **List files**: many small to-dos in one markdown checklist. [List files →](docs/guide.md#list-files)
-- **Repo-declared folders**: a repo can name its to-do folder in `.kanso/config.json`, and Dandori offers to connect it. [Repo-declared folders →](docs/guide.md#repo-declared-folders)
+- **Repo-declared folders**: a repo can name its to-do folder in `.dandori/config.json`, and Dandori offers to connect it. [Repo-declared folders →](docs/guide.md#repo-declared-folders)
 
 The [guide](docs/guide.md) covers everything; a short tour is in the panel: press **?** in the header.
 

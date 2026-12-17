@@ -6,9 +6,9 @@ const fail = (code, message, requestCode) => {
 }
 if (answer === 'ok') console.log(JSON.stringify({ ok: true, result: { pluginKey: args[3], name: args[4], result: { seen: args } } }))
 else if (answer === 'invalid')
-  fail('plugin_request_failed', 'local.todo-kanso answered todos.get with invalid_params: no to-do with ref ZZ-9', 'invalid_params')
+  fail('plugin_request_failed', 'local.dandori-dev answered todos.get with invalid_params: no to-do with ref ZZ-9', 'invalid_params')
 else if (answer === 'unknown')
-  fail('plugin_request_failed', 'local.todo-kanso answered todos.claim with unknown_method: no panel handler named todos.claim', 'unknown_method')
+  fail('plugin_request_failed', 'local.dandori-dev answered todos.claim with unknown_method: no panel handler named todos.claim', 'unknown_method')
 else if (answer === 'notloaded') fail('plugin_not_found', 'That is not a loaded development plugin.')
 else if (answer === 'installed') fail('invalid_argument', 'acme.dandori is an installed plugin; Installed plugins are refused.')
 else if (answer === 'refused') fail('invalid_argument', 'no')

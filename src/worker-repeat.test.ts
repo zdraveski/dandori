@@ -38,8 +38,8 @@ test('ticking by request or by move creates the next one once, with an address o
 })
 
 test('a file ticked and read back creates the next one once, and both files are written', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
-  const folder = `${dir}/web/.kanso/todos`
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const folder = `${dir}/web/.dandori/todos`
   await mkdir(folder, { recursive: true })
   await writeFile(`${folder}/rent.md`, '---\ntitle: Pay rent\nstatus: ready\ndue: 2027-01-05\nrepeat: monthly\n---\n')
   const listing = {

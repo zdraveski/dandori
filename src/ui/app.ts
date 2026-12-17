@@ -45,7 +45,7 @@ import { cleanCodeFolder, type CodeFolder } from '../codefolder'
 import { isDate } from '../due'
 import { repeatInput } from '../repeat'
 import { NOTES_SETTING } from '../notes'
-import { AGENTS, builderOf, chosenReviewer, isSeen, reviewerLine, seenAgents, suggestReviewer, type AgentChoice, type Sighting } from '../agent-choice'
+import { AGENTS, builderOf, chosenReviewer, isSeen, reachedAgent, reviewerLine, seenAgents, suggestReviewer, type AgentChoice, type Sighting } from '../agent-choice'
 import { askStands, retryPlan, retryStep, type RetryAction, type RetryPlan } from '../retry'
 import { fillReply } from '../reply-chips'
 import { NOTIFICATIONS_SETTING } from '../notify'
@@ -58,7 +58,7 @@ import { goneParts, parseViews, TODAY_VIEW, VIEWS_KEY, VIEWS_MAX, withoutGone, t
 import { oneAtATime, updatedFilters, viewInEffect, viewItems, viewNoteHtml, viewsMenuHtml, type ViewNote } from './views-view'
 import { emptyQueue, parseQueue, QUEUE_KEY, QUEUE_RESUME_KEY, QUEUE_RESUME_SETTING, type Queue } from '../queue-state'
 import { CLI_SETTING } from '../cli-setting'
-import { CONFIG_FILE } from '../offers'
+import { isConfigFile } from '../offers'
 import { convertBrief, setupBrief } from '../convert'
 import type { FolderSuggestion } from '../folders'
 import {
@@ -792,7 +792,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   /** The agents on every to-do's linked sessions, and on the past sessions the Link menu has listed (`recent`, once it was opened). */
   function agentsSeen(): string[] {
-    const sightings: Sighting[] = [...todos.flatMap((t) => t.sessions), ...(recent ?? []).map((r) => ({ agent: r.agent, at: r.updatedAt }))]
+    const sightings: Sighting[] = [...todos.flatMap((t) => t.sessions).filter(reachedAgent), ...(recent ?? []).map((r) => ({ agent: r.agent, at: r.updatedAt }))]
     return seenAgents(sightings)
   }
 
@@ -1272,7 +1272,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     return projects
       .filter((p) => isConnected(p) && (scope === 'all' || (kind === 'project' && p.name.toLowerCase() === name) || (kind === 'repo' && p.repo?.toLowerCase() === name)))
       // A config problem is reported under the project, not in the list's bar: its file is not in the to-do folder.
-      .flatMap((p) => (statuses[p.name.toLowerCase()]?.problems ?? []).filter((q) => q.file !== CONFIG_FILE).map((q) => ({ ...q, project: p.name })))
+      .flatMap((p) => (statuses[p.name.toLowerCase()]?.problems ?? []).filter((q) => !isConfigFile(q.file)).map((q) => ({ ...q, project: p.name })))
   }
 
   /** The time the report page was last drawn at: Copy takes the same day as the page shows. */

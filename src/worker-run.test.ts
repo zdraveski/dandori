@@ -565,7 +565,7 @@ test('a step deleted from its file, not read yet, gets no agent', async () => {
   await mount(THREE.map((t) => ({ ...t, project: 'web' })))
   worker!.host.respond('workspace.list', { workspaces: [{ ...row('wt1'), project: 'web', path: dir }], truncated: false })
   await worker!.request('projects.connect', { name: 'web' })
-  const folder = `${dir}/.kanso/todos`
+  const folder = `${dir}/.dandori/todos`
   const fileOf = async (id: string): Promise<string> => {
     for (const name of await readdir(folder)) if ((await readFile(`${folder}/${name}`, 'utf8')).includes(`id: ${id}\n`)) return `${folder}/${name}`
     return assert.fail(`no file for ${id}`)
@@ -581,9 +581,9 @@ test('a step deleted from its file, not read yet, gets no agent', async () => {
 test('a step taken out of its list file, not read yet, gets no agent', async () => {
   workerModule.folderPoll.ms = 60_000
   await mount([])
-  const file = `${dir}/.kanso/todos/todo-list.md`
-  await mkdir(`${dir}/.kanso/todos`, { recursive: true })
-  await writeFile(file, '---\nkanso: list\n---\n\n## Ready\n- [ ] WEB-11 Parent\n  - [ ] WEB-12 Step 1\n  - [ ] WEB-13 Step 2\n')
+  const file = `${dir}/.dandori/todos/todo-list.md`
+  await mkdir(`${dir}/.dandori/todos`, { recursive: true })
+  await writeFile(file, '---\ndandori: list\n---\n\n## Ready\n- [ ] WEB-11 Parent\n  - [ ] WEB-12 Step 1\n  - [ ] WEB-13 Step 2\n')
   worker!.host.respond('workspace.list', { workspaces: [{ ...row('wt1'), project: 'web', path: dir }], truncated: false })
   await worker!.request('todos.add', { text: 'Seed +web' })
   await worker!.request('projects.connect', { name: 'web' })

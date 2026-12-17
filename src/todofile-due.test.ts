@@ -4,7 +4,7 @@ import type { Todo } from './model'
 import { fileHash, mergeFiles, parseTodoFile, planWrites, serializeTodo, shouldWrite, textHash, unchangedFile, type Folders, type Synced } from './todofile'
 
 const T0 = Date.parse('2026-12-01T10:00:00.000Z')
-const DIR = '/r/.kanso/todos'
+const DIR = '/r/.dandori/todos'
 const PATH = `${DIR}/WEB-1.md`
 const folders: Folders = new Map([['web', { name: 'Web', root: '/r', dir: DIR }]])
 

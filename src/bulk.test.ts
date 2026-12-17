@@ -138,7 +138,7 @@ test('todos.bulk: done on a repeating to-do is stamped `at`, so the panel’s ne
 })
 
 test('todos.bulk: a .md file edited since `seen` leaves its to-do; our own writes of the files are no change', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   await mkdir(`${dir}/web`, { recursive: true })
   const listing = {
     workspaces: [{ id: 'wt1', kind: 'worktree', name: 'main', project: 'web', projectId: 'p1', path: `${dir}/web`, branch: 'main', hostId: 'local' }],
@@ -154,7 +154,7 @@ test('todos.bulk: a .md file edited since `seen` leaves its to-do; our own write
   await worker.request('todos.bulk', { ids: [ours.id], priority: 'low', seen: seenOf(ours), at })
   await worker.request('todos.refresh', { project: 'Web' })
   const seen = { ...seenOf(await byId(edited.id)), [ours.id]: [at] }
-  const folder = `${dir}/web/.kanso/todos`
+  const folder = `${dir}/web/.dandori/todos`
   const files = await Promise.all((await readdir(folder)).filter((f) => f.endsWith('.md')).map(async (f) => ({ path: `${folder}/${f}`, text: await readFile(`${folder}/${f}`, 'utf8') })))
   const file = files.find((f) => f.text.includes(edited.id))!
   await tick()
@@ -170,7 +170,7 @@ test('todos.bulk: a .md file that auto-reload read by itself since `seen` is lef
   const every = workerModule.folderPoll.ms
   workerModule.folderPoll.ms = 50
   try {
-    dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+    dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
     await mkdir(`${dir}/web`, { recursive: true })
     const listing = {
       workspaces: [{ id: 'wt1', kind: 'worktree', name: 'main', project: 'web', projectId: 'p1', path: `${dir}/web`, branch: 'main', hostId: 'local' }],
@@ -182,7 +182,7 @@ test('todos.bulk: a .md file that auto-reload read by itself since `seen` is lef
     const edited = await add('edited +Web')
     await worker.request('todos.refresh', { project: 'Web' })
     const seen = seenOf(await byId(edited.id))
-    const file = `${dir}/web/.kanso/todos/${edited.ref}.md`
+    const file = `${dir}/web/.dandori/todos/${edited.ref}.md`
     await writeFile(file, (await readFile(file, 'utf8')).replace(/^title: .*$/m, 'title: edited by hand'))
     for (let i = 0; i < 100 && (await byId(edited.id)).title !== 'edited by hand'; i++) await new Promise((r) => setTimeout(r, 50))
     assert.equal((await byId(edited.id)).title, 'edited by hand', 'auto-reload read the file')
@@ -234,7 +234,7 @@ test('todos.bulk: done creates each repeating to-do’s next one once and releas
 })
 
 test('todos.bulk: delete frees sub-issues and waits and removes the files, as a single delete does', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   await mkdir(`${dir}/web`, { recursive: true })
   const listing = {
     workspaces: [{ id: 'wt1', kind: 'worktree', name: 'main', project: 'web', projectId: 'p1', path: `${dir}/web`, branch: 'main', hostId: 'local' }],
@@ -248,7 +248,7 @@ test('todos.bulk: delete frees sub-issues and waits and removes the files, as a 
   const waiter = await add('waiter +Web')
   await worker.request('todos.update', { id: waiter.id, wait: { by: parent.id } })
   await worker.request('todos.refresh', { project: 'Web' })
-  const folder = `${dir}/web/.kanso/todos`
+  const folder = `${dir}/web/.dandori/todos`
   assert.equal((await readdir(folder)).filter((f) => f.endsWith('.md')).length, 3)
   await worker.request('todos.bulk', { ids: [parent.id], delete: true })
   // Files are written a moment after the save.

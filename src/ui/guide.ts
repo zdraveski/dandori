@@ -7,7 +7,7 @@ import { BOARD_ICON, COPY, copyButton, EXPAND_ICON, type Copied } from './view'
 /** A list file, as the Guide and the agent instructions show it. */
 export const LIST_EXAMPLE = [
   '---',
-  'kanso: list',
+  'dandori: list',
   '---',
   '',
   '## Doing',
@@ -52,7 +52,7 @@ title: What needs doing
 ---
 \`\`\`
 
-A folder may also hold list files: \`.md\` files whose front matter has \`kanso: list\`. Each checkbox line is a to-do:
+A folder may also hold list files: \`.md\` files whose front matter has \`dandori: list\`. Each checkbox line is a to-do:
 
 \`\`\`md
 ${LIST_EXAMPLE.join('\n')}
@@ -285,8 +285,8 @@ const CONTENT: readonly Content[] = [
         title: 'Suggested folders and repo settings',
         fold: true,
         items: [
-          'Dandori suggests folders that hold files with front matter, or are named like todos or tasks, plus a new folder for to-do files, `.kanso/todos`.',
-          'A repo can name its folder in a committed `.kanso/config.json`: `{ "todos": "agent/todos" }`. Open repos with it, or with the **Default folder** from Settings, are offered for connecting at the top of the list.',
+          'Dandori suggests folders that hold files with front matter, or are named like todos or tasks, plus a new folder for to-do files, `.dandori/todos`.',
+          'A repo can name its folder in a committed `.dandori/config.json`: `{ "todos": "agent/todos" }`. Open repos with it, or with the **Default folder** from Settings, are offered for connecting at the top of the list.',
           'The same file can set `prefix` (2–6 uppercase letters or digits, starting with a letter) and `project`, the project an offer creates. The prefix applies to new to-dos, in Settings › Projects too; existing ones keep their addresses.'
         ]
       },
@@ -295,7 +295,7 @@ const CONTENT: readonly Content[] = [
         fold: true,
         items: [
           'Files Dandori cannot read show under the project in Manage projects; **Send to agent** or **Copy brief** has an agent convert them.',
-          'A file with several tasks shows to convert. **Use as list** reads it as a list file; or an agent splits it, and the original stays: list its name in `.kansoignore` (the list of files Dandori skips) and Dandori stops reading it.',
+          'A file with several tasks shows to convert. **Use as list** reads it as a list file; or an agent splits it, and the original stays: list its name in `.dandoriignore` (the list of files Dandori skips) and Dandori stops reading it.',
           'A todo.txt in the folder or at the repo root shows under the project too; **Import** writes one file per task and leaves the original.',
           '**Let an agent set it up** has an agent find your existing lists and move them into the folder.'
         ]
@@ -306,7 +306,7 @@ const CONTENT: readonly Content[] = [
     id: 'lists',
     title: 'List files',
     nav: 'List files',
-    lead: 'Many small to-dos can share one file. Add `kanso: list` to its front matter and each checkbox line is a to-do:',
+    lead: 'Many small to-dos can share one file. Add `dandori: list` to its front matter and each checkbox line is a to-do:',
     code: LIST_EXAMPLE,
     groups: [
       {

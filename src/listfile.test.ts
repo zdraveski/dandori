@@ -1,10 +1,11 @@
 import { assert, test } from 'orca/testing'
 import { isListFile, itemHash, listItemFile, listPath, parseList, patchList, splitListPath, type ListItem, type ListTodo } from './listfile'
+import { LEGACY_LIST_KEY } from './legacy'
 import { parseTodoFile } from './todofile'
 
 const EXAMPLE = [
   '---',
-  'kanso: list',
+  'dandori: list',
   '---',
   '',
   '## Doing',
@@ -18,7 +19,7 @@ const EXAMPLE = [
   ''
 ].join('\n')
 
-const HEAD = ['---', 'kanso: list', '---', '']
+const HEAD = ['---', 'dandori: list', '---', '']
 const GEN2 = ['- [ ] GEN-2 Ship dark mode !high #ui acme/web#42 due:2026-12-20', '  Follow the system theme in every view.']
 const GEN5 = '  - [x] GEN-5 Theme tokens #ui'
 const GEN7 = '  - [ ] GEN-7 Details drawer !med @review'
@@ -45,9 +46,16 @@ const todo = (over: Partial<ListTodo>): ListTodo => ({
   ...over
 })
 
+test('the old front-matter key still makes a list file, in any case; other keys do not', () => {
+  assert.ok(isListFile('---\ndandori: list\n---\n- [ ] a\n'))
+  assert.ok(isListFile(`---\n${LEGACY_LIST_KEY}: list\n---\n- [ ] a\n`))
+  assert.ok(isListFile(`---\nTitle: x\n${LEGACY_LIST_KEY.toUpperCase()} : List\n---\n`))
+  assert.ok(!isListFile('---\nother: list\n---\n'))
+})
+
 test('the list example reads into items with their sections, tokens and sub-issues', () => {
   assert.ok(isListFile(EXAMPLE))
-  assert.ok(!isListFile('---\ntitle: Fix login\n---\n\nkanso: list\n'))
+  assert.ok(!isListFile('---\ntitle: Fix login\n---\n\ndandori: list\n'))
   const { items, errors } = parseList(EXAMPLE)
   assert.deepEqual(errors, [])
   assert.deepEqual(items, [
@@ -235,9 +243,9 @@ test('lines that look like to-dos but are malformed are errors with their line a
 })
 
 test('a front matter without its closing line: one error for the file, no items', () => {
-  assert.deepEqual(parseList('---\nkanso: list\n\n## Ready\n- [ ] GEN-1 Ship it\n'), {
+  assert.deepEqual(parseList('---\ndandori: list\n\n## Ready\n- [ ] GEN-1 Ship it\n'), {
     items: [],
-    errors: [{ line: 1, level: 'error', error: 'the front matter is not closed; add a `---` line after `kanso: list`' }]
+    errors: [{ line: 1, level: 'error', error: 'the front matter is not closed; add a `---` line after `dandori: list`' }]
   })
 })
 
@@ -451,7 +459,7 @@ test('an item keeps its parent when the parent lives elsewhere', () => {
       ['KS-3', 'KS-1', 0]
     ]
   )
-  // Kanso cleared the parent: the token goes.
+  // Dandori cleared the parent: the token goes.
   const cleared = patchList(moved, [{ kind: 'set', key: 'KS-2', todo: { ...item(moved, 'KS-2'), parent: null } }])
   assert.deepEqual(cleared.split('\n'), [...HEAD, '## Doing', '- [ ] KS-2 Parse', '', '## Ready', '- [ ] KS-4 Docs', '', '## Done', '- [x] KS-3 Patch ^KS-1', ''])
   // A parent not in this file is written as a token; a sub-issue given another parent leaves its nest.

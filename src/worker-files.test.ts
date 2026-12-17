@@ -136,14 +136,14 @@ test('nothing is pasted into an agent that waits for the user: Enter could answe
 })
 
 test('a connected project writes <REF>.md in its folder, Refresh reads edits and deletions back, and file names are kept', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
-  const todos = `${dir}/.kanso/todos`
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const todos = `${dir}/.dandori/todos`
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing(dir) } }) })
   const a = (await worker.request('todos.add', { text: 'Fix: login #auth +web' })) as Todo
   await worker.request('todos.add', { text: 'Second +web' })
   await worker.request('todos.add', { text: 'Not in a repo' })
   const connected = (await worker.request('projects.connect', { name: 'web' })) as { project: ProjectInfo; read: RefreshSummary; written: number }
-  assert.deepEqual([connected.project.repo, connected.project.folder, connected.project.sync?.state, connected.written], ['web', '.kanso/todos', 'ok', 2])
+  assert.deepEqual([connected.project.repo, connected.project.folder, connected.project.sync?.state, connected.written], ['web', '.dandori/todos', 'ok', 2])
   assert.deepEqual(connected.read, { added: 0, updated: 0, removed: 0, errors: [] })
   assert.deepEqual((await readdir(todos)).sort(), ['WEB-1.md', 'WEB-2.md'])
   const text = await readFile(`${todos}/WEB-1.md`, 'utf8')
@@ -166,7 +166,7 @@ test('a connected project writes <REF>.md in its folder, Refresh reads edits and
   const updated = list.find((t) => t.id === a.id)!
   assert.equal(updated.description, 'Repro steps')
   assert.equal(updated.notes, 'from the file')
-  // The agent's file keeps its name and its bytes until it changes in Kanso.
+  // The agent's file keeps its name and its bytes until it changes in Dandori.
   assert.deepEqual(await settledFiles(todos, ['WEB-1.md', 'idea.md']), ['WEB-1.md', 'idea.md'])
   assert.equal(await readFile(`${todos}/idea.md`, 'utf8'), '---\ntitle: From an agent\n---\n')
   const idea = list.find((t) => t.ref === 'WEB-3')!
@@ -179,8 +179,8 @@ test('a connected project writes <REF>.md in its folder, Refresh reads edits and
   assert.deepEqual(worker.refusals, [])
 })
 
-test('connecting never rewrites files already in the folder; a Kanso edit writes only that file', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+test('connecting never rewrites files already in the folder; a Dandori edit writes only that file', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   const docs = `${dir}/docs`
   await mkdir(docs, { recursive: true })
   const plain = '# Launch checklist\n\nBook the venue first.\n'
@@ -224,8 +224,8 @@ test('connecting never rewrites files already in the folder; a Kanso edit writes
 })
 
 test('a file edited outside is read before its to-do is written: its edits stay and its status wins', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
-  const todos = `${dir}/.kanso/todos`
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const todos = `${dir}/.dandori/todos`
   worker = await mountWorker(workerModule, {
     host: mockHost({ results: { 'workspace.list': listing(dir), 'agent.launch': { terminalId: 'term_1' } } })
   })
@@ -287,8 +287,8 @@ test('a file edited outside is read before its to-do is written: its edits stay 
   assert.deepEqual(worker.refusals, [])
 })
 
-test('an outside edit and a Kanso edit of another field are both kept; the same field keeps the file and a conflict', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+test('an outside edit and a Dandori edit of another field are both kept; the same field keeps the file and a conflict', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing(dir) } }) })
   const a = (await worker.request('todos.add', { text: 'Fix login +web' })) as Todo
   await worker.request('projects.connect', { name: 'web' })
@@ -306,7 +306,7 @@ test('an outside edit and a Kanso edit of another field are both kept; the same 
   await until(async () => (await readFile(file, 'utf8')).includes('priority: low'), 'the priority is written over the read file')
   const text = await readFile(file, 'utf8')
   assert.match(text, /^title: Fix login on Safari$/m, 'the outside title stays')
-  assert.match(text, /^priority: low$/m, 'the Kanso priority is written')
+  assert.match(text, /^priority: low$/m, 'the Dandori priority is written')
   assert.deepEqual(conflicts(), {}, 'the file did not change the priority: no conflict')
   const todo = (await worker.request('todos.get', { id: a.id })) as Todo
   assert.deepEqual([todo.title, todo.priority], ['Fix login on Safari', 'low'])
@@ -320,8 +320,8 @@ test('an outside edit and a Kanso edit of another field are both kept; the same 
 })
 
 test('a file renamed outside is not recreated by a write; its to-do follows the new name', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
-  const todos = `${dir}/.kanso/todos`
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const todos = `${dir}/.dandori/todos`
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing(dir) } }) })
   const a = (await worker.request('todos.add', { text: 'Fix login +web' })) as Todo
   await worker.request('projects.connect', { name: 'web' })
@@ -338,7 +338,7 @@ test('a file renamed outside is not recreated by a write; its to-do follows the 
 })
 
 test('an outside rewrite without priority or dates keeps the Dandori edit and the body', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing(dir) } }) })
   const a = (await worker.request('todos.add', { text: 'Fix login +web' })) as Todo
   await worker.request('projects.connect', { name: 'web' })
@@ -347,10 +347,10 @@ test('an outside rewrite without priority or dates keeps the Dandori edit and th
   // The agent rewrites the file: no priority line, no dates, a new body.
   await writeFile(file, `---\nid: ${a.id}\nref: ${a.ref}\ntitle: Fix login\nstatus: doing\n---\n\nAgent edit 2\n`)
   await worker.request('todos.update', { id: a.id, priority: 'low' })
-  await until(async () => (await readFile(file, 'utf8')).includes('priority: low'), 'the Kanso priority is written over the read file')
+  await until(async () => (await readFile(file, 'utf8')).includes('priority: low'), 'the Dandori priority is written over the read file')
   await wait(700)
   const text = await readFile(file, 'utf8')
-  assert.match(text, /^priority: low$/m, 'the file did not change the priority: Kanso keeps its own')
+  assert.match(text, /^priority: low$/m, 'the file did not change the priority: Dandori keeps its own')
   assert.match(text, /Agent edit 2/)
   assert.equal(/1970-01-01/.test(text), false, 'never the epoch')
   assert.match(text, /^## Notes$/m, 'the heading is written even with empty notes')
@@ -359,20 +359,20 @@ test('an outside rewrite without priority or dates keeps the Dandori edit and th
   assert.ok(todo.createdAt > 0)
 })
 
-test('reading a file without created keeps Kanso’s creation date and writes no epoch date', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
-  const todos = `${dir}/.kanso/todos`
+test('reading a file without created keeps Dandori’s creation date and writes no epoch date', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const todos = `${dir}/.dandori/todos`
   await mkdir(todos, { recursive: true })
   await writeFile(`${todos}/WEB-1.md`, '---\nref: WEB-1\ntitle: Fix login\nstatus: doing\n---\n\nBody from the agent\n')
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing(dir) } }) })
   await worker.request('projects.add', { name: 'web' })
   await worker.request('projects.connect', { name: 'web' })
   const [read] = (await worker.request('todos.list')) as Todo[]
-  assert.ok(read.createdAt > 0, 'reading a file without created gives the to-do Kanso’s creation date')
-  // An outside edit, then a Kanso one: the merge reads the file first and writes once.
+  assert.ok(read.createdAt > 0, 'reading a file without created gives the to-do Dandori’s creation date')
+  // An outside edit, then a Dandori one: the merge reads the file first and writes once.
   await writeFile(`${todos}/WEB-1.md`, `---\nid: ${read.id}\nref: WEB-1\ntitle: Fix login\nstatus: doing\n---\n\nBody from the agent, longer.\n`)
   await worker.request('todos.update', { id: read.id, title: 'Fix login on Safari' })
-  await until(async () => (await readFile(`${todos}/WEB-1.md`, 'utf8')).includes('title: Fix login on Safari'), 'the Kanso title is written over the read file')
+  await until(async () => (await readFile(`${todos}/WEB-1.md`, 'utf8')).includes('title: Fix login on Safari'), 'the Dandori title is written over the read file')
   const text = await readFile(`${todos}/WEB-1.md`, 'utf8')
   assert.equal(/1970-01-01/.test(text), false, 'a file without created is not given the epoch')
   assert.match(text, /^created: \d{4}-\d{2}-\d{2}/m)
@@ -382,8 +382,8 @@ test('reading a file without created keeps Kanso’s creation date and writes no
   assert.ok(after.createdAt > 0)
 })
 
-test('a Kanso edit pending when the folder is read again survives the read', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+test('a Dandori edit pending when the folder is read again survives the read', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing(dir) } }) })
   const a = (await worker.request('todos.add', { text: 'Fix login +web' })) as Todo
   await worker.request('projects.connect', { name: 'web' })
@@ -396,10 +396,10 @@ test('a Kanso edit pending when the folder is read again survives the read', asy
   await worker.request('todos.update', { id: a.id, priority: 'low' })
   // Refresh reads the folder before the debounced write: the read must not drop the pending edit.
   await worker.request('todos.refresh')
-  await until(async () => (await readFile(file, 'utf8')).includes('priority: low'), 'the Kanso priority is written after the read')
+  await until(async () => (await readFile(file, 'utf8')).includes('priority: low'), 'the Dandori priority is written after the read')
   const text = await readFile(file, 'utf8')
   assert.match(text, /^title: Fix login on Safari$/m, 'the outside title stays')
-  assert.match(text, /^priority: low$/m, 'the Kanso edit survives the read')
+  assert.match(text, /^priority: low$/m, 'the Dandori edit survives the read')
   assert.deepEqual(conflicts(), {})
   const todo = (await worker.request('todos.get', { id: a.id })) as Todo
   assert.deepEqual([todo.title, todo.priority], ['Fix login on Safari', 'low'])
@@ -407,8 +407,8 @@ test('a Kanso edit pending when the folder is read again survives the read', asy
 
 /** A connected `web` with three to-dos in files, and a wait for the write pass to leave just `want`. */
 async function threeFiles(others: string[] = []) {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
-  const folder = `${dir}/.kanso/todos`
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const folder = `${dir}/.dandori/todos`
   // `others`: more repositories open in Orca, each a folder of that name below `dir`.
   const workspaces = [...listing(dir).workspaces, ...others.flatMap((name) => listing(`${dir}/${name}`, name).workspaces)]
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': { workspaces, truncated: false } } }) })
@@ -503,21 +503,21 @@ test('deleting the kept file of a moved to-do never removes the to-do', async ()
   assert.equal(((await host.request('todos.get', { id: one.id })) as Todo).project, 'web')
 })
 
-test('board.open opens the large view on an empty .kanso/To-dos of the focused workspace, kept out of git and reused', async () => {
-  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+test('board.open opens the large view on an empty .dandori/To-dos of the focused workspace, kept out of git and reused', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   let context: unknown = { workspaceId: 'wt1', branch: 'main', displayName: 'web', terminals: [] }
   worker = await mountWorker(workerModule, {
     host: mockHost({ results: { 'workspace.list': listing(dir), 'workspace.readContext': () => context, 'editor.open': { opened: true } } })
   })
   assert.deepEqual(await worker.request('board.open'), { opened: true })
-  assert.deepEqual(worker.host.callsOf('editor.open'), [{ workspaceId: 'wt1', path: '.kanso/To-dos' }])
-  assert.equal(await readFile(`${dir}/.kanso/To-dos`, 'utf8'), '')
-  assert.match(await readFile(`${dir}/.kanso/.gitignore`, 'utf8'), /\nTo-dos\n\.gitignore\n$/)
+  assert.deepEqual(worker.host.callsOf('editor.open'), [{ workspaceId: 'wt1', path: '.dandori/To-dos' }])
+  assert.equal(await readFile(`${dir}/.dandori/To-dos`, 'utf8'), '')
+  assert.match(await readFile(`${dir}/.dandori/.gitignore`, 'utf8'), /\nTo-dos\n\.gitignore\n$/)
 
-  await writeFile(`${dir}/.kanso/.gitignore`, 'mine\n')
+  await writeFile(`${dir}/.dandori/.gitignore`, 'mine\n')
   await worker.request('board.open')
-  assert.equal(await readFile(`${dir}/.kanso/.gitignore`, 'utf8'), 'mine\n', 'an existing file is never overwritten')
-  assert.deepEqual((await readdir(`${dir}/.kanso`)).sort(), ['.gitignore', 'To-dos'])
+  assert.equal(await readFile(`${dir}/.dandori/.gitignore`, 'utf8'), 'mine\n', 'an existing file is never overwritten')
+  assert.deepEqual((await readdir(`${dir}/.dandori`)).sort(), ['.gitignore', 'To-dos'])
   assert.equal(worker.host.callsOf('editor.open').length, 2)
 
   context = null
@@ -558,13 +558,13 @@ test('relinking to a repository that holds the edited file of a moved to-do keep
   const { folder, added: [one], edit, host } = await threeFiles(['web2'])
   const edited = await edit('WEB-1.md', 'typed in an editor')
   const other = `${dir}/web2`
-  await mkdir(`${other}/.kanso/todos`, { recursive: true })
-  await writeFile(`${other}/.kanso/todos/WEB-1.md`, edited)
+  await mkdir(`${other}/.dandori/todos`, { recursive: true })
+  await writeFile(`${other}/.dandori/todos/WEB-1.md`, edited)
   await host.request('todos.update', { id: one.id, project: null })
   await host.request('projects.update', { name: 'web', repo: 'web2' })
   await host.request('todos.add', { text: 'Signal +web' })
-  await settledFiles(`${other}/.kanso/todos`, ['WEB-1.md', 'WEB-2.md', 'WEB-3.md', 'WEB-4.md'])
-  assert.equal(await readFile(`${other}/.kanso/todos/WEB-1.md`, 'utf8'), edited)
+  await settledFiles(`${other}/.dandori/todos`, ['WEB-1.md', 'WEB-2.md', 'WEB-3.md', 'WEB-4.md'])
+  assert.equal(await readFile(`${other}/.dandori/todos/WEB-1.md`, 'utf8'), edited)
   assert.equal(await readFile(`${folder}/WEB-1.md`, 'utf8'), edited)
 })
 
@@ -713,12 +713,12 @@ test('an older file read at connect has its text saved, then matches its to-do',
   assert.match(await readFile(`${folder}/WEB-1.md`, 'utf8'), /priority: high/)
 })
 
-test('a file `.kansoignore` lists is never written over by a new to-do of its name', async () => {
+test('a file `.dandoriignore` lists is never written over by a new to-do of its name', async () => {
   const { folder, host } = await threeFiles()
-  await writeFile(`${folder}/.kansoignore`, 'WEB-4.md\n')
+  await writeFile(`${folder}/.dandoriignore`, 'WEB-4.md\n')
   await writeFile(`${folder}/WEB-4.md`, 'my own notes\n')
   await host.request('todos.add', { text: 'Four +web' })
-  const files = await settledFiles(folder, ['.kansoignore', 'WEB-1.md', 'WEB-2.md', 'WEB-3.md', 'WEB-4-2.md', 'WEB-4.md'])
+  const files = await settledFiles(folder, ['.dandoriignore', 'WEB-1.md', 'WEB-2.md', 'WEB-3.md', 'WEB-4-2.md', 'WEB-4.md'])
   assert.ok(files.includes('WEB-4-2.md'), files.join(', '))
   assert.equal(await readFile(`${folder}/WEB-4.md`, 'utf8'), 'my own notes\n')
 })

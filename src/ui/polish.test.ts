@@ -12,12 +12,12 @@ test('the edit, unlink, copy and promote icons show faintly at rest, not only on
   }
 })
 
-test('the Guide says what .kansoignore and .kanso/todos hold', () => {
+test('the Guide says what .dandoriignore and .dandori/todos hold', () => {
   const text = GUIDE_SECTIONS.flatMap((s) => s.items)
-  const ignore = text.filter((t) => t.includes('`.kansoignore`'))
+  const ignore = text.filter((t) => t.includes('`.dandoriignore`'))
   assert.ok(ignore.length > 0)
-  for (const t of ignore) assert.match(t, /`\.kansoignore` \(the list of files Dandori skips\)/)
-  for (const t of text.filter((s) => s.includes('`.kanso/todos`'))) assert.match(t, /new folder for to-do files, `\.kanso\/todos`/)
+  for (const t of ignore) assert.match(t, /`\.dandoriignore` \(the list of files Dandori skips\)/)
+  for (const t of text.filter((s) => s.includes('`.dandori/todos`'))) assert.match(t, /new folder for to-do files, `\.dandori\/todos`/)
 })
 
 test('a row hides the unset-priority dash at rest only where there is hover, and shows it on hover, focus and open', async () => {

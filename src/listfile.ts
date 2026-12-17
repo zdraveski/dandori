@@ -1,18 +1,20 @@
 // List files, pure side: many to-dos as one checklist file, read into items and patched line by line.
 import { LINKS_MAX, normalizeLink, parseQuickAdd, REF_PATTERN, STATUSES, type Priority, type Status } from './model'
+import { LEGACY_LIST_KEY } from './legacy'
 import { serializeTodo } from './todofile'
 
-/** The front-matter line that makes a file a list. */
-export const LIST_MARKER = 'kanso: list'
+/** The front-matter line that makes a file a list; the old key still does. */
+const LIST_LINE = new RegExp(`^(dandori|${LEGACY_LIST_KEY})\\s*:\\s*list$`, 'i')
+export const LIST_MARKER = 'dandori: list'
 
-/** Whether the file's leading front matter holds the `kanso: list` line. */
+/** Whether the file's leading front matter holds the `dandori: list` line (or its old key). */
 export function isListFile(text: string): boolean {
   const lines = text.split('\n')
   if (lines[0]?.trim() !== '---') return false
   for (let i = 1; i < lines.length; i++) {
     const l = lines[i].trim()
     if (l === '---') return false
-    if (/^kanso\s*:\s*list$/i.test(l)) return true
+    if (LIST_LINE.test(l)) return true
   }
   return false
 }
@@ -294,7 +296,7 @@ function read(text: string): Doc {
   if (opened && close === -1) {
     // Without its closing line, no line of the file is read.
     for (const node of doc.nodes) node.valid = false
-    doc.problems = [{ line: 1, level: 'error', error: 'the front matter is not closed; add a `---` line after `kanso: list`' }]
+    doc.problems = [{ line: 1, level: 'error', error: 'the front matter is not closed; add a `---` line after `dandori: list`' }]
     return doc
   }
   const seen = new Set<string>()

@@ -76,7 +76,7 @@ test('a to-do held in a list file gets its items indented past the sub-issue col
 /** Writes to-do K-1 with `description` into a list file, as a top item or a sub-issue, and reads the file back. */
 const listTrip = (description: string, depth: 0 | 1) => {
   const todo: ListTodo = { ref: 'K-1', title: 'Fix login', status: 'ready', priority: null, tags: [], links: [], extra: '', description, notes: 'keep', parent: depth ? 'K-9' : null, done: null }
-  const head = `---\nkanso: list\n---\n\n${depth ? '- [ ] K-9 Parent\n  - [ ] K-1 Fix login\n' : '- [ ] K-1 Fix login\n'}`
+  const head = `---\ndandori: list\n---\n\n${depth ? '- [ ] K-9 Parent\n  - [ ] K-1 Fix login\n' : '- [ ] K-1 Fix login\n'}`
   const { items, errors } = parseList(patchList(head, [{ kind: 'set', key: 'K-1', todo }]))
   const item = items.find((i) => i.ref === 'K-1')!
   return { errors, count: items.length, description: item.description, notes: item.notes }

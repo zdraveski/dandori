@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "dandori",
   "name": "Dandori",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "Mission Control for Agent To-Dos. A to-do list and kanban board for Orca, with projects, labels, priorities, markdown notes and tasks you can hand to your coding agents.",
   "icon": "images/icon.png",
   "author": {
@@ -52,30 +52,30 @@
     ],
     "commands": [
       {
-        "id": "kanso.toggleSidebar",
+        "id": "dandori.toggleSidebar",
         "title": "Dandori: Toggle sidebar",
         "action": "sidebar.right.toggle"
       },
       {
-        "id": "kanso.refresh",
+        "id": "dandori.refresh",
         "title": "Dandori: Reload to-dos from connected folders"
       },
       {
-        "id": "kanso.needsYou",
+        "id": "dandori.needsYou",
         "title": "Dandori: Go to the agent that needs you"
       },
       {
-        "id": "kanso.startQueue",
+        "id": "dandori.startQueue",
         "title": "Dandori: Start the queue"
       }
     ],
     "keybindings": [
       {
-        "command": "kanso.needsYou",
+        "command": "dandori.needsYou",
         "key": "Mod+Shift+X"
       },
       {
-        "command": "kanso.refresh",
+        "command": "dandori.refresh",
         "key": "Mod+Shift+P"
       }
     ],
@@ -85,7 +85,7 @@
         "text": "To-dos",
         "icon": "check",
         "tooltip": "Open to-dos",
-        "command": "kanso.toggleSidebar"
+        "command": "dandori.toggleSidebar"
       }
     ],
     "events": [

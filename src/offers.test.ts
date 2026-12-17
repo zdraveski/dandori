@@ -1,9 +1,16 @@
 import { assert, test } from 'orca/testing'
-import { decideOffers, declaredFolder, offerProject, parseConfig, parseDefaultFolder, parseDismissed, type RepoFolder } from './offers'
+import { LEGACY_CONFIG_FILE } from './legacy'
+import { decideOffers, declaredFolder, isConfigFile, offerProject, parseConfig, parseDefaultFolder, parseDismissed, type RepoFolder } from './offers'
 import type { Project } from './projects'
 
 const project = (name: string, repo: string | null = null, folder: string | null = null): Project => ({ name, color: 'blue', repo, folder, createdAt: 0 })
 const repo = (name: string, folder: string, source: RepoFolder['source'] = 'config', exists = true): RepoFolder => ({ repo: name, folder, source, exists })
+
+test('config: a problem names the file it was read from', () => {
+  assert.deepEqual(parseConfig('{ ', LEGACY_CONFIG_FILE), { error: `${LEGACY_CONFIG_FILE} is not valid JSON` })
+  assert.deepEqual(parseConfig('{ '), { error: '.dandori/config.json is not valid JSON' })
+  assert.ok(isConfigFile(LEGACY_CONFIG_FILE) && isConfigFile('.dandori/config.json') && !isConfigFile('todo.md'))
+})
 
 test('config: a folder by cleanFolder rules, none when unnamed, and a reason for bad JSON or a bad folder', () => {
   assert.deepEqual(parseConfig('{ "todos": "./agent\\\\todos/" }'), { todos: 'agent/todos' })

@@ -28,7 +28,7 @@ const refsOf = (todos: Todo[]): Record<string, string> => Object.fromEntries(tod
 
 test('prefixes come from the project name: initials of several words, else its first letters', () => {
   assert.equal(prefixCandidates('web')[0], 'WEB')
-  assert.equal(prefixCandidates('todo-kanso')[0], 'TK')
+  assert.equal(prefixCandidates('todo-dandori')[0], 'TD')
   assert.equal(prefixCandidates('myCoolApp')[0], 'MCA')
   assert.equal(prefixCandidates('Café')[0], 'CAF')
   assert.equal(prefixCandidates('x')[0], 'X2')
