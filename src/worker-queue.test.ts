@@ -314,6 +314,26 @@ test('a held tick whose save never comes lets go after a while', async () => {
   await until(() => creates() === 1, 'the start once the hold ran out')
 })
 
+test('the late release of a hold that ran out does not free a newer hold of the same to-do', async () => {
+  refuse = false
+  agents = {}
+  workerModule.runTiming.tickHoldMs = 600
+  await mount()
+  const [a] = await addTodos('One')
+  await worker!.request('queue.add', { id: a.id, agent: 'claude' })
+  await worker!.request('runs.ticking', { ids: [a.id] })
+  await pause(650)
+  await worker!.request('runs.ticking', { ids: [a.id] })
+  // The first tick's release comes late: it closes the hold that ran out, not the newer one.
+  await worker!.request('runs.unticked', { ids: [a.id] })
+  await worker!.request('queue.start', {})
+  await pause(100)
+  assert.equal(creates(), 0, 'the newer hold is still there')
+  await worker!.request('runs.unticked', { ids: [a.id] })
+  await worker!.request('queue.start', {})
+  await until(() => creates() === 1, 'the start once the newer hold is released')
+})
+
 test('deleting the blocker starts nothing', async () => {
   const [a] = await waiting()
   await worker!.request('todos.bulk', { ids: [a.id], delete: true })

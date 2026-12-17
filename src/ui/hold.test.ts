@@ -73,6 +73,19 @@ test('a drag, a scroll or a lost release lets the region go; another button hold
   assert.equal(press.holds(region), false)
 })
 
+test('a modifier key alone does not let go of a press; another key does', () => {
+  for (const [key, redrawn] of [['Shift', 0], ['Control', 0], ['Alt', 0], ['Meta', 0], ['a', 1], ['Escape', 1]] as const) {
+    const p = page()
+    let redraws = 0
+    const press = startPress(p.on, () => redraws++, p.later)
+    p.fire('pointerdown', { button: 0, target: pressed })
+    press.holds(region)
+    p.fire('keydown', { key })
+    p.run()
+    assert.equal(redraws, redrawn, key)
+  }
+})
+
 test('a hidden page or an outside release lets the region go', () => {
   for (const by of ['visibilitychange', 'release'] as const) {
     const p = page()

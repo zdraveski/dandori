@@ -11,6 +11,8 @@ import { copyText } from './clipboard'
 import { flashCopied as flashCopiedButton } from './copyflash'
 import { attachDividerDrag } from './divider-drag'
 import { esc } from './html'
+import { agentContext } from './agent-context'
+import { NOTE_IDEAS_KEY, parseNoteIdeas, withoutNoteIdea, withSummary, type NoteAction, type NoteIdea, type NoteIdeas } from '../note-agent'
 import { continueList, lineBox, lineEndOffset } from './markdown'
 import { notesFold, notesHeadHtml, notesListHtml, notesToggleTitle, noteViewHtml, splitAria, undoHtml } from './notes-view'
 import { COPIED } from './view'
@@ -99,6 +101,11 @@ export function startNotes(): NotesNav {
     pendingPins.delete(id)
   }
   let notes: Note[] = []
+  /** What Notes with agent returned, by note id; `asking`: the request that is out. */
+  let ideas: NoteIdeas = {}
+  let asking: { id: string; action: NoteAction } | null = null
+  /** Results being added right now, so a second click on one adds nothing twice. */
+  const adding = new Set<string>()
   let ui: NotesUi = parseNotesUi(null)
   let enabled = true
   let history: History = startHistory()
@@ -145,7 +152,8 @@ export function startNotes(): NotesNav {
 
   function saveUi(patch: Partial<NotesUi>): void {
     ui = { ...ui, ...patch }
-    void orca.storage.set(NOTES_UI_KEY, ui)
+    // A view preference: a refused save (host rate limit) is dropped, never left as an uncaught rejection.
+    orca.storage.set(NOTES_UI_KEY, ui).catch(() => undefined)
   }
 
   /** `announced`: the words were spoken elsewhere already, so the toast is seen only (hidden from screen readers). */
@@ -351,7 +359,7 @@ export function startNotes(): NotesNav {
     // No notes left to search: the box is empty again for the next one.
     if (searchOutdated({ loaded, count: shown().length, query })) clearSearch()
     const note = current()
-    if (note) body.innerHTML = noteViewHtml(note, Date.now())
+    if (note) body.innerHTML = noteViewHtml(note, Date.now(), agentContext.get() ? { busy: asking?.id === note.id ? asking.action : null, ideas: ideas[note.id] ?? [] } : null)
     else {
       const list = visibleNotes()
       listed = list.length
@@ -799,6 +807,47 @@ export function startNotes(): NotesNav {
       case 'collapse':
         fold(!ui.collapsed)
         break
+      case 'agent-todos':
+      case 'agent-summary': {
+        const context = agentContext.get()
+        if (!note || !context || asking || action?.getAttribute('aria-disabled') === 'true') break
+        const kind: NoteAction = name === 'agent-todos' ? 'todos' : 'summary'
+        asking = { id: note.id, action: kind }
+        render()
+        void run(orca.plugin.request('notes.agent', { id: note.id, action: kind, ...context }))
+          .then((started) => {
+            if (started) say('<span class="notes-undo-text">An agent is reading the note.</span>', 4000)
+          })
+          .finally(() => {
+            asking = null
+            render()
+          })
+        break
+      }
+      case 'idea-add':
+      case 'idea-dismiss': {
+        const { id, kind, text } = action?.dataset ?? {}
+        const target = notes.find((n) => n.id === id)
+        if (!target || !text || (kind !== 'todo' && kind !== 'summary')) break
+        const idea: NoteIdea = { kind, text }
+        const gone = (): void => {
+          ideas = withoutNoteIdea(ideas, target.id, idea)
+          render()
+          void run(orca.plugin.request('notes.idea.dismiss', { id: target.id, kind, text }))
+        }
+        if (name === 'idea-dismiss') gone()
+        else {
+          const held = `${target.id}\n${kind}\n${text}`
+          if (adding.has(held)) break
+          adding.add(held)
+          void run(kind === 'todo' ? orca.plugin.request('todos.add', { text }) : orca.plugin.request('notes.update', { id: target.id, body: withSummary(target.body, text) }))
+            .then((added) => {
+              if (added) gone()
+            })
+            .finally(() => adding.delete(held))
+        }
+        break
+      }
       case 'new':
         void add('', null, true)
         break
@@ -1023,14 +1072,22 @@ export function startNotes(): NotesNav {
       () => undefined
     )
 
+  agentContext.changed = () => render()
   orca.storage.onDidChange(({ key }) => {
     if (key === NOTES_KEY) reloadNotes()
+    if (key === NOTE_IDEAS_KEY) void loadIdeas().catch(() => undefined)
   })
   orca.settings.onDidChange(({ key }) => {
     if (key === NOTES_SETTING) void readSetting()
   })
 
+  async function loadIdeas(): Promise<void> {
+    ideas = parseNoteIdeas(await orca.storage.get(NOTE_IDEAS_KEY))
+    render()
+  }
+
   void (async () => {
+    void loadIdeas().catch(() => undefined)
     ui = parseNotesUi(await orca.storage.get(NOTES_UI_KEY))
     // The note open last time opens again, with the bars one step back.
     if (ui.selected) history = push(history, { kind: 'details', id: ui.selected })

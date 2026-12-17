@@ -1,0 +1,88 @@
+// Notes with agent: an agent turns a note into to-dos, or summarises it; nothing is added or changed until you accept each result.
+// Pure: the worker keeps the results in storage, the Notes pane shows them with Add and Dismiss. An agent changes no file and no note.
+import type { Note } from './notes'
+
+export const NOTE_IDEAS_KEY = 'notes.ideas'
+/** At most this many notes hold results, this many to-dos for one note, and this many characters in a to-do or a summary. */
+export const NOTE_IDEAS_NOTES_MAX = 50
+export const NOTE_TODOS_MAX = 20
+export const NOTE_TODO_CHARS = 200
+export const NOTE_SUMMARY_CHARS = 600
+/** The most of a note's text an agent is handed; a longer note is cut, and the prompt says so. */
+export const NOTE_PROMPT_CHARS = 3000
+
+export type NoteAction = 'todos' | 'summary'
+export type NoteIdea = { kind: 'todo' | 'summary'; text: string }
+export type NoteIdeas = Record<string, NoteIdea[]>
+
+const clean = (text: string, max: number): string => text.replace(/\s+/g, ' ').trim().slice(0, max).trim()
+
+/** The result in a `todo` or `summary` line's text, or null when it is empty. */
+export function parseNoteIdea(kind: 'todo' | 'summary', text: string): NoteIdea | null {
+  const said = clean(text, kind === 'todo' ? NOTE_TODO_CHARS : NOTE_SUMMARY_CHARS)
+  return said ? { kind, text: said } : null
+}
+
+export const parseNoteIdeas = (value: unknown): NoteIdeas => {
+  const out: NoteIdeas = {}
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return out
+  for (const [id, list] of Object.entries(value)) {
+    if (!Array.isArray(list)) continue
+    const kept = list.filter((i): i is NoteIdea => typeof i === 'object' && i !== null && (i.kind === 'todo' || i.kind === 'summary') && typeof i.text === 'string' && i.text.trim() !== '')
+    if (kept.length) out[id] = kept.map((i) => ({ kind: i.kind, text: i.text }))
+  }
+  return out
+}
+
+const same = (a: NoteIdea, b: NoteIdea): boolean => a.kind === b.kind && a.text.toLowerCase() === b.text.toLowerCase()
+
+/** `all` with `add` kept for the note: a new summary replaces the old one, a to-do that is already there is not repeated, and the first NOTE_TODOS_MAX to-dos stay. */
+export function withNoteIdea(all: NoteIdeas, noteId: string, add: NoteIdea): NoteIdeas {
+  const old = all[noteId] ?? []
+  if (old.some((i) => same(i, add))) return all
+  if (add.kind === 'todo' && old.filter((i) => i.kind === 'todo').length >= NOTE_TODOS_MAX) return all
+  const next = { ...all, [noteId]: [...old.filter((i) => add.kind === 'todo' || i.kind !== 'summary'), add] }
+  const ids = Object.keys(next)
+  for (const id of ids.slice(0, Math.max(0, ids.length - NOTE_IDEAS_NOTES_MAX))) delete next[id]
+  return next
+}
+
+/** The results without `gone`: after Add or Dismiss. */
+export function withoutNoteIdea(all: NoteIdeas, noteId: string, gone: NoteIdea): NoteIdeas {
+  const rest = (all[noteId] ?? []).filter((i) => !same(i, gone))
+  const next = { ...all }
+  if (rest.length) next[noteId] = rest
+  else delete next[noteId]
+  return next
+}
+
+/** The note's text with the summary under its first line, as Add puts it in: that line is the title a note without a heading takes, so it stays. */
+export function withSummary(body: string, summary: string): string {
+  const quote = `> **Summary:** ${summary}`
+  const lines = body.split('\n')
+  const first = lines.findIndex((l) => l.trim() !== '')
+  if (first < 0) return quote
+  const rest = lines.slice(first + 1).join('\n').replace(/^\n+/, '')
+  return `${lines.slice(0, first + 1).join('\n')}\n\n${quote}${rest ? `\n\n${rest}` : ''}`
+}
+
+/** What an agent asked to work on a note is told, with the line that adds one result. */
+export function noteFooter(action: NoteAction, noteId: string, inbox: string): string {
+  const what =
+    action === 'todos'
+      ? 'Turn this note into to-dos: one short, concrete action each, at most 20, no duplicates. Skip what is not an action.'
+      : 'Summarise this note in one or two plain sentences.'
+  const kind = action === 'todos' ? 'todo' : 'summary'
+  return [
+    `${what} Change no files and no note. Do not report anything done or stuck.`,
+    action === 'todos' ? 'Report each to-do with one command, plain, no single quotes inside:' : 'Report the summary with one command, plain, no single quotes inside, on one line:',
+    `echo '${kind} ${noteId} ${action === 'todos' ? 'Write the release notes' : 'The plan in two sentences'}' >> "${inbox}"`
+  ].join('\n')
+}
+
+export function notePrompt(action: NoteAction, note: Pick<Note, 'title' | 'body'>, footer: string): string {
+  const cut = note.body.length > NOTE_PROMPT_CHARS
+  const text = cut ? `${note.body.slice(0, NOTE_PROMPT_CHARS)}\n(The note goes on; this is its first ${NOTE_PROMPT_CHARS} characters.)` : note.body
+  const head = action === 'todos' ? 'Turn this Dandori note into to-dos; do not do them.' : 'Summarise this Dandori note; do not act on it.'
+  return `${head}\n\nNote: ${note.title}\n\n${text}\n\n${footer}`
+}

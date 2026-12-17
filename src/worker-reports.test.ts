@@ -579,3 +579,100 @@ test('Flesh is refused with reports off and in a workspace that cannot report ba
   await assert.rejects(flesh(), /Agent reports/)
   assert.equal(worker.host.callsOf('agent.launch').length, 0)
 })
+
+const autoSession = (agent: string, at: number) => ({ workspaceId: 'wt1', workspace: 'feat', branch: 'feat', agent, terminalId: null, sessionId: `s-${agent}`, state: 'working' as const, at, startedAt: at })
+
+test('Review by another agent: a done report starts a different agent in the builder’s workspace, only while the setting is on, and a finding reopens it', async () => {
+  for (const on of [false, true]) {
+    const inbox = await home()
+    workerModule.reportInbox.ms = 20
+    const todos = [stored({ sessions: [autoSession('codex', 5)] }), stored({ id: 'b2', ref: 'K-2', title: 'Other', sessions: [autoSession('claude', 9)] })]
+    worker = await mountWorker(workerModule, { host: splitHost({ settings: { ...ON, 'reports.autoReview': on }, storage: { todos, ...SENT } }) })
+    await writeFile(inbox, 'done K-1 all there\n')
+    assert.ok(await until(async () => (await listed()).find((t) => t.id === 'a1')?.status === 'done'))
+    if (on) assert.ok(await until(() => worker!.host.callsOf('agent.launch').length === 1), 'a review was started')
+    else await new Promise((resolve) => setTimeout(resolve, 200))
+    const launches = worker.host.callsOf('agent.launch') as { prompt: string; workspaceId: string; agent: string }[]
+    if (on) {
+      assert.deepEqual([launches[0].agent, launches[0].workspaceId], ['claude', 'wt1'])
+      assert.match(launches[0].prompt, /^Review the work done for this Dandori to-do/)
+      await writeFile(inboxOf(dir!, ID, 'review'), 'note K-1 No test for a blank name\n')
+      assert.ok(await until(async () => (await listed()).find((t) => t.id === 'a1')?.status === 'review'), 'a finding takes it back to review')
+      assert.match((await listed()).find((t) => t.id === 'a1')!.notes, /Needs you: Auto-review found something/)
+    } else assert.equal(launches.length, 0, 'off by default')
+    await worker.deactivate()
+    worker = undefined
+    if (dir) await rm(dir, { recursive: true, force: true })
+    dir = undefined
+  }
+})
+
+test('Triage with agent keeps suggestions, applies none, and Dismiss drops one', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-reports-`)
+  workerModule.reportInbox.home = dir
+  workerModule.reportInbox.ms = 20
+  worker = await mountWorker(workerModule, { host: splitHost({ storage: { projects: [{ name: 'web', color: 'blue', repo: null, folder: null, createdAt: 1 }] } }) })
+  const added = (await worker.request('todos.add', { text: 'Fix login' })) as Todo
+  await worker.request('todos.triage', { id: added.id, workspaceId: 'wt1', agent: 'claude' })
+  const [launch] = worker.host.callsOf('agent.launch') as { prompt: string }[]
+  assert.match(launch.prompt, /^Triage this Dandori to-do/)
+  const id = worker.host.data().storage['reports.instance'] as string
+  const inbox = inboxOf(dir, id, 'triage')
+  assert.match(inbox, /\/triage\.md$/)
+  assert.ok(launch.prompt.includes(`>> "${inbox}"`), launch.prompt)
+  assert.ok(launch.prompt.includes('Projects to choose from: web.'), launch.prompt)
+  await writeFile(inbox, `suggest K-1 priority=high\nsuggest K-1 tag=bug\nsuggest K-1 project=web\nsuggest K-1 project=nowhere\ndone K-1 sneaky\n`)
+  const stored = (): { field: string; value: string }[] => ((worker!.host.data().storage['triage.suggestions'] ?? {}) as Record<string, { field: string; value: string }[]>)[added.id] ?? []
+  assert.ok(await until(() => stored().length === 3), 'three suggestions, the unknown project dropped')
+  assert.deepEqual(stored().map((s) => `${s.field}=${s.value}`), ['priority=high', 'tag=bug', 'project=web'])
+  const [now] = await listed()
+  assert.deepEqual([now.priority, now.tags, now.project, now.status], [null, [], null, 'ready'], 'nothing was applied')
+  await worker.request('triage.dismiss', { id: added.id, field: 'tag', value: 'bug' })
+  assert.deepEqual(stored().map((s) => s.field), ['priority', 'project'])
+  await assert.rejects(worker.request('triage.dismiss', { id: added.id, field: 'due', value: 'x' }), /field must be/)
+})
+
+test('Triage with agent is refused with Agent reports off, and for a done to-do', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-reports-`)
+  workerModule.reportInbox.home = dir
+  worker = await mountWorker(workerModule, { host: splitHost({ settings: { 'reports.enabled': false } }) })
+  const added = (await worker.request('todos.add', { text: 'Fix login' })) as Todo
+  await assert.rejects(worker.request('todos.triage', { id: added.id, workspaceId: 'wt1', agent: 'claude' }), /needs Agent reports/)
+  assert.equal(worker.host.callsOf('agent.launch').length, 0)
+})
+
+test('Notes with agent keeps results from the notes inbox, changes no note or to-do, and Dismiss drops one', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-reports-`)
+  workerModule.reportInbox.home = dir
+  workerModule.reportInbox.ms = 20
+  worker = await mountWorker(workerModule, { host: splitHost() })
+  const made = (await worker.request('notes.add', { body: '# Plan\nWrite the notes\nTest it' })) as { id: string }
+  await assert.rejects(worker.request('notes.agent', { id: made.id, action: 'tidy', agent: 'claude', workspaceId: 'wt1' }), /action must be/)
+  await worker.request('notes.agent', { id: made.id, action: 'todos', agent: 'claude', workspaceId: 'wt1' })
+  const [launch] = worker.host.callsOf('agent.launch') as { prompt: string }[]
+  assert.match(launch.prompt, /^Turn this Dandori note into to-dos/)
+  const id = worker.host.data().storage['reports.instance'] as string
+  const inbox = inboxOf(dir, id, 'notes')
+  assert.match(inbox, /\/notes\.md$/)
+  assert.ok(launch.prompt.includes(`>> "${inbox}"`), launch.prompt)
+  await writeFile(inbox, `todo ${made.id} Write the notes\ntodo ${made.id} Test it\ntodo nosuchnote Nope\ndone ${made.id} sneaky\nsummary ${made.id} A short plan.\n`)
+  const stored = (): { kind: string; text: string }[] => ((worker!.host.data().storage['notes.ideas'] ?? {}) as Record<string, { kind: string; text: string }[]>)[made.id] ?? []
+  assert.ok(await until(() => stored().length === 3), 'two to-dos and a summary')
+  assert.deepEqual(stored().map((i) => `${i.kind}:${i.text}`), ['todo:Write the notes', 'todo:Test it', 'summary:A short plan.'])
+  assert.equal((await listed()).length, 0, 'no to-do was added')
+  const [after] = (await worker.request('notes.list', {})) as { body: string }[]
+  assert.equal(after.body, '# Plan\nWrite the notes\nTest it', 'the note is as it was')
+  await worker.request('notes.idea.dismiss', { id: made.id, kind: 'todo', text: 'Test it' })
+  assert.deepEqual(stored().map((i) => i.text), ['Write the notes', 'A short plan.'])
+  await assert.rejects(worker.request('notes.idea.dismiss', { id: made.id, kind: 'x', text: 'a' }), /kind must be/)
+})
+
+test('Notes with agent is refused for a missing note, and with Agent reports off', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-reports-`)
+  workerModule.reportInbox.home = dir
+  worker = await mountWorker(workerModule, { host: splitHost({ settings: { 'reports.enabled': false } }) })
+  const made = (await worker.request('notes.add', { body: 'Some text' })) as { id: string }
+  await assert.rejects(worker.request('notes.agent', { id: made.id, action: 'summary', agent: 'claude', workspaceId: 'wt1' }), /needs Agent reports/)
+  await assert.rejects(worker.request('notes.agent', { id: 'nope', action: 'summary', agent: 'claude', workspaceId: 'wt1' }), /no note/)
+  assert.equal(worker.host.callsOf('agent.launch').length, 0)
+})

@@ -49,7 +49,9 @@ import { AGENTS, builderOf, chosenReviewer, isSeen, reviewerLine, seenAgents, su
 import { askStands, retryPlan, retryStep, type RetryAction, type RetryPlan } from '../retry'
 import { fillReply } from '../reply-chips'
 import { NOTIFICATIONS_SETTING } from '../notify'
+import { parseTriage, TRIAGE_KEY, withoutSuggestion, type Suggestion, type Suggestions } from '../triage'
 import { REPORTS_SETTING } from '../reports'
+import { agentContext } from './agent-context'
 import { parseRuns, runLimit, RUNS_KEY, type Runs } from '../run-state'
 import { fillTemplate, parseTemplates, TEMPLATES_KEY, TEMPLATES_MAX, type Template } from '../templates'
 import { goneParts, parseViews, TODAY_VIEW, VIEWS_KEY, VIEWS_MAX, withoutGone, type SavedView, type ViewFilters } from '../views'
@@ -562,6 +564,17 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let retryingId: string | null = null
   let confirmingRetry: { id: string; key: string; agent: string } | null = null
   let fleshingId: string | null = null
+  let triagingId: string | null = null
+  /** The workspaces as last read, kept when a details opening clears `workspaceList`, so the Notes pane can always ask. */
+  let knownList: { workspaces: WorkspaceOption[]; focused: string | null } | null = null
+  // The Notes pane asks which agent and workspace Start would use; none while Agent reports are off.
+  agentContext.get = () => {
+    const ids = knownList?.workspaces.map((w) => w.id) ?? []
+    const workspaceId = startWorkspace() ?? (knownList?.focused && ids.includes(knownList.focused) ? knownList.focused : (ids[0] ?? null))
+    return reportsEnabled && workspaceId ? { agent: ui.agent, workspaceId } : null
+  }
+  /** What Triage with agent suggested, by to-do id, as the worker stored it. */
+  let triaged: Suggestions = {}
   /** The last send's outcome, a quiet line that fades. */
   let sendNote: SendNote | null = null
   /** Each parent's latest run of steps, as the worker stored it. */
@@ -1056,7 +1069,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     paint(addNote, added)
     addNote.hidden = added === ''
     board.hidden = !asBoard
-    const hint = asBoard ? boardHintHtml(inScope, query, narrow()) : ''
+    const hint = asBoard ? boardHintHtml(inScope, query, narrow(), todos.length) : ''
     paint(boardHint, hint)
     boardHint.hidden = hint === ''
     if (asBoard) {
@@ -1503,6 +1516,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
             })()
           },
           flesh: { reports: reportsEnabled, busy: fleshingId === todo.id },
+          triage: isDone(todo) ? undefined : { reports: reportsEnabled, busy: triagingId === todo.id, suggestions: triaged[todo.id] ?? [] },
           retry: retryPanelOf(todo),
           run: runPanelOf(todo),
           after:
@@ -1762,6 +1776,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       (result) => {
         if (load !== agentLoads) return
         workspaceList = parseWorkspaces(result)
+        knownList = workspaceList
+        agentContext.changed()
         render()
       },
       (error: unknown) => {
@@ -2006,14 +2022,17 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     reportsEnabled = (await orca.settings.get(REPORTS_SETTING)) === true
     cliEnabled = (await orca.settings.get(CLI_SETTING)) === true
     resumeEnabled = (await orca.settings.get(QUEUE_RESUME_SETTING)) === true
+    agentContext.changed()
     render()
   }
 
   /** Optimistic; Orca's Settings and the Notes pane hear it through `onDidChange`. */
   function setSetting(key: typeof NOTES_SETTING | typeof NOTIFICATIONS_SETTING | typeof REPORTS_SETTING | typeof CLI_SETTING | typeof QUEUE_RESUME_SETTING, value: boolean): void {
     if (key === NOTES_SETTING) notesEnabled = value
-    else if (key === REPORTS_SETTING) reportsEnabled = value
-    else if (key === CLI_SETTING) cliEnabled = value
+    else if (key === REPORTS_SETTING) {
+      reportsEnabled = value
+      agentContext.changed()
+    } else if (key === CLI_SETTING) cliEnabled = value
     else if (key === QUEUE_RESUME_SETTING) resumeEnabled = value
     else notifyEnabled = value
     render()
@@ -2649,7 +2668,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   function saveUi(next: Partial<Ui>): void {
     ui = { ...ui, ...next }
     render()
-    void settings.save(next)
+    // Host calls are rate-limited: a refused save is shown, never left as an uncaught rejection.
+    settings.save(next).catch((error: unknown) => showFailure(error, 'That setting could not be saved.'))
   }
 
   const settings = viewSettings(orca.storage, UI_KEY, parseUi)
@@ -2972,6 +2992,12 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       select.replaceChildren(new Option(templates.length ? 'Use a template…' : 'No templates yet', ''), ...templates.map((t) => new Option(t.name, t.name)))
     }
   }
+
+  async function loadTriage(): Promise<void> {
+    triaged = parseTriage(await orca.storage.get(TRIAGE_KEY))
+    render()
+  }
+
 
   async function loadRuns(): Promise<void> {
     runs = parseRuns(await orca.storage.get(RUNS_KEY))
@@ -3815,7 +3841,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       }
       case 'link':
         event.preventDefault()
-        if (target.dataset.href) void orca.shell?.openExternal(target.dataset.href)
+        if (target.dataset.href) void orca.shell?.openExternal(target.dataset.href)?.catch((error: unknown) => showFailure(error, 'That link could not be opened.'))
         break
       case 'tag-palette':
         paletteTag = paletteTag === target.dataset.tag ? null : (target.dataset.tag ?? null)
@@ -4035,6 +4061,43 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         )
         break
       }
+      case 'session-triage': {
+        const workspaceId = startWorkspace()
+        if (!todo || !workspaceId || !reportsEnabled || startsWorktree(folderInfo?.worktree) || triagingId) break
+        const load = agentLoads
+        const name = todo.ref || todo.title
+        triagingId = todo.id
+        render()
+        run(
+          orca.plugin.request('todos.triage', { id: todo.id, workspaceId, agent: ui.agent }).finally(() => {
+            triagingId = null
+            render()
+          }),
+          () => load === agentLoads && say(`Agent is triaging ${name}`, false)
+        )
+        break
+      }
+      // Accept applies one suggestion as you would by hand, then drops it; Dismiss only drops it.
+      case 'suggest-accept':
+      case 'suggest-dismiss': {
+        const { field, value } = target.dataset
+        const current = todo ?? findTodo(target.dataset.id ?? '')
+        if (!current || (field !== 'priority' && field !== 'tag' && field !== 'project') || !value) break
+        if (target.dataset.action === 'suggest-accept') {
+          const patch: Record<string, string | string[]> = field === 'priority' ? { priority: value } : field === 'project' ? { project: value } : { tags: [...current.tags, value] }
+          // A change the panel would refuse leaves the suggestion where it is, with the error shown.
+          const refused = parsePatch(patch)
+          if (typeof refused === 'string') {
+            showError(refused)
+            break
+          }
+          if (field !== 'tag' || !current.tags.includes(value)) update(current.id, patch)
+        }
+        triaged = withoutSuggestion(triaged, current.id, { field, value } as Suggestion)
+        render()
+        run(orca.plugin.request('triage.dismiss', { id: current.id, field, value }))
+        break
+      }
       case 'session-flesh': {
         const workspaceId = startWorkspace()
         if (!todo || !workspaceId || !reportsEnabled || startsWorktree(folderInfo?.worktree) || fleshingId) break
@@ -4163,7 +4226,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       case 'guide':
         if (page() !== 'guide') openPage('guide')
         else {
-          leavePage()
+          // A second press goes back to where the Guide was opened from, a to-do included.
+          if (previous(history)) go('back')
+          else leavePage()
           if (document.activeElement === document.body) head.querySelector<HTMLElement>('[data-action="guide"]')?.focus()
         }
         break
@@ -5181,6 +5246,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (key === PROJECTS_KEY) loadOffers()
     if (key === TAG_COLORS_KEY) void loadColors()
     if (key === RUNS_KEY) void loadRuns()
+    if (key === TRIAGE_KEY) void loadTriage().catch(() => undefined)
     if (key === QUEUE_KEY || key === QUEUE_RESUME_KEY) void loadQueue()
     if (key === TEMPLATES_KEY) void loadTemplates()
     if (key === VIEWS_KEY) void loadViews()
@@ -5281,6 +5347,15 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     )
     await started
     void loadRuns()
+    // Read once at the start, so an open note can offer its agent buttons before any to-do is opened.
+    void orca.plugin.request('workspaces.list').then(
+      (result) => {
+        knownList = parseWorkspaces(result)
+        agentContext.changed()
+      },
+      () => undefined
+    )
+    void loadTriage().catch(() => undefined)
     void loadQueue()
     void loadTemplates()
     void loadViews()

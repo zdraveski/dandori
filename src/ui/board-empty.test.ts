@@ -27,5 +27,11 @@ test('a board that shows a card has no hint', () => {
 
 test('the board and the panel have a place for the hint, and draw fills it only on the board', async () => {
   for (const page of ['src/ui/board.html', 'src/ui/panel.html']) assert.match(await readFile(page, 'utf8'), /<p id="board-hint" class="filter-note" hidden><\/p>/)
-  assert.match(await readFile('src/ui/app.ts', 'utf8'), /const hint = asBoard \? boardHintHtml\(inScope, query, narrow\(\)\) : ''/)
+  assert.match(await readFile('src/ui/app.ts', 'utf8'), /const hint = asBoard \? boardHintHtml\(inScope, query, narrow\(\), todos\.length\) : ''/)
+})
+
+test('an empty focus on a list that has to-dos is not called a first run', () => {
+  const hint = boardHintHtml([], '', 'any', 3)
+  assert.match(hint, /^<span>Nothing in this focus yet\. Add a to-do above, or pick another focus\.<\/span>$/)
+  assert.ok(!hint.includes('No to-dos yet'))
 })

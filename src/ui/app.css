@@ -3674,6 +3674,59 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   font-size: 12px;
 }
 
+/* Triage with agent: what it suggested, one row each, applied only on Accept. */
+.agent-suggest {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+}
+
+.agent-suggest-head {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.suggest-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.suggest-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+}
+
+.suggest-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-2);
+}
+
+.props .agent-suggest {
+  padding-left: 8px;
+}
+
+/* Notes with agent: under an open note's dates, above its text. */
+.note-agent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0 10px;
+}
+
+.note-agent [aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.5;
+}
+
 /* Run steps under the agent actions: the confirm, then the step it is on with Stop. */
 .agent-run {
   display: flex;

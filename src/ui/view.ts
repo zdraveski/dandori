@@ -41,6 +41,7 @@ import {
   WAIT_FOR_MAX
 } from '../model'
 import type { CodeFolder } from '../codefolder'
+import type { Suggestion, Suggestions } from '../triage'
 import type { RunView } from '../run-state'
 import { LIMIT_WHY, QUEUE_PARALLEL, QUEUE_STARTS_MAX, RESUME_LATE_MS, type Queue } from '../queue-state'
 import { dueText, dueTone } from '../due'
@@ -1017,9 +1018,11 @@ export function boardGroups(todos: readonly Todo[], query: string, priority: Nar
 }
 
 /** One line above a board with no card to show, which says why, as the list's empty state does; empty when a card shows. */
-export function boardHintHtml(todos: readonly Todo[], query: string, priority: Narrow): string {
+export function boardHintHtml(todos: readonly Todo[], query: string, priority: Narrow, everything = todos.length): string {
   if (boardGroups(todos, query, priority).some((g) => g.items.length)) return ''
   const q = query.trim()
+  // A focus with nothing in it, while other to-dos exist: not a first run.
+  if (todos.length === 0 && everything > 0) return `<span>Nothing in this focus yet. Add a to-do above, or pick another focus.</span>`
   if (todos.length === 0) return `<span>No to-dos yet. Add one above, then open it to hand it to an agent. ${GUIDE_LINK}</span>`
   const text = q
     ? `Nothing matches “${q}”.`
@@ -2093,6 +2096,8 @@ export type AgentPanel = {
   review?: { reports: boolean; busy: boolean; reviewer?: { agent: string; line: string } }
   /** Flesh out with agent; off and `busy` as Split is. */
   flesh?: { reports: boolean; busy: boolean }
+  /** Triage with agent; off and `busy` as Split is; `suggestions`: what it suggested, waiting for Accept or Dismiss. */
+  triage?: { reports: boolean; busy: boolean; suggestions: readonly Suggestion[] }
   /** Retry with another agent; absent unless the newest session is stopped (`retryPlan`). */
   retry?: RetryPanel
   /** Run steps; absent hides it (a sub-issue, or a to-do with none). `open`: the sub-issues not done. */
@@ -2230,6 +2235,18 @@ function retryHtml(id: string, r: RetryPanel | undefined, open: boolean, active:
   return `<div class="agent-retry"><span class="agent-reviewer-line" id="retry-line">${esc(r.line)}</span>${button} aria-describedby="retry-line"${r.busy ? ' aria-disabled="true"' : ''}>${esc(r.busy ? 'Retrying…' : `Retry with ${who}`)}</button>${menu}</div>`
 }
 
+/** What Triage with agent suggested for a to-do, each with Accept and Dismiss; nothing is applied before you press Accept. */
+export function suggestionsHtml(id: string, list: readonly Suggestion[]): string {
+  if (!list.length) return ''
+  const name = (s: Suggestion): string => (s.field === 'priority' ? `Priority <strong>${esc(PRIORITY_NAME[s.value])}</strong>` : s.field === 'tag' ? `Label <strong>#${esc(s.value)}</strong>` : `Project <strong>${esc(s.value)}</strong>`)
+  const plain = (s: Suggestion): string => (s.field === 'priority' ? `priority ${PRIORITY_NAME[s.value]}` : s.field === 'tag' ? `label ${s.value}` : `project ${s.value}`)
+  const row = (s: Suggestion): string => {
+    const data = `data-id="${esc(id)}" data-field="${s.field}" data-value="${esc(s.value)}"`
+    return `<li class="suggest-row"><span class="suggest-text">${name(s)}</span><button class="text-btn" type="button" data-action="suggest-accept" ${data} aria-label="Accept ${esc(plain(s))}">Accept</button><button class="text-btn" type="button" data-action="suggest-dismiss" ${data} aria-label="Dismiss ${esc(plain(s))}">Dismiss</button></li>`
+  }
+  return `<div class="agent-suggest" role="group" aria-label="Suggested by the agent"><p class="agent-suggest-head">Suggested by the agent</p><ul class="suggest-list">${list.map(row).join('')}</ul></div>`
+}
+
 /** Linked sessions; Start (agent, workspace) and Link a past session; then Send to running agent and Copy for agent. */
 export function detailsAgentHtml(todo: Todo, p: AgentPanel, now: number): string {
   const id = esc(todo.id)
@@ -2262,10 +2279,16 @@ export function detailsAgentHtml(todo: Todo, p: AgentPanel, now: number): string
   const start = `<div class="agent-start">${menuHtml('agent', esc(agentName(p.agent)), agentItems(), p.agent, open('agent'), active('agent'), 'agent-pick', 'Agent')}${place}</div>${worktreeBox ? `<div class="agent-worktree-row">${worktreeBox}</div>` : ''}`
   // Listed, and there is none: without a reason Start is just grey.
   const nowhere = !fresh && p.workspaces !== null && p.workspaces.length === 0
-  const nowhereWhy = nowhere ? '<p class="agent-split-why" id="start-why">No workspace is open in Orca. Open one to start an agent here, or use Copy for agent.</p>' : ''
-  const startButton = `<button class="start-btn" type="button" data-action="session-start" data-id="${id}"${nowhere ? ' aria-describedby="start-why"' : ''}${p.starting || (!workspace && !fresh) ? ' disabled' : ''}>${PLAY_ICON}${p.starting ? 'Starting…' : fresh ? 'Start in New Worktree' : 'Start in New Session'}</button>`
+  // Listed, some open, none picked: Start is grey for that, and says so.
+  const unpicked = !fresh && !workspace && p.workspaces !== null && p.workspaces.length > 0
+  const nowhereWhy = nowhere
+    ? '<p class="agent-split-why" id="start-why">No workspace is open in Orca. Open one to start an agent here, tick New worktree, or use Copy for agent.</p>'
+    : unpicked
+      ? '<p class="agent-split-why" id="start-why">Pick a workspace above, or tick New worktree, to start an agent.</p>'
+      : ''
+  const startButton = `<button class="start-btn" type="button" data-action="session-start" data-id="${id}"${nowhere || unpicked ? ' aria-describedby="start-why"' : ''}${p.starting || (!workspace && !fresh) ? ' disabled' : ''}>${PLAY_ICON}${p.starting ? 'Starting…' : fresh ? 'Start in New Worktree' : 'Start in New Session'}</button>`
   // A split, a review or a flesh-out runs in the picked workspace, and New worktree hides that menu.
-  const asked = (kind: 'split' | 'review' | 'flesh', q: AgentPanel['review'], label: string, does: string): [button: string, why: string] => {
+  const asked = (kind: 'split' | 'review' | 'flesh' | 'triage', q: AgentPanel['review'], label: string, does: string): [button: string, why: string] => {
     if (!q) return ['', '']
     const off = !q.reports ? 'turn on Agent reports in Settings' : fresh ? 'untick New worktree' : ''
     const open = `<button class="split-btn" type="button" data-action="session-${kind}" data-id="${id}"`
@@ -2281,6 +2304,8 @@ export function detailsAgentHtml(todo: Todo, p: AgentPanel, now: number): string
       ? `<div class="agent-reviewer"><span class="agent-reviewer-line" id="reviewer-line">${esc(rv.line)}</span>${menuHtml('reviewer', esc(agentName(rv.agent)), reviewerItems(rv.agent), rv.agent, open('reviewer'), active('reviewer'), 'agent-pick', 'Reviewing agent')}</div>`
       : ''
   const [flesh, fleshWhy] = asked('flesh', p.flesh, 'Flesh out with agent', 'writes a description and checklist')
+  const [triage, triageWhy] = asked('triage', p.triage, 'Triage with agent', 'suggests a priority, labels and a project')
+  const suggested = suggestionsHtml(todo.id, p.triage?.suggestions ?? [])
   const [run, runLines] = runHtml(id, p, fresh)
   const link = menuHtml(
     'link-session',
@@ -2321,5 +2346,5 @@ export function detailsAgentHtml(todo: Todo, p: AgentPanel, now: number): string
     ? `<button class="text-btn agent-worktree" type="button" role="checkbox" aria-checked="${a.on}" data-action="queue-after" data-id="${id}"${a.on ? ' data-value="off"' : ''} title="${esc(!a.reports ? 'Turn on Agent reports in Settings' : `Ticked by you or an agent’s report, ${a.ref} queues this for an agent in a new worktree`)}"${a.on || a.reports ? '' : ' disabled'}>${a.on ? CHECK_BOX_ON : CHECK_BOX_OFF}Start when ${esc(a.ref)} is done</button>`
     : ''
   const retry = retryHtml(id, p.retry, open('retry-agent'), active('retry-agent'))
-  return `${sessions}${retry}${start}${afterBox ? `<div class="agent-worktree-row">${afterBox}</div>` : ''}<div class="agent-actions">${startButton}${queueButton}${split}${review}${flesh}${run}${link}</div>${nowhereWhy}${splitWhy}${reviewWhy}${reviewer}${fleshWhy}${runLines}${where}${missing}<div class="agent-handoff">${send}${copy}</div>${note}`
+  return `${sessions}${retry}${start}${afterBox ? `<div class="agent-worktree-row">${afterBox}</div>` : ''}<div class="agent-actions">${startButton}${queueButton}${split}${review}${flesh}${triage}${run}${link}</div>${nowhereWhy}${splitWhy}${reviewWhy}${reviewer}${fleshWhy}${triageWhy}${suggested}${runLines}${where}${missing}<div class="agent-handoff">${send}${copy}</div>${note}`
 }

@@ -97,8 +97,12 @@ export function createRunner(deps: RunDeps) {
   /** Those whose tick to Done a panel holds: the list still has them as not done. Unlike a delete, it ends no run. */
   /** A held tick by to-do id: when each hold runs out, so one whose panel closed and lost its save does not last. */
   const ticking = new Map<string, number[]>()
+  /** Holds that ran out before their `release`: that late release must not take a newer hold of the same to-do with it. */
+  const lapsed = new Map<string, number>()
   const isTicking = (id: string): boolean => {
-    const open = ticking.get(id)?.filter((until) => until > Date.now())
+    const all = ticking.get(id)
+    const open = all?.filter((until) => until > Date.now())
+    if (all && open && open.length < all.length) lapsed.set(id, (lapsed.get(id) ?? 0) + all.length - open.length)
     if (open?.length) ticking.set(id, open)
     else ticking.delete(id)
     return !!open?.length
@@ -438,6 +442,13 @@ export function createRunner(deps: RunDeps) {
     release(ids: readonly string[], tick = false): void {
       for (const id of ids) {
         if (tick) {
+          isTicking(id)
+          const owed = lapsed.get(id) ?? 0
+          if (owed > 0) {
+            if (owed > 1) lapsed.set(id, owed - 1)
+            else lapsed.delete(id)
+            continue
+          }
           const [, ...rest] = ticking.get(id) ?? []
           if (rest.length) ticking.set(id, rest)
           else ticking.delete(id)
@@ -489,6 +500,7 @@ export function createRunner(deps: RunDeps) {
       live.clear()
       held.clear()
       ticking.clear()
+      lapsed.clear()
     }
   }
 }

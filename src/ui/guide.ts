@@ -219,6 +219,8 @@ const CONTENT: readonly Content[] = [
         items: [
           ['Split with agent', 'On a to-do that is not a sub-issue: has an agent read the code, change no files, and add the steps as sub-issues. It links no session.'],
           ['Review with agent', 'On a to-do In review: has an agent review the work on the to-do’s branches, change no files, and add its findings to the notes.'],
+          ['Triage with agent', 'Has an agent suggest a priority, labels and a project for the to-do. Each suggestion shows with **Accept** and **Dismiss** and nothing changes until you accept it. It changes no files.'],
+          ['Notes with agent', 'In an open note, an agent turns the text into to-dos or summarises it. Each result shows with **Add** and **Dismiss**; nothing is added until you press Add. A summary goes under the note’s first line. It changes no files.'],
           ['Flesh out with agent', 'Has an agent turn the to-do’s title, and what it has, into a description and a checklist. It adds only, changes no files and leaves the status alone.'],
           ['Run steps', 'On a to-do with open sub-issues: asks once, then has agents work through the steps one at a time without asking again, at most 8 in a run. Claude in manual mode still asks you to approve each report, so the run waits for you on every step. It ends when a step is stuck, when you change the step or its parent, or when you press **Stop**, which leaves the working agent running.'],
           'Split a large to-do into sub-issues and hand each to its own agent; each hand-off names its parent.'
@@ -252,7 +254,8 @@ const CONTENT: readonly Content[] = [
         items: [
           ['Agent reports', 'An agent you start is asked to report back by itself: one line when it is done, which ticks the to-do, or when it is stuck, which puts it in review as needing you. An agent in a sandbox (Codex in workspace-write mode, Claude Code’s sandbox) may not be allowed to write that line. Turn it off in **Settings**.'],
           ['Check command', 'A project’s **check command** (Projects page), such as `npm test`, must pass before an agent’s done ticks a to-do; a failure moves it to In review.'],
-          ['Hold unfinished checklists', 'Off by default, in **Settings**: sends an agent’s done to review, with a Needs you line naming the open checklist items, instead of ticking it; it stops mistakes, nothing more.'],
+          ['Hold unfinished checklists', 'Off by default, in Orca’s Settings: sends an agent’s done to review, with a Needs you line naming the open checklist items, instead of ticking it; it stops mistakes, nothing more.'],
+          ['Review by another agent', 'Off by default, in Orca’s Settings: when an agent reports a to-do done, another agent than its builder reviews the work, as **Review with agent** does, and adds its findings to the notes. A finding takes the to-do back to In review; nothing found leaves it Done. It starts an agent without you, at most two in ten minutes, and changes no file.'],
           ['Agent CLI', 'An agent can also list, add, claim and tick to-dos itself from a terminal: turn it on in **Settings**, which shows the command.']
         ]
       }
@@ -449,4 +452,4 @@ export function guideJump(
 
 /** `nav`: the page's way out (pageNavHtml); `copied`: the instructions' Copy feedback; `command`: the CLI's, while Agent CLI is on; `fresh`: no to-do yet. */
 export const guideHtml = (nav: string, copied: Copied, command: string | null = null, fresh = false): string =>
-  `${nav}\n<h1 class="page-title" tabindex="-1">Guide</h1>\n<div class="guide">${fresh ? firstHtml() : ''}${tocHtml()}${setupHtml(copied)}${GUIDE_SECTIONS.map((s) => sectionHtml(s, copied, command)).join('')}</div>`
+  `${nav}\n<h1 class="page-title" tabindex="-1">Guide</h1>\n<div class="guide"><div class="guide-slot">${fresh ? firstHtml() : ''}</div>${tocHtml()}${setupHtml(copied)}${GUIDE_SECTIONS.map((s) => sectionHtml(s, copied, command)).join('')}</div>`

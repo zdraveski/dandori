@@ -62,11 +62,11 @@ For agents that read and tick to-dos from a terminal, turn on **Agent CLI** in D
 
 - **Start an agent** on a to-do, in an open workspace or a new branch and worktree. The to-do's status follows the agent, and the agent reports when it is done or stuck.
 - **Queue**: line up to-dos, press **Start**, and agents take them in new worktrees, 2 at once. It pauses on a usage limit or a failed start; it can resume by itself once the limit resets (off by default).
-- **Split, review or flesh out**: an agent breaks a to-do into sub-issues, reviews the work on it, or writes its description and checklist. In each case it is told to change none of your files.
+- **Split, review, flesh out or triage**: an agent breaks a to-do into sub-issues, reviews the work on it, writes its description and checklist, or suggests a priority, labels and a project, which you accept one by one. In a note, an agent suggests to-dos or a summary the same way. In each case it is told to change none of your files.
 - **Run steps**: after one confirmation, agents work through a to-do's sub-issues one at a time, at most 8 in a run.
 - **Retry with another agent** when one stopped on a usage limit or an error.
 - **Agents now** shows what each agent is doing and for how long, and lists agents that are on no to-do, so you can make one.
-- **Checks before done**: a command per project, such as `npm test`, must pass before an agent's report ticks a to-do. **Hold unfinished checklists** (off by default) sends a report on a to-do with open checklist items to review instead.
+- **Checks before done**: a command per project, such as `npm test`, must pass before an agent's report ticks a to-do. **Hold unfinished checklists** (off by default) sends a report on a to-do with open checklist items to review instead. **Review by another agent** (off by default) has a different agent review each to-do an agent finishes; a finding sends it back to review.
 - **Answer an agent** from the to-do, with quick replies, and edit what **Start** tells it.
 - **Stay informed**: desktop notifications, counts in the status bar, and a shortcut to the agent that needs you (`Cmd+Shift+X`, Ctrl on Windows and Linux).
 

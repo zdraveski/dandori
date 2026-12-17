@@ -3,6 +3,7 @@ import { handTitle, SPLIT_MAX, SPLIT_MIN, type Note } from '../notes'
 import { esc, renderMarkdown } from './markdown'
 import { statsLine } from './notes-count'
 import { markHtml, noMatchHtml, snippetOf, tokensOf } from './notes-search'
+import type { NoteAction, NoteIdea } from '../note-agent'
 import { ago, COPY } from './view'
 
 const icon = (paths: string): string => `<svg viewBox="0 0 16 16" aria-hidden="true">${paths}</svg>`
@@ -84,8 +85,27 @@ export function notesListHtml(notes: readonly Note[], last: string | null, now: 
   return `<div class="notes-list notes-page">${notes.map(bar).join('')}</div>`
 }
 
+/** Notes with agent: what can be asked of this note, `busy` while one is, and the results waiting for Add or Dismiss. */
+export type NoteAgentPanel = { busy: NoteAction | null; ideas: readonly NoteIdea[] }
+
+/** The agent buttons and results under an open note's dates; empty when an agent cannot be asked, or the note has no text. */
+export function noteAgentHtml(note: Note, agent: NoteAgentPanel | null | undefined): string {
+  if (!agent) return ''
+  const ask = (action: NoteAction, label: string, why: string): string =>
+    `<button class="text-btn" type="button" data-note-action="agent-${action}" title="${esc(why)}"${agent.busy || !note.body.trim() ? ' aria-disabled="true"' : ''}>${agent.busy === action ? 'Asking…' : esc(label)}</button>`
+  const row = (i: NoteIdea): string => {
+    const data = `data-id="${esc(note.id)}" data-kind="${i.kind}" data-text="${esc(i.text)}"`
+    const add = i.kind === 'todo' ? 'Add to-do' : 'Add to the note'
+    return `<li class="suggest-row"><span class="suggest-text">${i.kind === 'summary' ? '<strong>Summary:</strong> ' : ''}${esc(i.text)}</span><button class="text-btn" type="button" data-note-action="idea-add" ${data} aria-label="${add}: ${esc(i.text)}">${add}</button><button class="text-btn" type="button" data-note-action="idea-dismiss" ${data} aria-label="Dismiss: ${esc(i.text)}">Dismiss</button></li>`
+  }
+  const list = agent.ideas.length
+    ? `<div class="agent-suggest" role="group" aria-label="Suggested by the agent"><p class="agent-suggest-head">Suggested by the agent</p><ul class="suggest-list">${agent.ideas.map(row).join('')}</ul></div>`
+    : ''
+  return `<div class="note-agent"><div class="agent-actions">${ask('todos', 'Turn into to-dos', 'An agent suggests to-dos from this note; you add each one. It changes no file.')}${ask('summary', 'Summarise', 'An agent writes a short summary; you add it or not. It changes no file.')}</div>${list}</div>`
+}
+
 /** An open note: back, Copy and Delete on top, its dates and source, then the markdown (a click edits). */
-export function noteViewHtml(note: Note, now: number): string {
+export function noteViewHtml(note: Note, now: number, agent?: NoteAgentPanel | null): string {
   const nav = `<div class="note-nav"><button class="back" type="button" data-note-action="back" title="Back to the notes (Esc)">${BACK}Notes</button><span class="note-tools">${pinButton(note, 'back note-action note-pin', 'Pin')}<button class="back note-action" type="button" data-note-action="copy" title="Copy the markdown">${COPY}<span>Copy</span></button><button class="back note-action is-danger" type="button" data-note-action="delete" title="Delete the note">${TRASH}<span>Delete</span></button></span></div>`
   const source = note.source ? ` · <span class="note-source">${esc(note.source)}</span>` : ''
   const body = note.body.trim()
@@ -94,7 +114,7 @@ export function noteViewHtml(note: Note, now: number): string {
   // A derived title is the text's own first line, so only one set by hand is shown.
   const title = handTitle(note) ? `<h2 class="note-title">${esc(note.title)}</h2>` : ''
   const stats = note.body.trim() ? `<p class="note-stats">${statsLine(note.body)}</p>` : ''
-  return `<article class="note-view notes-page" data-id="${esc(note.id)}">${nav}${title}<p class="note-dates">${noteMetaHtml(note, now)}${source}</p>${body}${stats}</article>`
+  return `<article class="note-view notes-page" data-id="${esc(note.id)}">${nav}${title}<p class="note-dates">${noteMetaHtml(note, now)}${source}</p>${noteAgentHtml(note, agent)}${body}${stats}</article>`
 }
 
 export const undoHtml = (): string =>

@@ -10,6 +10,7 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| [0.12.0](#0120---2026-12-17) | 2026-12-17 | 🤖 Review by another agent, 🏷️ Triage with agent, 📝 Notes with agent |
 | [0.11.0](#0110---2026-12-17) | 2026-12-17 | 📖 A Guide you can scan, ✅ easier first run, 🎨 new header |
 | [0.10.1](#0101---2026-12-16) | 2026-12-16 | 🐛 No lost clicks or jumping rows, ⭐ new header |
 | [0.10.0](#0100---2026-12-16) | 2026-12-16 | 📋 Standup report, 🔖 saved views, ⏯️ resume after a usage limit |
@@ -28,6 +29,28 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 | [0.2.1](#021---2026-12-03) | 2026-12-03 | ↗️ Open large |
 | [0.2.0](#020---2026-12-03) | 2026-12-03 | 🗂️ Manage projects, Settings |
 | [0.1.0](#010---2026-12-03) | 2026-12-03 | 🎉 First version |
+
+## [0.12.0] - 2026-12-17
+
+### ✨ New
+
+- 🤖 **Review by another agent.** A new setting, off by default: when an agent reports a to-do done, another agent than the one that built it reviews the work, as **Review with agent** does, and its findings are added to the notes. A finding takes the to-do back to In review with a Needs you line; nothing found leaves it Done. It changes no file and starts at most two reviews in ten minutes.
+- 🤖 **Triage with agent.** A new button beside **Flesh out with agent**: an agent suggests a priority, labels and a project for the to-do. Each suggestion shows with **Accept** and **Dismiss**, and nothing changes until you accept it. It changes no file.
+- 📝 **Notes with agent.** In an open note, **Turn into to-dos** and **Summarise** ask an agent for results, each with **Add** and **Dismiss**. Nothing is added or changed until you press Add, and no file is touched.
+
+### 🔑 Needs your approval
+
+- Adds the setting `reports.autoReview`, so Orca asks you to approve the plugin again.
+
+### 🐛 Fixed
+
+- 🤖 **A late Undo-window release no longer frees a newer hold.** When a to-do's hold on the queue had run out and the same to-do was ticked again, the old release could take the new hold with it, and the queue could start an agent on a to-do about to be marked done.
+- ⌨️ **A modifier key no longer lets go of a press.** Holding Shift, Ctrl, Alt or Meta while pressing and holding a button keeps the press; any other key still lets go.
+- ⚠️ **No more uncaught "Too many requests" errors.** A setting or a Notes view choice that Orca refused while updates came fast is now shown or dropped quietly, not left as an uncaught error in the logs.
+- 📖 **The Guide keeps your open fold.** Opening a fold, then adding the first to-do, no longer opens a different fold.
+- ✅ **An empty focus is not called a new board.** It says "Nothing in this focus yet" when other to-dos exist.
+- 🧭 **The ? button goes back to where you were**, a to-do included, instead of always to the list.
+- 🤖 **Start says why it is grey** when workspaces are open but none is picked, and points to **New worktree**.
 
 ## [0.11.0] - 2026-12-17
 

@@ -71,6 +71,14 @@ test('with no workspace open, Start says why it is off', () => {
     assert.ok(!detailsAgentHtml(todo('a'), panel(over), 0).includes('start-why'))
 })
 
+test('with workspaces open but none picked, Start says to pick one or tick New worktree', () => {
+  const picked = panel({ workspaces: [{ id: 'w1', name: 'web', branch: 'main' } as never], workspaceId: 'w1' })
+  assert.ok(!detailsAgentHtml(todo('a'), picked, 0).includes('start-why'))
+  const none = detailsAgentHtml(todo('a'), panel({ workspaces: picked.workspaces, workspaceId: null }), 0)
+  assert.match(none, /data-action="session-start" data-id="a" aria-describedby="start-why" disabled/)
+  assert.match(none, /id="start-why">Pick a workspace above, or tick New worktree/)
+})
+
 test('a to-do has a hidden way down to its agent section, above the fields', () => {
   const html = detailsHtml(todo('a'), 'panel')
   assert.match(html, /<button id="d-to-agent" class="link-btn to-agent" type="button" data-action="to-agent" hidden>/)
@@ -83,6 +91,11 @@ test('the Guide starts with three steps while there are no to-dos, and only then
   assert.match(fresh, /data-action="first-add">Add your first to-do<\/button>/)
   assert.ok(fresh.indexOf('guide-first') < fresh.indexOf('guide-toc'))
   assert.ok(!guideHtml('', null).includes('Start here'))
+})
+
+test('the Guide keeps every section at the same place when the first steps go away, so an opened fold stays on its own topic', () => {
+  const place = (html: string): string[] => [...html.matchAll(/<(div class="guide-slot"|nav class="guide-toc"|section class="guide-sec" id="g-[a-z-]+")/g)].map((m) => m[1])
+  assert.deepEqual(place(guideHtml('', null, null, true)), place(guideHtml('', null)))
 })
 
 test('Add your first to-do leaves the Guide for the add field', async () => {
@@ -103,7 +116,7 @@ test('the header has a Guide button beside Settings, pressed while the Guide is 
 
 test('a second click on the Guide button goes back', async () => {
   const app = await readFile('src/ui/app.ts', 'utf8')
-  assert.match(app, /case 'guide':\s+if \(page\(\) !== 'guide'\) openPage\('guide'\)\s+else \{\s+leavePage\(\)/)
+  assert.match(app, /case 'guide':\s+if \(page\(\) !== 'guide'\) openPage\('guide'\)\s+else \{[^}]*?if \(previous\(history\)\) go\('back'\)\s+else leavePage\(\)/)
   // The Guide that opened by itself has nothing to go back to: the focus stays on the button, not lost to the page.
   assert.match(app, /leavePage\(\)\s+if \(document\.activeElement === document\.body\) head\.querySelector<HTMLElement>\('\[data-action="guide"\]'\)\?\.focus\(\)/)
 })

@@ -1,0 +1,52 @@
+import { assert, test } from 'orca/testing'
+import { AUTO_REVIEW_MAX, AUTO_REVIEW_WINDOW_MS, finishedByAgent, hasRoom, pickAutoReview } from './auto-review'
+import { reopenOnFindings } from './reports'
+import type { Session, Todo } from './model'
+
+const session = (agent: string | null, workspaceId = 'w1', at = 1): Session => ({ workspaceId, workspace: workspaceId, branch: null, agent, terminalId: null, sessionId: null, state: null, at, startedAt: at })
+const todo = (id: string, over: Partial<Todo> = {}): Todo =>
+  ({ id, ref: id, parentId: null, title: `T ${id}`, status: 'doing', priority: null, tags: [], project: null, description: '', notes: '', links: [], sessions: [session('claude')], order: 0, createdAt: 1, updatedAt: 1, doneAt: null, ...over }) as Todo
+
+test('a to-do an agent’s done ticked is picked, once, with a session to review in', () => {
+  const before = [todo('a'), todo('b'), todo('c', { status: 'done', doneBy: 'claude' }), todo('d', { sessions: [] }), todo('e')]
+  const after = before.map((t) => ({ ...t, status: 'done' as const, doneBy: 'claude' }))
+  const ids = new Set(['a', 'c', 'd', 'e'])
+  assert.deepEqual(finishedByAgent(before, after, ids).map((t) => t.id), ['a', 'e'], 'b was not reported; c was done already; d has no session')
+  assert.deepEqual(finishedByAgent(after, after, ids), [], 'applying the same report again picks nothing')
+  assert.deepEqual(finishedByAgent(before, [todo('a', { status: 'review' })], new Set(['a'])), [], 'one the done gate held is in review, not done')
+})
+
+test('the reviewer is another agent than the builder, in the builder’s workspace', () => {
+  const a = todo('a', { sessions: [session('claude', 'w9')] })
+  const other = todo('b', { sessions: [session('codex', 'w2', 5)] })
+  assert.deepEqual(pickAutoReview(a, [a, other]), { ok: true, agent: 'codex', workspaceId: 'w9' })
+  const refused = pickAutoReview(a, [a])
+  assert.equal(refused.ok, false)
+  assert.match(refused.ok ? '' : refused.why, /no agent other than its builder/)
+  assert.equal(pickAutoReview(todo('x', { sessions: [] }), []).ok, false)
+})
+
+test('no more than two reviews start within ten minutes', () => {
+  const now = 10_000_000
+  assert.equal(AUTO_REVIEW_MAX, 2)
+  assert.ok(hasRoom([], now))
+  assert.ok(hasRoom([now - 1000], now))
+  assert.ok(!hasRoom([now - 2000, now - 1000], now))
+  assert.ok(hasRoom([now - AUTO_REVIEW_WINDOW_MS - 1, now - 1000], now), 'one that started longer ago no longer counts')
+})
+
+test('the first finding of a review of a Done to-do takes it back to review; “Found nothing.” leaves it done', () => {
+  const done = (id: string): Todo => todo(id, { status: 'done', doneAt: 5, doneBy: 'claude', notes: 'Done by claude: ok' })
+  const list = [done('a'), done('b'), todo('c')]
+  const pending = new Set(['a', 'b', 'c'])
+  const at = (ref: string): string | undefined => list.find((t) => t.id === ref)?.id
+  const out = reopenOnFindings(list, [{ kind: 'note', ref: 'a', text: 'No test for a blank name' }, { kind: 'note', ref: 'b', text: 'Found nothing.' }, { kind: 'note', ref: 'c', text: 'x' }], pending, at, 9)
+  assert.deepEqual(out.reopened, ['a'])
+  const a = out.todos.find((t) => t.id === 'a')!
+  assert.equal(a.status, 'review')
+  assert.match(a.notes, /Needs you: Auto-review found something/)
+  assert.equal(out.todos.find((t) => t.id === 'b')!.status, 'done')
+  assert.equal(out.todos.find((t) => t.id === 'c')!.status, 'doing', 'a to-do that is not done is left alone')
+  assert.equal(pending.size, 0, 'each to-do is decided by its first note')
+  assert.deepEqual(reopenOnFindings(out.todos, [{ kind: 'note', ref: 'a', text: 'second finding' }], pending, at, 10).reopened, [])
+})

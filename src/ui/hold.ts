@@ -1,6 +1,9 @@
 // What keeps a redraw from taking a control away from under the pointer.
 
-type PressEvent = { target?: unknown; button?: number; buttons?: number }
+type PressEvent = { target?: unknown; button?: number; buttons?: number; key?: string }
+
+/** Keys that only change what a click means (Shift-click, Ctrl-click): pressing one while the pointer is down is not a reason to let go. */
+const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock'])
 
 export type PressPage = { addEventListener(type: string, listener: (event: PressEvent) => void, capture: boolean): void }
 
@@ -43,7 +46,9 @@ export function startPress(page: PressPage, released: () => void, later: (fn: ()
   on('click', () => (at = null))
   on('pointerup', lift)
   on('pointercancel', lift)
-  on('keydown', lift)
+  on('keydown', (event) => {
+    if (event.key === undefined || !MODIFIERS.has(event.key)) lift()
+  })
   on('visibilitychange', lift)
   on('pointermove', (event) => {
     if (event.buttons === 0) lift()

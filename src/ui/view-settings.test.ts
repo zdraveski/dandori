@@ -66,3 +66,10 @@ test('app: settings are saved through it, and theme and grouping follow the othe
   assert.match(app, /if \(key === UI_KEY\) void followSettings\(\)/)
   assert.match(app, /const \{ appearance, subs \} = stored/)
 })
+
+test('no panel save is left as an uncaught rejection when the host refuses it', async () => {
+  const app = await readFile('src/ui/app.ts', 'utf8')
+  assert.match(app, /settings\.save\(next\)\.catch\(/)
+  assert.ok(!/void settings\.save\(/.test(app))
+  assert.match(await readFile('src/ui/notes.ts', 'utf8'), /orca\.storage\.set\(NOTES_UI_KEY, ui\)\.catch\(/)
+})

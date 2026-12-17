@@ -47,9 +47,10 @@ const todos: Todo[] = [
     priority: 'high',
     tags: ['ui'],
     description: 'Follow the Orca theme in every view.\n\n- [x] Check contrast in light mode\n- [ ] Screenshot both themes',
+    notes: 'Contrast holds in light mode; dark still to check.',
     sessions: [{ workspaceId: 'ws-web', workspace: 'web', branch: 'feat/login', agent: 'claude', terminalId: 'term-claude', sessionId: 'session-claude', state: 'working', at: now - 4 * min }]
   }),
-  todo('WEB-3', 'Fix flaky integration tests', 'ready', { priority: 'med', tags: ['ci'], due: ymd(0), links: ['https://github.com/tailwindlabs/tailwindcss/pull/20752'] }),
+  todo('WEB-3', 'Fix flaky tests', 'ready', { priority: 'med', tags: ['ci'], due: ymd(0), links: ['https://github.com/tailwindlabs/tailwindcss/pull/20752'] }),
   todo('WEB-4', 'Set up preview deploys', 'done', { tags: ['ci'], doneAt: now - 2 * 60 * min, doneBy: 'Claude' }),
   todo('API-1', 'Rate-limit public endpoints', 'review', { priority: 'med', tags: ['security'] }),
   todo('API-2', 'Pin Vitest until the spy fix lands', 'ready', { priority: 'low', tags: ['ci'], due: ymd(-1), links: ['https://github.com/vitest-dev/vitest/issues/12188'] }),
@@ -140,7 +141,7 @@ const storage: Record<string, unknown> = {
     'folders.conflicts': {
       'web-3': {
         file: '/Users/demo/code/web/agent/todos/todo-list.md#WEB-3',
-        mine: { id: 'web-3', ref: 'WEB-3', parent: null, title: 'Fix flaky integration tests', status: 'doing', priority: 'high', tags: ['ci'], links: [], description: '', notes: '', createdAt: now - 3 * day, updatedAt: now - min, doneAt: null },
+        mine: { id: 'web-3', ref: 'WEB-3', parent: null, title: 'Fix flaky tests', status: 'doing', priority: 'high', tags: ['ci'], links: [], description: '', notes: '', createdAt: now - 3 * day, updatedAt: now - min, doneAt: null },
         fields: ['status', 'priority'],
         at: now - min
       }

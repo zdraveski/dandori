@@ -76,6 +76,9 @@ import { cleanPrompt, PROMPT_MAX } from './templates'
 import { parseFilters, parseViews, renameViewProject, TODAY_VIEW,VIEW_NAME_MAX, VIEW_QUERY_MAX, VIEWS_KEY, VIEWS_MAX, type SavedView } from './views'
 import { QUEUE_KEY, QUEUE_RESUME_KEY, QUEUE_RESUME_SETTING } from './queue-state'
 import { doneGate, GATE_SETTING } from './done-gate'
+import { NOTE_IDEAS_KEY, noteFooter, notePrompt, parseNoteIdea, parseNoteIdeas, withNoteIdea, withoutNoteIdea, type NoteIdea } from './note-agent'
+import { parseSuggestion, parseTriage, triageFooter, triagePrompt, TRIAGE_KEY, withoutSuggestion, withSuggestion, type Suggestion } from './triage'
+import { AUTO_REVIEW_SETTING, finishedByAgent, hasRoom, pickAutoReview } from './auto-review'
 import { CHECKS_KEY, cleanCheck, createChecks, overtaken, type Pending } from './check'
 import { LIMIT_READ_LINES, parseStopped } from './limit'
 import { findByRef, parseRefState, REFS_KEY, renamePrefix, retirePrefix, setPrefix, withRefs, type RefState } from './refs'
@@ -107,6 +110,7 @@ import { CLI_SETTING } from './cli-setting'
 import { INBOX_READ_MAX, readInbox } from './inbox'
 import {
   applyReports,
+  reopenOnFindings,
   droppedLog,
   fleshFooter,
   INBOXES,
@@ -1510,12 +1514,10 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   // Asks an agent to review the work done: it appends a `note` line per finding to the review inbox. Like a split, it
   // links no session, leaves the status alone and makes no worktree.
-  orca.panels.handle('todos.review', async (input) => {
-    const key = idOf(input)
-    const agent = textOf(input, 'agent', 'an agent name, such as "claude" or "codex"')
-    const workspaceId = textOf(input, 'workspaceId', 'a workspace id from workspaces.list')
+  const startReview = async (key: string, agent: string, workspaceId: string, auto = false): Promise<{ id: string }> => {
     const todo = await todoOf(key)
-    if (todo.status !== 'review') throw invalid('Review with agent is for a to-do In review')
+    // Auto-review looks at the work an agent just ticked; Review with agent is for a to-do In review.
+    if (todo.status !== 'review' && !(auto && isDone(todo))) throw invalid('Review with agent is for a to-do In review')
     if (!(await reportsOn())) throw invalid('Review with agent needs Agent reports: turn it on in Settings')
     const workspace = (await workspaces()).find((w) => w.id === workspaceId)
     if (!workspace) throw invalid(`no workspace with id ${workspaceId}; pick one from workspaces.list`)
@@ -1533,7 +1535,44 @@ export default function activate(orca: OrcaWorkerApi): void {
       })
     )
     return { id: todo.id }
-  })
+  }
+  orca.panels.handle('todos.review', async (input) =>
+    startReview(idOf(input), textOf(input, 'agent', 'an agent name, such as "claude" or "codex"'), textOf(input, 'workspaceId', 'a workspace id from workspaces.list'))
+  )
+
+  // Auto-review (auto-review.ts): when an agent's done ticks a to-do, another agent reviews it, as Review with agent would.
+  // Off unless its setting is on; the reviews that started lately are counted, so a burst of dones starts at most two.
+  // `autoPending`: the Done to-dos whose reviewer has not written its first note yet (kept until the plugin restarts).
+  const autoStarted: number[] = []
+  const autoPending = new Set<string>()
+  const autoReview = (before: readonly Todo[], after: readonly Todo[], ids: ReadonlySet<string>): void => {
+    void (async () => {
+      if ((await orca.settings.get(AUTO_REVIEW_SETTING)) !== true || !(await reportsOn())) return
+      for (const todo of finishedByAgent(before, after, ids)) {
+        const ref = todo.ref || todo.id
+        const pick = pickAutoReview(todo, after)
+        if (!pick.ok) {
+          orca.log(`Auto-review did not start on ${ref}: ${pick.why}`)
+          continue
+        }
+        const now = Date.now()
+        if (!hasRoom(autoStarted, now)) {
+          await showNotice({ title: 'Auto-review', body: `${ref} is done. Two reviews started lately, so this one is not reviewed: reopen it and press Review with agent.` }).catch(() => undefined)
+          continue
+        }
+        // The slot is taken before the start, which awaits: a second report a moment later must not find the room still free.
+        autoStarted.push(now)
+        try {
+          await startReview(todo.id, pick.agent, pick.workspaceId, true)
+          autoPending.add(todo.id)
+          await showNotice({ title: 'Auto-review', body: `${pick.agent} is reviewing ${ref}.` }).catch(() => undefined)
+        } catch (error) {
+          autoStarted.splice(autoStarted.indexOf(now), 1)
+          orca.log(`Auto-review did not start on ${ref}: ${message(error)}`)
+        }
+      }
+    })().catch((error: unknown) => orca.log(`Auto-review failed: ${message(error)}`))
+  }
 
   // Asks an agent to flesh the to-do out: it appends `desc` and `item` lines to the flesh inbox. Like a split, it links
   // no session, leaves the status alone and makes no worktree.
@@ -1558,6 +1597,81 @@ export default function activate(orca: OrcaWorkerApi): void {
       })
     )
     return { id: todo.id }
+  })
+
+  // Asks an agent to triage the to-do: it appends `suggest` lines (a priority, labels, a project) to the triage inbox. They are
+  // kept as suggestions (triage.ts) and applied only when you accept each. Like a split, it links no session and makes no worktree.
+  orca.panels.handle('todos.triage', async (input) => {
+    const key = idOf(input)
+    const agent = textOf(input, 'agent', 'an agent name, such as "claude" or "codex"')
+    const workspaceId = textOf(input, 'workspaceId', 'a workspace id from workspaces.list')
+    const todo = await todoOf(key)
+    if (isDone(todo)) throw invalid('Triage with agent is for a to-do that is not done')
+    if (!(await reportsOn())) throw invalid('Triage with agent needs Agent reports: turn it on in Settings')
+    const workspace = (await workspaces()).find((w) => w.id === workspaceId)
+    if (!workspace) throw invalid(`no workspace with id ${workspaceId}; pick one from workspaces.list`)
+    const { folder, localIds, rows } = await codeFolderOf(todo)
+    if (!onThisComputer(rows, workspaceId)) throw invalid(`An agent in ${workspace.name} cannot report back: pick a workspace on this computer`)
+    const inbox = await handOut(todo, 'triage')
+    if (!inbox) throw invalid('Could not make the agent report folder, so the suggestions would be lost')
+    const known = {
+      projects: (await loadProjects()).map((p) => p.name),
+      tags: [...new Set((await load()).flatMap((t) => t.tags))].sort().slice(0, 30)
+    }
+    await host(
+      `start ${agent} in ${workspace.name}`,
+      orca.host.call('agent.launch', {
+        workspaceId,
+        agent,
+        prompt: triagePrompt(todo, localIds.has(workspaceId) ? folder?.path : null, triageFooter(todo.ref || todo.id, inbox, known))
+      })
+    )
+    return { id: todo.id }
+  })
+
+  // Asks an agent to turn a note into to-dos, or to summarise it: it appends `todo` or `summary` lines to the notes inbox. They are
+  // kept as results (note-agent.ts) and used only when you press Add. No note, no to-do and no file is changed by the agent.
+  orca.panels.handle('notes.agent', async (input) => {
+    const id = noteId(input)
+    const { action } = fields(input)
+    if (action !== 'todos' && action !== 'summary') throw invalid('action must be "todos" or "summary"')
+    const agent = textOf(input, 'agent', 'an agent name, such as "claude" or "codex"')
+    const workspaceId = textOf(input, 'workspaceId', 'a workspace id from workspaces.list')
+    const note = (await loadNotes()).find((n) => n.id === id)
+    if (!note) throw invalid(`no note with id ${id}`)
+    if (!note.body.trim()) throw invalid('the note is empty: there is nothing for an agent to read')
+    if (!(await reportsOn())) throw invalid('Notes with agent needs Agent reports: turn it on in Settings')
+    const rows = await orca.host.call('workspace.list').then((r) => r.workspaces, () => [])
+    const workspace = rows.find((w) => w.id === workspaceId)
+    if (!workspace) throw invalid(`no workspace with id ${workspaceId}; pick one from workspaces.list`)
+    if (!onThisComputer(rows, workspaceId)) throw invalid(`An agent in ${workspace.project ?? workspace.name} cannot report back: pick a workspace on this computer`)
+    const inbox = await handOut(note, 'notes')
+    if (!inbox) throw invalid('Could not make the agent report folder, so the results would be lost')
+    await host(`start ${agent} in ${workspace.project ?? workspace.name}`, orca.host.call('agent.launch', { workspaceId, agent, prompt: notePrompt(action, note, noteFooter(action, note.id, inbox)) }))
+    return { id: note.id }
+  })
+
+  // Add (after the panel used the result) or Dismiss: the result goes.
+  orca.panels.handle('notes.idea.dismiss', (input) => {
+    const id = noteId(input)
+    const { kind, text } = fields(input)
+    if ((kind !== 'todo' && kind !== 'summary') || typeof text !== 'string') throw invalid('kind must be todo or summary, and text a string')
+    return serial(async () => {
+      await orca.storage.set(NOTE_IDEAS_KEY, withoutNoteIdea(parseNoteIdeas(await orca.storage.get(NOTE_IDEAS_KEY)), id, { kind, text } as NoteIdea))
+      return null
+    })
+  })
+
+  // Accept (after the panel applied it) or Dismiss: the suggestion goes.
+  orca.panels.handle('triage.dismiss', (input) => {
+    const id = idOf(input)
+    const { field, value } = fields(input)
+    if ((field !== 'priority' && field !== 'tag' && field !== 'project') || typeof value !== 'string') throw invalid('field must be priority, tag or project, and value a string')
+    return serial(async () => {
+      const all = parseTriage(await orca.storage.get(TRIAGE_KEY))
+      await orca.storage.set(TRIAGE_KEY, withoutSuggestion(all, id, { field, value } as Suggestion))
+      return null
+    })
   })
 
   // For an agent already running in Orca: it passes its ORCA_WORKSPACE_ID and ORCA_TERMINAL_HANDLE.
@@ -3519,6 +3633,31 @@ export default function activate(orca: OrcaWorkerApi): void {
       const before = await load()
       await runner.verify(before)
       const moved = (await loadRefs()).moved
+      if (handout === 'notes') {
+        // Results only: no note and no to-do changes until you accept one in the Notes pane.
+        const ids = new Set((await loadNotes()).map((n) => n.id))
+        let kept = parseNoteIdeas(await orca.storage.get(NOTE_IDEAS_KEY))
+        const was = kept
+        for (const report of reports) {
+          const idea = (report.kind === 'todo' || report.kind === 'summary') && ids.has(report.ref) && sent.has(report.ref) ? parseNoteIdea(report.kind, report.text) : null
+          if (idea) kept = withNoteIdea(kept, report.ref, idea)
+        }
+        if (kept !== was) await orca.storage.set(NOTE_IDEAS_KEY, kept)
+        return
+      }
+      if (handout === 'triage') {
+        // Suggestions only: nothing about a to-do changes until you accept one in the panel.
+        const names = (await loadProjects()).map((p) => p.name)
+        let kept = parseTriage(await orca.storage.get(TRIAGE_KEY))
+        const was = kept
+        for (const report of reports) {
+          const todo = report.kind === 'suggest' ? (before.find((t) => t.id === report.ref) ?? findByRef(before, report.ref, { moved })) : undefined
+          const suggestion = todo && sent.has(todo.id) && !isDone(todo) ? parseSuggestion(report.text, names) : null
+          if (todo && suggestion) kept = withSuggestion(kept, todo, suggestion)
+        }
+        if (kept !== was) await orca.storage.set(TRIAGE_KEY, kept)
+        return
+      }
       // A list file reads a box indented under its item as a sub-issue, so those to-dos get their items indented further.
       const listed = new Set(Object.entries(await loadSynced()).flatMap(([path, rec]) => (splitListPath(path) ? [rec.id] : [])))
       // A `done` whose project has a check waits for it; a later `stuck` takes it back.
@@ -3542,7 +3681,15 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
       // Stored before the inbox copy is deleted.
       await checks.add(gated)
-      const { todos, changed, unknown, full, refused, dropped, trimmed } = applyReports(before, rest, Date.now(), sent, { leftover, takes, moved, listed, gate: await gateOn() })
+      const applied = applyReports(before, rest, Date.now(), sent, { leftover, takes, moved, listed, gate: await gateOn() })
+      const { unknown, full, refused, dropped, trimmed } = applied
+      // An auto-review's first finding on a Done to-do takes it back to review (reports.ts reopenOnFindings).
+      const reopen =
+        handout === 'review' && autoPending.size
+          ? reopenOnFindings(applied.todos, rest, autoPending, (ref) => { const id = (applied.todos.find((t) => t.id === ref) ?? findByRef(applied.todos, ref, { moved }))?.id; return id && sent.has(id) ? id : undefined }, Date.now())
+          : null
+      const todos = (reopen?.todos ?? applied.todos) as Todo[]
+      const changed = applied.changed || !!reopen?.reopened.length
       if (dropped.length) for (const entry of droppedLog(dropped)) orca.log(entry)
       logTrimmed(trimmed, trims)
       // Only the lines of a to-do this file was handed, and of a kind it takes, move a run.
@@ -3557,8 +3704,14 @@ export default function activate(orca: OrcaWorkerApi): void {
         unsaved.set(ref, new Set([...(unsaved.get(ref) ?? []), ...texts]))
       }
       if (changed) noteEdits(before, todos)
-      await runner.reported(heard, before, changed ? await save(todos) : before, moved)
+      const stored = changed ? await save(todos) : before
+      await runner.reported(heard, before, stored, moved)
       if (changed) unblocked(before, todos, true)
+      // A done report of the work an agent was given starts the reviewer, when that is on; split, review and flesh reports never do.
+      if (changed && handout === 'work') {
+        const done = heard.flatMap((r) => (r.kind === 'done' ? [(before.find((t) => t.id === r.ref) ?? findByRef(before, r.ref, { moved }))?.id ?? ''] : []))
+        autoReview(before, stored, new Set(done))
+      }
     })
   /** One notification per to-do: review findings that did not fit, and notes the done gate cut (`trims`). */
   const sayNotesFull = async (unsaved: Unsaved, trims: Trims = new Map()): Promise<void> => {
@@ -3659,7 +3812,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return reportFooter(todo.ref || todo.id, inbox, total > done && (typed === undefined || typed.includes('- [ ]')) && (await ticksOn()))
   }
   /** Makes the inbox folder, remembers that `todo` was handed `handout` and starts reading; that inbox, or null when the folder cannot be made. */
-  const handOut = (todo: Todo, handout: Handout): Promise<string | null> =>
+  const handOut = (todo: Pick<Todo, 'id'>, handout: Handout): Promise<string | null> =>
     serial(async () => {
       const path = inboxFor(await instanceId(), handout)
       try {
@@ -3904,8 +4057,11 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (next === before) return
       logTrimmed(applied.trimmed)
       noteEdits(before, next)
-      await runner.reported([report], before, await save(next), (await loadRefs()).moved)
+      const stored = await save(next)
+      await runner.reported([report], before, stored, (await loadRefs()).moved)
       unblocked(before, next, true)
+      // Its check passed: the to-do stays Done, as a done report would leave it, and another agent may review it.
+      if (outcome.ok) autoReview(before, stored, new Set([todo.id]))
     },
     log: (line) => orca.log(line),
     timing: checkTiming

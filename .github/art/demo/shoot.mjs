@@ -163,10 +163,11 @@ const SCENES = {
     ...STORY,
     steps: async (tab) => {
       await tab.click('#add')
-      await tab.type('Fix login !high +web due:today')
+      await tab.evaluate(`window.had = [...document.querySelectorAll('#list .row')].map((el) => el.dataset.dragId)`)
+      await tab.type('Fix flaky tests !high +web due:today')
       await tab.clip('typed', ['.composer'])
       await tab.press('Enter', 13)
-      const added = () => [...document.querySelectorAll('#list .row')].find((el) => el.textContent.includes('Fix login'))
+      const added = () => [...document.querySelectorAll('#list .row')].find((el) => el.textContent.includes('Fix flaky tests') && !window.had.includes(el.dataset.dragId))
       await tab.waitFor(added)
       await tab.evaluate(`(${added}).call().id = 'story-added'; document.activeElement.blur()`)
       await tab.clip('row', ['#story-added'], 0)

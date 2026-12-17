@@ -40,7 +40,7 @@ export const newInstance = (): string => Array.from(crypto.getRandomValues(new U
 /** The stored install id, or null when none (or anything else) is stored. */
 export const parseInstance = (value: unknown): string | null => (typeof value === 'string' && INSTANCE.test(value) ? value : null)
 
-export type Handout = 'work' | 'split' | 'review' | 'flesh'
+export type Handout = 'work' | 'split' | 'review' | 'flesh' | 'triage' | 'notes'
 
 /**
  * Per kind of hand-out: its inbox file, the storage key of the to-dos handed it, and the lines the file takes, for
@@ -51,7 +51,9 @@ export const INBOXES: Readonly<Record<Handout, { file: string; key: string; take
   work: { file: 'inbox.md', key: REPORTS_TODOS_KEY, takes: ['done', 'stuck', 'step', 'note', 'tick'] },
   split: { file: 'split.md', key: 'reports.split', takes: ['step'] },
   review: { file: 'review.md', key: 'reports.review', takes: ['note'] },
-  flesh: { file: 'flesh.md', key: 'reports.flesh', takes: ['desc', 'item'] }
+  flesh: { file: 'flesh.md', key: 'reports.flesh', takes: ['desc', 'item'] },
+  triage: { file: 'triage.md', key: 'reports.triage', takes: ['suggest'] },
+  notes: { file: 'notes.md', key: 'reports.notes', takes: ['todo', 'summary'] }
 }
 
 /** Install `id`'s inbox for `handout` under the user's home, with forward slashes, which Git Bash and PowerShell both take. */
@@ -115,13 +117,13 @@ export function fleshFooter(ref: string, inbox: string): string {
   ].join('\n')
 }
 
-export type Report = { kind: 'done' | 'stuck' | 'step' | 'note' | 'desc' | 'item' | 'tick'; ref: string; text: string }
+export type Report = { kind: 'done' | 'stuck' | 'step' | 'note' | 'desc' | 'item' | 'tick' | 'suggest' | 'todo' | 'summary'; ref: string; text: string }
 
 /**
  * `done <REF> <text>`, `stuck <REF> <text>`, `step <REF> <title>` or `note <REF> <text>`; a list marker before it or a colon after the ref is let pass, and so
  * is a quote around the whole line, which cmd.exe's `echo '…'` writes as it is.
  */
-const REPORT_LINE = /^\s*(?:[-*+]\s+)?(['"]?)(done|stuck|step|note|desc|item|tick)\s+([^\s:'"]+):?(?:\s+(.*?))?(?:\1)?\s*$/i
+const REPORT_LINE = /^\s*(?:[-*+]\s+)?(['"]?)(done|stuck|step|note|desc|item|tick|suggest|todo|summary)\s+([^\s:'"]+):?(?:\s+(.*?))?(?:\1)?\s*$/i
 /** Control characters (C0, DEL, C1) and the invisible ones that hide or reorder text: zero-width, bidi marks and overrides, byte-order mark. */
 const UNSAFE = /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g
 
@@ -456,6 +458,9 @@ export function applyReports(
       if (!updated) continue
       next = updated.todos
       changed = true
+    } else if (report.kind === 'suggest' || report.kind === 'todo' || report.kind === 'summary') {
+      // Suggestions and a note's results are the worker's (triage.ts, note-agent.ts): they change no to-do.
+      continue
     } else {
       if (isDone(todo)) continue
       const said = report.text || 'the agent is stuck'
@@ -517,4 +522,34 @@ export function decodeText(bytes: Uint8Array): string {
     if (at + 1 < bytes.length && !markAt(bytes, at) && !asciiUnitAt(bytes, at, mode)) mode = 'utf8'
   }
   return text.replace(/\uFEFF/g, '')
+}
+
+/** The review line an agent writes when it found nothing (reviewFooter). */
+const FOUND_NOTHING = /^found nothing\.?$/i
+
+/**
+ * Auto-review (auto-review.ts): the first finding of an agent that reviewed a Done to-do (`pending`: its id) takes the to-do
+ * back to review with a Needs you line, so you look at what it found. `Found nothing.` leaves it Done. Each to-do is decided by
+ * its first note, and leaves `pending` then. `idOf` turns a report's address into a to-do id.
+ */
+export function reopenOnFindings(
+  todos: readonly Todo[],
+  reports: readonly Report[],
+  pending: Set<string>,
+  idOf: (ref: string) => string | undefined,
+  now: number
+): { todos: readonly Todo[]; reopened: string[] } {
+  let next = todos
+  const reopened: string[] = []
+  for (const report of reports) {
+    const id = report.kind === 'note' && report.text ? idOf(report.ref) : undefined
+    if (!id || !pending.delete(id)) continue
+    const todo = next.find((t) => t.id === id)
+    if (!todo || !isDone(todo) || FOUND_NOTHING.test(report.text.trim())) continue
+    const updated = updateTodo(next, id, { status: 'review', notes: withLine(todo.notes, `${NEEDS_YOU_LINE} Auto-review found something: see its Review lines`) }, now)
+    if (!updated) continue
+    next = updated.todos
+    reopened.push(id)
+  }
+  return { todos: next, reopened }
 }
