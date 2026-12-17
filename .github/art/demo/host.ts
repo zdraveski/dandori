@@ -1,9 +1,10 @@
 // A stand-in for Orca's frame API with neutral demo data; the page's hash picks the theme and the stored view state.
 import type { Note, NotesUi } from '../../../src/notes'
 import type { Project } from '../../../src/projects'
-import type { Todo } from '../../../src/model'
+import { addTodo, type Status, type Todo } from '../../../src/model'
+import { fileView, serializeTodo } from '../../../src/todofile'
 
-type Seed = { theme?: 'light' | 'dark'; ui?: Record<string, unknown>; notesUi?: Partial<NotesUi>; offers?: boolean; live?: boolean; agents?: boolean }
+type Seed = { theme?: 'light' | 'dark'; ui?: Record<string, unknown>; notesUi?: Partial<NotesUi>; offers?: boolean; live?: boolean; agents?: boolean; story?: boolean }
 const seed: Seed = location.hash.length > 1 ? JSON.parse(decodeURIComponent(location.hash.slice(1))) : {}
 document.documentElement.classList.add(seed.theme === 'dark' ? 'dark' : 'light')
 
@@ -70,6 +71,15 @@ const todos: Todo[] = [
   })
 ]
 
+// The README's story pictures: one agent that needs you, one review with a question, two to-dos done today.
+if (seed.story) {
+  const byId = (id: string) => todos.find((t) => t.id === id) as Todo
+  byId('api-3').sessions[0].state = 'blocked'
+  byId('api-1').notes = 'Needs you: confirm the limit per API key'
+  byId('api-4').doneAt = now - 3 * 60 * min
+  byId('api-4').updatedAt = now - 3 * 60 * min
+}
+
 const projects: Project[] = [
   { name: 'Web', color: 'teal', repo: 'acme/web', folder: 'agent/todos', createdAt: now - 30 * day },
   { name: 'API', color: 'yellow', repo: 'acme/api', folder: '.kanso/todos', createdAt: now - 30 * day },
@@ -110,7 +120,9 @@ const storage: Record<string, unknown> = {
     web: {
       state: 'ok',
       files: 9,
-      problems: seed.live
+      problems: seed.story
+        ? []
+        : seed.live
         ? [
             { file: 'todo-list.md', error: 'looks like a to-do but is not read; write `- [ ] ` (or `- [x] `) then the title', level: 'error', line: 12, ref: 'WEB-8' },
             { file: 'todo-list.md', error: '`!urgent` is not a priority; priority is !high, !med or !low', level: 'warning', line: 7, ref: 'WEB-3' }
@@ -158,9 +170,10 @@ const requests: Record<string, unknown> = {
     terminals: ['term-claude', 'term-codex', 'term-free'],
     failed: [],
     working: { 'term-claude': now - 12 * min, 'term-codex': now - 34 * min },
-    agents: [{ terminalId: 'term-free', sessionId: null, agent: 'claude', title: 'Update the API reference', state: 'working', workspaceId: 'ws-docs', workspace: 'docs', branch: 'main', repo: 'acme/docs', since: now - 6 * min }]
+    agents: seed.story ? [] : [{ terminalId: 'term-free', sessionId: null, agent: 'claude', title: 'Update the API reference', state: 'working', workspaceId: 'ws-docs', workspace: 'docs', branch: 'main', repo: 'acme/docs', since: now - 6 * min }]
   },
-  'agents.tools': { 'term-claude': 'Edit src/theme.ts', 'term-codex': 'Run npm test' }
+  // A blocked agent's line reads "asks to run <tool>".
+  'agents.tools': { 'term-claude': 'Edit src/theme.ts', 'term-codex': seed.story ? 'npm test' : 'Run npm test' }
 }
 
 const info = (name: string) => {
@@ -183,7 +196,19 @@ let offers = seed.offers === true ? [
   { repo: 'acme/docs', folder: 'agent/todos', project: 'Docs', source: 'config' }
 ] : []
 let defaultFolder: string | null = 'agent/todos'
+// The panel redraws from storage when the worker writes it, so the demo's add tells its listeners.
+const watchers: ((change: { key: string }) => void)[] = []
+
 const replies: Record<string, (input: Record<string, unknown>) => unknown> = {
+  // Quick add as the worker does it: the plugin's own parser, and the project's next address.
+  'todos.add': ({ text, status }) => {
+    const list = storage.todos as Todo[]
+    const added = addTodo(list, String(text), now, 'web-8', null, status as Status)
+    if (!added) return null
+    storage.todos = [...list, { ...added, ref: 'WEB-8' }]
+    setTimeout(() => watchers.forEach((w) => w({ key: 'todos' })))
+    return added
+  },
   'projects.folders': async () => {
     await new Promise((r) => setTimeout(r, 1500))
     return {
@@ -222,13 +247,16 @@ const replies: Record<string, (input: Record<string, unknown>) => unknown> = {
   'folders.setDefault': ({ folder }) => ({ folder: (defaultFolder = typeof folder === 'string' ? folder : null) })
 }
 
+// WEB-2 as its folder's file holds it, written by the plugin's own serializer.
+Object.assign(globalThis, { demoFile: serializeTodo(fileView(todos, todos.find((t) => t.id === 'web-2') as Todo)) })
+
 const quiet = { dispose: () => undefined }
 Object.assign(globalThis, {
   orca: {
     storage: {
       get: async (key: string) => structuredClone(storage[key] ?? null),
       set: async (key: string, value: unknown) => void (storage[key] = value),
-      onDidChange: () => quiet
+      onDidChange: (handler: (change: { key: string }) => void) => (watchers.push(handler), quiet)
     },
     settings: {
       get: async (key: string) => settings[key],

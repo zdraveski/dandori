@@ -387,6 +387,8 @@ const SUMMARY_ORDER = ['done', 'review', 'doing', 'ready', 'backlog'] as const
 const GEAR_ICON =
   '<svg class="gear" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>'
 
+const HELP_ICON = icon16('<circle cx="8" cy="8" r="6"/><path d="M6.2 6.2a1.85 1.85 0 0 1 3.6.6c0 1.2-1.8 1.5-1.8 2.6M8 11.6v.01"/>')
+
 /** Progress: a bar split by status, `n of m done`, and a legend of the non-empty statuses. */
 export function summaryHtml(todos: readonly Todo[]): string {
   const n = counts(todos)
@@ -406,7 +408,7 @@ export function summaryHtml(todos: readonly Todo[]): string {
 </div>`
 }
 
-/** The header's More menu: what has no button of its own. */
+/** The header's More menu: what has no button of its own, and the Guide, listed there as well. */
 export const HEAD_MENU = 'more'
 export const headItems = (appearance: 'light' | 'auto'): MenuItem[] => [
   { value: 'theme', label: appearance === 'light' ? 'Match Orca theme' : 'Always light' },
@@ -428,7 +430,7 @@ export function headerHtml(
   menu: OpenMenu = null
 ): string {
   const open = menu?.name === HEAD_MENU
-  const more = menuHtml(HEAD_MENU, DOTS_ICON, headItems(appearance), '', open, open ? menu.active : -1, `head-more${page === 'guide' || page === 'connect' || page === 'report' ? ' is-on' : ''}`, 'More', '', 'More')
+  const more = menuHtml(HEAD_MENU, DOTS_ICON, headItems(appearance), '', open, open ? menu.active : -1, `head-more${page === 'connect' || page === 'report' ? ' is-on' : ''}`, 'More', '', 'More')
   const next = layout === 'list' ? 'board' : 'list'
   const toggleLabel = next === 'board' ? 'Board view' : 'List view'
   const toggle =
@@ -446,6 +448,7 @@ export function headerHtml(
   return `<div class="head-text">${title}</div>
 <div class="head-actions">${reload}${toggle}${large}
   <button class="icon-btn${searching ? ' is-on' : ''}" type="button" data-action="search" aria-label="Search" title="Search (/)"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg></button>
+  <button class="icon-btn guide-btn${page === 'guide' ? ' is-on' : ''}" type="button" data-action="guide" aria-label="Guide" title="Guide" aria-pressed="${page === 'guide'}">${HELP_ICON}</button>
   <button class="icon-btn${page === 'settings' ? ' is-on' : ''}" type="button" data-action="settings" aria-label="Settings" title="Settings">${GEAR_ICON}</button>
   ${more}
 </div>
@@ -844,6 +847,8 @@ function waitLineHtml(todo: Todo, all: readonly Todo[], now: number): string {
   return `<span class="row-wait" data-action="open" data-id="${esc(todo.id)}">${inner}</span>`
 }
 
+const GUIDE_LINK = '<button class="link-btn" type="button" data-action="guide">How Dandori works</button>'
+
 const empty = (title: string, hint: string, more = ''): string =>
   `<div class="empty"><p class="empty-title">${esc(title)}</p><p class="empty-hint">${esc(hint)}</p>${more}</div>`
 
@@ -934,6 +939,13 @@ export function listHtml(
     if (current === 'done') return empty('Nothing done yet', 'Finished to-dos show up here.', offer)
     if (current === 'backlog') return empty('Backlog is empty', 'Ideas and later work wait here until they are ready.', offer)
     if (current === 'waiting') return empty('Nothing is waiting', 'To-dos that wait on someone, another to-do or a time show up here.', offer)
+    // Nothing at all yet, as after installing: how to start, in place of "All clear". It goes with the first to-do.
+    if (all.length === 0)
+      return empty(
+        'No to-dos yet',
+        'Type one above and press Enter. Open it to hand it to a coding agent.',
+        `${offer}<p class="empty-hint">Try “Fix login #auth !high +web”.</p><p class="empty-actions">${GUIDE_LINK}${offer ? '' : '<button class="link-btn" type="button" data-action="connect">Connect a repo folder</button>'}</p>`
+      )
     return empty('All clear', 'Add one above — try “Fix login #auth !high +project”.', offer)
   }
   const byId = new Map(todos.map((t) => [t.id, t]))
@@ -962,13 +974,17 @@ export function listHtml(
         return `<h2 class="group wait-group" id="group-wait-${kind}" data-kind="${kind}" aria-label="${esc(name)}, ${countName(g.items.length)}">${esc(name)}<span class="n">${g.items.length}</span></h2><div class="group-items" role="group" aria-labelledby="group-wait-${kind}">${rows}</div>${more}`
       })
       .join('')
-  return groups
+  // Under the very first to-do only: a second one, or an agent on it, takes the line away.
+  const only = all.length === 1 && !isDone(all[0]) && all[0].sessions.length === 0 && !query.trim() && !picked
+  const tip = only ? '<p class="first-tip">Open it to add details or hand it to an agent.</p>' : ''
+  const drawn = groups
     .map((g) => {
       const status = g.key as Todo['status']
       const { rows, more } = cut(g, STATUS_NAME[status])
       return `${titled ? `<h2 class="group" id="group-${esc(status)}" data-color="${esc(STATUS_COLOR[status])}" aria-label="${esc(STATUS_NAME[status])}, ${countName(g.items.length)}"><span class="dot"></span>${esc(STATUS_NAME[status])}<span class="n">${g.items.length}</span></h2>` : ''}<div class="group-items"${titled ? ` role="group" aria-labelledby="group-${esc(status)}"` : ''} data-drop-status="${esc(status)}">${rows}</div>${more}`
     })
     .join('')
+  return drawn + tip
 }
 
 /** The count in a group or column heading's spoken name. */
@@ -1004,11 +1020,10 @@ export function boardGroups(todos: readonly Todo[], query: string, priority: Nar
 export function boardHintHtml(todos: readonly Todo[], query: string, priority: Narrow): string {
   if (boardGroups(todos, query, priority).some((g) => g.items.length)) return ''
   const q = query.trim()
-  const text = todos.length === 0
-    ? 'No to-dos yet. Add one above — try “Fix login #auth !high +project”.'
-    : q
-      ? `Nothing matches “${q}”.`
-      : 'No to-dos match this filter. Clear it to see the rest.'
+  if (todos.length === 0) return `<span>No to-dos yet. Add one above, then open it to hand it to an agent. ${GUIDE_LINK}</span>`
+  const text = q
+    ? `Nothing matches “${q}”.`
+    : 'No to-dos match this filter. Clear it to see the rest.'
   return `<span>${esc(text)}</span>`
 }
 
@@ -1034,7 +1049,7 @@ export function boardHtml(
     })
     return `<section class="column" aria-labelledby="column-${esc(status)}">
   <h2 class="column-head" id="column-${esc(status)}" data-color="${esc(STATUS_COLOR[status])}" aria-label="${esc(STATUS_NAME[status])}, ${countName(items.length)}"><span class="dot"></span>${esc(STATUS_NAME[status])}<span class="n">${items.length}</span></h2>
-  <div class="column-items" data-drop-status="${esc(status)}">${cards.join('') || '<p class="column-empty">Drop here</p>'}</div>${end < items.length ? moreHtml(key, items.length - end, STATUS_NAME[status]) : ''}
+  <div class="column-items" data-drop-status="${esc(status)}">${cards.join('') || (all.length ? '<p class="column-empty">Drop here</p>' : '')}</div>${end < items.length ? moreHtml(key, items.length - end, STATUS_NAME[status]) : ''}
 </section>`
   }).join('')
 }
@@ -1272,6 +1287,7 @@ export function detailsHtml(todo: Todo, mode: 'panel' | 'board', fromReport = fa
 <div id="d-sync" class="d-sync"></div>
 <div id="d-description" class="md-field" data-field="description"></div>
 <section id="d-subs-wrap" class="d-subs"><div id="d-subs"></div><label class="sub-add">${PLUS_ICON}<input id="d-sub-add" class="tag-add" placeholder="Add sub-issue" maxlength="300" autocomplete="off" aria-label="Add a sub-issue" /></label></section>
+<button id="d-to-agent" class="link-btn to-agent" type="button" data-action="to-agent" hidden>Hand this to an agent<span aria-hidden="true"> ↓</span></button>
 <div class="props">
   <div class="prop"><span class="prop-name">Status</span><span class="prop-value chips" id="d-status" role="radiogroup" aria-label="Status"></span></div>
   <div class="prop"><span class="prop-name">Priority</span><span class="prop-value chips" id="d-priority" role="radiogroup" aria-label="Priority"></span></div>
@@ -2065,6 +2081,8 @@ export type AgentPanel = {
   sending: boolean
   note: SendNote | null
   copied: Copied
+  /** No to-do has had an agent yet: the section says what Start and Copy for agent do. */
+  intro?: boolean
   /** Where Start's agent will work; absent or null: no code folder. */
   folder?: (CodeFolder & { found?: boolean }) | null
   /** Start in a new worktree of `project`; absent or null hides it (no `workspace.create`); `reason`: why it is off. */
@@ -2223,7 +2241,7 @@ export function detailsAgentHtml(todo: Todo, p: AgentPanel, now: number): string
           return `<li class="session">${agentDot(s)}<span class="session-text"><span class="session-head"><span class="session-agent">${agent}</span><span class="session-state">${esc(sessionStateName(s, now))}</span></span><span class="session-sub"><span>${esc(s.workspace)}</span>${s.branch && s.branch !== s.workspace ? `<span> · ${esc(s.branch)}</span>` : ''}<span class="session-ago"> · ${ago(s.at, now)}</span></span></span><button class="text-btn session-open" type="button" data-action="session-open" data-id="${id}" data-key="${key}">Open</button><button class="label-x" type="button" data-action="session-unlink" data-id="${id}" data-key="${key}" aria-label="Unlink the ${agent} session" title="Unlink">${X_ICON}</button></li>`
         })
         .join('')}</ul><button class="text-btn session-checks" type="button" data-action="session-checks" data-id="${id}" data-key="${esc(sessionKey(todo.sessions[0]))}" title="Shows ${esc(whereOf(todo.sessions[0]))}, then toggles Orca’s Checks panel: an open one closes">Toggle Checks</button>`
-    : '<p class="agent-empty">No agent on this yet.</p>'
+    : `<p class="agent-empty">No agent on this yet.${p.intro ? ' Start opens a new agent session with this to-do as its prompt; nothing runs until you press it. Copy for agent puts the to-do on your clipboard instead.' : ''}</p>`
   const open = (name: string): boolean => p.menu?.name === name
   const active = (name: string): number => (p.menu?.name === name ? p.menu.active : -1)
   const workspace = p.workspaces?.find((w) => w.id === p.workspaceId)
@@ -2242,7 +2260,10 @@ export function detailsAgentHtml(todo: Todo, p: AgentPanel, now: number): string
     ? `<span class="agent-in">in a new worktree of</span><span class="agent-worktree-project">${esc(wt?.project ?? '')}</span>`
     : `<span class="agent-in">in</span>${menuHtml('workspace', workspaceLabel, items, p.workspaceId ?? '', open('workspace'), active('workspace'), 'workspace-pick', 'Workspace', p.workspaces === null ? 'Loading…' : 'No workspaces open in Orca', workspace ? workspaceWhole(workspace) : '')}`
   const start = `<div class="agent-start">${menuHtml('agent', esc(agentName(p.agent)), agentItems(), p.agent, open('agent'), active('agent'), 'agent-pick', 'Agent')}${place}</div>${worktreeBox ? `<div class="agent-worktree-row">${worktreeBox}</div>` : ''}`
-  const startButton = `<button class="start-btn" type="button" data-action="session-start" data-id="${id}"${p.starting || (!workspace && !fresh) ? ' disabled' : ''}>${PLAY_ICON}${p.starting ? 'Starting…' : fresh ? 'Start in New Worktree' : 'Start in New Session'}</button>`
+  // Listed, and there is none: without a reason Start is just grey.
+  const nowhere = !fresh && p.workspaces !== null && p.workspaces.length === 0
+  const nowhereWhy = nowhere ? '<p class="agent-split-why" id="start-why">No workspace is open in Orca. Open one to start an agent here, or use Copy for agent.</p>' : ''
+  const startButton = `<button class="start-btn" type="button" data-action="session-start" data-id="${id}"${nowhere ? ' aria-describedby="start-why"' : ''}${p.starting || (!workspace && !fresh) ? ' disabled' : ''}>${PLAY_ICON}${p.starting ? 'Starting…' : fresh ? 'Start in New Worktree' : 'Start in New Session'}</button>`
   // A split, a review or a flesh-out runs in the picked workspace, and New worktree hides that menu.
   const asked = (kind: 'split' | 'review' | 'flesh', q: AgentPanel['review'], label: string, does: string): [button: string, why: string] => {
     if (!q) return ['', '']
@@ -2300,5 +2321,5 @@ export function detailsAgentHtml(todo: Todo, p: AgentPanel, now: number): string
     ? `<button class="text-btn agent-worktree" type="button" role="checkbox" aria-checked="${a.on}" data-action="queue-after" data-id="${id}"${a.on ? ' data-value="off"' : ''} title="${esc(!a.reports ? 'Turn on Agent reports in Settings' : `Ticked by you or an agent’s report, ${a.ref} queues this for an agent in a new worktree`)}"${a.on || a.reports ? '' : ' disabled'}>${a.on ? CHECK_BOX_ON : CHECK_BOX_OFF}Start when ${esc(a.ref)} is done</button>`
     : ''
   const retry = retryHtml(id, p.retry, open('retry-agent'), active('retry-agent'))
-  return `${sessions}${retry}${start}${afterBox ? `<div class="agent-worktree-row">${afterBox}</div>` : ''}<div class="agent-actions">${startButton}${queueButton}${split}${review}${flesh}${run}${link}</div>${splitWhy}${reviewWhy}${reviewer}${fleshWhy}${runLines}${where}${missing}<div class="agent-handoff">${send}${copy}</div>${note}`
+  return `${sessions}${retry}${start}${afterBox ? `<div class="agent-worktree-row">${afterBox}</div>` : ''}<div class="agent-actions">${startButton}${queueButton}${split}${review}${flesh}${run}${link}</div>${nowhereWhy}${splitWhy}${reviewWhy}${reviewer}${fleshWhy}${runLines}${where}${missing}<div class="agent-handoff">${send}${copy}</div>${note}`
 }

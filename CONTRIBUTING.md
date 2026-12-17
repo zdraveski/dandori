@@ -84,6 +84,14 @@ Dandori is MIT licensed: you may fork it, change it and publish your own version
 
 ## Releases
 
-A release is a `vX.Y.Z` tag on `main` whose version matches `orca-plugin.json` and has a section in `CHANGELOG.md`. The Release workflow checks both, runs every check, and publishes the GitHub release with its notes and a provenance attestation; the Orca plugin directory picks up the tag within an hour. Only the maintainer can push release tags.
+A release is a `vX.Y.Z` tag whose version matches `orca-plugin.json` and has a section in `CHANGELOG.md`. Orca installs every file of the tagged commit, so the tag does not go on `main` itself but on a child commit that holds only what the plugin needs:
+
+```sh
+git tag vX.Y.Z "$(.github/scripts/slim-tag.sh main)"
+git push origin vX.Y.Z
+gh workflow run release.yml -f tag=vX.Y.Z
+```
+
+The Release workflow runs from `main`: it checks that the tag is the slim child of `main`, runs every check, and publishes the GitHub release with its notes and a provenance attestation. The Orca plugin directory picks up the tag within an hour. Only the maintainer can push release tags.
 
 A weekly workflow checks the latest Orca release and opens a pull request that moves CI to it when every check passes, or an issue when one fails.

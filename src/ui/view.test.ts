@@ -357,18 +357,18 @@ test('the header toggles between list and board; only the panel offers the large
 })
 
 test('empty states say why the list is empty', () => {
-  assert.match(listHtml([], 'active', '', 'any', {}), /All clear/)
+  assert.match(listHtml([], 'active', '', 'any', {}, true, new Map(), {}, false, [todo({ status: 'done' })]), /All clear/)
   assert.match(listHtml([todo({})], 'active', 'zzz', 'any', {}), /No matches/)
   assert.match(listHtml([todo({})], 'active', '', 'med', {}), /No to-dos with Medium priority.*Clear the filter/s)
   assert.match(listHtml([todo({ priority: 'med' })], 'all', '', 'none', {}), /No to-dos without a priority/)
 })
 
 test('an empty, unconnected project offers to connect a folder; one with to-dos or a search does not', () => {
-  const offer = listHtml([], 'active', '', 'any', {}, true, new Map(), {}, false, [], 'Web')
+  const offer = listHtml([], 'active', '', 'any', {}, true, new Map(), {}, false, [todo({ status: 'done' })], 'Web')
   assert.match(offer, /All clear.*Keep this project's to-dos in a repo\? <button class="link-btn" type="button" data-action="connect" data-tag="Web">Connect a folder<\/button>/s)
   assert.match(listHtml([], 'done', '', 'any', {}, true, new Map(), {}, false, [], 'Web'), /data-action="connect"/)
-  assert.ok(!listHtml([], 'active', '', 'any', {}).includes('data-action="connect"'), 'no project to offer')
-  assert.ok(!listHtml([todo({ status: 'done' })], 'active', '', 'any', {}, true, new Map(), {}, false, [], 'Web').includes('data-action="connect"'), 'it has to-dos')
+  assert.ok(!listHtml([], 'active', '', 'any', {}).includes('data-tag='), 'no project to offer')
+  assert.ok(!listHtml([todo({ status: 'done' })], 'active', '', 'any', {}, true, new Map(), {}, false, [todo({ status: 'done' })], 'Web').includes('data-action="connect"'), 'it has to-dos')
   assert.ok(!listHtml([], 'active', 'zzz', 'any', {}, true, new Map(), {}, false, [], 'Web').includes('data-action="connect"'), 'a search says no matches')
 })
 
@@ -699,15 +699,16 @@ test('the focus menu lists workspaces with linked to-dos and names the focused o
   assert.match(scopePickerHtml([], 'workspace:gone'), /menu-button-label">Workspace</, 'a focused workspace stays listed')
 })
 
-test('the header keeps the gear and a More menu for the theme, a folder and the Guide, lit while one of those pages is open', () => {
+test('the header keeps the gear and a More menu for the theme, a folder and the Guide, lit while a page of its own is open', () => {
   const html = headerHtml([], 'light', false)
   assert.match(html, /<div class="menu head-more" data-menu="more"><button class="menu-button" type="button" data-action="menu" data-value="more" aria-haspopup="listbox" aria-expanded="false" role="combobox" aria-label="More" title="More">/)
-  assert.ok(!/data-action="(theme|connect|guide)"/.test(html), 'they are menu items now')
+  assert.ok(!/data-action="(theme|connect)"/.test(html), 'they are menu items now')
+  assert.match(html, /data-action="guide"/, 'the Guide also has its own button')
   const open = headerHtml([], 'light', false, '<h1>x</h1>', null, 'off', null, false, { name: 'more', active: 0 })
   assert.deepEqual([...open.matchAll(/data-action="menu-pick" data-menu="more" data-value="(\w+)"/g)].map((m) => m[1]), ['theme', 'report', 'connect', 'guide'])
   assert.match(open, /Match Orca theme[^]*Connect a folder[^]*Guide/)
   assert.match(headerHtml([], 'auto', false, '<h1>x</h1>', null, 'off', null, false, { name: 'more', active: 0 }), /Always light/)
-  for (const page of ['connect', 'guide'] as const) assert.match(headerHtml([], 'light', false, '<h1>x</h1>', null, 'off', page), /class="menu head-more is-on"/)
+  for (const page of ['connect', 'report'] as const) assert.match(headerHtml([], 'light', false, '<h1>x</h1>', null, 'off', page), /class="menu head-more is-on"/)
   assert.match(headerHtml([], 'light', false, '<h1>x</h1>', null, 'off', 'settings'), /class="icon-btn is-on" type="button" data-action="settings"/)
 })
 
@@ -924,9 +925,9 @@ test('connect page: a failed scan shows its message and Retry, not Scanning…',
   assert.match(html, /data-action="connect-go" disabled>/)
 })
 
-test('header: at most six controls, and Open large is the one marked to give way', () => {
+test('header: at most seven controls (the Guide button is one), and Open large is the one marked to give way', () => {
   const html = headerHtml([], 'light', false, '<h1>x</h1>', 'list', 'idle', null, true)
-  assert.equal([...html.matchAll(/<button class="(icon-btn|menu-button)/g)].length, 6)
+  assert.equal([...html.matchAll(/<button class="(icon-btn|menu-button)/g)].length, 7)
   assert.match(html, /class="icon-btn expand-btn" type="button" data-action="expand"/)
 })
 

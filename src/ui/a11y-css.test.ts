@@ -204,9 +204,9 @@ test('a done row or card keeps its ref at full opacity, so it holds the muted-te
   assert.ok(base.length === 1 && /color:\s*var\(--text-3\)/.test(base[0][1]), 'the ref is --text-3')
 })
 
-test("a done row or card dims its labels, priority chip and session chip with the muted text colour, not opacity (faded text drops under 4.5:1)", async () => {
+test("a done row or card dims its labels and session chip with the muted text colour, not opacity (faded text drops under 4.5:1)", async () => {
   const all = rules(await css())
-  for (const target of ['.label', '.chip', '.session-chip']) {
+  for (const target of ['.label', '.session-chip']) {
     const own = all.filter(([sel]) => sel.split(',').some((s) => s.trim() === `.is-done ${target}`))
     assert.ok(own.length >= 1, `no .is-done ${target} rule`)
     for (const [sel, body] of own) assert.ok(!/opacity\s*:/.test(body), `${sel} sets opacity on text`)
@@ -215,6 +215,31 @@ test("a done row or card dims its labels, priority chip and session chip with th
   // The decorative dots may fade: they are not text, and the chip's name says the state.
   assert.ok(all.some(([sel, body]) => sel === '.is-done .label::before' && /opacity:/.test(body)), 'a done label keeps a faded dot')
 })
+
+test('a done row or card keeps the priority pill in its priority colour, as the filter button shows it', async () => {
+  for (const [sel, body] of rules(await css()))
+    assert.ok(!(/is-done/.test(sel) && /\.chip(?![-\w])/.test(sel) && /(^|[\s;])(color|background|opacity)\s*:/.test(body)), `${sel.slice(-60)} restyles a done pill`)
+})
+
+/** High, Medium and Low pills: the chip's text on its own fill, in every theme (PRIORITY_COLOR in view.ts). */
+for (const [name, selector, orca] of THEMES) {
+  test(`${name}: the High, Medium and Low pills read 4.5:1`, async () => {
+    const source = await css()
+    const light = tokens(source, LIGHT)
+    const dark = selector === DARK
+    const own = dark ? new Map([...light, ...tokens(source, DARK)]) : light
+    const page = resolve('var(--bg)', own, orca)
+    for (const color of ['red', 'orange', 'blue']) {
+      const props = new Map([...own, ...tokens(source, `[data-color='${color}']`)])
+      if (dark)
+        for (const override of [`${DARK} [data-color='${color}']`, `${DARK} [data-color]`, `${DARK} .chip[data-color]`])
+          for (const [k, v] of tokens(source, override)) props.set(k, v)
+      const fill = over(resolve('var(--c-bg)', props, orca), page)
+      const r = ratio(over(resolve('var(--c-fg)', props, orca), fill), fill)
+      assert.ok(r >= 4.5, `${color}: ${r.toFixed(2)}`)
+    }
+  })
+}
 
 for (const [name, selector, orca, muted] of THEMES) {
   test(`${name}: muted text reads ${muted}:1 on the page, a card, a hovered row and a column`, async () => {
@@ -527,4 +552,10 @@ test('forced colours: switches, the selected tab, chip, segment and swatch, and 
     [".status-icon[data-status='done'] .s-tick", /stroke:\s*Canvas/]
   ] as Array<[string, RegExp]>)
     assert.match(declared(forced, sel), wanted, `${sel} in forced colours`)
+})
+
+test('header: at 290px and narrower the buttons close up to 24px, so the Guide button does not push the row in two', async () => {
+  const source = await css()
+  const block = source.slice(source.indexOf('@media (max-width: 290px)'))
+  assert.match(block, /^@media \(max-width: 290px\) \{\s*\.head-actions \{\s*gap: 0;\s*\}\s*\.head-actions \.icon-btn,\s*\.head-more \.menu-button \{\s*width: 24px;\s*\}\s*\}/)
 })

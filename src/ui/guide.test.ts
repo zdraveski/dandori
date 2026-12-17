@@ -1,9 +1,43 @@
+import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import { handoffText, parseQuickAdd, STATUSES, type Todo } from '../model'
 import { isListFile, parseList } from '../listfile'
 import { parseTodoFile, serializeTodo } from '../todofile'
 import { esc, unesc } from './html'
-import { agentBrief, AGENT_BRIEF, GUIDE_SECTIONS, guideHtml, LIST_EXAMPLE, QUICK_ADD_EXAMPLES } from './guide'
+import { agentBrief, AGENT_BRIEF, GUIDE_SECTIONS, guideHtml, guideJump, LIST_EXAMPLE, QUICK_ADD_EXAMPLES } from './guide'
+
+test('a topic list at the top names every section, and each section leads back to it', () => {
+  const html = guideHtml('', null)
+  const toc = /<nav class="guide-toc" aria-label="Guide topics">([^]*?)<\/nav>/.exec(html)?.[1] ?? ''
+  assert.deepEqual([...toc.matchAll(/data-action="guide-jump" data-value="([\w-]+)"/g)].map((m) => m[1]), GUIDE_SECTIONS.map((s) => s.id))
+  assert.equal([...html.matchAll(/data-action="guide-jump" data-value="topics" aria-label="Back to topics"/g)].length, GUIDE_SECTIONS.length)
+  assert.ok(html.indexOf('guide-toc') < html.indexOf('id="g-basics"'))
+})
+
+test('the instructions can be copied from the top of the page, before the first section', () => {
+  const html = guideHtml('', null)
+  assert.ok(html.indexOf('data-action="copy-brief"') < html.indexOf('id="g-basics"'))
+})
+
+test('a jump scrolls to the section and puts focus on its heading; to the topics, on the first one', () => {
+  const log: string[] = []
+  const find = (selector: string) => ({
+    scrollIntoView: (o: { behavior?: string }) => log.push(`scroll ${selector} ${o.behavior}`),
+    focus: () => log.push(`focus ${selector}`)
+  })
+  guideJump(find, 'keys', false)
+  guideJump(find, 'topics', true)
+  assert.deepEqual(log, ['scroll #g-keys smooth', 'focus #g-keys-h', 'scroll .guide-toc auto', 'focus .guide-toc button'])
+  guideJump(() => null, 'gone', false)
+})
+
+test('a fold the user opened stays open through a redraw', async () => {
+  const folds = [...guideHtml('', null).matchAll(/<details[^>]*>/g)].map((m) => m[0])
+  assert.ok(folds.length > 5)
+  for (const fold of folds) assert.ok(fold.includes('data-keep-open') && !fold.includes(' open'), fold)
+  const paint = await readFile('src/ui/paint.ts', 'utf8')
+  assert.match(paint, /name === 'open' && node\.hasAttribute\('data-keep-open'\)/)
+})
 
 const todo: Todo = {
   id: 'a1',
@@ -54,8 +88,9 @@ test('the list files section shows a list file as Dandori reads it; the files se
   const text = [lists.lead, ...lists.items].join(' ')
   for (const part of ['`kanso: list`', '`## Backlog`', '`## Done`', '`[x]`', 'sub-issue', '`!high`', '`#label`', '`key:value`', '**Move to its own file**', 'separate files'])
     assert.ok(text.includes(part), part)
-  for (const part of ['A `Notes:` line', '`done:2026-12-06`', '`created:`', 'within a few seconds', 'a bar at the top of the list', 'Common mistakes', '`- [] `', '`!urgent`', '`@done`', 'renumbering addresses', 'deleting a finished line'])
+  for (const part of ['A `Notes:` line', '`done:2026-12-06`', '`created:`', 'within a few seconds', 'a bar at the top of the list', '`- [] `', '`!urgent`', '`@done`', 'renumbering addresses', 'deleting a finished line'])
     assert.ok(text.includes(part), part)
+  assert.ok(guideHtml('', null).includes('<summary>Common mistakes</summary>'))
   const files = GUIDE_SECTIONS.find((s) => s.id === 'files')!.items.join(' ')
   for (const part of ['`.kanso/config.json`', '**Default folder**', '**Use as list**', '`prefix`', '`project`', 'existing ones keep their addresses']) {
     assert.ok(files.includes(part), part)

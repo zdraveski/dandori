@@ -19,6 +19,9 @@ const TALL = [420, 872]
 const HERO = [360, 1010]
 
 
+/** A story scene: a narrow, tall panel at 3x, so a clip of it stays sharp when a picture draws it large. */
+const STORY = { page: 'panel', size: [340, 1100], scale: 3, story: true, notesUi: { collapsed: true } }
+
 /** Each state as the page opens it (`ui`, `notesUi`: stored view state) and the clicks that follow. */
 const SCENES = {
   'r3-header': { page: 'panel', size: [420, 360], notesUi: { collapsed: true } },
@@ -153,6 +156,61 @@ const SCENES = {
       await tab.click('.head-more .menu-button', '.head-more .menu-list')
       await tab.click('.head-more [data-value="report"]', '[data-action="report-span"]')
       await tab.click('[data-action="report-span"][data-value="week"]', '[data-action="report-span"][data-value="week"][aria-pressed="true"]')
+    }
+  },
+  // The README's story pictures (story.html): each clip is the element or elements a picture shows, saved as <scene>-<clip>-<theme>.png.
+  'story-add': {
+    ...STORY,
+    steps: async (tab) => {
+      await tab.click('#add')
+      await tab.type('Fix login !high +web due:today')
+      await tab.clip('typed', ['.composer'])
+      await tab.press('Enter', 13)
+      const added = () => [...document.querySelectorAll('#list .row')].find((el) => el.textContent.includes('Fix login'))
+      await tab.waitFor(added)
+      await tab.evaluate(`(${added}).call().id = 'story-added'; document.activeElement.blur()`)
+      await tab.clip('row', ['#story-added'], 0)
+    }
+  },
+  'story-start': {
+    ...STORY,
+    steps: async (tab) => {
+      await openTodo(tab, 'web-3')
+      await tab.clip('title', ['#d-title'])
+      await tab.clip('agent', ['#d-agent .agent-start', '#d-agent .agent-worktree-row', '#d-agent .agent-actions'])
+    }
+  },
+  'story-watch': { ...STORY, steps: (tab) => tab.clip('agents', ['section[data-key="agents"]']) },
+  'story-review': {
+    ...STORY,
+    steps: async (tab) => {
+      const today = '[data-action="section-fold"][data-key="today"]'
+      if (await tab.evaluate(`document.querySelector('${today}').getAttribute('aria-expanded') === 'false'`)) await tab.click(today, `${today}[aria-expanded="true"]`)
+      await tab.clip('review', ['#group-review', '#group-review + .group-items'])
+      await tab.clip('today', ['section[data-key="today"]'])
+    }
+  },
+  'story-board': { page: 'board', size: [1180, 800], scale: 2, story: true, steps: (tab) => tab.clip('columns', ['.column:has([data-drop-status="ready"])', '.column:has([data-drop-status="doing"])', '.column:has([data-drop-status="review"])']) },
+  'story-report': {
+    ...STORY,
+    notesUi: { split: 0.42 },
+    steps: async (tab) => {
+      await tab.click('.head-more .menu-button', '.head-more .menu-list')
+      await tab.click('.head-more [data-value="report"]', '[data-action="report-span"]')
+      await tab.click('[data-action="report-span"][data-value="week"]', '[data-action="report-span"][data-value="week"][aria-pressed="true"]')
+      await tab.clip('standup', ['.report .report-nav', '.report .report-list', '.report .tabs', '.report-copy', '[data-action="report-copy"]'])
+      await tab.clip('notes', ['.notes'])
+    }
+  },
+  'story-file': {
+    ...STORY,
+    // Wide enough to show the file's whole path.
+    size: [400, 1100],
+    steps: async (tab) => {
+      await openTodo(tab, 'web-2')
+      await tab.clip('todo', ['#d-title', '#d-description', '.props > :nth-child(-n+2)'])
+      await tab.clip('path', ['#d-file-row'])
+      writeFileSync(join(tab.out, 'story-file.js'), `window.demoFile = ${JSON.stringify(await tab.evaluate('globalThis.demoFile'))}\n`)
     }
   },
   'header-300': { page: 'panel', size: [300, 360], notesUi: { collapsed: true } },
@@ -304,7 +362,12 @@ async function hideUnread(tab) {
 
 /** Folds the sections under the list. */
 async function fold(tab, ...keys) {
-  for (const key of keys) await tab.click(`[data-action="section-fold"][data-key="${key}"]`, `[data-action="section-fold"][data-key="${key}"][aria-expanded="false"]`)
+  for (const key of keys) {
+    await tab.waitFor((s) => document.querySelector(s), `[data-action="section-fold"][data-key="${key}"]`)
+    // Some sections start folded: only an open one is clicked.
+    if (await tab.evaluate(`document.querySelector('[data-action="section-fold"][data-key="${key}"]').getAttribute('aria-expanded') === 'true'`))
+      await tab.click(`[data-action="section-fold"][data-key="${key}"]`, `[data-action="section-fold"][data-key="${key}"][aria-expanded="false"]`)
+  }
 }
 
 /** The Guide from the header's ? button. */
@@ -389,6 +452,9 @@ async function openChrome() {
   }
   const center = (selector) => call((s) => { const r = document.querySelector(s).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } }, selector)
   await send('Runtime.enable')
+  // The demo's clock reads mid-afternoon whenever this runs, so "done today" and "working 34m" stay on one day.
+  const shift = ((15 - new Date().getUTCHours() + 36) % 24) - 12
+  await send('Emulation.setTimezoneOverride', { timezoneId: shift ? `Etc/GMT${shift > 0 ? '-' : '+'}${Math.abs(shift)}` : 'Etc/GMT' })
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
 
   const tab = {
@@ -423,6 +489,27 @@ async function openChrome() {
     },
     /** Types into the focused field. */
     type: (text) => send('Input.insertText', { text }),
+    async press(key, code) {
+      for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code, ...(type === 'keyDown' && key === 'Enter' && { text: '\r' }) })
+      await sleep(300)
+    },
+    /** Saves the box around all of `selectors`, with a little room, as <tab.scene>-<name>-<tab.theme>.png. */
+    async clip(name, selectors, pad = 8) {
+      await sleep(400)
+      if (pageError) throw new Error(`${name}: ${pageError}`)
+      await call((s) => document.querySelector(s[0]).scrollIntoView({ block: 'start' }), selectors)
+      const box = await call((list) => {
+        const rects = list.flatMap((s) => [...document.querySelectorAll(s)]).map((el) => el.getBoundingClientRect()).filter((r) => r.width && r.height)
+        if (!rects.length) return null
+        const x = Math.min(...rects.map((r) => r.left)), y = Math.min(...rects.map((r) => r.top))
+        return { x, y, width: Math.max(...rects.map((r) => r.right)) - x, height: Math.max(...rects.map((r) => r.bottom)) - y }
+      }, selectors)
+      if (!box?.width) throw new Error(`${name}: nothing matches ${selectors.join(', ')}`)
+      const { data } = await send('Page.captureScreenshot', { format: 'png', clip: { x: Math.max(0, box.x - pad), y: Math.max(0, box.y - pad), width: box.width + 2 * pad, height: box.height + 2 * pad, scale: 1 } })
+      const file = join(tab.out, `${tab.scene}-${name}-${tab.theme}.png`)
+      writeFileSync(file, Buffer.from(data, 'base64'))
+      console.log(`  ${shown(file)}`)
+    },
     /** Scrolls the nearest scrolling ancestor, else the page, so `selector` starts at its top. */
     top: (selector) =>
       call((s) => {
@@ -486,12 +573,14 @@ async function captures(bundles, out, only = []) {
     for (const [name, scene] of Object.entries(SCENES)) {
       if (only.length && !only.includes(name)) continue
       for (const theme of THEMES) {
-        const seed = encodeURIComponent(JSON.stringify({ theme, ui: scene.ui, notesUi: scene.notesUi, offers: scene.offers, live: scene.live, agents: scene.agents }))
+        const seed = encodeURIComponent(JSON.stringify({ theme, ui: scene.ui, notesUi: scene.notesUi, offers: scene.offers, live: scene.live, agents: scene.agents, story: scene.story }))
         await tab.open(`${pages[scene.page]}#${seed}`, scene.size ?? PANEL, scene.scale)
         if (!scene.ready) await tab.waitFor(() => document.querySelector('[data-action="open"]'))
         else await tab.waitFor((s) => document.querySelector(s), scene.ready)
+        Object.assign(tab, { out, scene: name, theme })
         await scene.steps?.(tab)
-        await tab.shot(join(out, `${name}-${theme}.png`))
+        // A scene that saves clips of itself needs no picture of the whole page.
+        if (!name.startsWith('story-')) await tab.shot(join(out, `${name}-${theme}.png`))
       }
     }
   } finally {
@@ -523,7 +612,10 @@ async function render(page, width, height, scale, out) {
   const [file, hash] = page.split('#')
   const tab = await openChrome()
   try {
-    await tab.open(`${pathToFileURL(resolve(file)).href}${hash ? `#${hash}` : ''}`, [Number(width), Number(height)], Number(scale))
+    // Height "auto": as tall as the page lays itself out.
+    const url = `${pathToFileURL(resolve(file)).href}${hash ? `#${hash}` : ''}`
+    await tab.open(url, [Number(width), height === 'auto' ? 100 : Number(height)], Number(scale))
+    if (height === 'auto') await tab.open(url, [Number(width), await tab.evaluate('Math.ceil(document.body.getBoundingClientRect().height)')], Number(scale))
     await tab.shot(join(real(dirname(resolve(out))), basename(out)))
   } finally {
     await tab.close()

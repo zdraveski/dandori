@@ -10,6 +10,7 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| [0.11.0](#0110---2026-12-17) | 2026-12-17 | 📖 A Guide you can scan, ✅ easier first run, 🎨 new header |
 | [0.10.1](#0101---2026-12-16) | 2026-12-16 | 🐛 No lost clicks or jumping rows, ⭐ new header |
 | [0.10.0](#0100---2026-12-16) | 2026-12-16 | 📋 Standup report, 🔖 saved views, ⏯️ resume after a usage limit |
 | [0.9.0](#090---2026-12-16) | 2026-12-16 | 🔁 Retry with another agent, 📌 pin and search notes |
@@ -27,6 +28,22 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 | [0.2.1](#021---2026-12-03) | 2026-12-03 | ↗️ Open large |
 | [0.2.0](#020---2026-12-03) | 2026-12-03 | 🗂️ Manage projects, Settings |
 | [0.1.0](#010---2026-12-03) | 2026-12-03 | 🎉 First version |
+
+## [0.11.0] - 2026-12-17
+
+### ✨ New
+
+- 🎨 **A Guide button in the header.** The **?** beside Settings opens the Guide in one click, and a second click takes you back.
+
+### 💅 Improved
+
+- ⭐ **Star us on GitHub is a button**, gold with a light tint, lined up with the version in the header.
+- 🏷️ **The version opens its release notes.** Its numbers are bold, and it and **Agentic To-Dos**, now larger and bold, each have their own colour.
+- ✅ **An easier first run.** The Guide begins with three steps and **Add your first to-do**. An empty list and an empty board say what to do next, a single to-do says it can be opened, and until your first agent run a to-do has a **Hand this to an agent** link and says what **Start** does.
+- 🤖 **Start says why it is unavailable** when no workspace is open in Orca.
+- 🎨 **Done to-dos keep their priority colour.** High, Medium and Low look the same in the Done list and column as on open to-dos and on the Priority button.
+- ♿ **Priority pills read better in dark themes.** Their text is lighter, also in One Dark and Tokyo Night where High was hard to read.
+- 🎨 **A Guide you can scan.** A topic list at the top jumps to what you need, and **Topics ↑** brings you back. **Copy instructions** for your agent is up front, keys and quick add are short tables, and the details wait in sections you open when you want them.
 
 ## [0.10.1] - 2026-12-16
 

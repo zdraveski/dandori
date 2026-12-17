@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Renders every image in images/: the board and panel captures (demo/: the real UI against a demo host), the hero, the settings composite, the cover and the icon. macOS, needs Google Chrome and Node; npx fetches esbuild.
-# REUSE_CAPTURES=1 skips capturing and lays out the images from demo/captures, for iterating on composite.html, hero.html or cover.html.
+# Renders every image in images/: the board and panel captures (demo/: the real UI against a demo host), the README's three story pictures (loop, plan, files), the hero, the settings composite, the cover and the icon. macOS, needs Google Chrome and Node; npx fetches esbuild.
+# REUSE_CAPTURES=1 skips capturing and lays out the images from demo/captures, for iterating on composite.html, story.html, hero.html or cover.html.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -23,6 +23,9 @@ echo "Writing images"
 node "$art/demo/shoot.mjs" images "$art/demo/captures" "$root/images"
 
 for theme in dark light; do
+  for picture in loop plan files; do
+    node "$art/demo/shoot.mjs" render "$art/story.html#$picture-$theme" 1200 auto 1.6 "$root/images/$picture-$theme.png"
+  done
   node "$art/demo/shoot.mjs" render "$art/hero.html#$theme" 1200 1150 1.6 "$root/images/hero-$theme.png"
 done
 node "$art/demo/shoot.mjs" render "$art/cover.html" 1600 1000 1 "$root/images/cover.png"

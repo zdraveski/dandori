@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { assert, test } from 'orca/testing'
-import { brandHtml, REPO_URL, VERSION } from './brand.ts'
+import { brandHtml, RELEASE_URL, REPO_URL, VERSION } from './brand.ts'
 
 const file = (path: string) => readFile(fileURLToPath(new URL(`../../${path}`, import.meta.url)), 'utf8')
 
@@ -12,13 +12,14 @@ test('the version shown in the header is the manifest’s', async () => {
 test('the header strip names the plugin, its version and links to the repository', () => {
   const html = brandHtml()
   assert.match(html, /Dandori - Mission Control for Agent To-Dos/)
-  assert.ok(html.includes(`>v${VERSION}<`))
   assert.equal(REPO_URL, 'https://github.com/zdraveski/dandori')
+  assert.equal(RELEASE_URL, `https://github.com/zdraveski/dandori/releases/tag/v${VERSION}`)
   // Opened as every link on a to-do is: the click handler's `link` action, never by the panel navigating.
-  assert.ok(html.includes(`<a href="${REPO_URL}" data-action="link" data-href="${REPO_URL}"><svg viewBox="0 0 16 16" aria-hidden="true">`))
+  assert.ok(html.includes(`<a class="brand-star" href="${REPO_URL}" data-action="link" data-href="${REPO_URL}"><svg viewBox="0 0 16 16" aria-hidden="true">`))
   assert.match(html, /<\/svg>Star us on GitHub<\/a>/)
-  assert.ok(html.indexOf('Star us on GitHub') < html.indexOf(`>v${VERSION}<`), 'the star link comes before the version')
-  assert.ok(html.includes(`<span class="brand-tag">Agentic To-dos </span>v${VERSION}<`), 'the tag sits before the version')
+  assert.ok(html.indexOf('Star us on GitHub') < html.indexOf(`v<b>${VERSION}</b>`), 'the star link comes before the version')
+  assert.ok(html.includes(`<span class="brand-tag">Agentic To-Dos </span><a class="brand-release" href="${RELEASE_URL}" data-action="link" data-href="${RELEASE_URL}"`), 'the tag sits before the version, which opens its release')
+  assert.ok(html.includes(`>v<b>${VERSION}</b></a>`), 'the numbers are bold')
 })
 
 test('the sidebar header carries the name, so the strip under it leaves it out; the board tab keeps it', async () => {

@@ -194,8 +194,9 @@ svg {
 .brand {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 1px 10px;
+  gap: 6px 10px;
   margin: -8px 0 12px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--border);
@@ -205,6 +206,9 @@ svg {
 }
 
 .brand-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   white-space: nowrap;
 }
 
@@ -217,11 +221,16 @@ body:not(.mode-board) .brand-name {
 body:not(.mode-board) .brand-meta {
   display: flex;
   flex: 1;
+  flex-wrap: wrap;
   justify-content: space-between;
 }
 
-body:not(.mode-board) .brand-sep {
-  display: none;
+/* The tag line and the version, apart from each other; in a narrow sidebar they move under the star button and stay right. */
+.brand-version {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 9px;
+  margin-left: auto;
 }
 
 /* The board tab's full name already says what this is. */
@@ -229,24 +238,63 @@ body.mode-board .brand-tag {
   display: none;
 }
 
-.brand a {
+/* The tag line and the version each wear their own hue, leaned toward the text colour so both stay readable in any theme.
+   The version opens its release, so it is underlined, and padded to a 24px target. */
+.brand-tag {
+  color: color-mix(in srgb, var(--review) 75%, var(--text));
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.brand-release {
+  display: inline-block;
+  padding: 5px 0;
   border-radius: 3px;
-  color: var(--gold);
-  font-weight: 600;
+  color: color-mix(in srgb, var(--accent) 75%, var(--text));
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
-.brand a svg {
-  width: 11px;
-  height: 11px;
-  margin-right: 3px;
-  vertical-align: -1px;
+.brand-release b {
+  font-weight: 700;
+}
+
+.brand-release:hover {
+  text-decoration-thickness: 2px;
+}
+
+/* The repository link, drawn as a gold button: a tint and a hairline, so it reads as a button without outweighing the to-dos. */
+.brand-star {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 0 9px 0 8px;
+  border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--gold) 8%, transparent);
+  color: var(--gold);
+  font-weight: 600;
+  text-decoration: none;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    transform 120ms ease-out;
+}
+
+.brand-star svg {
+  width: 12px;
+  height: 12px;
   fill: currentColor;
 }
 
-.brand a:hover {
-  text-decoration-thickness: 2px;
+.brand-star:hover {
+  border-color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 11%, transparent);
+}
+
+.brand-star:active {
+  transform: scale(0.97);
 }
 
 /* Header */
@@ -1292,6 +1340,12 @@ html.dark[data-appearance='auto'] [data-color] {
   --c-fg: color-mix(in srgb, var(--c-dot) 60%, var(--text));
 }
 
+/* A pill's word is on its own colour: a fill on the page background and text lifted with white hold 4.5:1 in every dark theme. */
+html.dark[data-appearance='auto'] .chip[data-color] {
+  --c-bg: color-mix(in srgb, var(--c-dot) 15%, var(--bg));
+  --c-fg: color-mix(in srgb, var(--c-dot) 60%, #ffffff);
+}
+
 .labels {
   display: inline-flex;
   flex: 0 100 auto;
@@ -1343,7 +1397,8 @@ html.dark[data-appearance='auto'] [data-color] {
   white-space: nowrap;
 }
 
-/* A done row or card dims its labels and priority with colour, not opacity: faded text dropped under 4.5:1 (its ref went the same way). */
+/* A done row or card dims its labels with colour, not opacity: faded text dropped under 4.5:1 (its ref went the same way).
+   The priority pill keeps its own colour, the same as the Priority filter button. */
 .is-done .label {
   border-color: var(--border);
   color: var(--text-3);
@@ -1351,12 +1406,6 @@ html.dark[data-appearance='auto'] [data-color] {
 
 .is-done .label::before {
   opacity: 0.5;
-}
-
-.is-done .chip {
-  background: none;
-  box-shadow: inset 0 0 0 1px var(--border-strong);
-  color: var(--text-3);
 }
 
 .prio {
@@ -1562,6 +1611,32 @@ html.dark[data-appearance='auto'] [data-color] {
 .empty-hint {
   margin: 4px 0 0;
   color: var(--text-3);
+  font-size: 12px;
+}
+
+/* First run: the empty list's two ways on, the line under the very first to-do, the way down to its agent. */
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 16px;
+  margin: 12px 0 0;
+  font-size: 12px;
+}
+
+.empty-actions .link-btn,
+.to-agent {
+  min-height: 24px;
+}
+
+.first-tip {
+  margin: 10px 8px 0;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.to-agent {
+  margin: 2px 0 8px;
   font-size: 12px;
 }
 
@@ -5583,6 +5658,11 @@ html.dark[data-appearance='auto'] .segmented::before {
   display: none;
 }
 
+/* The icon sits in a text label's span: as flex it takes no descender space, so the dots centre like the other icons. */
+.head-more .menu-button-label {
+  display: flex;
+}
+
 .head-more .menu-list {
   right: 0;
   left: auto;
@@ -5842,47 +5922,207 @@ html.dark[data-appearance='auto'] .segmented::before {
   }
 }
 
-/* The Guide page: short sections, keys and code that wrap, and the agent's instructions with Copy. */
+/* The Guide page: a topic list, then short sections of rows; the rest waits in folds. Code and keys wrap, never scroll sideways. */
 .guide {
-  display: grid;
-  gap: 22px;
-  margin-top: 4px;
+  max-width: 640px;
   color: var(--text-2);
   font-size: 12.5px;
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
 
-.guide-h {
-  margin: 0 0 6px;
+.guide-toc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 10px;
+  scroll-margin-top: 8px;
+}
+
+.guide-toc button {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
   color: var(--text);
-  font-size: 13px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.guide-toc button:hover {
+  background: var(--hover);
+}
+
+/* The one thing to do first for an agent, above the reading. */
+.guide-setup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--hover);
+}
+
+.guide-setup p {
+  flex: 1 1 160px;
+  margin: 0;
+}
+
+.guide-setup .guide-copy {
+  height: 28px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
+}
+
+.guide-first {
+  margin-bottom: 12px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+}
+
+.guide-first-h {
+  margin: 0;
+  color: var(--text);
+  font-size: 13.5px;
   font-weight: 600;
-  letter-spacing: -0.006em;
+}
+
+.guide-first ol {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 10px;
+  padding-left: 18px;
+}
+
+.guide-first strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.guide-sec {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  scroll-margin-top: 8px;
+}
+
+.guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.guide-h {
+  margin: 0;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+
+.guide-up {
+  flex: none;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: var(--radius);
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.guide-up:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.guide-sub {
+  margin: 12px 0 2px;
+  color: var(--text-3);
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  font-weight: 600;
 }
 
 .guide-lead {
-  margin: 0 0 6px;
+  margin: 0 0 8px;
 }
 
 .guide-sec > :last-child {
   margin-bottom: 0;
 }
 
-.guide-list {
-  display: grid;
+.guide-statuses {
+  display: flex;
+  flex-wrap: wrap;
   gap: 4px;
-  margin: 0;
-  padding-left: 16px;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
 }
 
-.guide-list li::marker {
-  color: var(--text-3);
+.guide-statuses li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--text);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.guide-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--s);
+}
+
+.guide-list,
+.guide-syntax,
+.guide-keys {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.guide-list li,
+.guide-syntax li,
+.guide-keys li {
+  padding: 6px 0;
+}
+
+.guide-list li + li,
+.guide-syntax li + li,
+.guide-keys li + li {
+  border-top: 1px solid var(--border);
+}
+
+.guide-list .guide-term {
+  display: grid;
+  gap: 1px;
+}
+
+.guide-syntax li {
+  display: grid;
+  grid-template-columns: minmax(0, 116px) minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+}
+
+.guide-token {
+  line-height: 1.8;
 }
 
 .guide strong {
   color: var(--text);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .guide code,
@@ -5915,33 +6155,94 @@ html.dark[data-appearance='auto'] .segmented::before {
   height: 13px;
 }
 
-.guide-keys {
-  display: grid;
-  gap: 6px;
-  margin: 0 0 8px;
-  padding: 0;
-  list-style: none;
-}
-
 .guide-keys li {
   display: grid;
-  grid-template-columns: 60px 1fr;
+  grid-template-columns: 84px minmax(0, 1fr);
   gap: 10px;
   align-items: baseline;
 }
 
 .guide-kbd {
   display: flex;
-  gap: 3px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
 }
 
 .guide kbd {
-  min-width: 20px;
-  padding: 1px 5px;
+  min-width: 22px;
+  padding: 1px 6px;
   border: 1px solid var(--border-strong);
-  border-radius: 4px;
+  border-bottom-width: 2px;
+  border-radius: 5px;
   color: var(--text);
   text-align: center;
+  white-space: nowrap;
+}
+
+.guide-fold {
+  margin-top: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.guide-fold summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  color: var(--text);
+  font-weight: 500;
+  list-style: none;
+  cursor: pointer;
+}
+
+.guide-fold summary::-webkit-details-marker {
+  display: none;
+}
+
+.guide-fold summary:hover {
+  background: var(--hover);
+}
+
+/* Inside the fold's edge, so the ring is not cut off. */
+.guide-fold summary:focus-visible {
+  outline-offset: -2px;
+}
+
+.guide-fold summary::before {
+  content: '';
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border: solid var(--text-3);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+
+.guide-fold[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .guide-fold summary::before {
+    transition: transform var(--dur-2) var(--ease-out);
+  }
+}
+
+.guide-fold > :not(summary) {
+  margin-inline: 10px;
+}
+
+.guide-fold > :last-child {
+  margin-bottom: 4px;
+}
+
+.guide-fold > .guide-lead {
+  margin-top: 4px;
+  margin-bottom: 0;
 }
 
 /* Wraps, never scrolls sideways; a wrapped bullet hangs under its text. */
@@ -5969,7 +6270,6 @@ html.dark[data-appearance='auto'] .segmented::before {
 }
 
 .guide-brief {
-  margin-top: 8px;
   border-radius: 8px;
   background: var(--hover);
 }
@@ -5979,19 +6279,28 @@ html.dark[data-appearance='auto'] .segmented::before {
   align-items: center;
   justify-content: space-between;
   padding: 4px 4px 4px 10px;
-  border-bottom: 1px solid var(--border);
   color: var(--text-3);
   font: 11px/1 ui-monospace, 'SF Mono', Menlo, monospace;
 }
 
+.guide-brief .guide-fold {
+  margin: 0;
+  border-width: 1px 0 0;
+  border-radius: 0;
+}
+
+.guide-brief .guide-fold summary:hover {
+  background: var(--active);
+}
+
 .guide-brief .guide-code {
   margin: 0;
-  padding: 10px 10px 12px;
+  padding: 6px 0 8px;
   background: none;
   font-size: 11.5px;
 }
 
-.guide-copy:hover {
+.guide-brief .guide-copy:hover {
   background: var(--active);
 }
 
@@ -5999,6 +6308,18 @@ html.dark[data-appearance='auto'] .segmented::before {
 @media (max-width: 340px) {
   .expand-btn {
     display: none;
+  }
+}
+
+/* The narrowest panel: six buttons (reload included) stay on the title's row. 24px is still a full target. */
+@media (max-width: 290px) {
+  .head-actions {
+    gap: 0;
+  }
+
+  .head-actions .icon-btn,
+  .head-more .menu-button {
+    width: 24px;
   }
 }
 

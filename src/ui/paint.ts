@@ -30,7 +30,11 @@ function leave(list: HTMLElement): void {
 }
 
 function syncAttributes(node: Element, next: Element): void {
-  for (const { name } of [...node.attributes]) if (!next.hasAttribute(name)) node.removeAttribute(name)
+  for (const { name } of [...node.attributes]) {
+    // A fold the user opened stays open: only they close it.
+    if (name === 'open' && node.hasAttribute('data-keep-open')) continue
+    if (!next.hasAttribute(name)) node.removeAttribute(name)
+  }
   for (const { name, value } of next.attributes) if (node.getAttribute(name) !== value) node.setAttribute(name, value)
 }
 

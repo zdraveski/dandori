@@ -83,7 +83,7 @@ import { brandHtml } from './brand'
 import { copyText } from './clipboard'
 import { periodLabel, periodOf, reportHtml, reportMarkdown, type Span } from './report'
 import { focusAfterMake, looseAgents, madeNote, NO_LISTED, parseLoose, type Listed } from './loose'
-import { agentBrief, guideHtml } from './guide'
+import { agentBrief, guideHtml, guideJump } from './guide'
 import { continueList, lineBox, lineEndOffset } from './markdown'
 import {
   agentItems,
@@ -1293,7 +1293,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       if (!fresh && typing && document.activeElement === typing) return
       const html =
         kind === 'guide'
-          ? guideHtml(nav, copied?.what === 'brief' ? copied.result : null, cliEnabled ? cliCommand : null)
+          ? guideHtml(nav, copied?.what === 'brief' ? copied.result : null, cliEnabled ? cliCommand : null, todos.length === 0)
           : kind === 'report'
             ? reportHtml({ ...reportView((reportDrawn = Date.now())), copied: copied?.what === 'report' ? copied.result : null }, nav)
             : kind === 'connect'
@@ -1476,11 +1476,15 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const send = element('#d-reply [data-action="reply-send"]', detailsView)
     send.dataset.terminal = target?.terminalId ?? ''
     send.textContent = target ? `Send to ${agentName(target.agent)} in ${target.workspace}` : 'Send to its agent'
+    // Until a first agent: a way down to the Agent section, which sits below the fields, and what its buttons do.
+    const intro = !todos.some((t) => t.sessions.length > 0)
+    element('#d-to-agent', detailsView).hidden = !intro || todo.status === 'done'
     paint(
       element('#d-agent', detailsView),
       detailsAgentHtml(
         todo,
         {
+          intro,
           workspaces: workspaceList?.workspaces ?? null,
           workspaceId: startWorkspace(),
           agent: ui.agent,
@@ -4157,8 +4161,23 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         refresh()
         break
       case 'guide':
-        openPage('guide')
+        if (page() !== 'guide') openPage('guide')
+        else {
+          leavePage()
+          if (document.activeElement === document.body) head.querySelector<HTMLElement>('[data-action="guide"]')?.focus()
+        }
         break
+      case 'first-add':
+        closeDetails()
+        addInput.focus()
+        break
+      case 'to-agent': {
+        const agent = detailsView.querySelector<HTMLElement>('#d-agent')
+        agent?.closest('.prop')?.scrollIntoView({ block: 'start', behavior: reducedMotion.matches ? 'auto' : 'smooth' })
+        // The agent menu, not Start: Enter pressed again must not start an agent.
+        agent?.querySelector<HTMLElement>('.agent-start [data-action="menu"]')?.focus({ preventScroll: true })
+        break
+      }
       case 'settings':
         openPage('settings')
         break
@@ -4167,6 +4186,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         break
       case 'connect':
         openPage('connect', target.dataset.tag)
+        break
+      case 'guide-jump':
+        if (value) guideJump((selector) => detailsView.querySelector<HTMLElement>(selector), value, reducedMotion.matches)
         break
       case 'guide-files':
         openPage('guide', 'files')

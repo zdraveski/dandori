@@ -12,10 +12,11 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="images/hero-dark.png" />
-    <img src="images/hero-light.png" alt="Dandori in the Orca sidebar: the list with due dates, the queue and the agents working now, and the week's Standup report over notes" width="960" />
+    <source media="(prefers-color-scheme: dark)" srcset="images/loop-dark.png" />
+    <img src="images/loop-light.png" alt="How Dandori works, in four steps: type a to-do with its priority, project and due date; open it, pick an agent and a workspace, and start; watch the agents, one of which needs you; then check what is in review and what was done today, and by whom" width="960" />
   </picture>
 </p>
+<p align="center"><sub>Add a to-do, hand it to an agent, watch it work, review it.</sub></p>
 
 ## Install
 
@@ -33,9 +34,9 @@ If Orca says plugins are off, run `orca plugin system on` first. [SECURITY.md](S
 
 ## First steps
 
-1. Open Dandori in the sidebar.
-2. Type a to-do in **Add a to-do**.
-3. Open the to-do, pick the agent and workspace, and press **Start in New Session**, or **Send to running agent** if one is already running.
+1. Open Dandori in the sidebar. The first time, it shows the Guide: press **Add your first to-do**.
+2. Type a to-do in **Add a to-do** and press Enter.
+3. Open the to-do, pick the agent and workspace, and press **Start in New Session**, or **Send to running agent** if one is already running. Start needs a workspace open in Orca, unless you tick **New worktree**.
 
 For agents that read and tick to-dos from a terminal, turn on **Agent CLI** in Dandori's Settings (off by default). Settings then shows the command they run.
 
@@ -51,10 +52,11 @@ For agents that read and tick to-dos from a terminal, turn on **Agent CLI** in D
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="images/board-dark.png" />
-    <img src="images/board-light.png" alt="The board: a column for each of the five statuses" width="960" />
+    <source media="(prefers-color-scheme: dark)" srcset="images/plan-dark.png" />
+    <img src="images/plan-light.png" alt="Planning in Dandori: the board's Ready, In progress and In review columns, with priorities, due dates and agents on the cards; the week's Standup report; and the Notes pane" width="960" />
   </picture>
 </p>
+<p align="center"><sub>The board, the Standup report and Notes.</sub></p>
 
 ## Hand it to agents
 
@@ -72,11 +74,19 @@ More: [Agents and the CLI →](docs/guide.md#cli)
 
 ## To-dos as files in your repo
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/files-dark.png" />
+    <img src="images/files-light.png" alt="One to-do twice: as a markdown file with front matter in the repo's agent/todos folder, and open in Dandori with the same title, checklist, status, priority and file path" width="960" />
+  </picture>
+</p>
+<p align="center"><sub>A connected folder keeps the file and the to-do in step.</sub></p>
+
 - **Connect folder**: two-way sync between a project and a folder of `.md` to-dos in its repo. [Connect folder →](docs/guide.md#connect-folder)
 - **List files**: many small to-dos in one markdown checklist. [List files →](docs/guide.md#list-files)
 - **Repo-declared folders**: a repo can name its to-do folder in `.kanso/config.json`, and Dandori offers to connect it. [Repo-declared folders →](docs/guide.md#repo-declared-folders)
 
-The [guide](docs/guide.md) covers everything; a short tour is in the panel under **More** (`⋯`) › **Guide**.
+The [guide](docs/guide.md) covers everything; a short tour is in the panel: press **?** in the header.
 
 ## Develop
 

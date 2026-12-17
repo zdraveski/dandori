@@ -1,6 +1,6 @@
 # Dandori guide
 
-The same in short, with instructions for your agent: **More** (`⋯`) › **Guide** in the panel's header, or **Guide** in Settings.
+The same in short, with instructions for your agent: **?** (Guide) in the panel's header, or **Guide** in Settings.
 
 ## Quick add
 

@@ -1,14 +1,17 @@
 name: Release
 
 on:
-  push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag to release (vX.Y.Z), already pushed
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag }}
 
 jobs:
   release:
@@ -23,19 +26,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 
-      - name: Tag matches the manifest version
+      - name: Tag matches the manifest version and sits on this commit
+        env:
+          TAG: ${{ inputs.tag }}
         run: |
           version="$(jq -r .version orca-plugin.json)"
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match orca-plugin.json version $version"
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::Tag $TAG does not match orca-plugin.json version $version"
+            exit 1
+          fi
+          if [ "$(git rev-parse "refs/tags/$TAG^1")" != "$GITHUB_SHA" ]; then
+            echo "::error::Tag $TAG is not the slim child of $GITHUB_SHA (.github/scripts/slim-tag.sh)"
             exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
 
       - name: Release notes from the changelog
         run: |
@@ -61,8 +72,14 @@ jobs:
       - name: Check
         run: .github/scripts/check.sh
 
+      - name: Check what the tag installs
+        run: |
+          mkdir "$RUNNER_TEMP/slim"
+          git archive "refs/tags/$TAG" | tar -x -C "$RUNNER_TEMP/slim"
+          orca plugin validate "$RUNNER_TEMP/slim"
+
       - name: Source archive
-        run: git archive --format=tar.gz --prefix="dandori-$VERSION/" -o "dandori-$VERSION.tar.gz" "$GITHUB_REF_NAME"
+        run: git archive --format=tar.gz --prefix="dandori-$VERSION/" -o "dandori-$VERSION.tar.gz" "refs/tags/$TAG"
 
       - name: Attest the archive's provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -72,4 +89,4 @@ jobs:
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "dandori-$VERSION.tar.gz" --repo "$GITHUB_REPOSITORY" --title "Dandori $VERSION" --notes-file notes.md --verify-tag
+        run: gh release create "$TAG" "dandori-$VERSION.tar.gz" --repo "$GITHUB_REPOSITORY" --title "Dandori $VERSION" --notes-file notes.md --verify-tag
