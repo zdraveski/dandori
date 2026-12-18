@@ -37,7 +37,7 @@ test('due filter menu opens from its left edge', async () => {
 test('css: prompt and reply fields, forced colours, long notes and the agent chip', async () => {
   const css = await file('src/ui/app.css')
   const fields = css.match(/\n\.d-prompt textarea,\n\.d-prompt select,\n\.d-prompt input,\n\.d-reply textarea \{\n([^}]*)\}/)?.[1] ?? ''
-  for (const want of ['border: 1px solid var(--border)', 'border-radius: var(--radius)', 'background: var(--bg)', 'color: var(--text)', 'padding:', 'min-height: 26px'])
+  for (const want of ['border: 1px solid var(--field)','border-radius: var(--radius)', 'background: var(--bg)', 'color: var(--text)', 'padding:', 'min-height: 26px'])
     assert.ok(fields.includes(want), want)
   assert.match(css.slice(css.indexOf('@media (forced-colors: active)')), /\.menu-item\.is-active \{\s*outline: 2px solid Highlight/)
   assert.ok(!/\.send-note \{[^}]*max-height/.test(css), 'a long error shows whole')
@@ -60,6 +60,6 @@ test('app: reviewer picks are a per-to-do map in memory, dropped with the to-do 
   assert.match(app, /reviewPicks\.set\(todo\.id, value\)/)
   assert.match(app, /reviewPicks\.get\(todo\.id\)/)
   assert.match(app, /function render\(typing = false\): void \{\n {4}pruneReviewPicks\(\)/)
-  assert.match(app.slice(app.indexOf('function pruneReviewPicks')), /!ids\.has\(id\) \|\| !\(AGENTS\.some\(\(a\) => a === agent\) \|\| isSeen\(seen, agent\)\)\) reviewPicks\.delete\(id\)/)
+  assert.match(app.slice(app.indexOf('function pruneReviewPicks')), /!ids\.has\(id\) \|\| !\(\(ui\.agents \?\? AGENTS\)\.some\(\(a\) => a === agent\) \|\| isSeen\(seen, agent\)\)\) reviewPicks\.delete\(id\)/)
   assert.ok(!app.includes('reviewPick '), 'no single slot left')
 })

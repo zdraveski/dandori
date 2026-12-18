@@ -297,7 +297,7 @@ const GITHUB_DARK: Array<[string, string]> = [
   ['--active', '#21262d'],
   ['--border', '#21262d'],
   ['--border-strong', '#30363d'],
-  ['--box', '#484f58'],
+  ['--box', '#686d73'], // lifted from GitHub's #484f58: a checkbox edge needs 3:1
   ['--accent', '#2f81f7'],
   ['--danger', '#f85149'],
   ['--doing-ink', '#d29922'],

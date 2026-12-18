@@ -72,6 +72,10 @@ const todos: Todo[] = [
   })
 ]
 
+if (seed.answered) {
+  todos.find((t) => t.id === 'api-1')!.sessions = [{ workspaceId: 'ws-api', workspace: 'api', branch: 'feat/rate-limit', agent: 'claude', terminalId: 'term-claude', sessionId: 'session-claude', state: 'done', at: now - 3 * 60 * min }]
+}
+
 // The README's story pictures: one agent that needs you, one review with a question, two to-dos done today.
 if (seed.story) {
   const byId = (id: string) => todos.find((t) => t.id === id) as Todo

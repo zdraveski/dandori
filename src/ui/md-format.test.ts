@@ -1,0 +1,74 @@
+import { assert, test } from 'orca/testing'
+import { formatEdit, formatKey, type Format } from './md-format'
+import { renderMarkdown } from './markdown'
+
+/** `|` marks the selection (one for a caret), before and after. */
+function run(marked: string, format: Format): string {
+  const start = marked.indexOf('|')
+  const second = marked.indexOf('|', start + 1)
+  const end = second < 0 ? start : second - 1
+  const text = marked.replaceAll('|', '')
+  const e = formatEdit(text, start, end, format)
+  const out = text.slice(0, e.from) + e.insert + text.slice(e.to)
+  const sel = e.start === e.end ? '|' : `|${out.slice(e.start, e.end)}|`
+  return out.slice(0, e.start) + sel + out.slice(e.end)
+}
+
+test('inline marks wrap the words, leave spaces out, and come off again', () => {
+  assert.equal(run('a |word |b', 'bold'), 'a **|word|** b')
+  assert.equal(run('a **|word|** b', 'bold'), 'a |word| b')
+  assert.equal(run('a |**word**| b', 'bold'), 'a |word| b')
+  assert.equal(run('|word|', 'italic'), '_|word|_')
+  assert.equal(run('|word|', 'strike'), '~~|word|~~')
+  assert.equal(run('|word|', 'code'), '`|word|`')
+})
+
+test('a caret gets a pair to type in, and a second press takes it back', () => {
+  assert.equal(run('a |', 'bold'), 'a **|**')
+  assert.equal(run('a **|**', 'bold'), 'a |')
+})
+
+test('each line of a longer selection gets its own marks, inside its list mark', () => {
+  assert.equal(run('|- one\n- two|', 'bold'), '|- **one**\n- **two**|')
+  assert.equal(run('|- **one**\n- **two**|', 'bold'), '|- one\n- two|')
+  assert.equal(run('|a\nb|', 'code'), '```\n|a\nb|\n```')
+})
+
+test('line formats swap one another, number in order, and come off', () => {
+  assert.equal(run('|one\n\ntwo|', 'bullet'), '|- one\n\n- two|')
+  assert.equal(run('|- one\n- two|', 'number'), '|1. one\n2. two|')
+  assert.equal(run('|1. one\n2. two|', 'check'), '|- [ ] one\n- [ ] two|')
+  assert.equal(run('|- [ ] one\n- [ ] two|', 'check'), '|one\ntwo|')
+  assert.equal(run('|- [ ] one|', 'bullet'), '|- one|')
+  assert.equal(run('  wo|rd', 'heading'), '  ## wo|rd')
+  assert.equal(run('## wo|rd', 'heading'), 'wo|rd')
+  assert.equal(run('|', 'quote'), '> |')
+  assert.equal(run('|one\n|two', 'bullet'), '|- one|\ntwo', 'a line only reached is left alone')
+})
+
+test('a link puts the caret where something is still missing', () => {
+  assert.equal(run('|docs|', 'link'), '[docs](https://|)')
+  assert.equal(run('|https://example.com|', 'link'), '[|](https://example.com)')
+  assert.equal(run('|', 'link'), '[|](https://)')
+})
+
+test('what the buttons write renders as they say', () => {
+  const made = (format: Format): string => renderMarkdown(run('|word|', format).replaceAll('|', ''), 'note')
+  assert.match(made('bold'), /<strong>word<\/strong>/)
+  assert.match(made('italic'), /<em>word<\/em>/)
+  assert.match(made('strike'), /<del>word<\/del>/)
+  assert.match(made('heading'), /md-h2/)
+  assert.match(made('check'), /data-action="check-item"/)
+  assert.match(made('quote'), /<blockquote/)
+})
+
+test('Ctrl or Cmd with B or I, on any layout', () => {
+  const key = (over: Partial<KeyboardEvent>): Format | null =>
+    formatKey({ key: 'b', code: 'KeyB', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, ...over })
+  assert.equal(key({}), 'bold')
+  assert.equal(key({ ctrlKey: false, metaKey: true, key: 'i', code: 'KeyI' }), 'italic')
+  assert.equal(key({ key: 'б' }), 'bold')
+  assert.equal(key({ altKey: true }), null, 'AltGr types a letter')
+  assert.equal(key({ ctrlKey: false }), null)
+  assert.equal(key({ shiftKey: true }), null)
+})

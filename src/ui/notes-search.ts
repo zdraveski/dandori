@@ -7,6 +7,8 @@ import { esc } from './html'
 export const SNIPPET_MAX = 140
 /** How much of the text before the first match a snippet keeps, so the match is seen in context. */
 const LEAD = 24
+/** Between a note's lines in a snippet, so two lines do not read as one sentence. */
+const LINE_GAP = ' · '
 /** A longer search text is cut to this many characters, and only `TOKENS_MAX` words of it count: the cost of a keystroke stays small. */
 export const QUERY_MAX = 200
 export const TOKENS_MAX = 20
@@ -250,13 +252,13 @@ export function snippetOf(body: string, query = '', title: string = titleOf(body
       if (at >= 0) matchAt = size + at
     }
     parts.push(plain)
-    size += plain.length + 1
+    size += plain.length + LINE_GAP.length
     if (size > (matchAt >= 0 ? matchAt : 0) + SNIPPET_MAX * 8 && (!tokens.length || matchAt >= 0)) {
       stopped = true
       break
     }
   }
-  const text = parts.join(' ')
+  const text = parts.join(LINE_GAP)
   const first = Math.max(0, matchAt)
   let start = 0
   if (first > 0) {

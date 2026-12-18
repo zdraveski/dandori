@@ -79,10 +79,11 @@ test('with workspaces open but none picked, Start says to pick one or tick New w
   assert.match(none, /id="start-why">Pick a workspace above, or tick New worktree/)
 })
 
-test('a to-do has a hidden way down to its agent section, above the fields', () => {
+test('the Agent section sits under the description, above the property rows', () => {
   const html = detailsHtml(todo('a'), 'panel')
-  assert.match(html, /<button id="d-to-agent" class="link-btn to-agent" type="button" data-action="to-agent" hidden>/)
-  assert.ok(html.indexOf('d-to-agent') < html.indexOf('class="props"'))
+  const at = (part: string): number => html.indexOf(part)
+  assert.ok(at('id="d-description"') < at('id="d-agent"') && at('id="d-agent"') < at('id="d-status"'))
+  assert.ok(!html.includes('d-to-agent'), 'no jump link is needed')
 })
 
 test('the Guide starts with three steps while there are no to-dos, and only then', () => {
@@ -101,22 +102,20 @@ test('the Guide keeps every section at the same place when the first steps go aw
 test('Add your first to-do leaves the Guide for the add field', async () => {
   const app = await readFile('src/ui/app.ts', 'utf8')
   assert.match(app, /case 'first-add':\s+closeDetails\(\)\s+addInput\.focus\(\)/)
-  // Jumping to the agent section lands on the agent menu, never on Start: a second Enter must not start an agent.
-  assert.match(app, /case 'to-agent'[^]{0,500}'\.agent-start \[data-action="menu"\]'/)
 })
 
-test('the header has a Guide button beside Settings, pressed while the Guide is open', () => {
+test('Guide and Settings are items of the More menu, which is lit while either page is open', () => {
   const closed = headerHtml([], 'light', false)
-  assert.match(closed, /<button class="icon-btn guide-btn" type="button" data-action="guide" aria-label="Guide" title="Guide" aria-pressed="false"><svg[^\n]*\n  <button class="icon-btn" type="button" data-action="settings"/)
-  const open = headerHtml([], 'light', false, '<h1>x</h1>', null, 'off', 'guide')
-  assert.match(open, /<button class="icon-btn guide-btn is-on" type="button" data-action="guide"[^>]*aria-pressed="true"/)
-  // Only its own button lights: More no longer does for the Guide.
-  assert.ok(!open.includes('head-more is-on'))
+  assert.ok(!/data-action="(guide|settings|refresh)"/.test(closed), 'no buttons of their own')
+  assert.ok(!closed.includes('head-more is-on'))
+  const open = headerHtml([], 'light', false, '<h1>x</h1>', null, 'off', 'guide', false, { name: 'more', active: 0 })
+  assert.match(open, /head-more is-on/)
+  assert.match(open, /data-value="guide"[^]*data-value="settings"/)
 })
 
 test('a second click on the Guide button goes back', async () => {
   const app = await readFile('src/ui/app.ts', 'utf8')
   assert.match(app, /case 'guide':\s+if \(page\(\) !== 'guide'\) openPage\('guide'\)\s+else \{[^}]*?if \(previous\(history\)\) go\('back'\)\s+else leavePage\(\)/)
-  // The Guide that opened by itself has nothing to go back to: the focus stays on the button, not lost to the page.
-  assert.match(app, /leavePage\(\)\s+if \(document\.activeElement === document\.body\) head\.querySelector<HTMLElement>\('\[data-action="guide"\]'\)\?\.focus\(\)/)
+  // The Guide that opened by itself has nothing to go back to: the focus goes to the More button, not lost to the page.
+  assert.match(app, /leavePage\(\)\s+if \(document\.activeElement === document\.body\) focusTrigger\(HEAD_MENU\)/)
 })

@@ -91,8 +91,8 @@ function block(source: string, head: string): string {
   throw new Error('unbalanced')
 }
 
-test('a narrow list gives a row title the whole line: it wraps, the chips and ref go under it, nothing is cut', async () => {
-  const rows = block(await css(), '@container (max-width: 320px)')
+test('a very narrow list gives a row title the whole line: it wraps, the chips and ref go under it, nothing is cut', async () => {
+  const rows = block(await css(), '@container (max-width: 250px)')
   assert.ok(/\.row \{[^}]*flex-wrap: wrap/.test(rows), 'the row wraps')
   assert.ok(/\.row > \.title-box,\s*\.row\.is-waiting > \.title-box \{[^}]*flex: 1 1 calc\(100% - 30px\)[^}]*max-height: none/.test(rows), 'the title takes the line')
   assert.ok(/\.title-box > \.title \{[^}]*flex: 1 1 100%[^}]*min-width: 0/.test(rows), 'the title button takes its line')
@@ -123,7 +123,7 @@ test('a narrow page stacks details labels, wraps the settings choices and the co
   const phone = block(source, '@media (max-width: 360px)')
   assert.ok(/\.segmented \{[^}]*max-width: 100%/.test(phone), 'a choice never leaves the page')
   assert.ok(/\.segmented\.is-wide \.segment \{[^}]*white-space: normal/.test(phone), 'its labels wrap')
-  assert.ok(/\.composer:not\(:focus-within\) \.hint \{[^}]*display: none/.test(phone), 'the hint takes no room until the composer has focus')
+  assert.ok(/\.composer:not\(:focus-within\) \.hint \{[^}]*display: none/.test(block(source, '@media (max-width: 440px)')), 'the hint takes no room until the composer has focus')
   assert.ok(/\.mode-board \.board \{[^}]*grid-auto-flow: row/.test(block(source, '@media (max-width: 480px)')), 'board tab stacks')
 })
 
@@ -134,7 +134,8 @@ test("a row's session and parent chips are real buttons beside the title button,
   const list = listHtml([parent, kid], 'active', '', 'any', {}, false, new Map(), {}, false, [parent, kid])
   assert.ok(/<button class="session-chip" type="button" data-action="session-open"[^>]*aria-label="Open Codex session in web, Needs you"/.test(list), 'session chip: a button with a name')
   assert.ok(!/role="button"|tabindex=/.test(list), 'no span posing as a button, no extra tab stop')
-  assert.ok(/<button class="row-kin" type="button" data-action="open" data-id="k" aria-label="Open Sub, sub-issue of DAN-5">/.test(list), 'parent chip is a button with a name')
+  assert.ok(/<span class="sr-only">Sub-issue of <\/span><span class="parent-label"/.test(list), 'the parent is said on the meta line')
+  assert.ok(!/class="row-kin"[^>]*data-id="k"/.test(list), 'no second button that only opens the same row')
   // axe nested-interactive: the title button holds its text only, so its name is the title and Shift or Ctrl + Enter on the chip cannot fall through to it.
   const title = /<button class="title"[^]*?<\/button>/.exec(list)?.[0] ?? ''
   assert.ok(title.length > 0 && !/aria-label|data-action="session-open"|session-chip|<button[^]*<button/.test(title), 'nothing interactive inside the title button')

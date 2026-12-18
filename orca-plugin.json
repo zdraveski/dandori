@@ -3,9 +3,9 @@
   "manifestVersion": 2,
   "id": "dandori",
   "name": "Dandori",
-  "version": "0.13.1",
+  "version": "0.14.0",
   "description": "Mission Control for Agent To-Dos. A to-do list and kanban board for Orca, with projects, labels, priorities, markdown notes and tasks you can hand to your coding agents.",
-  "icon": "images/icon.png",
+  "icon": "images/icon.webp",
   "author": {
     "name": "zdraveski"
   },
@@ -154,7 +154,7 @@
       {
         "key": "cli.enabled",
         "title": "Agent CLI",
-        "description": "Let agents list, add and update to-dos from a terminal (node bin/dandori.mjs). Requests go through files in ~/.dandori that Dandori reads.",
+        "description": "Let agents list, add and update to-dos from a terminal (node bin/dandori.mjs). Not needed for Start or agent reports. Requests go through files in ~/.dandori that Dandori reads.",
         "type": "boolean",
         "default": false
       }
@@ -196,42 +196,42 @@
     }
   ],
   "cover": {
-    "path": "images/cover.png",
+    "path": "images/cover.webp",
     "alt": "Dandori, Mission Control for Agent To-Dos: the sidebar's Active list of to-dos, with three agents working"
   },
   "screenshots": [
     {
-      "path": "images/hero-dark.png",
+      "path": "images/hero-dark.webp",
       "alt": "The sidebar three ways: the list with due dates, the queue with two agents working and two waiting over Agents now, and the week's Standup report over notes",
       "caption": "List, agents and standup report",
       "theme": "dark"
     },
     {
-      "path": "images/hero-light.png",
+      "path": "images/hero-light.webp",
       "alt": "The sidebar three ways: the list with due dates, the queue with two agents working and two waiting over Agents now, and the week's Standup report over notes",
       "caption": "List, agents and standup report",
       "theme": "light"
     },
     {
-      "path": "images/board-dark.png",
+      "path": "images/board-dark.webp",
       "alt": "The board: five status columns of to-do cards with projects, priorities, labels, links, addresses and running agents",
       "caption": "The board",
       "theme": "dark"
     },
     {
-      "path": "images/board-light.png",
+      "path": "images/board-light.webp",
       "alt": "The board: five status columns of to-do cards with projects, priorities, labels, links, addresses and running agents",
       "caption": "The board",
       "theme": "light"
     },
     {
-      "path": "images/settings-dark.png",
+      "path": "images/settings-dark.webp",
       "alt": "The sidebar: the Settings page, Manage projects with a project's menu open, and the focus menu with projects and repositories",
       "caption": "Settings and projects",
       "theme": "dark"
     },
     {
-      "path": "images/settings-light.png",
+      "path": "images/settings-light.webp",
       "alt": "The sidebar: the Settings page, Manage projects with a project's menu open, and the focus menu with projects and repositories",
       "caption": "Settings and projects",
       "theme": "light"

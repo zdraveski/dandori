@@ -45,7 +45,7 @@ import { cleanCodeFolder, type CodeFolder } from '../codefolder'
 import { isDate } from '../due'
 import { repeatInput } from '../repeat'
 import { NOTES_SETTING } from '../notes'
-import { AGENTS, builderOf, chosenReviewer, isSeen, reachedAgent, reviewerLine, seenAgents, suggestReviewer, type AgentChoice, type Sighting } from '../agent-choice'
+import { AGENTS, builderOf, chosenReviewer, isSeen, reachedAgent, reviewerLine, seenAgents, shownAgents, startAgent, suggestReviewer, type AgentChoice, type Sighting } from '../agent-choice'
 import { askStands, retryPlan, retryStep, type RetryAction, type RetryPlan } from '../retry'
 import { fillReply } from '../reply-chips'
 import { NOTIFICATIONS_SETTING } from '../notify'
@@ -95,7 +95,10 @@ import {
   boardGroups,
   boardHintHtml,
   boardHtml,
-  detailsAgentHtml,
+  agentActionItems,
+  detailsSessionsHtml,
+  type AgentPanel,
+  detailsStartHtml,
   detailsDatesHtml,
   canNest,
   detailsBackHtml,
@@ -104,9 +107,10 @@ import {
   detailsLinksHtml,
   detailsPriorityHtml,
   detailsRepeatHtml,
+  bareScope,
   detailsStatusHtml,
   footHtml,
-  pinnedSectionsHtml,
+  drawerHtml,
   queueHtml,
   staleTerminals,
   stillStale,
@@ -136,6 +140,7 @@ import {
   problemsBarHtml,
   refreshOf,
   listHtml,
+  type LiveChips,
   listGroups,
   capLimit,
   PAGE_ROWS,
@@ -228,7 +233,7 @@ import { startSections } from './sections'
 import { CLOCK_MS, startClock } from './clock'
 import { readEach, together } from './startup'
 import { startLiveTools } from './livetools'
-import { controlsOf, needsRead, NO_READING, parseSince, type WorkingReading } from './working'
+import { controlsOf, needsRead, NO_READING, parseSince, WORKING_LONG_MS, workingFor, type WorkingReading } from './working'
 import { enteredRows, freedIds, keepEntering, waitingIds, type Entering } from './motion'
 import { barShot, calm, dotStates, exitGhost, growBar, measure, play, popChangedDots, tokens, type KeyOf, type PlayOptions, type Shot } from './flip'
 import { startSwipe, swipeArmed, swipeDirection, swipeProgress, swipeWheel, type Direction } from './swipe'
@@ -557,6 +562,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let splittingId: string | null = null
   let reviewingId: string | null = null
   /** The reviewer the user picked, by to-do id, in memory only (gone when the panel reloads); a to-do without one: the suggestion. */
+  /** Settings: whether the list of agents to show is open. */
+  let agentsOpen = false
   const reviewPicks = new Map<string, string>()
   /** The agent the user picked to retry a to-do with, by to-do id, in memory only; none: the plan's default. */
   const retryPicks = new Map<string, string>()
@@ -675,6 +682,15 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   const stale = (): ReadonlySet<string> => (staleAgents = stillStale(staleAgents, todos, staleSince))
   /** Since when the working agents have worked, as last read (`readLive`); never stored. */
   let working: WorkingReading = NO_READING
+  /** What the rows' and cards' agent chips say their state from. */
+  const chips = (): LiveChips => ({ working, stale: stale() })
+  /** The terminals whose chip says stuck: a change in these redraws the rows and cards, not the sections alone. */
+  const stuckNow = (): string =>
+    linkedSessions(todos)
+      .filter((s) => (workingFor(s, working, Date.now()) ?? 0) >= WORKING_LONG_MS)
+      .map((s) => s.terminalId)
+      .join()
+  const boardWorking = (): boolean => !!board && !board.hidden && board.querySelector('.session-chip[data-working]') !== null
   /** The agents Orca listed at the last read, for "Not on a to-do"; never stored. */
   let listed: Listed = NO_LISTED
   /** An agent on no to-do changed since the last read was asked: read at the next draw of the sections. */
@@ -802,24 +818,28 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (retryPicks.size) {
       const kept = new Set(todos.map((t) => t.id))
       const known = agentsSeen()
-      for (const [id, agent] of retryPicks) if (!kept.has(id) || !(AGENTS.some((a) => a === agent) || isSeen(known, agent))) retryPicks.delete(id)
+      for (const [id, agent] of retryPicks) if (!kept.has(id) || !((ui.agents ?? AGENTS).some((a) => a === agent) || isSeen(known, agent))) retryPicks.delete(id)
     }
     if (reviewPicks.size === 0) return
     const ids = new Set(todos.map((t) => t.id))
     const seen = agentsSeen()
-    for (const [id, agent] of reviewPicks) if (!ids.has(id) || !(AGENTS.some((a) => a === agent) || isSeen(seen, agent))) reviewPicks.delete(id)
+    for (const [id, agent] of reviewPicks) if (!ids.has(id) || !((ui.agents ?? AGENTS).some((a) => a === agent) || isSeen(seen, agent))) reviewPicks.delete(id)
   }
 
   function menuOf(name: string): { items: MenuItem[]; current: string; empty?: string } {
+    if (name === 'agent-actions') {
+      const todo = selected()
+      return { items: todo ? agentActionItems(todo, agentPanelOf(todo)) : [], current: '' }
+    }
     if (name === 'reviewer') {
       const todo = selected()
       const agent = todo ? reviewerOf(todo).choice.agent : null
-      return { items: reviewerItems(agent), current: agent ?? '' }
+      return { items: reviewerItems(agent, ui.agents), current: agent ?? '' }
     }
     if (name === 'retry-agent') {
       const todo = selected()
       const agent = (todo ? retryOf(todo)?.agent : null) ?? null
-      return { items: reviewerItems(agent), current: agent ?? '' }
+      return { items: reviewerItems(agent, ui.agents), current: agent ?? '' }
     }
     if (name.startsWith('pick:')) return { items: bulkItems(name, todos, projects), current: '' }
     if (name === 'scope') return { items: scopeItems(todos, scopeNow(), projects), current: ui.follow ? FOLLOW_WORKSPACE : ui.scope }
@@ -828,7 +848,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (name === 'due-filter') return { items: dueItems(scoped(), listFilter()), current: due }
     if (name === 'sort') return { items: sortItems(), current: ui.sort }
     if (name === 'views') return { items: viewItems(views, viewNow(), appliedView, layoutNow() === 'board'), current: viewInEffectNow() }
-    if (name === HEAD_MENU) return { items: headItems(ui.appearance), current: '' }
+    if (name === HEAD_MENU) return { items: headItems(ui.appearance, refreshOf(projects, refreshing)), current: '' }
     if (name.startsWith('prio:')) return { items: rowPriorityItems(), current: findTodo(name.slice('prio:'.length))?.priority ?? 'none' }
     if (name === 'link-session') {
       const todo = selected()
@@ -875,15 +895,16 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   const clock = startClock({
     page: document,
     wanted: () =>
-      !!listView &&
-      !listView.hidden &&
-      ((!!list && !list.hidden && list.querySelector('[data-until], [data-due]') !== null) ||
-        (!!sectionsBox && !sectionsBox.hidden && sectionsBox.querySelector('.dn-row, .ag-row') !== null)),
+      boardWorking() ||
+      (!!listView &&
+        !listView.hidden &&
+        ((!!list && !list.hidden && list.querySelector('[data-until], [data-due]') !== null) ||
+          (!!sectionsBox && !sectionsBox.hidden && sectionsBox.querySelector('.dn-row, .ag-row') !== null))),
     // A redraw mid-drag would strip the drag's marks.
     busy: () => dragId !== null,
     tick: () => {
       // Asked before the redraw, which drops rows from a reading that grew old while the panel was hidden.
-      const agents = !!sectionsBox?.querySelector('.ag-chip.is-working, .lo-row')
+      const agents = !!sectionsBox?.querySelector('.ag-chip.is-working, .lo-row') || boardWorking()
       render()
       // Time working and the agents on no to-do are read again each minute, so one that is gone or has stopped shows none.
       if (agents) readLive()
@@ -1051,7 +1072,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const filter = listFilter()
     const priorityActive = menu?.name === 'priority' ? menu.active : null
     const dueActive = menu?.name === 'due-filter' ? menu.active : null
-    paint(priorityMenu, dueMenuHtml(inScope, filter, due, dueActive !== null, dueActive ?? -1) + priorityMenuHtml(inScope, filter, priority, priorityActive !== null, priorityActive ?? -1) + sortMenuHtml(ui.sort, menu?.name === 'sort', menu?.name === 'sort' ? menu.active : -1) + viewsMenuHtml(views, viewNow(), appliedView, asBoard, menu?.name === 'views', menu?.name === 'views' ? menu.active : -1))
+    const narrowing = bareScope(inScope, priority, due) ? '' : dueMenuHtml(inScope, filter, due, dueActive !== null, dueActive ?? -1) + priorityMenuHtml(inScope, filter, priority, priorityActive !== null, priorityActive ?? -1) + sortMenuHtml(ui.sort, menu?.name === 'sort', menu?.name === 'sort' ? menu.active : -1)
+    paint(priorityMenu, narrowing + viewsMenuHtml(views, viewNow(), appliedView, asBoard, menu?.name === 'views', menu?.name === 'views' ? menu.active : -1))
     const said = viewNoteHtml(viewNote)
     paint(viewNoteBox, said)
     viewNoteBox.hidden = said === ''
@@ -1076,7 +1098,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       // A focused card an edit or a sync pushed past its column's limit stays drawn.
       const focusedCard = document.activeElement?.closest<HTMLElement>('#board [data-drag-id]:not(.is-leaving)')?.dataset.dragId
       if (focusedCard) uncap(focusedCard)
-      paintHeld(board, (l) => boardHtml(inScope, query, narrow(), colors, showProject, l, marks, todos, Date.now(), limits))
+      paintHeld(board, (l) => boardHtml(inScope, query, narrow(), colors, showProject, l, marks, todos, Date.now(), limits, chips()))
+      // The board draws no sections, which is where the list asks: it reads for its own working agents.
+      if (document.visibilityState === 'visible' && boardWorking() && (needsRead(inScope.flatMap((t) => (isDone(t) ? [] : t.sessions)), liveAsked, Date.now()) || Date.now() - liveAsked > CLOCK_MS)) readLive()
     }
     if (listView && tabs && list && foot) {
       // The panel swaps the list for the details; the board tab's details are a drawer over it.
@@ -1095,7 +1119,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       // A list change from elsewhere redraws the rows: the one being selected keeps the focus.
       const focusedPick = document.activeElement?.closest<HTMLElement>('#list [data-action="pick"]')?.dataset.id
       // The offers bar arrives late: after the rows, and stuck to the list's foot, so it moves none of them.
-      paintHeld(list, (l) => problemsBarHtml(scopedProblems(scope), problemsShown) + listHtml(inScope, ui.filter, query, narrow(), colors, showProject, l, marks, ui.subs === 'parent', todos, offer, undefined, menu, limits, picked) + offersBarHtml(offers, offersBusy))
+      paintHeld(list, (l) => problemsBarHtml(scopedProblems(scope), problemsShown) + listHtml(inScope, ui.filter, query, narrow(), colors, showProject, l, marks, ui.subs === 'parent', todos, offer, undefined, menu, limits, picked, chips()) + offersBarHtml(offers, offersBusy))
       if (focusedPick && picked && document.activeElement === document.body) focusPick(focusedPick)
       drawPicks()
       const footer = asBoard ? '' : footHtml({ done: inScope.filter((t) => t.status === 'done').length, clearing: confirmingClear, none: scope === 'none' ? inScope.length : 0, confirmingNone: confirmingDeleteAll })
@@ -1203,7 +1227,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   function drawSections(inScope: readonly Todo[] = scoped()): void {
     if (!sectionsBox || !sections || !listView || listView.hidden) return
     // The queue is shown on the board too: it is where Start and Pause are.
-    const html = queueHtml(queue, todos, sections.isShut, resumeAt) + (layoutNow() === 'board' ? '' : pinnedSectionsHtml(inScope, { tools: liveTools.now(), stale: stale(), working, loose: looseAgents(listed, todos, scopeNow(), projects, Date.now()) }, Date.now(), sections.isShut))
+    const html =
+      layoutNow() === 'board'
+        ? queueHtml(queue, todos, sections.isShut, resumeAt)
+        : drawerHtml(queue, todos, resumeAt, inScope, { tools: liveTools.now(), stale: stale(), working, loose: looseAgents(listed, todos, scopeNow(), projects, Date.now()) }, Date.now(), sections.isShut, ui.drawer === true)
     // The same controls, new times: morphed in place, so a focused row is not rebuilt under the keyboard.
     const before = drawn.get(sectionsBox)
     if (before !== undefined && before !== html && controlsOf(before) === controlsOf(html)) {
@@ -1240,6 +1267,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         const live = parseLive(result)
         if (!live) return
         underSections.run(() => {
+          const stuck = stuckNow()
           working = { asked, since: parseSince(result) }
           listed = { asked, agents: parseLoose(result) }
           if (!reconciled) {
@@ -1248,7 +1276,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
             staleAgents = staleTerminals(todos, live)
             staleSince = Date.now()
             render()
-          } else if (dragId === null) drawSections()
+          } else if (dragId === null) {
+            if (stuck !== stuckNow()) render()
+            else drawSections()
+          }
         })
       },
       () => {
@@ -1311,7 +1342,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
             ? reportHtml({ ...reportView((reportDrawn = Date.now())), copied: copied?.what === 'report' ? copied.result : null }, nav)
             : kind === 'connect'
             ? connectHtml(nav)
-            : settingsHtml({ notes: notesEnabled, notify: notifyEnabled, reports: reportsEnabled, resume: resumeEnabled, cli: cliEnabled, cliCommand, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder }, nav)
+            : settingsHtml({ notes: notesEnabled, notify: notifyEnabled, reports: reportsEnabled, resume: resumeEnabled, cli: cliEnabled, cliCommand, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder, agents: ui.agents, agentsOpen }, nav)
       if (fresh) {
         detailsView.innerHTML = html
         // A long page starts at its top, wherever the view before was scrolled.
@@ -1426,6 +1457,54 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     result: null
   })
 
+  /** Its own agent: the newest session whose terminal Orca still lists. */
+  function replyTarget(todo: Todo): Todo['sessions'][number] | undefined {
+    const gone = stale()
+    return [...todo.sessions].sort((a, b) => b.at - a.at).find((s) => s.terminalId && !gone.has(s.terminalId))
+  }
+
+  /** What the Agent section and its Actions menu are drawn from. */
+  function agentPanelOf(todo: Todo): AgentPanel {
+    const intro = !todos.some((t) => t.sessions.length > 0)
+    const target = replyTarget(todo)
+    return {
+      replying: !!target && (target.state === 'waiting' || target.state === 'blocked' || needsYou(todo)),
+      intro,
+      workspaces: workspaceList?.workspaces ?? null,
+      workspaceId: startWorkspace(),
+      agent: ui.agent,
+      agents: ui.agents,
+      starting: startingId === todo.id,
+      recent,
+      menu,
+      running,
+      sending: sendingId === todo.id,
+      split: todo.parentId ? undefined : { reports: reportsEnabled, busy: splittingId === todo.id },
+      review: {
+        reports: reportsEnabled,
+        busy: reviewingId === todo.id,
+        reviewer: (() => {
+          const { choice, chosen } = reviewerOf(todo)
+          return choice.agent ? { agent: choice.agent, line: reviewerLine(choice, chosen, agentName) } : undefined
+        })()
+      },
+      flesh: { reports: reportsEnabled, busy: fleshingId === todo.id },
+      triage: isDone(todo) ? undefined : { reports: reportsEnabled, busy: triagingId === todo.id, suggestions: triaged[todo.id] ?? [] },
+      retry: retryPanelOf(todo),
+      run: runPanelOf(todo),
+      after:
+        folderInfo?.worktree && !folderInfo.worktree.reason && todo.wait?.by
+          ? { ref: findTodo(todo.wait.by)?.ref ?? 'its blocker', on: queue.after.some((i) => i.id === todo.id && i.by === todo.wait?.by), reports: reportsEnabled }
+          : undefined,
+      queue:
+        folderInfo?.worktree && !folderInfo.worktree.reason ? { reports: reportsEnabled, queued: queue.items.some((i) => i.id === todo.id) || queue.active.some((a) => a.id === todo.id) } : undefined,
+      note: sendNote,
+      copied: copied?.what === 'handoff' ? copied.result : null,
+      folder: folderInfo?.folder ?? null,
+      worktree: folderInfo?.worktree ?? null
+    }
+  }
+
   function renderDetails(todo: Todo): void {
     const fromReport = previous(history)?.kind === 'report'
     if (detailsView.dataset.id !== todo.id) {
@@ -1482,57 +1561,18 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     paint(element('#d-dates', detailsView), detailsDatesHtml(todo, Date.now()))
     renderPrompt(todo)
     // To its own agent, once that one has something to answer or to change.
-    const gone = stale()
-    const target = [...todo.sessions].sort((a, b) => b.at - a.at).find((s) => s.terminalId && !gone.has(s.terminalId))
+    const target = replyTarget(todo)
     element('#d-reply', detailsView).hidden = !(target && (todo.status === 'review' || todo.status === 'done' || needsYou(todo)))
     // Named, so you see where the text goes: any program of yours can link a terminal to a to-do through the CLI.
     const send = element('#d-reply [data-action="reply-send"]', detailsView)
     send.dataset.terminal = target?.terminalId ?? ''
     send.textContent = target ? `Send to ${agentName(target.agent)} in ${target.workspace}` : 'Send to its agent'
-    // Until a first agent: a way down to the Agent section, which sits below the fields, and what its buttons do.
-    const intro = !todos.some((t) => t.sessions.length > 0)
-    element('#d-to-agent', detailsView).hidden = !intro || todo.status === 'done'
-    paint(
-      element('#d-agent', detailsView),
-      detailsAgentHtml(
-        todo,
-        {
-          intro,
-          workspaces: workspaceList?.workspaces ?? null,
-          workspaceId: startWorkspace(),
-          agent: ui.agent,
-          starting: startingId === todo.id,
-          recent,
-          menu,
-          running,
-          sending: sendingId === todo.id,
-          split: todo.parentId ? undefined : { reports: reportsEnabled, busy: splittingId === todo.id },
-          review: {
-            reports: reportsEnabled,
-            busy: reviewingId === todo.id,
-            reviewer: (() => {
-              const { choice, chosen } = reviewerOf(todo)
-              return choice.agent ? { agent: choice.agent, line: reviewerLine(choice, chosen, agentName) } : undefined
-            })()
-          },
-          flesh: { reports: reportsEnabled, busy: fleshingId === todo.id },
-          triage: isDone(todo) ? undefined : { reports: reportsEnabled, busy: triagingId === todo.id, suggestions: triaged[todo.id] ?? [] },
-          retry: retryPanelOf(todo),
-          run: runPanelOf(todo),
-          after:
-            folderInfo?.worktree && !folderInfo.worktree.reason && todo.wait?.by
-              ? { ref: findTodo(todo.wait.by)?.ref ?? 'its blocker', on: queue.after.some((i) => i.id === todo.id && i.by === todo.wait?.by), reports: reportsEnabled }
-              : undefined,
-          queue:
-            folderInfo?.worktree && !folderInfo.worktree.reason ? { reports: reportsEnabled, queued: queue.items.some((i) => i.id === todo.id) || queue.active.some((a) => a.id === todo.id) } : undefined,
-          note: sendNote,
-          copied: copied?.what === 'handoff' ? copied.result : null,
-          folder: folderInfo?.folder ?? null,
-          worktree: folderInfo?.worktree ?? null
-        },
-        Date.now()
-      )
-    )
+    // Send is the primary button while its agent waits, and the ready-made answers show once it waits or is done.
+    send.className = !!target && (target.state === 'waiting' || target.state === 'blocked' || needsYou(todo)) ? 'start-btn' : 'text-btn'
+    element('#d-reply .d-reply-chips', detailsView).hidden = target?.state === 'working'
+    const panel = agentPanelOf(todo)
+    paint(element('#d-sessions', detailsView), detailsSessionsHtml(todo, panel, Date.now()))
+    paint(element('#d-agent', detailsView), detailsStartHtml(todo, panel, Date.now()))
     const codeField = element<HTMLInputElement>('#d-code-folder', detailsView)
     if (document.activeElement !== codeField) codeField.value = todo.codeFolder ?? ''
     codeField.placeholder = codeFolderPlaceholder(folderInfo?.folder ?? null)
@@ -1553,6 +1593,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     renderDue(todo)
     renderRepeat(todo)
     renderWait(todo)
+    renderMore(todo)
     for (const field of ['description', 'notes'] as const) renderField(todo, field)
   }
 
@@ -1575,6 +1616,18 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     error.hidden = !bad
     if (bad) field.value = todo.due ?? ''
     else if (field.value !== (todo.due ?? '')) update(todo.id, { due: field.value || null })
+  }
+
+  /** Repeat and Waiting on stay folded while unset. Opens for a to-do that has one, or when one arrives; else stays as left. */
+  function renderMore(todo: Todo): void {
+    const box = element<HTMLDetailsElement>('#d-more', detailsView)
+    const set = [todo.repeat && 'repeat', todo.wait && 'wait'].filter((name): name is string => Boolean(name))
+    const had = (box.dataset.set ?? '').split(' ')
+    if (box.dataset.todo !== todo.id) box.open = set.length > 0
+    else if (set.some((name) => !had.includes(name))) box.open = true
+    box.dataset.todo = todo.id
+    box.dataset.set = set.join(' ')
+    box.hidden = isDone(todo)
   }
 
   /** A done to-do has passed its rule on, so it has no Repeat row. */
@@ -2688,11 +2741,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   async function followSettings(): Promise<void> {
     const stored = await settings.read()
     if (!stored) return
-    const { appearance, subs } = stored
+    const { appearance, subs, agents, agent, agentPicked } = stored
     const { follow } = stored
     const moved = follow !== ui.follow
-    if (appearance === ui.appearance && subs === ui.subs && !moved) return
-    ui = { ...ui, appearance, subs, ...(moved ? { follow, scope: stored.scope } : {}) }
+    if (appearance === ui.appearance && subs === ui.subs && !moved && String(agents) === String(ui.agents)) return
+    ui = { ...ui, appearance, subs, agents, agent, agentPicked, ...(moved ? { follow, scope: stored.scope } : {}) }
     if (moved) {
       followSay = null
       loadFollow()
@@ -3103,6 +3156,13 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (open) searchInput.focus()
   }
 
+  /** The panel's search box is under a to-do and under a page: the list comes back first, so the box can be seen. */
+  const searchCovered = (): boolean => mode === 'panel' && Boolean(selectedId || page())
+  function showSearch(): void {
+    if (searchCovered()) closeDetails()
+    openSearch(true)
+  }
+
   const viewKey = (entry: Entry): string => (entry.kind === 'details' ? `details:${entry.id}` : entry.kind)
 
   function markOf(el: Element | null): FocusMark | null {
@@ -3376,9 +3436,30 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     )
   }
 
+  /**
+   * An Agent actions item presses the button its action had, so each keeps its own checks and words. The two that pick from a
+   * list open that list under the menu.
+   */
+  function pickAgentAction(value: string): void {
+    if (value === 'send-session' || value === 'link-session') return toggleMenu(value)
+    const todo = selected()
+    if (!todo) return render()
+    render()
+    if (value === 'settings') return openPage(value)
+    focusTrigger('agent-actions')
+    const button = document.createElement('button')
+    button.dataset.action = value
+    button.dataset.id = todo.id
+    detailsView.append(button)
+    button.click()
+    button.remove()
+  }
+
   /** Repainting the header drops focus, so it goes back to the trigger. */
   function focusTrigger(name: string): void {
-    document.querySelector<HTMLElement>(`.menu[data-menu="${CSS.escape(name)}"] > .menu-button`)?.focus()
+    const trigger = (of: string): HTMLElement | null => document.querySelector<HTMLElement>(`.menu[data-menu="${CSS.escape(of)}"] > .menu-button`)
+    // The send and link lists are drawn only while open: closed, the focus goes back to the menu that opened them.
+    ;(trigger(name) ?? (name === 'send-session' || name === 'link-session' ? trigger('agent-actions') : null))?.focus()
   }
 
   function toggleMenu(name: string): void {
@@ -3413,7 +3494,13 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (name.startsWith('pick:')) return pickBulk(name, value, byKey)
     if (name.startsWith('proj:')) return pickProject(name, value)
     if (name === CONVERT_MENU) return sendConvert(value)
-    if (name === HEAD_MENU && (value === 'guide' || value === 'connect' || value === 'report')) return openPage(value)
+    if (name === 'agent-actions') return pickAgentAction(value)
+    if (name === HEAD_MENU && (value === 'guide' || value === 'connect' || value === 'report' || value === 'settings')) return openPage(value)
+    if (name === HEAD_MENU && value === 'refresh') {
+      refresh()
+      render()
+      return focusTrigger(name)
+    }
     if (name === HEAD_MENU) {
       saveUi({ appearance: ui.appearance === 'light' ? 'auto' : 'light' })
       render()
@@ -3474,7 +3561,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       const todo = selected()
       if (todo && value) retryPicks.set(todo.id, value)
     } else if (name === 'agent') {
-      saveUi({ agent: parseUi({ agent: value, agentPicked: true }).agent, agentPicked: true })
+      saveUi({ agent: parseUi({ agents: ui.agents, agent: value, agentPicked: true }).agent, agentPicked: true })
     } else if (name === 'workspace' && value !== startWorkspace()) {
       startIn = value
       recent = null
@@ -3789,6 +3876,22 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         run(orca.plugin.request('todos.add', { text, parent: current.id }))
         break
       }
+      case 'agents-fold':
+        keepFocus(target, () => {
+          agentsOpen = !agentsOpen
+          render()
+        })
+        break
+      case 'toggle-agent': {
+        const value = target.dataset.value
+        const shown = ui.agents ?? AGENTS
+        const left = shown.some((a) => a === value) ? shown.filter((a) => a !== value) : [...shown, value]
+        if (!left.length) break
+        const agents = shownAgents(left)
+        // A picked agent that is unticked gives way; it is not picked any more.
+        keepFocus(target, () => saveUi({ agents, agent: startAgent(ui.agentPicked ? ui.agent : null, agents), agentPicked: ui.agentPicked && agents.includes(ui.agent) }))
+        break
+      }
       case 'set-theme':
         keepFocus(target, () => saveUi({ appearance: value === 'light' ? 'light' : 'auto' }))
         break
@@ -3889,6 +3992,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       case 'section-fold':
         sections?.toggle(target.dataset.key ?? '')
         break
+      case 'drawer':
+        saveUi({ drawer: ui.drawer !== true })
+        break
       case 'clear':
         confirmingDeleteAll = false
         confirmingClear = true
@@ -3902,9 +4008,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         // Only the ones in view.
         const ids = scoped().filter((t) => t.status === 'done').map((t) => t.id)
         confirmingClear = false
-        todos = todos.filter((t) => !ids.includes(t.id))
-        render()
-        retriable(() => orca.plugin.request('todos.clearDone', { ids }))
+        if (ids.length) holdMany(ids, { delete: true }, event.detail === 0)
+        else render()
         break
       }
       case 'delete-none':
@@ -3924,7 +4029,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         break
       }
       case 'search':
-        openSearch(!searching)
+        // A search left open behind a to-do is shown, not closed.
+        if (searchCovered()) showSearch()
+        else openSearch(!searching)
         break
       case 'clear-priority':
         priority = 'any'
@@ -4146,7 +4253,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       case 'run-cancel':
         confirmingRun = null
         render()
-        detailsView.querySelector<HTMLElement>('[data-action="run-ask"]')?.focus()
+        focusTrigger('agent-actions')
         break
       case 'run-confirm': {
         const asked = confirmingRun
@@ -4236,20 +4343,13 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
           // A second press goes back to where the Guide was opened from, a to-do included.
           if (previous(history)) go('back')
           else leavePage()
-          if (document.activeElement === document.body) head.querySelector<HTMLElement>('[data-action="guide"]')?.focus()
+          if (document.activeElement === document.body) focusTrigger(HEAD_MENU)
         }
         break
       case 'first-add':
         closeDetails()
         addInput.focus()
         break
-      case 'to-agent': {
-        const agent = detailsView.querySelector<HTMLElement>('#d-agent')
-        agent?.closest('.prop')?.scrollIntoView({ block: 'start', behavior: reducedMotion.matches ? 'auto' : 'smooth' })
-        // The agent menu, not Start: Enter pressed again must not start an agent.
-        agent?.querySelector<HTMLElement>('.agent-start [data-action="menu"]')?.focus({ preventScroll: true })
-        break
-      }
       case 'settings':
         openPage('settings')
         break
@@ -4915,10 +5015,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     }
     // s and p are for one to-do: not while selecting.
     if (letter && !picked && fieldKey(letter, event.target)) return event.preventDefault()
-    // The board's open drawer is modal: the search under it waits until it closes. The panel's search box is hidden under details and pages.
+    // The board's open drawer is modal: the search under it waits until it closes.
     if (event.key === '/' && !typing) {
-      const covered = mode === 'board' ? !detailsView.hidden : Boolean(selectedId || page())
-      if (slashSearch(keyPane === 'notes', () => notes?.search() ?? false, covered, () => openSearch(true))) event.preventDefault()
+      const covered = mode === 'board' && !detailsView.hidden
+      if (slashSearch(keyPane === 'notes', () => notes?.search() ?? false, covered, showSearch)) event.preventDefault()
     }
     // Esc: an open note goes back when the notes have focus; else open to-do details close.
     if (event.key === 'Escape' && !typing && !(keyPane === 'notes' && notes?.close())) {
@@ -4933,7 +5033,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       } else if (confirmingRun && confirmingRun.id === selectedId) {
         confirmingRun = null
         render()
-        detailsView.querySelector<HTMLElement>('[data-action="run-ask"]')?.focus()
+        focusTrigger('agent-actions')
       } else if (projectPalette || confirmingProject) {
         projectPalette = null
         confirmingProject = null

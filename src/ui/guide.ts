@@ -188,6 +188,7 @@ const CONTENT: readonly Content[] = [
       { group: 'Move around', keys: ['Esc'], text: 'Leave selection, or close the details, a page or the search.' },
       { group: 'Move around', keys: ['⌘Z'], text: 'While an Undo bar shows (a to-do ticked done or deleted, or a change to several), undo it.' },
       { group: 'Move around', keys: ['⌘[', '⌘]'], text: 'Back and forward.' },
+      { group: 'Editing a note', keys: ['⌘B', '⌘I'], text: 'Bold or italic; the buttons over the text add the other marks. Orca uses ⌘B for its left sidebar first: move **Toggle Sidebar** in Orca’s shortcut settings to use it here.' },
       { group: 'Anywhere in Orca', keys: ['⌘⇧X'], text: 'Go to the agent that needs you. Orca’s palette has it as **Dandori: Go to the agent that needs you**, beside **Start the queue**.' },
       { group: 'Anywhere in Orca', keys: ['⌘⇧P'], text: 'Reload to-dos from connected folders.' }
     ],
@@ -203,12 +204,14 @@ const CONTENT: readonly Content[] = [
         title: 'Start an agent',
         note: 'Under **Agent** in the details:',
         items: [
-          ['Start in New Session', 'Opens an agent in a workspace with the to-do as its prompt, first its address and title (“Dandori to-do WEB-12: Fix login”).'],
+          ['Start in new session', 'Opens an agent in a workspace with the to-do as its prompt, first its address and title (“Dandori to-do WEB-12: Fix login”).'],
           ['New worktree', 'When Orca can create workspaces: starts it instead in a new branch and worktree of the to-do’s Git project, named from the to-do (`web-12-fix-login`), off its default branch. The choice is kept per project.'],
+          ['Actions', 'Beside Start, one menu holds the rest of what an agent can do with the to-do, and only what applies now.'],
           ['Send to running agent', 'Types “Work on this to-do:” and pastes the to-do into a running agent’s prompt, so the agent starts on it. An agent in another workspace is shown first. An agent that waits for you is not sent to: answer it first.'],
           ['Copy for agent', 'Copies the same hand-off for anywhere else.'],
           ['Link a past session', 'Ties in one you already ran.'],
           ['Prompt', 'Shows what Start will say: edit it for one Start, or save it as a template.'],
+          ['Agents to show', 'The menus offer Claude, omp, Codex, OpenCode and Cursor; tick other agents Orca can start in **Settings**.'],
           'In a project connected to a folder, the hand-off names the to-do’s file.'
         ]
       },
@@ -239,12 +242,13 @@ const CONTENT: readonly Content[] = [
         title: 'Follow along and answer',
         fold: true,
         items: [
-          ['Live state', 'Linked agents show it; click one to jump back or resume it.'],
+          ['Live state', 'A row or card says what its agent does: working, needs you, or stuck with the time after 30 minutes. Click it to jump back or resume.'],
           ['Status', 'Follows the agent: working → In progress, done → In review.'],
           ['Send to its agent', 'On a to-do In review or Done: types your answer or change request into its terminal.'],
+          ['Under the list', 'One bar sums up the queue, the agents and what was done today, such as “1 needs you · 3 working”. Click it to open them; it stays as you left it.'],
           ['Agents now', 'Under the list: shows how long each agent has been working without stopping (“working 12m”). From 30 minutes it reads “Working too long”. Time it waits for you does not count.'],
           ['Not on a to-do', 'Lists agents working or waiting for you that no open to-do has. **Make to-do** adds one linked to that agent; nothing is started or typed.'],
-          ['Toggle Checks', 'Under the sessions: shows the newest session’s workspace and toggles Orca’s Checks panel: one already open closes.'],
+          ['Show or hide checks', 'Under the sessions: shows the newest session’s workspace and toggles Orca’s Checks panel: one already open closes.'],
           ['Notifications', 'A desktop notification tells you when a linked agent needs you, or an agent ticks a to-do done (a tick with a name, such as `dandori done WEB-12 --by Claude`). A to-do with a due date notifies once on its day, from 09:00. Turn these off in **Settings**.']
         ]
       },
@@ -324,7 +328,7 @@ const CONTENT: readonly Content[] = [
         fold: true,
         items: [
           'Editing a to-do rewrites only its lines; a new one goes to the end of its section. Agents and other dates stay in Dandori.',
-          'Dandori reads a changed file within a few seconds; Refresh reads at once.',
+          'Dandori reads a changed file within a few seconds; **More** (`⋯`) › **Reload from files** reads at once.',
           'Lines it cannot read show in a bar at the top of the list, with **Open**; their to-dos stay as they were until the line reads again. A warning is a line read, maybe not as meant.',
           'When a to-do outgrows its line, **Move to its own file** under **File** in its details.',
           'Prefer separate files for work agents do in parallel: two branches adding to one section conflict when merged.'
@@ -434,7 +438,7 @@ const setupHtml = (copied: Copied): string =>
 const FIRST_STEPS: readonly (readonly [term: string, text: string])[] = [
   ['Add a to-do.', 'Type it in **Add a to-do** and press Enter.'],
   ['Open it', 'and describe what done looks like.'],
-  ['Hand it to an agent.', 'Pick the agent and workspace, then press **Start in New Session**. No agent starts before that.']
+  ['Hand it to an agent.', 'Pick the agent and workspace, then press **Start in new session**. No agent starts before that.']
 ]
 const firstHtml = (): string =>
   `<div class="guide-first"><h2 class="guide-first-h">Start here</h2><ol>${FIRST_STEPS.map(([term, rest]) => `<li><strong>${text(term)}</strong> ${text(rest)}</li>`).join('')}</ol><button class="start-btn" type="button" data-action="first-add">Add your first to-do</button></div>`

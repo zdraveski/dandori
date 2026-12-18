@@ -20,9 +20,12 @@ test('app: Esc during IME composition is left alone in the add field, search, ti
   assert.ok(/\(event\.key === 'Escape' && !event\.isComposing\)/.test(app.slice(editor, editor + 200)), 'editor')
 })
 
-test('app: / counts open details and a page as covering the to-do search', async () => {
+test('app: search from a to-do or a page brings the list back; only the board drawer covers it', async () => {
   const app = await readFile('src/ui/app.ts', 'utf8')
-  assert.match(app, /const covered = mode === 'board' \? !detailsView\.hidden : Boolean\(selectedId \|\| page\(\)\)/)
+  assert.match(app, /const covered = mode === 'board' && !detailsView\.hidden/)
+  assert.match(app, /const searchCovered = \(\): boolean => mode === 'panel' && Boolean\(selectedId \|\| page\(\)\)/)
+  assert.match(app, /function showSearch\(\): void \{\s+if \(searchCovered\(\)\) closeDetails\(\)\s+openSearch\(true\)/)
+  assert.match(app, /if \(searchCovered\(\)\) showSearch\(\)\s+else openSearch\(!searching\)/)
 })
 
 test('app: a refused quick-add or sub-issue add puts the typed text back, only if the field is still empty', async () => {

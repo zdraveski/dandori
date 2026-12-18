@@ -98,7 +98,7 @@ const MAPPING_RULES = `- Invalid values: \`state: open|todo\` → ready, \`in-pr
 const TITLE_RULE = `A new to-do's title is the task's first sentence, word for word (minus checkbox, dates, priority marks, tags and other markers), at most about 80 characters. When the task text is longer, the rest of it goes, word for word, at the top of the body (the description). Never reword or shorten words; split only at a sentence end (or, for a single long sentence, at a natural break such as \`:\` or \` — \`). Drop a trailing comma, colon, semicolon or dash from the title (the body keeps the full text).`
 
 // Safety rules after the brief's own first line.
-const SAFETY_RULES = `- Never write \`id\`, \`ref\` or \`parent\`; Dandori assigns addresses on Refresh.
+const SAFETY_RULES = `- Never write \`id\`, \`ref\` or \`parent\`; Dandori assigns addresses when it reads the files.
 - Never invent dates, priorities or tasks. If an item is unclear, convert it with status backlog and quote the source line under \`## Notes\`.
 - Do not commit, stage, delete or move files.`
 

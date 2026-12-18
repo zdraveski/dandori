@@ -7,9 +7,30 @@ export type Sighting = { agent: string | null | undefined; at: number }
 /** The agent name as compared: trimmed and lower-case; '' when there is none. */
 export const agentKey = (agent: string | null | undefined): string => (typeof agent === 'string' ? agent.trim().toLowerCase() : '')
 
-/** Agents the Start menu offers, `claude` first (upstream starts with `omp`, which is not installed here). */
-export const AGENTS = ['claude', 'omp', 'codex', 'opencode', 'cursor'] as const
-export type Agent = (typeof AGENTS)[number]
+/** Every agent Orca can start, by its id, with its name. The order is the menus': the five ticked at first, then by name. */
+export const AGENT_NAMES = {
+  claude: 'Claude', omp: 'omp', codex: 'Codex', opencode: 'OpenCode', cursor: 'Cursor',
+  aider: 'Aider', amp: 'Amp', ante: 'Ante', antigravity: 'Antigravity', aug: 'Auggie', autohand: 'Autohand Code',
+  'claude-agent-teams': 'Claude Agent Teams', cline: 'Cline', codebuddy: 'CodeBuddy', codebuff: 'Codebuff', 'command-code': 'Command Code', continue: 'Continue', crush: 'Charm',
+  dsh: 'DeepSeek Harness', devin: 'Devin', droid: 'Droid', freebuff: 'Freebuff', gemini: 'Gemini', copilot: 'GitHub Copilot', goose: 'Goose', grok: 'Grok',
+  hermes: 'Hermes', jcode: 'Jcode', kilo: 'Kilocode', kimi: 'Kimi', kiro: 'Kiro', 'mimo-code': 'MiMo Code', 'minimax-code': 'MiniMax Code', 'mistral-vibe': 'Mistral Vibe', muse: 'Muse',
+  openclaude: 'OpenClaude', openclaw: 'OpenClaw', opencode2: 'OpenCode 2', pi: 'Pi', 'prime-agent': 'Prime Agent',
+  qoder: 'Qoder CLI', 'qoder-cn': 'Qoder CLI China', 'qwen-code': 'Qwen Code', reasonix: 'Reasonix', rovo: 'Rovo Dev', trae: 'Trae', zcode: 'ZCode'
+} as const
+export type Agent = keyof typeof AGENT_NAMES
+export const ALL_AGENTS = Object.keys(AGENT_NAMES) as readonly Agent[]
+
+/** Agents the menus offer until Settings says otherwise, `claude` first (upstream starts with `omp`, which is not installed here). */
+export const AGENTS: readonly Agent[] = ['claude', 'omp', 'codex', 'opencode', 'cursor']
+
+/** The agents ticked in Settings, as stored, in the menus' order; the first five when none of them is one. */
+export function shownAgents(stored: unknown): readonly Agent[] {
+  const ticked = Array.isArray(stored) ? ALL_AGENTS.filter((a) => stored.includes(a)) : []
+  return ticked.length ? ticked : AGENTS
+}
+
+/** The agent Start uses: the one picked, while it is still ticked; else Claude, else the first ticked. */
+export const startAgent = (picked: unknown, shown: readonly Agent[]): Agent => shown.find((a) => a === picked) ?? (shown.includes('claude') ? 'claude' : shown[0])
 
 /**
  * The agent as the panel spells it. An agent name stored by `todos.claim` is free text: when its key (`agentKey`, with runs of spaces,
@@ -21,7 +42,7 @@ export function canonicalAgent(agent: string | null | undefined): string {
   if (!name) return ''
   const slug = agentKey(name).replace(/[\s_-]+/g, '-')
   const key = slug === 'claude-code' ? 'claude' : slug
-  return AGENTS.find((a) => a === key) ?? name
+  return ALL_AGENTS.find((a) => a === key) ?? name
 }
 
 const same = (a: string | null | undefined, b: string | null | undefined): boolean => {

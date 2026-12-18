@@ -47,6 +47,6 @@ test('in To-do details the quick replies fill their rows and bordered controls s
   const css = (await readFile('src/ui/app.css', 'utf8')).replace(/\r/g, '')
   assert.ok(css.includes('.d-reply-chips > .reply-chip {\n  flex: 1 1 auto;\n  justify-content: center;\n  border: 1px solid var(--border);\n}'))
   const wide = css.slice(css.indexOf('@container (min-width: 310px) {\n  .props .labels-edit'))
-  for (const rule of ['.props .labels-edit .labels {', '.props .agent-start {', '.props .agent-actions {', '.props .d-reply {'])
+  for (const rule of ['.props .labels-edit .labels {'])
     assert.ok(wide.slice(0, wide.indexOf('\n}\n')).includes(rule), rule)
 })

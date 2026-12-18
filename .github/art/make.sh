@@ -24,13 +24,13 @@ node "$art/demo/shoot.mjs" images "$art/demo/captures" "$root/images"
 
 for theme in dark light; do
   for picture in loop plan files; do
-    node "$art/demo/shoot.mjs" render "$art/story.html#$picture-$theme" 1200 auto 1.6 "$root/images/$picture-$theme.png"
+    node "$art/demo/shoot.mjs" render "$art/story.html#$picture-$theme" 1200 auto 1.6 "$root/images/$picture-$theme.webp"
   done
-  node "$art/demo/shoot.mjs" render "$art/hero.html#$theme" 1200 1150 1.6 "$root/images/hero-$theme.png"
+  node "$art/demo/shoot.mjs" render "$art/hero.html#$theme" 1200 1150 1.6 "$root/images/hero-$theme.webp"
 done
-node "$art/demo/shoot.mjs" render "$art/cover.html" 1600 1000 1 "$root/images/cover.png"
+node "$art/demo/shoot.mjs" render "$art/cover.html" 1600 1000 1 "$root/images/cover.webp"
 
 # The icon is drawn at 1024 on a transparent background and kept at 512 (Orca allows at most 256 KB).
 shot "$art/icon.svg" 1024 1024 "$work/icon.png" --default-background-color=00000000
-sips -Z 512 "$work/icon.png" --out "$root/images/icon.png" >/dev/null
-echo "  images/icon.png"
+sips -Z 512 "$work/icon.png" >/dev/null
+node "$art/demo/shoot.mjs" webp "$work/icon.png" "$root/images/icon.webp"

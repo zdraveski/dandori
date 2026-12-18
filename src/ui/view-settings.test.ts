@@ -64,7 +64,7 @@ test('app: settings are saved through it, and theme and grouping follow the othe
   assert.ok(!app.includes('storage.set(UI_KEY'), 'nothing writes the whole object')
   assert.match(app, /settings\.save\(next\)/)
   assert.match(app, /if \(key === UI_KEY\) void followSettings\(\)/)
-  assert.match(app, /const \{ appearance, subs \} = stored/)
+  assert.match(app, /const \{ appearance, subs, agents, agent, agentPicked \} = stored/)
 })
 
 test('no panel save is left as an uncaught rejection when the host refuses it', async () => {

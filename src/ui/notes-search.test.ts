@@ -7,10 +7,10 @@ const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\ud
 
 test('snippetOf: marks stripped, title line and code fences skipped, lines joined', () => {
   const body = '# Release plan\n\n- [ ] **ship** the [site](https://x.dev)\n> quoted `code`\n```js\nconst a = 1\n```\n---\n1. one\n| a | b |\n|---|---|'
-  assert.equal(snippetOf(body), 'ship the site quoted code const a = 1 one a b')
+  assert.equal(snippetOf(body), 'ship the site · quoted code · const a = 1 · one · a b')
   assert.equal(snippetOf('# Only a title'), '', 'nothing but the title: no snippet')
   assert.equal(snippetOf('Same\nSame again'), 'Same again', 'only the first repeat of the title is left out')
-  assert.equal(snippetOf('intro\n## Release plan\ntext', '', 'Release plan'), 'intro text', 'a hand-set or later title is left out wherever it is')
+  assert.equal(snippetOf('intro\n## Release plan\ntext', '', 'Release plan'), 'intro · text', 'a hand-set or later title is left out wherever it is')
   assert.equal(snippetOf('snake_case_name and _em_', '', 'x'), 'snake_case_name and em')
   assert.equal(snippetOf('![alt text](a.png) after', '', 'x'), 'alt text after')
   assert.equal(snippetOf(''), '')

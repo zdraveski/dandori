@@ -14,6 +14,7 @@ import { esc } from './html'
 import { agentContext } from './agent-context'
 import { NOTE_IDEAS_KEY, parseNoteIdeas, withoutNoteIdea, withSummary, type NoteAction, type NoteIdea, type NoteIdeas } from '../note-agent'
 import { continueList, lineBox, lineEndOffset } from './markdown'
+import { formatBarHtml, formatEdit, formatKey, type Format } from './md-format'
 import { notesFold, notesHeadHtml, notesListHtml, notesToggleTitle, noteViewHtml, splitAria, undoHtml } from './notes-view'
 import { COPIED } from './view'
 import { exitGhost } from './flip'
@@ -614,10 +615,21 @@ export function startNotes(): NotesNav {
     live.className = 'sr-only'
     live.setAttribute('role', 'status')
     live.setAttribute('aria-live', 'polite')
+    const bar = document.createElement('div')
+    bar.className = 'format-bar'
+    bar.setAttribute('role', 'toolbar')
+    bar.setAttribute('aria-label', 'Formatting')
+    bar.innerHTML = formatBarHtml()
+    // A press keeps the caret and the selection in the text.
+    bar.addEventListener('mousedown', (event) => event.preventDefault())
+    bar.addEventListener('click', (event) => {
+      const button = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-format]') : null
+      if (button) applyFormat(area, button.dataset.format as Format)
+    })
     view.replaceWith(area)
     // The view's count and hand-set heading give way to the editor's own.
     body.querySelectorAll('.note-view > .note-stats, .note-view > .note-title').forEach((el) => el.remove())
-    area.before(title)
+    area.before(title, bar)
     area.after(stats)
     stats.after(limit)
     limit.after(live)
@@ -631,6 +643,37 @@ export function startNotes(): NotesNav {
     if (focus) area.focus({ preventScroll: true })
     const at = line === null ? area.value.length : lineEndOffset(area.value, line)
     area.setSelectionRange(at, at)
+  }
+
+  /** Typed in as one edit, so the text's own Ctrl+Z takes it back. */
+  function applyFormat(area: HTMLTextAreaElement, format: Format): void {
+    const edit = formatEdit(area.value, area.selectionStart, area.selectionEnd, format)
+    area.focus({ preventScroll: true })
+    area.setSelectionRange(edit.from, edit.to)
+    if (!document.execCommand('insertText', false, edit.insert)) {
+      area.setRangeText(edit.insert, edit.from, edit.to, 'end')
+      area.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    area.setSelectionRange(edit.start, edit.end)
+  }
+
+  /** The text, its title or a button of its toolbar: focus moving among them stays in the editor. */
+  function inEditor(target: EventTarget | null): boolean {
+    if (!editing || !(target instanceof Element)) return false
+    return target === editing.area || target === editing.title || target.closest('.format-bar') !== null
+  }
+
+  /** One Tab stop for the toolbar: the arrows, Home and End move between its buttons. */
+  function moveInBar(event: KeyboardEvent, button: HTMLElement): void {
+    const all = [...(button.parentElement?.querySelectorAll<HTMLElement>('[data-format]') ?? [])]
+    const at = all.indexOf(button)
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: all.length - 1 }[event.key]
+    if (to === undefined) return
+    event.preventDefault()
+    const next = all[(to + all.length) % all.length]
+    button.tabIndex = -1
+    next.tabIndex = 0
+    next.focus()
   }
 
   function fit(area: HTMLTextAreaElement): void {
@@ -960,8 +1003,22 @@ export function startNotes(): NotesNav {
       }
       return
     }
+    const button = event.target instanceof Element ? event.target.closest<HTMLElement>('.format-bar [data-format]') : null
+    if (button) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        closeEditor()
+      } else moveInBar(event, button)
+      return
+    }
     if (event.target !== area) return
-    if (event.key === 'Escape') {
+    const format = event.isComposing ? null : formatKey(event)
+    if (format) {
+      event.preventDefault()
+      event.stopPropagation()
+      applyFormat(area, format)
+    } else if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
       closeEditor()
@@ -978,9 +1035,9 @@ export function startNotes(): NotesNav {
   })
   // Clicking away closes the editor; leaving the app keeps it open. A pane action closes it on click instead, so its button survives.
   body.addEventListener('focusout', (event) => {
-    if (!editing || (event.target !== editing.area && event.target !== editing.title)) return
-    // Moving between the title and the text stays in the editor.
-    if (event.relatedTarget === editing.area || event.relatedTarget === editing.title) return
+    if (!inEditor(event.target)) return
+    // Moving between the title, the toolbar and the text stays in the editor.
+    if (inEditor(event.relatedTarget)) return
     if (event.relatedTarget instanceof Element && pane.contains(event.relatedTarget) && event.relatedTarget.closest('[data-note-action]')) return
     if (document.hasFocus()) closeEditor()
     else save()

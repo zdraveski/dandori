@@ -1,4 +1,4 @@
-<!-- The plugin icon (images/icon.png): three staggered bars, a plan in order: charcoal, porcelain, charcoal. The sidebar icon in orca-plugin.json has the same shape. make.sh renders it. -->
+<!-- The plugin icon (images/icon.webp): three staggered bars, a plan in order: charcoal, porcelain, charcoal. The sidebar icon in orca-plugin.json has the same shape. make.sh renders it. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
     <radialGradient id="tile" cx="0.5" cy="0.08" r="1.05">

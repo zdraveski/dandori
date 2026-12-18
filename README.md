@@ -1,4 +1,4 @@
-<p align="center"><img src="images/icon.png" alt="" width="128" /></p>
+<p align="center"><img src="images/icon.webp" alt="" width="128" /></p>
 
 <h1 align="center">Dandori</h1>
 
@@ -12,8 +12,8 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="images/loop-dark.png" />
-    <img src="images/loop-light.png" alt="How Dandori works, in four steps: type a to-do with its priority, project and due date; open it, pick an agent and a workspace, and start; watch the agents, one of which needs you; then check what is in review and what was done today, and by whom" width="960" />
+    <source media="(prefers-color-scheme: dark)" srcset="images/loop-dark.webp" />
+    <img src="images/loop-light.webp" alt="How Dandori works, in four steps: type a to-do with its priority, project and due date; open it, pick an agent and a workspace, and start; watch the agents, one of which needs you; then check what is in review and what was done today, and by whom" width="960" />
   </picture>
 </p>
 <p align="center"><sub>Add a to-do, hand it to an agent, watch it work, review it.</sub></p>
@@ -36,9 +36,9 @@ If Orca says plugins are off, run `orca plugin system on` first. [SECURITY.md](S
 
 1. Open Dandori in the sidebar. The first time, it shows the Guide: press **Add your first to-do**.
 2. Type a to-do in **Add a to-do** and press Enter.
-3. Open the to-do, pick the agent and workspace, and press **Start in New Session**, or **Send to running agent** if one is already running. Start needs a workspace open in Orca, unless you tick **New worktree**.
+3. Open the to-do, pick the agent and workspace, and press **Start in new session**, or **Send to running agent** in **Actions** if one is already running. Start needs a workspace open in Orca, unless you tick **New worktree**. The menu offers Claude, omp, Codex, OpenCode and Cursor; tick any other agent Orca can start in **Settings** › **Agents to show**, once it is installed on your computer.
 
-For agents that read and tick to-dos from a terminal, turn on **Agent CLI** in Dandori's Settings (off by default). Settings then shows the command they run.
+For agents that read and tick to-dos from a terminal, turn on **Agent CLI** in Dandori's Settings (off by default). Settings then shows the command they run. **Start** and agent reports do not need it.
 
 ## Plan the work
 
@@ -48,24 +48,25 @@ For agents that read and tick to-dos from a terminal, turn on **Agent CLI** in D
 - **Due and recurring dates**, with a desktop alert when a to-do is due. [Due dates →](docs/guide.md#due-dates)
 - **Change several at once**, with one Undo. Ticking one to-do done can be undone too. [Select several →](docs/guide.md#select-several)
 - **Standup report**: what was done by day or week, by project, ready to copy as markdown. [Standup report →](docs/guide.md#standup-report)
-- **Notes**: markdown notes with titles, pins, search and a word count, and `.md` files beside them. [Notes pane →](docs/guide.md#notes-pane)
+- **Notes**: markdown notes with titles, pins, search and a word count, a formatting toolbar while you write, and `.md` files beside them. [Notes pane →](docs/guide.md#notes-pane)
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="images/plan-dark.png" />
-    <img src="images/plan-light.png" alt="Planning in Dandori: the board's Ready, In progress and In review columns, with priorities, due dates and agents on the cards; the week's Standup report; and the Notes pane" width="960" />
+    <source media="(prefers-color-scheme: dark)" srcset="images/plan-dark.webp" />
+    <img src="images/plan-light.webp" alt="Planning in Dandori: the board's Ready, In progress and In review columns, with priorities, due dates and agents on the cards; the week's Standup report; and the Notes pane" width="960" />
   </picture>
 </p>
 <p align="center"><sub>The board, the Standup report and Notes.</sub></p>
 
 ## Hand it to agents
 
+- **Pick your agents** in **Settings** › **Agents to show**: any agent Orca can start.
 - **Start an agent** on a to-do, in an open workspace or a new branch and worktree. The to-do's status follows the agent, and the agent reports when it is done or stuck.
 - **Queue**: line up to-dos, press **Start**, and agents take them in new worktrees, 2 at once. It pauses on a usage limit or a failed start; it can resume by itself once the limit resets (off by default).
-- **Split, review, flesh out or triage**: an agent breaks a to-do into sub-issues, reviews the work on it, writes its description and checklist, or suggests a priority, labels and a project, which you accept one by one. In a note, an agent suggests to-dos or a summary the same way. In each case it is told to change none of your files.
+- **Split, review, flesh out or triage**, from a to-do’s **Actions** menu: an agent breaks a to-do into sub-issues, reviews the work on it, writes its description and checklist, or suggests a priority, labels and a project, which you accept one by one. In a note, an agent suggests to-dos or a summary the same way. In each case it is told to change none of your files.
 - **Run steps**: after one confirmation, agents work through a to-do's sub-issues one at a time, at most 8 in a run.
 - **Retry with another agent** when one stopped on a usage limit or an error.
-- **Agents now** shows what each agent is doing and for how long, and lists agents that are on no to-do, so you can make one.
+- **Agents now**, in the line under the list, shows what each agent is doing and for how long, and lists agents that are on no to-do, so you can make one.
 - **Checks before done**: a command per project, such as `npm test`, must pass before an agent's report ticks a to-do. **Hold unfinished checklists** (off by default) sends a report on a to-do with open checklist items to review instead. **Review by another agent** (off by default) has a different agent review each to-do an agent finishes; a finding sends it back to review.
 - **Answer an agent** from the to-do, with quick replies, and edit what **Start** tells it.
 - **Stay informed**: desktop notifications, counts in the status bar, and a shortcut to the agent that needs you (`Cmd+Shift+X`, Ctrl on Windows and Linux).
@@ -76,8 +77,8 @@ More: [Agents and the CLI →](docs/guide.md#cli)
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="images/files-dark.png" />
-    <img src="images/files-light.png" alt="One to-do twice: as a markdown file with front matter in the repo's agent/todos folder, and open in Dandori with the same title, checklist, status, priority and file path" width="960" />
+    <source media="(prefers-color-scheme: dark)" srcset="images/files-dark.webp" />
+    <img src="images/files-light.webp" alt="One to-do twice: as a markdown file with front matter in the repo's agent/todos folder, and open in Dandori with the same title, checklist, status, priority and file path" width="960" />
   </picture>
 </p>
 <p align="center"><sub>A connected folder keeps the file and the to-do in step.</sub></p>
@@ -86,7 +87,7 @@ More: [Agents and the CLI →](docs/guide.md#cli)
 - **List files**: many small to-dos in one markdown checklist. [List files →](docs/guide.md#list-files)
 - **Repo-declared folders**: a repo can name its to-do folder in `.dandori/config.json`, and Dandori offers to connect it. [Repo-declared folders →](docs/guide.md#repo-declared-folders)
 
-The [guide](docs/guide.md) covers everything; a short tour is in the panel: press **?** in the header.
+The [guide](docs/guide.md) covers everything; a short tour is in the panel: **More** (`⋯`) › **Guide** in the header.
 
 ## Develop
 

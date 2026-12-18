@@ -17,7 +17,7 @@ test('the header strip names the plugin, its version and links to the repository
   // Opened as every link on a to-do is: the click handler's `link` action, never by the panel navigating.
   assert.ok(html.includes(`<a class="brand-star" href="${REPO_URL}" data-action="link" data-href="${REPO_URL}"><svg viewBox="0 0 16 16" aria-hidden="true">`))
   assert.match(html, /<\/svg>Star us on GitHub<\/a>/)
-  assert.ok(html.indexOf('Star us on GitHub') < html.indexOf(`v<b>${VERSION}</b>`), 'the star link comes before the version')
+  assert.ok(html.indexOf(`v<b>${VERSION}</b>`) < html.indexOf('Star us on GitHub'), 'the version comes before the star link')
   assert.ok(html.includes(`<span class="brand-tag">Agentic To-Dos </span><a class="brand-release" href="${RELEASE_URL}" data-action="link" data-href="${RELEASE_URL}"`), 'the tag sits before the version, which opens its release')
   assert.ok(html.includes(`>v<b>${VERSION}</b></a>`), 'the numbers are bold')
 })
@@ -26,6 +26,12 @@ test('the sidebar header carries the name, so the strip under it leaves it out; 
   const manifest = JSON.parse(await file('orca-plugin.json')) as { contributes: { panels: { title: string }[] } }
   assert.equal(manifest.contributes.panels[0]!.title, 'Dandori - Mission Control')
   assert.match(await file('src/ui/app.css'), /\nbody:not\(\.mode-board\) \.brand-name \{\n {2}display: none;\n\}/)
+})
+
+test('the strip is one line and only over the list', async () => {
+  const css = await file('src/ui/app.css')
+  assert.match(css, /\n\.mode-panel #brand:has\(~ #list-view\[hidden\]\) \{\n {2}display: none;\n\}/)
+  assert.match(css, /\n@container \(width < 260px\) \{\n {2}\.brand-tag \{\n {4}display: none;/)
 })
 
 test('the panel and the board editor both hold the strip at the top', async () => {

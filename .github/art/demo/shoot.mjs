@@ -1,14 +1,15 @@
 // Drives headless Chrome over the DevTools protocol: captures the demo panel and board, then lays out the README and catalog images.
 // node shoot.mjs captures <bundle dir> <captures dir> [scene…]   — each scene (or those named) in both themes, from the esbuild bundles of panel.ts and board.ts
-// node shoot.mjs images <captures dir> <images dir>     — board-*.png and settings-*.png
+// node shoot.mjs images <captures dir> <images dir>     — board-*.webp and settings-*.webp
 // node shoot.mjs render <page.html[#hash]> <width> <height> <scale> <png>   — one art page, such as hero.html#dark or cover.html
 import { spawn, spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const CHROME = process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+const WEBP_QUALITY = 90
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../../..')
 const THEMES = ['dark', 'light']
@@ -75,7 +76,7 @@ const SCENES = {
       await tab.fit('.send-pick .menu-list')
     }
   },
-  'cn-settings': { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => tab.click('[data-action="settings"]', '.settings') },
+  'cn-settings': { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => openMore(tab, 'settings', '.settings') },
   'cn-header': { page: 'panel', size: [420, 360], notesUi: { collapsed: true } },
   'cn-header-300': { page: 'panel', size: [300, 360], notesUi: { collapsed: true } },
   'l-offers': { page: 'panel', offers: true, notesUi: { collapsed: true }, ready: '.offers' },
@@ -93,7 +94,7 @@ const SCENES = {
     page: 'panel',
     notesUi: { collapsed: true },
     steps: async (tab) => {
-      await tab.click('[data-action="settings"]', '#s-folder')
+      await openMore(tab, 'settings', '#s-folder')
       await tab.waitFor(() => document.querySelector('#s-folder').value === 'agent/todos')
       await tab.fit('#s-folder')
     }
@@ -131,16 +132,17 @@ const SCENES = {
     notesUi: { collapsed: true },
     steps: async (tab) => {
       await hideUnread(tab)
+      await openDrawer(tab)
       await fold(tab, 'today')
       await tab.call(() => document.querySelectorAll('*').forEach((el) => (el.scrollTop = 0)))
     }
   },
-  settings: { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => tab.click('[data-action="settings"]', '.settings') },
+  settings: { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => openMore(tab, 'settings', '.settings') },
   projects: {
     page: 'panel',
     notesUi: { collapsed: true },
     steps: async (tab) => {
-      await tab.click('[data-action="settings"]', '.settings')
+      await openMore(tab, 'settings', '.settings')
       await tab.click('[data-action="open-projects"]', '#p-rows .proj-row')
       await tab.click('[data-action="menu"][data-value="proj:Web"]', '.proj-more .menu-list')
     }
@@ -178,13 +180,15 @@ const SCENES = {
     steps: async (tab) => {
       await openTodo(tab, 'web-3')
       await tab.clip('title', ['#d-title'])
-      await tab.clip('agent', ['#d-agent .agent-start', '#d-agent .agent-worktree-row', '#d-agent .agent-actions'])
+      // 6px, not 8: the next section's divider sits just under these buttons.
+      await tab.clip('agent', ['#d-agent .agent-start', '#d-agent .agent-worktree-row', '#d-agent .agent-actions'], 6)
     }
   },
-  'story-watch': { ...STORY, steps: (tab) => tab.clip('agents', ['section[data-key="agents"]']) },
+  'story-watch': { ...STORY, steps: async (tab) => (await openDrawer(tab), tab.clip('agents', ['section[data-key="agents"]'], 0)) },
   'story-review': {
     ...STORY,
     steps: async (tab) => {
+      await openDrawer(tab)
       const today = '[data-action="section-fold"][data-key="today"]'
       if (await tab.evaluate(`document.querySelector('${today}').getAttribute('aria-expanded') === 'false'`)) await tab.click(today, `${today}[aria-expanded="true"]`)
       await tab.clip('review', ['#group-review', '#group-review + .group-items'])
@@ -216,15 +220,15 @@ const SCENES = {
   },
   'header-300': { page: 'panel', size: [300, 360], notesUi: { collapsed: true } },
   'header-420': { page: 'panel', size: [420, 360], notesUi: { collapsed: true } },
-  /** The fullest header: file storage adds Refresh. */
+  /** The fullest header: file storage adds Reload from files to More. */
   'header-300-files': {
     page: 'panel',
     size: [300, 360],
     notesUi: { collapsed: true },
     steps: async (tab) => {
-      await tab.click('[data-action="settings"]', '.settings')
+      await openMore(tab, 'settings', '.settings')
       await tab.click('[data-action="set-storage"][data-value="files"]', '.segmented[data-value="files"]')
-      await tab.click('[data-action="close"]', '[data-action="refresh"]')
+      await tab.click('[data-action="close"]', '.head-more .menu-button')
     }
   },
   guide: { page: 'panel', notesUi: { collapsed: true }, steps: openGuide },
@@ -255,6 +259,8 @@ const SCENES = {
       await tab.type('Keyboard focus rings')
     }
   },
+  /** A to-do in review whose agent has finished: the fullest Agent section, with the reply box. */
+  'details-agent': { page: 'panel', size: [340, 900], answered: true, notesUi: { collapsed: true }, steps: async (tab) => (await openTodo(tab, 'api-1'), tab.top('.prop:has(#d-agent)')) },
   'sub-child-details': { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => openTodo(tab, 'web-7') },
   'sub-make-sub': {
     page: 'panel',
@@ -278,7 +284,7 @@ const SCENES = {
     page: 'panel',
     notesUi: { collapsed: true },
     steps: async (tab) => {
-      await tab.click('[data-action="settings"]', '.settings')
+      await openMore(tab, 'settings', '.settings')
       await tab.click('[data-action="set-subs"][data-value="parent"]', '[data-action="set-subs"][data-value="parent"][aria-checked="true"]')
     }
   },
@@ -286,7 +292,7 @@ const SCENES = {
     page: 'panel',
     notesUi: { collapsed: true },
     steps: async (tab) => {
-      await tab.click('[data-action="settings"]', '.settings')
+      await openMore(tab, 'settings', '.settings')
       await tab.click('[data-action="set-subs"][data-value="parent"]', '[data-action="set-subs"][data-value="parent"][aria-checked="true"]')
       await tab.click('[data-action="close"]', '#list [data-action="open"]')
     }
@@ -314,7 +320,7 @@ async function openFileRow(tab) {
 }
 
 async function openProjects(tab) {
-  await tab.click('[data-action="settings"]', '.settings')
+  await openMore(tab, 'settings', '.settings')
   await tab.click('[data-action="open-projects"]', '#p-rows .proj-row')
 }
 
@@ -361,8 +367,22 @@ async function hideUnread(tab) {
   await tab.call(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Show')?.parentElement.remove())
 }
 
-/** Folds the sections under the list. */
+/** A header More item. */
+async function openMore(tab, value, then) {
+  await tab.click('.head-more .menu-button', '.head-more .menu-list')
+  await tab.click(`.head-more [data-value="${value}"]`, then)
+}
+
+/** Opens the summary bar under the list, which starts closed. */
+async function openDrawer(tab) {
+  await tab.waitFor(() => document.querySelector('[data-action="drawer"]'))
+  if (await tab.evaluate(`document.querySelector('[data-action="drawer"]').getAttribute('aria-expanded') === 'false'`)) await tab.click('[data-action="drawer"]', '[data-action="drawer"][aria-expanded="true"]')
+}
+
+/** Folds the sections under the list, where the summary bar shows them. */
 async function fold(tab, ...keys) {
+  // Behind the closed summary bar there is nothing to fold.
+  if (await tab.evaluate(`document.querySelector('[data-action="drawer"]')?.getAttribute('aria-expanded') === 'false'`)) return
   for (const key of keys) {
     await tab.waitFor((s) => document.querySelector(s), `[data-action="section-fold"][data-key="${key}"]`)
     // Some sections start folded: only an open one is clicked.
@@ -371,9 +391,9 @@ async function fold(tab, ...keys) {
   }
 }
 
-/** The Guide from the header's ? button. */
+/** The Guide, from the header's More menu. */
 async function openGuide(tab) {
-  await tab.click('[data-action="guide"]', '.guide')
+  await openMore(tab, 'guide', '.guide')
 }
 
 const COMPOSITES = {
@@ -533,7 +553,7 @@ async function openChrome() {
       if (pageError) throw new Error(`${file}: ${pageError}`)
       const error = await evaluate(`(() => { const e = document.querySelector('#error'); return e && !e.hidden ? e.textContent : null })()`)
       if (error) throw new Error(`${file}: the page shows an error: ${error}`)
-      const { data } = await send('Page.captureScreenshot', { format: 'png' })
+      const { data } = await send('Page.captureScreenshot', file.endsWith('.webp') ? { format: 'webp', quality: WEBP_QUALITY } : { format: 'png' })
       writeFileSync(file, Buffer.from(data, 'base64'))
       console.log(`  ${shown(file)}`)
     },
@@ -574,7 +594,7 @@ async function captures(bundles, out, only = []) {
     for (const [name, scene] of Object.entries(SCENES)) {
       if (only.length && !only.includes(name)) continue
       for (const theme of THEMES) {
-        const seed = encodeURIComponent(JSON.stringify({ theme, ui: scene.ui, notesUi: scene.notesUi, offers: scene.offers, live: scene.live, agents: scene.agents, story: scene.story }))
+        const seed = encodeURIComponent(JSON.stringify({ theme, ui: scene.ui, notesUi: scene.notesUi, offers: scene.offers, live: scene.live, agents: scene.agents, story: scene.story, answered: scene.answered }))
         await tab.open(`${pages[scene.page]}#${seed}`, scene.size ?? PANEL, scene.scale)
         if (!scene.ready) await tab.waitFor(() => document.querySelector('[data-action="open"]'))
         else await tab.waitFor((s) => document.querySelector(s), scene.ready)
@@ -589,19 +609,41 @@ async function captures(bundles, out, only = []) {
   }
 }
 
-async function images(caps, out) {
-  for (const theme of THEMES) {
-    copyFileSync(join(caps, `board-${theme}.png`), join(out, `board-${theme}.png`))
-    console.log(`  ${shown(join(out, `board-${theme}.png`))}`)
-  }
+/** Redraws a PNG as WebP on a canvas, keeping transparency; a data URL keeps the canvas readable. */
+async function toWebp(tab, png, out) {
+  const url = await tab.call(async (src, quality) => {
+    const img = new Image()
+    img.src = src
+    await img.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = img.naturalWidth
+    canvas.height = img.naturalHeight
+    canvas.getContext('2d').drawImage(img, 0, 0)
+    return canvas.toDataURL('image/webp', quality / 100)
+  }, `data:image/png;base64,${readFileSync(png).toString('base64')}`, WEBP_QUALITY)
+  writeFileSync(out, Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'))
+  console.log(`  ${shown(out)}`)
+}
+
+async function webp(png, out) {
   const tab = await openChrome()
   try {
+    await toWebp(tab, png, join(real(dirname(resolve(out))), basename(out)))
+  } finally {
+    await tab.close()
+  }
+}
+
+async function images(caps, out) {
+  const tab = await openChrome()
+  try {
+    for (const theme of THEMES) await toWebp(tab, join(caps, `board-${theme}.png`), join(out, `board-${theme}.webp`))
     for (const [name, cards] of Object.entries(COMPOSITES)) {
       for (const theme of THEMES) {
         await tab.open(pathToFileURL(join(here, 'composite.html')).href, [1280, 800])
         const list = cards.map(([scene, caption]) => ({ src: pathToFileURL(join(caps, `${scene}-${theme}.png`)).href, caption }))
         await tab.call((t, l) => layout(t, l), theme, list)
-        await tab.shot(join(out, `${name}-${theme}.png`))
+        await tab.shot(join(out, `${name}-${theme}.webp`))
       }
     }
   } finally {
@@ -629,4 +671,5 @@ const [command, ...args] = process.argv.slice(2)
 if (command === 'captures') await captures(real(args[0]), real(args[1]), args.slice(2))
 else if (command === 'images') await images(real(args[0]), real(args[1]))
 else if (command === 'render') await render(...args)
-else throw new Error('usage: node shoot.mjs captures <bundle dir> <captures dir> [scene…] | images <captures dir> <images dir> | render <page.html[#hash]> <w> <h> <scale> <png>')
+else if (command === 'webp') await webp(...args)
+else throw new Error('usage: node shoot.mjs captures <bundle dir> <captures dir> [scene…] | images <captures dir> <images dir> | render <page.html[#hash]> <w> <h> <scale> <png|webp> | webp <png> <webp>')

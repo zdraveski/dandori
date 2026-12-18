@@ -10,6 +10,7 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| [0.14.0](#0140---2026-12-18) | 2026-12-18 | 🤖 Pick which agents show, 📝 formatting toolbar, 🧭 clearer narrow panel |
 | [0.13.1](#0131---2026-12-18) | 2026-12-18 | 🐛 No lost edits, safer repo config, ⌨️ `/` searches notes |
 | [0.13.0](#0130---2026-12-17) | 2026-12-17 | 📁 The old name is gone from files and folders (old ones still work), 🐛 reviewer fix, ⌨️ command ids |
 | [0.12.0](#0120---2026-12-17) | 2026-12-17 | 🤖 Review by another agent, 🏷️ Triage with agent, 📝 Notes with agent |
@@ -31,6 +32,44 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 | [0.2.1](#021---2026-12-03) | 2026-12-03 | ↗️ Open large |
 | [0.2.0](#020---2026-12-03) | 2026-12-03 | 🗂️ Manage projects, Settings |
 | [0.1.0](#010---2026-12-03) | 2026-12-03 | 🎉 First version |
+
+## [Unreleased]
+
+## [0.14.0] - 2026-12-18
+
+### ✨ New
+
+- 🤖 **Settings › Agents to show** lists every agent Orca can start; tick the ones you have and the Start, Reviewer and Retry menus offer them.
+- 📝 A note being edited has a formatting toolbar: bold, italic, strikethrough, heading, lists, checklist, quote, code and link.
+- ⌨️ **Ctrl+B** and **Ctrl+I** (⌘ on a Mac) make the selection bold or italic in a note. In Orca, Ctrl+B is its sidebar key first: move **Toggle Sidebar** in Orca's shortcut settings to use it in a note.
+
+### 💅 Improved
+
+- The **Agent CLI** setting now says it is not needed for Start or agent reports.
+- 🧭 The Agent section of a to-do sits right under its title and description, with one main button (**Start**, or **Send** when an agent waits for your answer). Everything else an agent can do is in one **Actions** menu, and the ready-made replies show only when the agent waits or is done.
+- ✅ In the panel, the Queue, Agents now, Not on a to-do and Done today are one line under the list, such as **1 needs you · 3 working · 1 done today**. Press it to open them; Dandori remembers.
+- 🎨 In a narrow panel each to-do takes two lines: the title and priority, then its ref, due date, agent and project.
+- 🤖 Rows and cards say what the agent is doing: **working**, **needs you** or **stuck 34m**.
+- 🎨 The panel names the colours of the progress bar.
+- 🧭 **Reload**, **Guide** and **Settings** are in the **…** menu.
+- ✅ **Clear done** has **Undo**, like deleting one to-do.
+- ✅ The hint under the add field shows **due:today**.
+- 📁 The offer to connect a repo's to-do folder is a framed box with **Connect** and **Dismiss** on their own line.
+- ✍️ **Show or hide checks** and **Start in new session** are written in plain sentence case.
+- 🎨 The list fades out more softly where it is cut off.
+- 🐛 In a narrow panel, the first click on a tab after typing in the add field is no longer lost.
+- 🐛 **Search** (and `/`) from an open to-do or a page goes back to the list and shows the search box, instead of doing nothing you can see.
+- 🐛 Opening the **Reviewer** menu of a to-do no longer slides the panel sideways and cuts its left edge.
+- 🎨 The README and listing pictures are WebP: an install is about 7.3 MB smaller.
+- 🎨 A quieter strip over the list: the tag line and version on the left, **Star us on GitHub** as a small link on the right. It shows over the list only, and stays one line in a narrow sidebar.
+- ✅ A short or narrow panel keeps at least about three to-dos in view: the five tabs stay on one line, **Select** shares a line with the filter menus, and lesser parts give way first.
+- ✅ **Repeat and waiting** is folded in a to-do until one of them is set, so the Agent section comes up sooner.
+- 📁 Messages about a file that needs fixing are shown in full, not cut off.
+- ✅ Counts of open to-dos say **open**, and deleting a project says how many of its to-dos are still open.
+- 🎨 Status names appear beside the progress counts on a wide view; a sub-issue names its parent under its title; a board card shows its priority first.
+- 🤖 Agents now no longer repeats the time, **Working too long** has a warning mark, and **Show or hide checks** looks like a button.
+- 🎨 A project with no to-dos says **No to-dos yet** and hides the filters; text fields show where to type; a note's preview keeps its lines apart.
+- ♿ Stronger contrast for checkboxes, field edges and small icons, bigger targets for small buttons and links, named menu lists, and less motion when you ask for it.
 
 ## [0.13.1] - 2026-12-18
 

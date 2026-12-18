@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
-import { agentKey, builderOf, canonicalAgent, chosenReviewer, firstOtherAgent, isSeen, reviewerLine, seenAgents, suggestReviewer } from './agent-choice'
+import { agentKey, builderOf, canonicalAgent, chosenReviewer, firstOtherAgent, isSeen, reviewerLine, seenAgents, shownAgents, startAgent, suggestReviewer, AGENTS, ALL_AGENTS } from './agent-choice'
 import { REPLY_CHIPS, fillReply } from './reply-chips'
-import { parseUi } from './ui/view'
+import { agentName, parseUi, reviewerItems, settingsHtml } from './ui/view'
 
 test('agents seen: each once, case-insensitive, the most recent first, junk dropped', () => {
   assert.deepEqual(seenAgents([]), [])
@@ -34,10 +34,10 @@ test('a free-text agent name that is a built-in agent becomes its id; unknown na
   assert.equal(canonicalAgent('  '), '')
   assert.equal(canonicalAgent(null), '')
   assert.equal(agentKey('Claude Code'), 'claude code', 'the plain key is unchanged')
-  assert.deepEqual(seenAgents([{ agent: 'Codex', at: 1 }, { agent: ' codex ', at: 2 }, { agent: 'Claude Code', at: 3 }, { agent: 'claude', at: 4 }, { agent: ' Gemini ', at: 0 }]), ['claude', 'codex', 'Gemini'])
+  assert.deepEqual(seenAgents([{ agent: 'Codex', at: 1 }, { agent: ' codex ', at: 2 }, { agent: 'Claude Code', at: 3 }, { agent: 'claude', at: 4 }, { agent: ' My Bot ', at: 0 }]), ['claude', 'codex', 'My Bot'])
   assert.equal(builderOf([{ agent: 'Claude Code', at: 1 }]), 'claude')
   assert.equal(builderOf([{ agent: ' Codex ', at: 1 }]), 'codex')
-  assert.equal(builderOf([{ agent: ' Gemini ', at: 1 }]), 'Gemini')
+  assert.equal(builderOf([{ agent: ' My Bot ', at: 1 }]), 'My Bot')
   const choice = suggestReviewer({ builder: builderOf([{ agent: 'Claude Code', at: 1 }]), picked: null, seen: seenAgents([{ agent: 'Claude Code', at: 5 }, { agent: 'Codex', at: 4 }]) })
   assert.equal(choice.agent, 'codex', 'the agent handed to todos.review is the id, not Codex')
   assert.equal(choice.builder, 'claude')
@@ -139,4 +139,35 @@ test('reply chips: short fixed list, filling and never over the limit', () => {
 test('nothing new is stored: the saved panel settings gain no reviewer key', () => {
   const keys = Object.keys(parseUi({ agent: 'codex', agentPicked: true, reviewer: 'omp' })).sort()
   assert.ok(!keys.some((k) => /review/i.test(k)), keys.join())
+})
+
+test('the agents ticked in Settings: the menus’ order, never empty', () => {
+  assert.deepEqual(shownAgents(undefined), [...AGENTS])
+  assert.deepEqual(shownAgents([]), [...AGENTS])
+  assert.deepEqual(shownAgents(['nope']), [...AGENTS])
+  assert.deepEqual(shownAgents(['gemini', 'claude', 'gemini']), ['claude', 'gemini'])
+  assert.equal(new Set(ALL_AGENTS).size, ALL_AGENTS.length)
+  assert.equal(agentName('gemini'), 'Gemini')
+})
+
+test('the picked agent counts while it is ticked; else Claude, else the first ticked', () => {
+  assert.equal(startAgent('gemini', ['claude', 'gemini']), 'gemini')
+  assert.equal(startAgent('codex', ['claude', 'gemini']), 'claude')
+  assert.equal(startAgent(null, ['gemini']), 'gemini')
+  assert.equal(parseUi({ agent: 'gemini', agentPicked: true, agents: ['claude', 'gemini'] }).agent, 'gemini')
+  assert.equal(parseUi({ agent: 'gemini', agentPicked: true }).agent, 'claude')
+  assert.ok(!('agents' in parseUi({})))
+})
+
+test('the menus list the ticked agents, and the one in hand when it is not ticked', () => {
+  assert.deepEqual(reviewerItems('codex', ['claude']).map((i) => i.value), ['claude', 'codex'])
+  assert.deepEqual(reviewerItems('claude', ['claude', 'gemini']).map((i) => i.value), ['claude', 'gemini'])
+})
+
+test('Settings lists every agent once the row is open, and keeps the last tick', () => {
+  const page = (over: object): string => settingsHtml({ notes: true, projects: 0, ...over }, '')
+  assert.ok(!page({}).includes('data-action="toggle-agent"'))
+  const open = page({ agentsOpen: true, agents: ['gemini'] })
+  assert.equal(open.split('data-action="toggle-agent"').length - 1, ALL_AGENTS.length)
+  assert.ok(open.includes('data-value="gemini" aria-pressed="true" aria-disabled="true"'))
 })
