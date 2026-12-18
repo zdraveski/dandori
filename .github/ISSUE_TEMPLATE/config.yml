@@ -1,4 +1,0 @@
-contact_links:
-  - name: Report a security issue
-    url: https://github.com/zdraveski/dandori/security/advisories/new
-    about: Please report vulnerabilities privately, not as an issue.
