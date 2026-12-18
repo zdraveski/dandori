@@ -10,3 +10,14 @@ export function letterKey(event: Press, busy: boolean): LetterAction | null {
   if (busy || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat || event.isComposing) return null
   return Object.hasOwn(LETTERS, event.key) ? LETTERS[event.key] : null
 }
+
+/**
+ * `/`: the notes' search when the keys are in the notes and it has one to show, else the to-dos' search, unless `covered`
+ * (details or a page over it). Whether the press was used.
+ */
+export function slashSearch(inNotes: boolean, searchNotes: () => boolean, covered: boolean, searchTodos: () => void): boolean {
+  if (inNotes && searchNotes()) return true
+  if (covered) return false
+  searchTodos()
+  return true
+}

@@ -5,10 +5,11 @@ import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { parseQuickAdd } from '../src/model.ts'
 import { nextId } from '../src/repeat.ts'
+import { amendPatch } from '../src/amend.ts'
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { run, orcaRequest, withFileFallback, fileRequest, DEFAULT_PLUGIN, pluginKey, RequestError } from './dandori.mjs'
+import { run, orcaBinary, orcaRequest, withFileFallback, fileRequest, DEFAULT_PLUGIN, pluginKey, RequestError } from './dandori.mjs'
 
 const T = (ref, title, status, extra = {}) => ({
   id: `id-${ref}`,
@@ -84,6 +85,13 @@ function fakeList(todos, { claim = true } = {}) {
         t.wait = wait
       }
       return t
+    },
+    'todos.amend': ({ id, ...asked }) => {
+      const t = byId(id)
+      if (!t) fail('invalid_params', `no to-do with id ${id}`)
+      const patch = amendPatch(t, asked)
+      if (typeof patch === 'string') fail('invalid_params', patch)
+      return handlers['todos.update']({ id, ...patch })
     },
     'todos.claim': ({ id }) => {
       if (!claim) fail('unknown_method', 'no panel handler named todos.claim')
@@ -173,6 +181,13 @@ test('plugin key defaults to local.dandori', () => {
 test('DANDORI_PLUGIN points the CLI at another key, such as local.dandori-dev', () => {
   assert.equal(pluginKey({ DANDORI_PLUGIN: 'local.dandori-dev' }), 'local.dandori-dev')
   assert.equal(pluginKey({ DANDORI_PLUGIN: '  local.dandori-dev  ' }), 'local.dandori-dev')
+})
+
+test('the orca CLI is DANDORI_ORCA, else Orca’s install on Windows, else orca on the PATH', () => {
+  assert.equal(orcaBinary({ DANDORI_ORCA: '/opt/orca', LOCALAPPDATA: 'C:/L' }, 'win32'), '/opt/orca')
+  assert.equal(orcaBinary({ LOCALAPPDATA: 'C:/L' }, 'win32'), 'C:/L/Programs/orca/resources/bin/orca.exe')
+  assert.equal(orcaBinary({}, 'darwin'), 'orca')
+  assert.equal(orcaBinary({ DANDORI_ORCA: '' }, 'linux'), 'orca')
 })
 
 test('list shows active tasks, one plain line each, parent shown', async () => {
@@ -454,6 +469,45 @@ test('note appends a line to the notes', async () => {
   assert.equal(list.todos.find((t) => t.ref === 'AR-15').notes, 'first\n\nNeeds you: a key')
 })
 
+test('note, needs, wait, block and unwait keep what was changed in the panel after the CLI read the task', async () => {
+  for (const args of [
+    ['note', 'AR-14', 'x'],
+    ['needs', 'AR-14', 'x'],
+    ['wait', 'AR-14', '--for', 'Sam'],
+    ['block', 'AR-14', '--by', 'AR-15'],
+    ['unwait', 'AR-14'],
+    ['unblock', 'AR-14']
+  ]) {
+    const list = build()
+    if (args[0] === 'unblock') by(list, 'AR-14').wait = { by: by(list, 'AR-15').id }
+    const request = async (name, data) => {
+      const answer = await list.request(name, data)
+      if (name === 'todos.get' && data.ref === 'AR-14') {
+        const t = by(list, 'AR-14')
+        t.notes = `${t.notes}
+
+typed in the panel`
+        t.wait = { ...t.wait, until: '2027-01-01T00:00:00.000Z' }
+      }
+      return answer
+    }
+    const { code, err } = await dandori(args, { ...list, request })
+    assert.deepEqual([code, err], [0, ''], args[0])
+    const t = by(list, 'AR-14')
+    assert.match(t.notes, /typed in the panel/, args[0])
+    // unwait drops the until with the for: that is what it is asked to do.
+    if (args[0] !== 'unwait') assert.equal(t.wait?.until, '2027-01-01T00:00:00.000Z', args[0])
+  }
+})
+
+test('note with blank text is refused with the CLI’s own words, writing nothing', async () => {
+  const list = build()
+  const { code, err } = await dandori(['note', 'AR-14', '  '], list)
+  assert.equal(code, 1)
+  assert.match(err, /note needs text/)
+  assert.equal(writes(list).length, 0)
+})
+
 test('needs marks a step "Needs you": a note line and status review', async () => {
   const list = build()
   const { code, out } = await dandori(['needs', 'AR-24', 'pick a name'], list)
@@ -472,7 +526,7 @@ test('wait sets the wait field (for, until) and keeps a block; notes stay as the
   by(list, 'AR-15').notes = 'body line'
   const w = await dandori(['wait', 'AR-15', '--for', 'Sam go', '--until', '2026-12-20T09:00:00Z'], list)
   assert.equal(w.code, 0, w.err)
-  assert.deepEqual(writes(list), [['todos.update', { id: 'id-AR-15', wait: { for: 'Sam go', until: '2026-12-20T09:00:00Z' } }]])
+  assert.deepEqual(writes(list), [['todos.amend', { id: 'id-AR-15', wait: { for: 'Sam go', until: '2026-12-20T09:00:00Z' } }]])
   assert.equal(by(list, 'AR-15').notes, 'body line')
   assert.match(w.out, /^AR-15 waits for Sam go until 2026-12-20T09:00:00Z$/m)
   await dandori(['block', 'AR-15', '--by', 'ar-14'], list)
@@ -541,7 +595,7 @@ test('block sets wait.by to the blocker id and keeps for; bad input exits 1 and 
   const list = build()
   const b = await dandori(['block', 'AR-16', '--by', 'ar-15'], list)
   assert.equal(b.code, 0, b.err)
-  assert.deepEqual(writes(list), [['todos.update', { id: 'id-AR-16', wait: { by: 'id-AR-15' } }]])
+  assert.deepEqual(writes(list), [['todos.amend', { id: 'id-AR-16', wait: { by: 'id-AR-15' } }]])
   assert.match(b.out, /^AR-16 blocked by AR-15$/m)
   const before = writes(list).length
   assert.equal((await dandori(['block', 'AR-16', '--by', 'ZZ-1'], list)).code, 1)
@@ -572,7 +626,7 @@ test('unwait clears for and until, unblock clears by; the field goes when nothin
   assert.deepEqual(waitOf(list, 'AR-15'), { by: 'id-AR-14' })
   assert.equal((await dandori(['unblock', 'ar-15'], list)).code, 0)
   assert.equal('wait' in by(list, 'AR-15'), false)
-  assert.deepEqual(writes(list).at(-1), ['todos.update', { id: 'id-AR-15', wait: null }])
+  assert.deepEqual(writes(list).at(-1), ['todos.amend', { id: 'id-AR-15', wait: { by: null } }])
   by(list, 'AR-16').wait = { by: 'id-AR-14' }
   await dandori(['unwait', 'AR-16'], list)
   assert.deepEqual(waitOf(list, 'AR-16'), { by: 'id-AR-14' })
@@ -706,6 +760,15 @@ test('unknown command exits 1 with usage', async () => {
   const { code, err } = await dandori(['frobnicate'], build())
   assert.equal(code, 1)
   assert.match(err, /usage/i)
+})
+
+test('help, --help and -h print the usage and exit 0, asking Orca nothing', async () => {
+  for (const ask of ['help', '--help', '-h']) {
+    const { code, out, err } = await dandori([ask], { request: () => assert.fail('no request') })
+    assert.deepEqual([code, err], [0, ''], ask)
+    assert.match(out, /^usage: dandori <command>/, ask)
+    assert.match(out, /^ {2}list \[--waiting\] \[--all\]/m, ask)
+  }
 })
 
 // orcaRequest against a fake orca.exe (a node script) that prints canned answers.

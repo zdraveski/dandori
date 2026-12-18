@@ -159,3 +159,20 @@ test('deactivate clears the wait timer', async () => {
   await sleep(450)
   assert.deepEqual(stored(w)[0].wait, { until })
 })
+
+test('todos.update with waitBase saves only the parts typed over it, so a wait set since stays', async () => {
+  worker = await mountWorker(workerModule, { host: mockHost() })
+  const blocker = (await worker.request('todos.add', { text: 'Blocker' })) as Todo
+  const todo = (await worker.request('todos.add', { text: 'Waiter' })) as Todo
+  const until = '2999-01-01T00:00:00.000Z'
+  const send = async (input: Record<string, JsonValue>): Promise<Todo> => (await worker!.request('todos.update', { id: todo.id, ...input })) as Todo
+
+  // The panel showed no wait; an agent blocked it meanwhile.
+  await worker.request('todos.amend', { id: todo.id, wait: { by: blocker.ref } })
+  assert.deepEqual((await send({ wait: { for: 'Sam' }, waitBase: {} })).wait, { by: blocker.id, for: 'Sam' })
+  // A field emptied drops its own part only.
+  await worker.request('todos.amend', { id: todo.id, wait: { until } })
+  assert.deepEqual((await send({ wait: null, waitBase: { for: 'Sam' } })).wait, { by: blocker.id, until })
+  // Clear sends no base and drops everything.
+  assert.equal('wait' in (await send({ wait: null })), false)
+})

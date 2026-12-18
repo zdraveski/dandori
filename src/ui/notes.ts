@@ -56,6 +56,8 @@ export type NotesNav = {
   go: (direction: Direction) => void
   /** Esc: from an open note back to the bars; false when none is open. */
   close: () => boolean
+  /** `/`: the notes' search box takes the keys; false when it is not shown. */
+  search: () => boolean
 }
 
 function element<T extends HTMLElement>(id: string): T {
@@ -1102,6 +1104,11 @@ export function startNotes(): NotesNav {
     close: () => {
       if (!enabled || ui.collapsed || !current()) return false
       closeNote()
+      return true
+    },
+    search: () => {
+      if (!enabled || searchRow.hidden) return false
+      searchBox.focus()
       return true
     }
   }

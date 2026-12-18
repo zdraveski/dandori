@@ -1,7 +1,24 @@
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import { GUIDE_SECTIONS } from './guide'
-import { letterKey } from './keys'
+import { letterKey, slashSearch } from './keys'
+
+test('keys: / opens the notes’ search from the notes, else the to-dos’, never a covered one', () => {
+  const run = (inNotes: boolean, hasNotes: boolean, covered: boolean): [boolean, string[]] => {
+    const opened: string[] = []
+    const notes = (): boolean => {
+      if (hasNotes) opened.push('notes')
+      return hasNotes
+    }
+    const used = slashSearch(inNotes, notes, covered, () => void opened.push('todos'))
+    return [used, opened]
+  }
+  assert.deepEqual(run(true, true, false), [true, ['notes']])
+  assert.deepEqual(run(true, true, true), [true, ['notes']])
+  assert.deepEqual(run(true, false, false), [true, ['todos']])
+  assert.deepEqual(run(false, true, false), [true, ['todos']])
+  assert.deepEqual(run(false, true, true), [false, []])
+})
 
 const press = (key: string, more: Partial<Parameters<typeof letterKey>[0]> = {}): Parameters<typeof letterKey>[0] => ({
   key,

@@ -96,7 +96,7 @@ test('with Agent CLI off (the default) the worker makes no file and takes no req
   assert.equal((await listed()).length, 0)
 })
 
-test('with Agent CLI on it writes the pointer and answers the CLI’s five requests with the panel’s handlers', async () => {
+test('with Agent CLI on it writes the pointer and answers the CLI’s six requests with the panel’s handlers', async () => {
   await mount()
   await ready()
   const added = await ask('todos.add', { text: 'Fix login !high' })
@@ -118,7 +118,34 @@ test('a handler’s refusal comes back with its code and message', async () => {
   assert.deepEqual([no.ok, no.code, no.message], [false, 'invalid_params', 'no to-do with ref ZZ-9'])
 })
 
-test('only the five requests, and only the fields the CLI sends', async () => {
+test('todos.amend changes the notes and the wait as they are now', async () => {
+  await mount()
+  await ready()
+  const todo = (await ask('todos.add', { text: 'Fix login' })).result as Todo
+  await ask('todos.update', { id: todo.id, notes: 'Waits for: the key\n\ntyped in the panel', wait: { until: '2027-01-01T00:00:00Z' } })
+  const after = (await ask('todos.amend', { id: todo.id, append: 'Needs you: a key', status: 'review', wait: { for: 'Sam' } })).result as Todo
+  assert.deepEqual([after.notes, after.status], ['typed in the panel\n\nNeeds you: a key', 'review'])
+  assert.deepEqual(after.wait, { for: 'Sam', until: '2027-01-01T00:00:00.000Z' })
+  assert.equal((await ask('todos.amend', { id: todo.id, wait: { by: todo.id } })).code, 'invalid_params')
+  assert.equal((await ask('todos.amend', { id: todo.id, wait: { when: 'now' } })).code, 'invalid_params')
+  const cleared = (await ask('todos.amend', { id: todo.id, wait: { for: null, until: null } })).result as Todo
+  assert.equal(cleared.wait, undefined)
+})
+
+test('todos.amend: a blocker since done refuses blocking on it again, not the other changes', async () => {
+  await mount()
+  await ready()
+  const todo = (await ask('todos.add', { text: 'Fix login' })).result as Todo
+  const blocker = (await ask('todos.add', { text: 'Get the key' })).result as Todo
+  await ask('todos.amend', { id: todo.id, wait: { by: blocker.id, for: 'Sam' } })
+  await ask('todos.update', { id: blocker.id, status: 'done' })
+  assert.equal((await ask('todos.amend', { id: todo.id, wait: { by: blocker.id } })).code, 'invalid_params')
+  const after = await ask('todos.amend', { id: todo.id, wait: { for: null, until: null } })
+  assert.equal(after.ok, true)
+  assert.equal((after.result as Todo).wait?.for, undefined)
+})
+
+test('only the six requests, and only the fields the CLI sends', async () => {
   await mount()
   await ready()
   const todo = (await ask('todos.add', { text: 'Fix login' })).result as Todo
@@ -137,7 +164,9 @@ test('only the five requests, and only the fields the CLI sends', async () => {
     ['todos.add', { text: 'x', status: 'doing' }],
     ['todos.claim', { id: todo.id, workspace: 'w', terminal: 't', agent: 'claude' }],
     ['todos.list', { filter: 'all', query: 'x' }],
-    ['todos.get', { id: todo.id }]
+    ['todos.get', { id: todo.id }],
+    ['todos.amend', { id: todo.id, notes: 'x' }],
+    ['todos.amend', { id: todo.id, status: 'done' }]
   ]
   for (const [name, data] of refused) assert.equal((await ask(name, data)).code, 'invalid_params', JSON.stringify(data))
   const after = await listed()

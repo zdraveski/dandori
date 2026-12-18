@@ -29,7 +29,8 @@ const ALLOWED: Record<string, Record<string, readonly string[] | null>> = {
   'todos.get': { ref: null },
   'todos.add': { text: null, status: ['backlog'] },
   'todos.update': { id: null, status: ['ready', 'doing', 'review', 'done'], by: null, due: null, repeat: null, notes: null, wait: null },
-  'todos.claim': { id: null, workspace: null, terminal: null }
+  'todos.claim': { id: null, workspace: null, terminal: null },
+  'todos.amend': { id: null, append: null, status: ['review'], wait: null }
 }
 
 const refusal = (code: string, message: string): Error => Object.assign(new Error(message), { code })

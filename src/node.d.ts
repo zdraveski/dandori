@@ -11,7 +11,7 @@ declare module 'node:fs/promises' {
   export function readdir(path: string): Promise<string[]>
   export type Dirent = { name: string; isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean }
   export function readdir(path: string, options: { withFileTypes: true }): Promise<Dirent[]>
-  export function symlink(target: string, path: string): Promise<void>
+  export function symlink(target: string, path: string, type?: 'dir' | 'file' | 'junction'): Promise<void>
   export function rename(from: string, to: string): Promise<void>
   export function rm(path: string, options?: { force?: boolean; recursive?: boolean }): Promise<void>
   export function stat(path: string): Promise<{ isDirectory(): boolean; isFile(): boolean; size: number; mtimeMs: number }>

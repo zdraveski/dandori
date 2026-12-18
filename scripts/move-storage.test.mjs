@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, appendFileSync, copyFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { run } from './move-storage.mjs'
+import { defaultRoot, run } from './move-storage.mjs'
 
 const STORE = {
   'folders.migrated': true,
@@ -211,4 +211,12 @@ test('a failed verify under --force puts the old target back and names the backu
   assert.deepEqual(readdirSync(join(dir, 'local.dandori')), ['storage.json'], 'no temporary file left')
   const dry = go(['--root', dir])
   assert.match(dry.text, /would refuse: .*--force/)
+})
+
+test('Orca’s plugins-data folder per system, null when the environment does not say', () => {
+  assert.equal(defaultRoot({ APPDATA: 'A' }, 'win32'), join('A', 'orca', 'plugins-data'))
+  assert.equal(defaultRoot({ HOME: 'H' }, 'darwin'), join('H', 'Library', 'Application Support', 'orca', 'plugins-data'))
+  assert.equal(defaultRoot({ HOME: 'H' }, 'linux'), join('H', '.config', 'orca', 'plugins-data'))
+  assert.equal(defaultRoot({ HOME: 'H', XDG_CONFIG_HOME: 'X' }, 'linux'), join('X', 'orca', 'plugins-data'))
+  for (const platform of ['win32', 'darwin', 'linux']) assert.equal(defaultRoot({}, platform), null)
 })

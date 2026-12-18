@@ -208,7 +208,7 @@ import {
   startsWorktree
 } from './view'
 import { back, canBack, canForward, current, currentId, forward, LIST, previous, prune, push, startHistory, type Entry, type History, type Page } from './history'
-import { letterKey } from './keys'
+import { letterKey, slashSearch } from './keys'
 import { focusClass, focusSelector, holdFocus, refocusOr, showView, viewFocus, type FocusMark } from './focus'
 import { syncEditor, typedEdit } from './editsync'
 import { blockerItems, editWait, localInput, waitByHtml, waitRefusal, type WaitChange } from './wait-edit'
@@ -1610,9 +1610,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     row.hidden = isDone(todo)
     row.dataset.todo = todo.id
     const what = element<HTMLInputElement>('#d-wait-for', detailsView)
-    if (document.activeElement !== what) what.value = todo.wait?.for ?? ''
+    if (document.activeElement !== what) showStored(what, todo.wait?.for ?? '')
     const until = element<HTMLInputElement>('#d-wait-until', detailsView)
-    if (document.activeElement !== until) until.value = localInput(todo.wait?.until)
+    if (document.activeElement !== until) showStored(until, localInput(todo.wait?.until))
     const blocker = waitByHtml(todo, todos)
     paint(element('#d-wait-by', detailsView), blocker)
     const find = element<HTMLInputElement>('#d-wait-find', detailsView)
@@ -1632,6 +1632,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     line.hidden = message === null
   }
 
+  /** Puts a stored value in a "Waiting on" field, and keeps what was put there: a field left as it was saves nothing. */
+  function showStored(field: HTMLInputElement, value: string): void {
+    field.value = field.dataset.shown = value
+  }
+
   /** Changes one part of the selected to-do's wait (null: all of it); a refusal shows and the fields go back. */
   function saveWait(change: WaitChange | null): void {
     const todo = selected()
@@ -1643,7 +1648,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       const next = updateTodo(todos, todo.id, { wait: edit.wait }, Date.now(), { answer: true })
       if (next) todos = next.todos
       run(
-        own(orca.plugin.request('todos.update', { id: todo.id, wait: edit.wait })).catch((error: unknown) => {
+        own(orca.plugin.request('todos.update', { id: todo.id, wait: edit.wait, ...(change ? { waitBase: todo.wait ?? {} } : {}) })).catch((error: unknown) => {
           const code = (error as { code?: unknown } | null)?.code
           throw Object.assign(new Error(waitRefusal(error instanceof Error ? error.message : 'The change could not be saved.')), { code })
         })
@@ -1652,8 +1657,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     // A field still focused is not redrawn, so it is put back here.
     const stored = selected()?.wait
     const field = document.activeElement
-    if (field instanceof HTMLInputElement && field.id === 'd-wait-for') field.value = stored?.for ?? ''
-    if (field instanceof HTMLInputElement && field.id === 'd-wait-until') field.value = localInput(stored?.until)
+    if (field instanceof HTMLInputElement && field.id === 'd-wait-for') showStored(field, stored?.for ?? '')
+    if (field instanceof HTMLInputElement && field.id === 'd-wait-until') showStored(field, localInput(stored?.until))
     render()
   }
 
@@ -1665,9 +1670,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (!ofShown(field)) return
     if (field.validity.badInput) {
       sayWait('Fill in both the date and the time.')
-      field.value = localInput(selected()?.wait?.until)
+      showStored(field, localInput(selected()?.wait?.until))
       return
     }
+    // A time set elsewhere while the field had focus is not overwritten by the old one still in it.
+    if (field.value === field.dataset.shown) return
     saveWait({ until: field.value })
   }
 
@@ -4526,9 +4533,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (!todo) return
     if (field instanceof HTMLInputElement && field.id === 'd-wait-for') {
       if (event.key === 'Escape' && !event.isComposing) {
-        field.value = todo.wait?.for ?? ''
+        showStored(field, todo.wait?.for ?? '')
         field.blur()
-      } else if (event.key === 'Enter' && !event.isComposing) saveWait({ for: field.value })
+        // A text set elsewhere while the field had focus is not overwritten by the old one still in it.
+      } else if (event.key === 'Enter' && !event.isComposing && field.value !== field.dataset.shown) saveWait({ for: field.value })
       return
     }
     if (field instanceof HTMLInputElement && field.id === 'd-repeat-custom') {
@@ -4554,7 +4562,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     }
     if (field instanceof HTMLInputElement && field.id === 'd-wait-until') {
       if (event.key === 'Escape') {
-        field.value = localInput(todo.wait?.until)
+        showStored(field, localInput(todo.wait?.until))
         field.blur()
       } else if (event.key === 'Enter') {
         event.preventDefault()
@@ -4907,10 +4915,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     }
     // s and p are for one to-do: not while selecting.
     if (letter && !picked && fieldKey(letter, event.target)) return event.preventDefault()
-    // The board's open drawer is modal: the search under it waits until it closes.
-    if (event.key === '/' && !typing && (mode === 'board' ? detailsView.hidden : !selectedId)) {
-      event.preventDefault()
-      openSearch(true)
+    // The board's open drawer is modal: the search under it waits until it closes. The panel's search box is hidden under details and pages.
+    if (event.key === '/' && !typing) {
+      const covered = mode === 'board' ? !detailsView.hidden : Boolean(selectedId || page())
+      if (slashSearch(keyPane === 'notes', () => notes?.search() ?? false, covered, () => openSearch(true))) event.preventDefault()
     }
     // Esc: an open note goes back when the notes have focus; else open to-do details close.
     if (event.key === 'Escape' && !typing && !(keyPane === 'notes' && notes?.close())) {

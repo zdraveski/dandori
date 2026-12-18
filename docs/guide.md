@@ -70,7 +70,7 @@ Ticking one to-do **Done** in the panel or on the board (its status button, the 
 
 | Keys | What they do |
 | --- | --- |
-| `/` | Search the to-dos. |
+| `/` | Search the to-dos, or the notes while you are in them. |
 | `n` | Add a new to-do. |
 | `s` | Change the status of the focused or open to-do. |
 | `p` | Change the priority of the focused or open to-do. |
@@ -98,7 +98,7 @@ A linked to-do's details also have **Toggle Checks**: it shows the newest sessio
 
 ## CLI
 
-`bin/dandori.mjs` reads and changes the list from a terminal (it needs Node): `list`, `get`, `next`, `claim`, `done`, `add`, `due`, `repeat`, `note`, `needs`, `wait`, `unwait`, `block`, `unblock` and `status`; run it with no command for the usage.
+`bin/dandori.mjs` reads and changes the list from a terminal (it needs Node): `list`, `get`, `next`, `claim`, `done`, `add`, `due`, `repeat`, `note`, `needs`, `wait`, `unwait`, `block`, `unblock` and `status`; `help` prints the usage. Outside Windows it runs the `orca` on your PATH; set `DANDORI_ORCA` to the `orca` CLI's path if it is elsewhere.
 
 For an installed Dandori, turn on **Agent CLI** in Settings (off by default). Settings then shows the command to run, with this install's full path:
 
@@ -130,7 +130,7 @@ orca plugin dev request $K todos.claim --data "{\"id\":\"<id>\",\"workspace\":\"
 
 | Area | Requests |
 | --- | --- |
-| To-dos | `todos.list` (`filter?`, `priority?`, `query?`, `project?`, `repo?`), `todos.get` (`ref` or `id`), `todos.add` (`text`, `project?`, `status?`, `parent?`, `due?`, `repeat?`), `todos.update` (`id` plus any of `title`, `status`, `priority`, `tags`, `description`, `notes`, `project`, `links`, `parent`, `wait`, `by`, `codeFolder`, `due`, `repeat`; with `descriptionBase` or `notesBase`, the text the new one was typed over, lines added to the stored text since are kept after it), `todos.move` (`id`, `status?`, `beforeId?`), `todos.remove` (`id`), `todos.bulk` (`ids`, with either `delete: true` or any of `status`, `priority`, `project`, `due`; `seen?`, `at?`), `todos.clearDone` (`ids?`), `todos.projects`, `todos.refresh` (`project?`), `todos.moveToFile` (`id`), `todos.resolveConflict` (`id`, `use`: `mine` or `file`) |
+| To-dos | `todos.list` (`filter?`, `priority?`, `query?`, `project?`, `repo?`), `todos.get` (`ref` or `id`), `todos.add` (`text`, `project?`, `status?`, `parent?`, `due?`, `repeat?`), `todos.update` (`id` plus any of `title`, `status`, `priority`, `tags`, `description`, `notes`, `project`, `links`, `parent`, `wait`, `by`, `codeFolder`, `due`, `repeat`; with `descriptionBase` or `notesBase`, the text the new one was typed over, lines added to the stored text since are kept after it), `todos.amend` (`id`, `append?`, `status?`: only `review`, `wait?`: the parts to set, `null` clears one; applied to the to-do as it is then), `todos.move` (`id`, `status?`, `beforeId?`), `todos.remove` (`id`), `todos.bulk` (`ids`, with either `delete: true` or any of `status`, `priority`, `project`, `due`; `seen?`, `at?`), `todos.clearDone` (`ids?`), `todos.projects`, `todos.refresh` (`project?`), `todos.moveToFile` (`id`), `todos.resolveConflict` (`id`, `use`: `mine` or `file`) |
 | Agents | `todos.start` (`id`, `workspaceId`, `agent`; or `id`, `agent`, `newWorktree: true`), `todos.folder` (`id`), `start.worktree` (`projectId`, `on`), `todos.claim` (`id`, `workspace`, `terminal`, `agent?`), `todos.send` (`id`, `terminalId`), `todos.retry` (`id`, `agent`, `key?`; the panel's Retry with another agent), `todos.split` (`id`, `workspaceId`, `agent`), `todos.review` (`id`, `workspaceId`, `agent`), `todos.flesh` (`id`, `workspaceId`, `agent`), `todos.linkSession` (`id`, `sessionId`), `todos.unlinkSession` (`id`, `key`), `sessions.open` (`id`, `key`), `sessions.recent` (`workspaceId?`), `agents.running`, `agents.live`, `agents.tools`, `workspaces.list` |
 | Notes | `notes.list`, `notes.add` (`body`, `title?`, `source?`), `notes.update` (`id`, `title?`, `body?`, `pinned?`), `notes.remove` (`id`) |
 | Labels | `tags.colors`, `tags.setColor` (`tag`, `color`; `null` or an empty `color` clears it, which is no error for a label with none) |
@@ -220,7 +220,7 @@ On a to-do that waits on another, **Start when … is done** queues it the momen
 
 ## Connect folder
 
-A project lives in Dandori only, or is connected to a folder in its repo and syncs both ways with it: each `.md` file in the folder is one to-do. Open the **Connect a folder** page from **More** (`⋯`) › **Connect a folder** in the header, **Connect folder** in Settings › Projects, a project's `⋯` › **Folder**, or the line in an empty project. Pick the project, its repo and the folder, then **Connect**, or **Let an agent set it up**: a running agent (or **Copy prompt**) looks through the repo for existing to-do lists and turns each task into a file in the folder (request `projects.setup`: `name`, `repo?`, `folder?`, `terminalId`). The Guide's **To-dos as files** section explains it in short. Dandori scans the repo and suggests folders that hold to-dos: files with front matter, or files in folders named like `todos` or `tasks` (`12 to-dos`, `8 files · 3 to convert`), plus `.dandori/todos` as a new folder. **Other folder…** takes any path inside the repo. Connecting reads the folder's files and writes the project's to-dos there; **Disconnect folder** in a project's `⋯` menu disconnects it. Neither deletes a file, and Dandori never commits.
+A project lives in Dandori only, or is connected to a folder in its repo and syncs both ways with it: each `.md` file in the folder is one to-do. Open the **Connect a folder** page from **More** (`⋯`) › **Connect a folder** in the header, **Connect folder** in Settings › Projects, a project's `⋯` › **Folder**, or the line in an empty project. Pick the project, its repo and the folder, then **Connect**, or **Let an agent set it up**: a running agent (or **Copy prompt**) looks through the repo for existing to-do lists and turns each task into a file in the folder (request `projects.setup`: `name`, `repo?`, `folder?`, `terminalId`). Without `folder`, `projects.connect` and `projects.setup` take the project's own folder in that repo, else `.dandori/todos`, or the old default folder of Dandori's earlier name when only that one exists. The Guide's **To-dos as files** section explains it in short. Dandori scans the repo and suggests folders that hold to-dos: files with front matter, or files in folders named like `todos` or `tasks` (`12 to-dos`, `8 files · 3 to convert`), plus `.dandori/todos` as a new folder. **Other folder…** takes any path inside the repo. Connecting reads the folder's files and writes the project's to-dos there; **Disconnect folder** in a project's `⋯` menu disconnects it. Neither deletes a file, and Dandori never commits.
 
 - A file whose front matter has `dandori: list` holds many to-dos, one checkbox line each; see [List files](#list-files).
 - Files keep their names. Only to-dos created in Dandori get `<ADDRESS>.md` (`<ADDRESS>-2.md` on a clash).
@@ -330,7 +330,7 @@ dandori: list
 
 ### Repo-declared folders
 
-A repo can declare its to-do folder in a committed `.dandori/config.json`, so everyone who opens it gets the same setup:
+A repo can declare its to-do folder in a committed `.dandori/config.json`, so everyone who opens it gets the same setup. A connect that names no folder takes it too, and one that cannot be read is named among the folder's problems:
 
 ```json
 { "todos": "agent/todos", "prefix": "WEB", "project": "Web" }

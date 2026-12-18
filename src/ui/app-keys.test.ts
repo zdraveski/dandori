@@ -20,6 +20,11 @@ test('app: Esc during IME composition is left alone in the add field, search, ti
   assert.ok(/\(event\.key === 'Escape' && !event\.isComposing\)/.test(app.slice(editor, editor + 200)), 'editor')
 })
 
+test('app: / counts open details and a page as covering the to-do search', async () => {
+  const app = await readFile('src/ui/app.ts', 'utf8')
+  assert.match(app, /const covered = mode === 'board' \? !detailsView\.hidden : Boolean\(selectedId \|\| page\(\)\)/)
+})
+
 test('app: a refused quick-add or sub-issue add puts the typed text back, only if the field is still empty', async () => {
   const app = await readFile('src/ui/app.ts', 'utf8')
   assert.match(app, /function run\(request: Promise<unknown>, then\?: \(\) => void, failed\?: \(\) => void\)/)

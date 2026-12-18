@@ -101,7 +101,8 @@ test('scanTree stops at depth 3, never follows a symlink loop, and skips build f
     await writeFile(`${root}/a/b/c/d/d.md`, md)
     await writeFile(`${root}/node_modules/x/x.md`, md)
     await writeFile(`${root}/.dandori/todos/WEB-1.md`, md)
-    await symlink(root, `${root}/a/loop`)
+    // A junction on Windows, which needs no admin right there; elsewhere the type is ignored.
+    await symlink(root, `${root}/a/loop`, 'junction')
     const { dirs, truncated } = await scanTree(root)
     assert.deepEqual(dirs.map((d) => d.path).sort(), ['.dandori/todos', 'a/b/c'])
     assert.equal(truncated, true)

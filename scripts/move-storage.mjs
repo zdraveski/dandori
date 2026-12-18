@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // move-storage: copies a plugin's own storage from one plugin key to another, for the Dandori rename.
 // Orca keeps each plugin's storage (`storage:own`) in <plugins-data>/<plugin key>/storage.json, one JSON
-// object of keys; the to-dos are its `todos` array. On Windows <plugins-data> is %APPDATA%\orca\plugins-data.
+// object of keys; the to-dos are its `todos` array. <plugins-data> is %APPDATA%\orca\plugins-data on Windows,
+// ~/Library/Application Support/orca/plugins-data on macOS, ~/.config/orca/plugins-data on Linux.
 //
 //   node scripts/move-storage.mjs                 dry run: what it would copy, and the to-do count on both sides
 //   node scripts/move-storage.mjs --apply         copy local.todo-kanso to local.dandori, then verify
@@ -15,6 +16,7 @@ import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { orcaBinary } from '../bin/dandori.mjs'
 
 export const FROM = 'local.todo-kanso'
 export const TO = 'local.dandori'
@@ -22,11 +24,18 @@ const STORAGE = 'storage.json'
 const BACKUP = 'move-storage-backup'
 const TMP = '.move-storage.tmp'
 
-const defaultRoot = (env) => (env.APPDATA ? join(env.APPDATA, 'orca', 'plugins-data') : null)
+/** Orca's plugins-data folder, or null when the environment does not say where. */
+export function defaultRoot(env, platform = process.platform) {
+  const base =
+    env.APPDATA ||
+    (platform === 'darwin' && env.HOME && join(env.HOME, 'Library', 'Application Support')) ||
+    (platform === 'linux' && (env.XDG_CONFIG_HOME || (env.HOME && join(env.HOME, '.config'))))
+  return base ? join(base, 'orca', 'plugins-data') : null
+}
 
 /** The plugin keys Orca lists (`orca plugin list --json`, read-only); throws when Orca does not answer. */
 export function orcaPlugins(env) {
-  const orca = env.DANDORI_ORCA || `${env.LOCALAPPDATA ?? ''}/Programs/orca/resources/bin/orca.exe`
+  const orca = orcaBinary(env)
   let stdout
   try {
     stdout = execFileSync(orca, ['plugin', 'list', '--json'], { encoding: 'utf8', windowsHide: true, timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] })

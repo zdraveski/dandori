@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { LEGACY_TODO_DIR } from './legacy'
+import { LEGACY_CONFIG_FILE, LEGACY_DIR, LEGACY_IGNORE_FILE, LEGACY_TODO_DIR } from './legacy'
 import { tmpdir } from 'node:os'
 import type { JsonValue } from 'orca'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
@@ -413,6 +413,90 @@ test('a .md the folder .dandoriignore lists is never read', async () => {
   assert.equal(await readFile(`${folder}/plan.md`, 'utf8'), '- [ ] one\n- [ ] two\n')
 })
 
+test('a .md either ignore file lists, the new or the old name, is never read', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const folder = `${dir}/web/.dandori/todos`
+  await mkdir(folder, { recursive: true })
+  await writeFile(`${folder}/fix-login.md`, FIX_LOGIN)
+  await writeFile(`${folder}/plan.md`, '- [ ] one\n')
+  await writeFile(`${folder}/notes.md`, '- [ ] two\n')
+  await writeFile(`${folder}/.dandoriignore`, 'plan.md\n')
+  await writeFile(`${folder}/${LEGACY_IGNORE_FILE}`, 'notes.md\n')
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
+  await worker.request('projects.add', { name: 'web' })
+  const connected = (await worker.request('projects.connect', { name: 'web' })) as Connected
+  assert.deepEqual([connected.read.added, connected.read.errors], [1, []])
+  assert.deepEqual((await todos()).map((t) => t.title), ['Fix login'])
+})
+
+test('connect without a folder keeps the project’s own folder, else takes the old default folder when only it exists', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const old = `${dir}/web/${LEGACY_TODO_DIR}`
+  await mkdir(old, { recursive: true })
+  await writeFile(`${old}/fix-login.md`, FIX_LOGIN)
+  await mkdir(`${dir}/api/agent/todos`, { recursive: true })
+  await mkdir(`${dir}/both/${LEGACY_TODO_DIR}`, { recursive: true })
+  await mkdir(`${dir}/both/.dandori/todos`, { recursive: true })
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web', 'api', 'both') } }) })
+  for (const name of ['web', 'api', 'both']) await worker.request('projects.add', { name })
+
+  const web = (await worker.request('projects.connect', { name: 'web' })) as Connected
+  assert.deepEqual([web.project.folder, web.read.added], [LEGACY_TODO_DIR, 1])
+  // No second folder is made.
+  await assert.rejects(readdir(`${dir}/web/.dandori/todos`))
+
+  await worker.request('projects.connect', { name: 'api', folder: 'agent/todos' })
+  const api = (await worker.request('projects.connect', { name: 'api' })) as Connected
+  assert.equal(api.project.folder, 'agent/todos')
+
+  const both = (await worker.request('projects.connect', { name: 'both' })) as Connected
+  assert.equal(both.project.folder, '.dandori/todos')
+  assert.deepEqual(worker.refusals, [])
+})
+
+test('projects.setup without a folder connects the old default folder when only it exists, and the brief names it', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  await mkdir(`${dir}/web/${LEGACY_TODO_DIR}`, { recursive: true })
+  worker = await mountWorker(workerModule, {
+    host: mockHost({
+      results: {
+        'workspace.list': listing('web'),
+        'agents.list': { agents: [{ terminalId: 'term_1', title: 'Claude', agent: 'claude', state: 'done', stateStartedAt: 1, sessionId: 's1' }] },
+        'workspace.readContext': () => ({ workspaceId: 'w0', branch: 'main', displayName: 'web', terminals: [{ id: 'term_1' }] }),
+        'terminal.sendText': { accepted: true }
+      }
+    })
+  })
+  await worker.request('projects.add', { name: 'web' })
+  const done = (await worker.request('projects.setup', { name: 'web', terminalId: 'term_1' })) as Connected & { sent: boolean }
+  assert.deepEqual([done.project.folder, done.sent], [LEGACY_TODO_DIR, true])
+  const text = (worker.host.callsOf('terminal.sendText') as { text: string }[]).map((c) => c.text).join('')
+  assert.ok(text.includes(`\`${LEGACY_TODO_DIR}\` (project **web**)`))
+})
+
+test('projects.setPrefix writes into the old config when only it exists, and refuses when the new one cannot be read', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  await mkdir(`${dir}/acme/todos`, { recursive: true })
+  await mkdir(`${dir}/acme/${LEGACY_DIR}`, { recursive: true })
+  const config = `${dir}/acme/${LEGACY_CONFIG_FILE}`
+  await writeFile(config, '{ "todos": "todos", "prefix": "TASK" }')
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('acme') } }) })
+  await worker.request('projects.add', { name: 'Acme' })
+  await worker.request('projects.connect', { name: 'Acme', folder: 'todos' })
+  assert.equal(((await worker.request('todos.add', { text: 'One +Acme' })) as Todo).ref, 'TASK-1')
+
+  await worker.request('projects.setPrefix', { name: 'Acme', prefix: 'TD' })
+  assert.equal(await readFile(config, 'utf8'), '{\n  "todos": "todos",\n  "prefix": "TD"\n}\n')
+  // No new config is made.
+  await assert.rejects(readdir(`${dir}/acme/.dandori`))
+
+  // A new config that is there but cannot be read is not missing: the old one is left as it is.
+  await mkdir(`${dir}/acme/.dandori/config.json`, { recursive: true })
+  await assert.rejects(worker.request('projects.setPrefix', { name: 'Acme', prefix: 'XY' }))
+  assert.equal(await readFile(config, 'utf8'), '{\n  "todos": "todos",\n  "prefix": "TD"\n}\n')
+  assert.equal(((await worker.request('todos.add', { text: 'Two +Acme' })) as Todo).ref, 'TD-1')
+})
+
 test('projects.setup connects an empty repo folder and pastes the setup brief into a running agent', async () => {
   dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   await mkdir(`${dir}/web`, { recursive: true })
@@ -704,3 +788,26 @@ for (const stored of ['a?b', 'a:b/c*d', 'notes: old', 'con']) {
     assert.equal(await readdir(`${dir}/web/${safe}`).then(() => true, () => false), false, 'no Windows-safe folder was created')
   })
 }
+
+test('connect without a folder takes the one the repo’s config declares', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  await mkdir(`${dir}/web/agent/todos`, { recursive: true })
+  await mkdir(`${dir}/web/.dandori`, { recursive: true })
+  await writeFile(`${dir}/web/.dandori/config.json`, '{ "todos": "agent/todos" }')
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
+  await worker.request('projects.add', { name: 'web' })
+  const connected = (await worker.request('projects.connect', { name: 'web' })) as Connected
+  assert.equal(connected.project.folder, 'agent/todos')
+  await assert.rejects(readdir(`${dir}/web/.dandori/todos`))
+})
+
+test('a config that cannot be read is named among the folder’s problems, and refuses a connect without a folder', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  await mkdir(`${dir}/web/.dandori/todos`, { recursive: true })
+  await mkdir(`${dir}/web/.dandori/config.json`, { recursive: true })
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
+  await worker.request('projects.add', { name: 'web' })
+  await assert.rejects(worker.request('projects.connect', { name: 'web' }), invalid)
+  const connected = (await worker.request('projects.connect', { name: 'web', folder: '.dandori/todos' })) as Connected
+  assert.deepEqual(connected.project.sync?.problems.map((p) => [p.file, p.error]), [['.dandori/config.json', 'cannot be read']])
+})

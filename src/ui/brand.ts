@@ -1,7 +1,7 @@
 // The strip at the top of the panel and the board editor: the plugin's name, its version and a link to its repository.
 
 /** The manifest's version (brand.test.ts holds them equal): a panel cannot read orca-plugin.json. */
-export const VERSION = '0.13.0'
+export const VERSION = '0.13.1'
 export const REPO_URL = 'https://github.com/zdraveski/dandori'
 
 /** The GitHub release of the version shown, tagged `v<version>` by the release workflow. */

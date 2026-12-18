@@ -2,7 +2,8 @@ import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import { handoffText, parseQuickAdd, STATUSES, type Todo } from '../model'
 import { isListFile, parseList } from '../listfile'
-import { parseTodoFile, serializeTodo } from '../todofile'
+import { QUEUE_STARTS_MAX } from '../queue-state'
+import { isSkippedFile, parseTodoFile, serializeTodo } from '../todofile'
 import { esc, unesc } from './html'
 import { agentBrief, AGENT_BRIEF, GUIDE_SECTIONS, guideHtml, guideJump, LIST_EXAMPLE, QUICK_ADD_EXAMPLES } from './guide'
 
@@ -12,6 +13,26 @@ test('a topic list at the top names every section, and each section leads back t
   assert.deepEqual([...toc.matchAll(/data-action="guide-jump" data-value="([\w-]+)"/g)].map((m) => m[1]), GUIDE_SECTIONS.map((s) => s.id))
   assert.equal([...html.matchAll(/data-action="guide-jump" data-value="topics" aria-label="Back to topics"/g)].length, GUIDE_SECTIONS.length)
   assert.ok(html.indexOf('guide-toc') < html.indexOf('id="g-basics"'))
+})
+
+test('the agent instructions name every file name Dandori never reads as a to-do', () => {
+  const names = /`README`[^.]*?files/.exec(AGENT_BRIEF)?.[0] ?? ''
+  for (const name of ['README', 'INDEX', 'CHANGELOG', 'LICENSE', 'CONTRIBUTING', 'AGENTS', 'CLAUDE']) {
+    assert.ok(names.includes(`\`${name}\``), name)
+    assert.ok(isSkippedFile(`${name}.md`), name)
+  }
+})
+
+test('the Guide names every pause of the queue: a usage limit, a failed start, its 8 starts and a restart', () => {
+  const pauses = GUIDE_SECTIONS.find((s) => s.id === 'agents')!.items.find((i) => i.includes('Pauses')) ?? ''
+  for (const why of ['usage limit', 'fails to start', `${QUEUE_STARTS_MAX} agents`, 'restart']) assert.ok(pauses.includes(why), why)
+})
+
+test('the Guide puts the folder offers where the list draws them: after the rows', async () => {
+  const files = GUIDE_SECTIONS.find((s) => s.id === 'files')!.items.join(' ')
+  assert.match(files, /offered for connecting at the bottom of the list/)
+  const app = await readFile('src/ui/app.ts', 'utf8')
+  assert.match(app, /listHtml\([^\n]*\) \+ offersBarHtml\(/)
 })
 
 test('the instructions can be copied from the top of the page, before the first section', () => {

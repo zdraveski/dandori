@@ -24,7 +24,7 @@ export const LIST_EXAMPLE = [
 
 /** The brief's CLI part, when **Agent CLI** is on: how an agent reads and changes the list from a terminal. */
 const cliBrief = (command: string): string => `
-With Orca running, this CLI reads and changes the list: \`${command} list\`. Other commands: \`get REF\`, \`next PARENT\`, \`claim REF\`, \`done REF --by <your name>\`, \`add "text"\`, \`note REF "text"\`, \`needs REF "text"\`; run it with no command for all of them.
+With Orca running, this CLI reads and changes the list: \`${command} list\`. Other commands: \`get REF\`, \`next PARENT\`, \`claim REF\`, \`done REF --by <your name>\`, \`add "text"\`, \`note REF "text"\`, \`needs REF "text"\`; \`${command} help\` lists all of them.
 `
 
 /** Ready to paste into AGENTS.md, CLAUDE.md or a prompt; true for installed plugins (see model.ts handoffText, todofile.ts). */
@@ -38,7 +38,7 @@ The user keeps to-dos in Dandori, a to-do list in Orca.
 
 In a project connected to a folder, each to-do is also a \`.md\` file in that folder of its repo; the hand-off names it on a \`File:\` line.
 
-- Files keep their names; to-dos created in Dandori are named \`<ADDRESS>.md\`. \`README\`, \`INDEX\`, \`CHANGELOG\`, \`AGENTS\` and \`CLAUDE\` files, and names starting with \`_\` or \`.\`, are not to-dos.
+- Files keep their names; to-dos created in Dandori are named \`<ADDRESS>.md\`. \`README\`, \`INDEX\`, \`CHANGELOG\`, \`LICENSE\`, \`CONTRIBUTING\`, \`AGENTS\` and \`CLAUDE\` files, and names starting with \`_\` or \`.\`, are not to-dos.
 - Front matter: \`id\`, \`ref\`, \`parent\`, \`title\`, \`status\`, \`priority\`, \`labels\`, \`links\`, \`created\`, \`updated\`, \`completed\`. Other keys are kept. The description follows; notes go under \`## Notes\`.
 - You may change \`status\` (backlog, ready, doing, review, done) and the notes; then set \`updated\` to the current UTC time. Never change \`id\` or \`ref\`.
 - An address a file already has is kept as written; Dandori adds one only when it is missing.
@@ -177,7 +177,7 @@ const CONTENT: readonly Content[] = [
     nav: 'Keys',
     lead: 'On Windows and Linux, press Ctrl for ⌘ (⌘⇧X is Ctrl+Shift+X).',
     keys: [
-      { group: 'Find and add', keys: ['/'], text: 'Search the to-dos.' },
+      { group: 'Find and add', keys: ['/'], text: 'Search the to-dos, or the notes while you are in them.' },
       { group: 'Find and add', keys: ['n'], text: 'Add a new to-do.' },
       { group: 'Focused or open to-do', keys: ['s'], text: 'Change its status.' },
       { group: 'Focused or open to-do', keys: ['p'], text: 'Change its priority.' },
@@ -231,7 +231,7 @@ const CONTENT: readonly Content[] = [
         fold: true,
         items: [
           ['Add to queue', 'Lines a to-do up; **Start** on the Queue gives each an agent in a new worktree, 2 at once. Its header folds it.'],
-          ['Pauses', 'A usage limit or a restart pauses the queue; with **Resume after a usage limit** on (Settings, off by default) it starts again by itself once the limit resets.'],
+          ['Pauses', 'The queue pauses on a usage limit, when an agent fails to start, after 8 agents (press **Start** to go on) and on a restart; with **Resume after a usage limit** on (Settings, off by default) it starts again by itself once the limit resets.'],
           ['Start when … is done', 'On a to-do that waits on another: queues it once that one is ticked.']
         ]
       },
@@ -286,7 +286,7 @@ const CONTENT: readonly Content[] = [
         fold: true,
         items: [
           'Dandori suggests folders that hold files with front matter, or are named like todos or tasks, plus a new folder for to-do files, `.dandori/todos`.',
-          'A repo can name its folder in a committed `.dandori/config.json`: `{ "todos": "agent/todos" }`. Open repos with it, or with the **Default folder** from Settings, are offered for connecting at the top of the list.',
+          'A repo can name its folder in a committed `.dandori/config.json`: `{ "todos": "agent/todos" }`. Open repos with it, or with the **Default folder** from Settings, are offered for connecting at the bottom of the list.',
           'The same file can set `prefix` (2–6 uppercase letters or digits, starting with a letter) and `project`, the project an offer creates. The prefix applies to new to-dos, in Settings › Projects too; existing ones keep their addresses.'
         ]
       },

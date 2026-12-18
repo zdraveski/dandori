@@ -3,9 +3,8 @@
 // Talks to the plugin through `orca plugin dev request` (a development load), or through request files under
 // ~/.dandori when Orca refuses that (an installed plugin, with its Agent CLI setting on). Prints plain lines, not JSON.
 //
-// Known, not fixed here: note, needs, wait, block, unwait and unblock read the task (todos.get) and then
-// write its notes or its whole wait back (todos.update). That is two requests, so an edit made in the panel
-// between them is lost. Fixing it needs an append on the plugin's side (a later step).
+// note, needs, wait, block, unwait and unblock send only what they change (todos.amend): the plugin applies it to
+// the task as it is then, so an edit made in the panel meanwhile stays.
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { realpathSync } from 'node:fs'
@@ -28,6 +27,7 @@ export const TIMEOUT_MS = 30_000
 export const FILE_TIMEOUT_MS = 10_000
 
 const USAGE = `usage: dandori <command>
+  help                            this list
   list [--waiting] [--all]        active tasks (or waiting ones, or all)
   get REF                         one task with its notes
   next PARENT                     the step to work on: a doing one to resume, else the next to build
@@ -195,26 +195,6 @@ function nextId(id, due) {
 
 const hasHead = (t, prefix) => splitHead(t.notes).head.some((l) => l.startsWith(prefix))
 
-/** `{ notes }` without the old first line of `prefix`'s kind (the wait field replaces it), or `{}` when there is none. */
-const withoutHead = (t, prefix) => (hasHead(t, prefix) ? { notes: withHeadLine(t.notes, prefix, null) } : {})
-
-/**
- * Sets the one top line that starts with `prefix` (in place if there is one, else first);
- * `line` null removes it. Never leaves two lines of one kind.
- */
-function withHeadLine(notes, prefix, line) {
-  const { head, body } = splitHead(notes)
-  const at = head.findIndex((l) => l.startsWith(prefix))
-  const kept = head.map((l, i) => (l.startsWith(prefix) ? (i === at ? line : null) : l)).filter((l) => l !== null)
-  return [...(at === -1 && line !== null ? [line, ...head] : kept), ...body].join('\n')
-}
-
-/** `wait` with only the parts named in `keep`; null when none is left. */
-function waitWith(wait, keep) {
-  const parts = Object.fromEntries(Object.entries(wait ?? {}).filter(([k, v]) => keep.includes(k) && v))
-  return Object.keys(parts).length ? parts : null
-}
-
 /** Pulls `--name value` options out of `args`; the rest stay positional. */
 function options(args, names) {
   const opts = {}
@@ -250,6 +230,7 @@ export async function run(argv, { request, env = {}, out, err }) {
   }
   const all = () => request('todos.list', { filter: 'all' })
   const update = (id, patch) => request('todos.update', { id, ...patch })
+  const amend = (id, change) => request('todos.amend', { id, ...change })
 
   const lineOf = (t, list) => {
     const parent = t.parent ?? (t.parentId ? list?.find((p) => p.id === t.parentId) : null)
@@ -266,6 +247,11 @@ export async function run(argv, { request, env = {}, out, err }) {
 
   try {
     switch (command) {
+      case 'help':
+      case '--help':
+      case '-h':
+        out(USAGE)
+        return 0
       case 'list': {
         const { rest } = options(args, [])
         const waiting = rest.includes('--waiting')
@@ -427,9 +413,8 @@ export async function run(argv, { request, env = {}, out, err }) {
       case 'note': {
         const [ref, text] = exactly(args, 2, 'note REF "text"')
         const t = await resolve(ref)
-        // A blank line, as for agents' reports: each entry reads as its own, here and in a list file.
-        const notes = t.notes?.trimEnd() ? `${t.notes.trimEnd()}\n\n${text}` : text
-        await update(t.id, { notes })
+        if (!text.trim()) throw new UsageError('note needs text')
+        await amend(t.id, { append: text })
         out(`Noted on ${t.ref}.`)
         return 0
       }
@@ -437,8 +422,7 @@ export async function run(argv, { request, env = {}, out, err }) {
         const [ref, why] = exactly(args, 2, 'needs REF "what the user must do"')
         const t = await resolve(ref)
         const line = `${NEEDS}${why}`
-        const notes = t.notes?.trimEnd() ? `${t.notes.trimEnd()}\n\n${line}` : line
-        await update(t.id, { notes, status: 'review' })
+        await amend(t.id, { append: line, status: 'review' })
         out(`${t.ref} in review. ${line}`)
         return 0
       }
@@ -457,12 +441,11 @@ export async function run(argv, { request, env = {}, out, err }) {
           throw new UsageError(`--until must be an ISO date or date-time, such as 2026-12-20 or 2026-12-20T09:00:00Z, not ${opts.until}`)
         }
         const t = await resolve(ref)
-        // Only --until replaces an until already set; --no-until drops it.
-        const kept = waitWith(t.wait, noUntil ? ['by'] : ['by', 'until'])
         // A date alone goes as its local midnight, so the worker cannot read it as UTC; a date and time goes as given.
         const sent = opts.until?.trim().length === 10 ? until : opts.until?.trim()
-        const wait = { ...kept, for: opts.for.trim(), ...(sent ? { until: sent } : {}) }
-        const set = await update(t.id, { wait, ...withoutHead(t, WAIT) })
+        // Only --until replaces an until already set; --no-until drops it.
+        const wait = { for: opts.for.trim(), ...(sent ? { until: sent } : noUntil ? { until: null } : {}) }
+        const set = await amend(t.id, { wait })
         out(`${t.ref} waits for ${set.wait?.for ?? wait.for}${set.wait?.until ? ` until ${set.wait.until}` : ''}`)
         return 0
       }
@@ -472,7 +455,7 @@ export async function run(argv, { request, env = {}, out, err }) {
         if (!opts.by?.trim()) throw new UsageError('block needs --by REF2')
         const t = await resolve(ref)
         const by = await resolve(opts.by.trim())
-        await update(t.id, { wait: { ...waitWith(t.wait, ['for', 'until']), by: by.id }, ...withoutHead(t, BLOCK) })
+        await amend(t.id, { wait: { by: by.id } })
         out(`${t.ref} blocked by ${by.ref}`)
         return 0
       }
@@ -481,15 +464,12 @@ export async function run(argv, { request, env = {}, out, err }) {
         const prefix = command === 'unwait' ? WAIT : BLOCK
         const [ref] = exactly(args, 1, `${command} REF`)
         const t = await resolve(ref)
-        const keep = command === 'unwait' ? ['by'] : ['for', 'until']
-        const wait = waitWith(t.wait, keep)
-        const fieldChanged = JSON.stringify(wait) !== JSON.stringify(waitWith(t.wait, ['for', 'by', 'until']))
-        const notes = withoutHead(t, prefix)
-        if (!fieldChanged && !('notes' in notes)) {
+        const parts = command === 'unwait' ? ['for', 'until'] : ['by']
+        if (!parts.some((part) => t.wait?.[part]) && !hasHead(t, prefix)) {
           out(`${t.ref} has no ${prefix.trim()} line.`)
           return 0
         }
-        await update(t.id, { ...(fieldChanged ? { wait } : {}), ...notes })
+        await amend(t.id, { wait: Object.fromEntries(parts.map((part) => [part, null])) })
         out(command === 'unwait' ? `${t.ref} no longer waits for anyone.` : `${t.ref} is no longer blocked.`)
         return 0
       }
@@ -539,9 +519,13 @@ export async function run(argv, { request, env = {}, out, err }) {
   }
 }
 
+/** The orca CLI to run: $DANDORI_ORCA, else Orca's per-user install on Windows, else `orca` on the PATH. */
+export const orcaBinary = (env, platform = process.platform) =>
+  env.DANDORI_ORCA || (platform === 'win32' ? `${env.LOCALAPPDATA ?? ''}/Programs/orca/resources/bin/orca.exe` : 'orca')
+
 /** Runs dandori against the live Orca; ~/.claude/bin/dandori.mjs calls this, so the repo file is the one that runs. */
 export async function main(argv = process.argv.slice(2), env = process.env) {
-  const orca = env.DANDORI_ORCA || `${env.LOCALAPPDATA ?? ''}/Programs/orca/resources/bin/orca.exe`
+  const orca = orcaBinary(env)
   const named = Boolean(String(env.DANDORI_PLUGIN ?? '').trim())
   const request = withFileFallback(orcaRequest(pluginKey(env), orca), fileRequest(homedir()), { named })
   try {

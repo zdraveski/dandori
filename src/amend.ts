@@ -1,0 +1,61 @@
+// What the CLI's `note`, `needs`, `wait`, `block`, `unwait` and `unblock` change, worked out on the to-do as it is
+// now (todos.amend). The CLI used to read the to-do and write its notes or whole wait back, so an edit made in the
+// panel in between was lost.
+import { BLOCK, splitHead, WAIT } from '../bin/next.mjs'
+import type { Todo, Wait } from './model'
+
+/** The old first line of the notes that each part of a wait replaces. */
+const HEAD_OF: Record<string, string> = { for: WAIT, by: BLOCK }
+const PARTS = ['for', 'by', 'until'] as const
+
+/** Whether the request sets a blocker: only then is it checked, so one since done does not refuse other changes. */
+export const asksBlocker = (input: unknown): boolean => typeof (input as { wait?: { by?: unknown } | null }).wait?.by === 'string'
+
+/**
+ * A `todos.update` wait typed over `base`, applied to `current`: only the parts the typing changed, so what was set or
+ * cleared since (the CLI's `wait`, `block`) stays. null when nothing is left.
+ */
+export function mergeWait(typed: Wait | null, base: Wait, current: Wait | undefined): Wait | null {
+  const next: Wait = { ...current }
+  for (const part of PARTS) {
+    const value = typed?.[part]
+    if (value === base[part]) continue
+    if (value === undefined) delete next[part]
+    else next[part] = value
+  }
+  return Object.keys(next).length ? next : null
+}
+
+/**
+ * The fields of a `todos.update` for what was asked, or a string naming what is wrong. `append` adds an entry to the
+ * notes; `status` can only move to review; `wait` sets the parts it names and clears those sent as null.
+ */
+export function amendPatch(todo: Todo, input: unknown): Record<string, unknown> | string {
+  const { append, status, wait } = input as Record<string, unknown>
+  if (append !== undefined && (typeof append !== 'string' || !append.trim())) return 'append must be a non-empty string'
+  if (status !== undefined && status !== 'review') return 'status must be "review"'
+  if (wait !== undefined && (typeof wait !== 'object' || wait === null || Array.isArray(wait))) {
+    return 'wait must be { for?, by?, until? }, null clearing a part'
+  }
+  const patch: Record<string, unknown> = {}
+  let notes = todo.notes
+  if (wait) {
+    const merged: Record<string, unknown> = { ...todo.wait, ...wait }
+    for (const [part, value] of Object.entries(merged)) if (value === null) delete merged[part]
+    // Sent when it differs, or names a blocker (checked even when it is the same one). An unknown part is sent on, to be refused.
+    const other = Object.keys(merged).some((part) => !(PARTS as readonly string[]).includes(part))
+    if (asksBlocker(input) || other || PARTS.some((part) => merged[part] !== todo.wait?.[part])) {
+      patch.wait = Object.keys(merged).length ? merged : null
+    }
+    const drop = Object.keys(wait).flatMap((part) => HEAD_OF[part] ?? [])
+    const { head, body } = splitHead(notes)
+    const kept = head.filter((line: string) => !drop.some((prefix) => line.startsWith(prefix)))
+    // With no head line left, the blank line under it would be the first one: it goes too.
+    const rest = kept.length ? body : body.slice(body.findIndex((line: string) => line.trim()) >>> 0)
+    if (kept.length !== head.length) notes = [...kept, ...rest].join('\n')
+  }
+  if (typeof append === 'string') notes = notes.trimEnd() ? `${notes.trimEnd()}\n\n${append}` : append
+  if (notes !== todo.notes) patch.notes = notes
+  if (status) patch.status = status
+  return patch
+}

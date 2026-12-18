@@ -48,6 +48,7 @@ import {
   TEXT_FIELDS,
   unlinkSession,
   updateTodo,
+  type TodoPatch,
   visibleTodos,
   waitProblem,
   withoutGoneAgents,
@@ -70,6 +71,7 @@ import { clip, DUE_TOLD_KEY, NOTIFICATIONS_SETTING, NOTIFIED_KEY, notesFullNotic
 import { fitsNote, makeNote, NOTE_BYTES, noteBytes, NOTES_KEY, readNotes, setPinned, updateNote, type Note } from './notes'
 import { CONFIG_FILE, CONFIG_FILES, decideOffers, declaredFolder, DEFAULT_FOLDER_KEY, DISMISSED_KEY, parseConfig, parseDefaultFolder, parseDismissed, type RepoFolder } from './offers'
 import { nextStep } from '../bin/next.mjs'
+import { amendPatch, asksBlocker, mergeWait } from './amend'
 import { createRunner, runLimit, RUNS_KEY } from './run'
 import { createQueue } from './queue'
 import { cleanPrompt, PROMPT_MAX } from './templates'
@@ -152,6 +154,7 @@ import {
 } from './worktree'
 import { ensureFile, fileStamp, isMainCheckout, listMarkdown, readText, removeFile, saveBeside, scanTree, writeAtomic } from './filesync'
 import { rankFolders } from './folders'
+import { LEGACY_TODO_DIR } from './legacy'
 import { isListFile, itemHash, listItemFile, listPath, parseList, patchList, splitListPath, type ListChange, type ListItem, type ListTodo } from './listfile'
 import { convertBrief, setupBrief } from './convert'
 import {
@@ -682,18 +685,39 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   }
 
-  const folderIn = (input: unknown): string => {
+  /** The `folder` in `input`, tidied; null when none is given. */
+  const folderIn = (input: unknown): string | null => {
     const { folder } = fields(input)
+    if (folder === undefined) return null
     // Tidy only: the Connect page sends the project's own folder or a scanned one as it is, and a typed one already made Windows-safe.
-    const cleaned = tidyFolder(folder === undefined ? TODO_DIR : folder)
+    const cleaned = tidyFolder(folder)
     if (typeof cleaned !== 'string') throw invalid(cleaned.error)
     return cleaned
   }
 
-  /** The repo's config: the first of its names that exists, with its text; null when there is none. */
+  /** The folder a connect without one means: the project's own folder in that repo, else the one the repo's config declares, else the old default folder when only it exists there, else .dandori/todos. */
+  const defaultFolder = async (project: Project, repo: string, list: readonly Checkout[]): Promise<string> => {
+    if (project.folder && project.repo?.toLowerCase() === repo.toLowerCase()) return project.folder
+    const root = placeIn(project, repo, TODO_DIR, list).root.replace(/[\\/]+$/, '')
+    // An unreadable config refuses the connect (it may name another folder); one that does not parse is read as none, and shown by the read.
+    const config = await readConfig(root)
+    const declared = config && parseConfig(config.text, config.file)
+    if (declared && !('error' in declared) && declared.todos) return declared.todos
+    const exists = (folder: string): Promise<boolean> =>
+      listMarkdown(`${root}/${folder}`).then(
+        (names) => names !== null,
+        // A folder that cannot be read is still there: never pass it over for the old one.
+        () => true
+      )
+    return !(await exists(TODO_DIR)) && (await exists(LEGACY_TODO_DIR)) ? LEGACY_TODO_DIR : TODO_DIR
+  }
+
+  /** The repo's config: the first of its names that exists, with its text; null when there is none. Only a missing file counts as none: an unreadable one throws. */
   const readConfig = async (root: string): Promise<{ file: string; text: string } | null> => {
     for (const file of CONFIG_FILES) {
-      const text = await readText(`${root.replace(/[\\/]+$/, '')}/${file}`).catch(() => null)
+      const text = await readText(`${root.replace(/[\\/]+$/, '')}/${file}`).catch(() => {
+        throw Object.assign(invalid(`${file} cannot be read`), { file })
+      })
       if (text !== null) return { file, text }
     }
     return null
@@ -820,15 +844,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { repo, root, suggestions: rankFolders(dirs, current), truncated }
   })
 
-  // Syncs the project with `folder` (default .dandori/todos) in its repo: reads it, then writes its to-dos there; the same folder again reads it.
+  // Syncs the project with `folder` (default: its own folder, else .dandori/todos, or the old one when only it exists) in its repo: reads it, then writes its to-dos there; the same folder again reads it.
   const connect = (input: unknown) =>
     serial(async () => {
       await migrate()
       const projects = await loadProjects()
       const project = projectIn(projects, input)
-      const folder = folderIn(input)
+      const given = folderIn(input)
       const repo = await repoFor(input, project)
       const list = await checkouts()
+      const folder = given ?? (await defaultFolder(project, repo, list))
       const names = await checkTarget(projects, project, repo, folder, list)
       await flush()
       const key = project.name.toLowerCase()
@@ -871,7 +896,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       const place = resolveFolders([{ name: repo, color: 'gray', repo, folder: TODO_DIR, createdAt: 0 }], list).get(repo.toLowerCase())
       if (!place) continue
       const root = place.root.replace(/[\\/]+$/, '')
-      const config = await readConfig(root)
+      // An unreadable config (locked, say) skips the repo this time rather than offering it without its config.
+      const config = await readConfig(root).catch(() => undefined)
+      if (config === undefined) continue
       const declared = config === null ? { todos: null } : parseConfig(config.text, config.file)
       if ('error' in declared) continue
       const folder = declared.todos ?? fallback
@@ -999,6 +1026,33 @@ export default function activate(orca: OrcaWorkerApi): void {
     return ticked === true && typeof id === 'string' ? saved.finally(() => runner.release([id], true)) : saved
   }
 
+  /** `patch.wait.by` as the blocker's id, or invalid_params saying why `id` cannot wait on it. */
+  const resolveBlocker = (todos: readonly Todo[], id: string, patch: TodoPatch): void => {
+    if (!patch.wait?.by) return
+    const blocker = byIdOrRef(todos, patch.wait.by)
+    if (!blocker) throw invalid(`wait.by: no to-do with id or address ${patch.wait.by}`)
+    const problem = waitProblem(todos, id, blocker.id)
+    if (problem) throw invalid(`wait.by: ${problem}`)
+    patch.wait = { ...patch.wait, by: blocker.id }
+  }
+
+  // The CLI's `note`, `needs`, `wait` and `block`: applied to the to-do as it is now, so an edit since the CLI read it stays.
+  shared('todos.amend', (input) => {
+    const key = idOf(input)
+    return changeOne((todos) => {
+      const id = idIn(todos, key)
+      const current = todos.find((t) => t.id === id)!
+      const asked = amendPatch(current, input)
+      if (typeof asked === 'string') throw invalid(asked)
+      const patch = parsePatch(asked)
+      if (typeof patch === 'string') throw invalid(patch)
+      if (asksBlocker(input)) resolveBlocker(todos, id, patch)
+      const updated = updateTodo(todos, id, patch, Date.now(), { answer: true })
+      if (!updated) throw invalid(`no to-do with id ${key}`)
+      return { todos: updated.todos, result: updated.todo }
+    })
+  })
+
   /** `seen` is given the list as it was before the change. */
   const updateOne = (input: unknown, seen?: (before: readonly Todo[]) => void) => {
     const key = idOf(input)
@@ -1013,15 +1067,14 @@ export default function activate(orca: OrcaWorkerApi): void {
       seen?.(todos)
       const id = idIn(todos, key)
       const now = Date.now()
-      if (patch.wait?.by) {
-        const blocker = byIdOrRef(todos, patch.wait.by)
-        if (!blocker) throw invalid(`wait.by: no to-do with id or address ${patch.wait.by}`)
-        const problem = waitProblem(todos, id, blocker.id)
-        if (problem) throw invalid(`wait.by: ${problem}`)
-        patch.wait = { ...patch.wait, by: blocker.id }
-      }
-      // The panel's editor says what its text was typed over (`descriptionBase`, `notesBase`): lines added since stay.
       const current = todos.find((t) => t.id === id)
+      // The panel's "Waiting on" says what it was typed over (`waitBase`): only the parts it changed apply.
+      const over = fieldsIn.waitBase
+      const merged = current && 'wait' in patch && typeof over === 'object' && over !== null
+      if (merged) patch.wait = mergeWait(patch.wait ?? null, over, current.wait)
+      // A blocker the typing left as it is was checked when it was set.
+      if (!merged || patch.wait?.by !== current.wait?.by) resolveBlocker(todos, id, patch)
+      // The panel's editor says what its text was typed over (`descriptionBase`, `notesBase`): lines added since stay.
       for (const field of TEXT_FIELDS) {
         const base = fieldsIn[`${field}Base`]
         const typed = patch[field]
@@ -1988,15 +2041,26 @@ export default function activate(orca: OrcaWorkerApi): void {
   const inDir = (path: string, dir: string): boolean => path.startsWith(`${dir}/`) && !path.slice(dir.length + 1).includes('/')
   const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
 
+  /** Whether a checkout is its repo's main one, as last read for the poll: it asks every few seconds, and the answer does not change. */
+  const primaries = new Map<string, { primary: boolean; at: number }>()
+  const PRIMARY_MS = 60_000
+  const primaryOf = async (path: string, cached: boolean): Promise<boolean> => {
+    const held = primaries.get(path)
+    if (cached && held && Date.now() - held.at < PRIMARY_MS) return held.primary
+    const primary = await isMainCheckout(path)
+    primaries.set(path, { primary, at: Date.now() })
+    return primary
+  }
+
   /** Local checkouts of the repos open in Orca; a repo's main checkout is marked. */
-  const checkouts = async (): Promise<Checkout[]> => {
+  const checkouts = async (cached = false): Promise<Checkout[]> => {
     const { workspaces } = await host('list workspaces', orca.host.call('workspace.list'))
     const local = workspaces.filter((w) => w.project && (w.hostId === null || w.hostId === 'local'))
-    return Promise.all(local.map(async (w) => ({ project: w.project!, path: w.path, branch: w.branch, primary: await isMainCheckout(w.path) })))
+    return Promise.all(local.map(async (w) => ({ project: w.project!, path: w.path, branch: w.branch, primary: await primaryOf(w.path, cached) })))
   }
 
   let migrated = false
-  /** Once: users of the old `storage.mode` files setting, or with files written, get each mapped project connected to .dandori/todos. */
+  /** Once: users of the old `storage.mode` files setting, or with files written, get each mapped project connected to its old folder, `LEGACY_TODO_DIR`. */
   const migrate = async (): Promise<void> => {
     if (migrated) return
     if ((await orca.storage.get(MIGRATED_KEY)) !== true) {
@@ -2667,7 +2731,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     for (const [key, folder] of map) {
       if (only !== undefined && key !== only) continue
       const root = folder.root.replace(/[\\/]+$/, '')
-      const found = await readConfig(root)
+      // An unreadable config is skipped this round, never read past to the old one.
+      const found = await readConfig(root).catch((error: { file: string }) => {
+        configProblems.set(key, [{ file: error.file, error: 'cannot be read', level: 'error' }])
+        return null
+      })
       if (found !== null) {
         const config = parseConfig(found.text, found.file)
         if ('error' in config) configProblems.set(key, [{ file: found.file, error: config.error, level: 'error' }])
@@ -2812,7 +2880,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   const poll = async (): Promise<number | null> => {
     const projects = await loadProjects()
     if (!projects.some(isConnected)) return null
-    const map = resolveFolders(projects, await checkouts())
+    const map = resolveFolders(projects, await checkouts(true))
     const now = Date.now()
     let next = folderPoll.ms
     let failed = ''

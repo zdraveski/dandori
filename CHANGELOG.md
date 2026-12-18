@@ -10,6 +10,7 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| [0.13.1](#0131---2026-12-18) | 2026-12-18 | 🐛 No lost edits, safer repo config, ⌨️ `/` searches notes |
 | [0.13.0](#0130---2026-12-17) | 2026-12-17 | 📁 The old name is gone from files and folders (old ones still work), 🐛 reviewer fix, ⌨️ command ids |
 | [0.12.0](#0120---2026-12-17) | 2026-12-17 | 🤖 Review by another agent, 🏷️ Triage with agent, 📝 Notes with agent |
 | [0.11.0](#0110---2026-12-17) | 2026-12-17 | 📖 A Guide you can scan, ✅ easier first run, 🎨 new header |
@@ -30,6 +31,34 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 | [0.2.1](#021---2026-12-03) | 2026-12-03 | ↗️ Open large |
 | [0.2.0](#020---2026-12-03) | 2026-12-03 | 🗂️ Manage projects, Settings |
 | [0.1.0](#010---2026-12-03) | 2026-12-03 | 🎉 First version |
+
+## [0.13.1] - 2026-12-18
+
+### 💅 Improved
+
+- ⌨️ **`/` searches the notes from the notes.** With the keys in the notes pane it opened the to-do search; it now opens the notes' own search.
+- 📁 **Less work while a folder is connected.** Every two seconds Dandori read `.git` in every workspace you have open; it now asks once a minute.
+- 🔔 **The Notifications setting names everything it tells you about.** It listed three events of seven.
+
+### 🔑 Needs your approval
+
+- Orca asks you to approve this version, because a setting's text changed.
+
+### 🐛 Fixed
+
+- ✅ **Editing "Waiting on" no longer undoes what an agent just set.** A `wait` or `block` sent from the CLI while the fields still showed the old wait was overwritten by the next edit. Only the parts you change are saved now.
+- 📁 **Connecting without a folder takes the repo's declared one.** `projects.connect` and `projects.setup` sent without `folder` ignored `todos` in `.dandori/config.json`.
+- 📁 **A repo config that cannot be read is named.** It was skipped without a word; the folder now lists it among its problems.
+- 📁 **The storage copy script runs on macOS and Linux.** `scripts/move-storage.mjs` found Orca's data folder and program only on Windows. The macOS and Linux paths are not tried on those systems.
+
+- ⌨️ **The CLI no longer loses what you typed in the panel.** `note`, `needs`, `wait`, `block`, `unwait` and `unblock` read the to-do and wrote its whole notes or wait back, so an edit made in the panel in between was lost. They now send only what they change, and the plugin adds it to the to-do as it is at that moment.
+- 📁 **Connecting without a folder keeps the data together.** `projects.connect` and `projects.setup` sent without `folder` took `.dandori/todos` even when the project was already connected to another folder of that repo, or when the repo's to-dos were still in the old default folder, so its to-dos were split over two folders. Now they take the project's own folder, else the old folder when only it exists, else `.dandori/todos`. The panel always sends the folder, so it was not affected.
+- 📁 **A repo config that cannot be read is not written over.** When `.dandori/config.json` was there but could not be read (locked by another program, say), setting a prefix read past it: it wrote the prefix into the old config, or over the new one with its other keys lost. Now the prefix is refused and both files stay as they are.
+- ⌨️ **The CLI finds Orca on macOS and Linux.** `bin/dandori.mjs` looked for Orca's Windows install path everywhere, so on a Mac or Linux a development load answered only with `DANDORI_ORCA` set. It now runs the `orca` on your PATH outside Windows.
+- ⌨️ **`dandori help`** (also `--help` and `-h`) prints the usage and exits 0, instead of an "unknown command" error.
+- ⌨️ **`/` on a page in the panel does nothing.** On Settings, the Guide or another page it opened the search box hidden under the page, so the key did nothing you could see and the box was open when you left. It now waits, as it does while a to-do is open.
+- 📖 **The Guide says where folder offers show and every reason the queue pauses.** It put the offers bar at the top of the list (it is at the bottom), and named only a usage limit and a restart as pauses, not a failed start or the 8-agent limit.
+- 🤖 **The agent instructions name every file that is not a to-do.** They left out `LICENSE` and `CONTRIBUTING`, which Dandori never reads as to-dos either.
 
 ## [0.13.0] - 2026-12-17
 
