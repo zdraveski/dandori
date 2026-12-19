@@ -17,7 +17,7 @@ orca plugin types .      # writes the Orca typings into .orca/
 orca plugin dev load .   # then re-run with the --approve <fingerprint> it prints
 ```
 
-Orca reloads the plugin when files change. A dev-loaded Dandori answers `orca plugin dev request local.dandori <request>`.
+Orca reloads the plugin when files change. A dev-loaded Dandori answers `orca plugin dev request local.dandori <request>`. `.github/art/make.sh` renders the README and catalog images (macOS).
 
 ## Checks
 

@@ -1,13 +1,24 @@
-<p align="center"><img src="images/icon.webp" alt="" width="128" /></p>
+<p align="center"><img src="images/icon.webp" alt="" width="112" /></p>
 
 <h1 align="center">Dandori</h1>
 
-<p align="center"><strong>Mission Control for Agent To-Dos</strong></p>
-
-<p align="center">To-do list and kanban board for <a href="https://orca.dev">Orca</a>, with projects, notes and tasks you can hand to your coding agents.</p>
+<p align="center"><strong>Mission Control for Agent To-Dos</strong><br />
+A to-do list and kanban board for <a href="https://orca.dev">Orca</a>. Hand a to-do to Claude, Codex or another coding agent, answer its questions, review the result.</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/license-MIT-5b8def" alt="License: MIT" />
+  <a href="https://github.com/zdraveski/dandori/releases/latest"><img src="https://img.shields.io/github/v/release/zdraveski/dandori?label=version&color=5b8def" alt="Latest version" /></a>
+  <img src="https://img.shields.io/badge/Orca-1.4.274%2B-5b8def" alt="Needs Orca 1.4.274 or newer" />
+  <a href="https://github.com/zdraveski/dandori/actions/workflows/ci.yml"><img src="https://github.com/zdraveski/dandori/actions/workflows/ci.yml/badge.svg" alt="CI status" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-5b8def" alt="License: MIT" /></a>
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#first-steps">First steps</a> ·
+  <a href="#plan-the-work">Plan</a> ·
+  <a href="#hand-it-to-agents">Agents</a> ·
+  <a href="#to-dos-as-files-in-your-repo">Files</a> ·
+  <a href="docs/guide.md">Guide</a>
 </p>
 
 <p align="center">
@@ -18,19 +29,36 @@
 </p>
 <p align="center"><sub>The board and the sidebar, with demo data.</sub></p>
 
+| ✅ Plan | 🤖 Hand off | 📝 Notes | 📁 Files |
+| --- | --- | --- | --- |
+| A list or a board, from Backlog to Done, with projects, due dates and saved views | Start an agent on a to-do, queue several, answer their questions, review | Markdown notes next to your to-dos | To-dos as `.md` files in your repo, kept in step |
+
 ## Install
 
-Needs Orca 1.4.274 or newer.
+You need [Orca](https://orca.dev) 1.4.274 or newer.
 
-1. Install Dandori:
+**1. Install.** Run this in a terminal (Orca's own works):
 
-   ```sh
-   orca plugin install zdraveski/dandori
-   ```
+```sh
+orca plugin install zdraveski/dandori
+```
 
-2. Orca lists the access Dandori asks for and prints the same command with `--approve <fingerprint>`. Read the list, then run that command.
+**2. Approve.** Orca stops, lists the access Dandori asks for, and prints the same command with `--approve <fingerprint>`. Read the list, then run that command. [SECURITY.md](SECURITY.md) says what each permission is for.
 
-If Orca says plugins are off, run `orca plugin system on` first. [SECURITY.md](SECURITY.md) says what each permission is for.
+**3. Open.** Pick **Dandori** in Orca's right sidebar. **To-dos** in the status bar shows and hides the sidebar.
+
+> [!TIP]
+> If Orca says plugins are off, run `orca plugin system on` first.
+
+To update or remove it, use the key that `orca plugin list` shows:
+
+```sh
+orca plugin update <plugin-key>
+orca plugin uninstall <plugin-key>
+```
+
+> [!WARNING]
+> Before you uninstall, export your to-dos: **More** (`⋯`) › **Settings** › **Export**.
 
 ## First steps
 
@@ -40,24 +68,37 @@ If Orca says plugins are off, run `orca plugin system on` first. [SECURITY.md](S
     <img src="images/loop-light.webp" alt="How Dandori works, in four steps: type a to-do with its priority, project and due date; open it, pick an agent and a workspace, and start; watch the agents, one of which needs you; then check what is in review and what was done today, and by whom" width="960" />
   </picture>
 </p>
-<p align="center"><sub>Add a to-do, hand it to an agent, watch it work, review it.</sub></p>
 
-1. Open Dandori in the sidebar. The first time, it shows the Guide: press **Add your first to-do**.
-2. Type a to-do in **Add a to-do** and press Enter.
-3. Open the to-do, pick the agent and workspace, and press **Start in new session**, or **Send to running agent** in **Actions** if one is already running. Start needs a workspace open in Orca, unless you tick **New worktree**. The menu offers Claude, Codex, Cursor, Antigravity, Gemini, Grok, Hermes, OpenClaw and Pi; tick any other agent Orca can start in **Settings** › **Agents to show**, once it is installed on your computer.
+1. **Add.** The first time, Dandori shows its Guide: press **Add your first to-do**. Type in **Add a to-do** and press Enter. Quick add reads details as you type:
 
-For agents that read and tick to-dos from a terminal, turn on **Agent CLI** in Dandori's Settings (off by default). Settings then shows the command they run. **Start** and agent reports do not need it.
+   ```
+   Fix login #auth !high +web due:friday
+   ```
+
+2. **Start.** Open the to-do, pick the agent and workspace, and press **Start in new session**. You need a workspace open in Orca, unless you tick **New worktree**.
+3. **Review.** The to-do follows the agent. It tells you when it is done or stuck.
+
+<details>
+<summary><strong>Which agents are in the menu?</strong></summary>
+
+Claude, Codex, Cursor, Antigravity, Gemini, Grok, Hermes, OpenClaw and Pi. Tick any other agent Orca can start in **Settings** › **Agents to show**, once it is installed on your computer.
+
+</details>
+
+To let agents read and tick to-dos from a terminal, turn on **Agent CLI** in Dandori's Settings (off by default). Settings then shows the command they run. **Start** and agent reports do not need it.
 
 ## Plan the work
 
-- **List or board**: Backlog, Ready, In progress, In review and Done, in the sidebar or in a large tab. Drag to move. [Large view →](docs/guide.md#large-view)
-- **Details**: a description with a formatting toolbar, checklists with a progress bar, labels, priority, links to issues and PRs, and sub-issues one level deep (`^WEB-12` in a new to-do). Every to-do gets an address such as `WEB-12`. Step to the next or previous to-do with the arrows at the top, or **Alt+↑** and **Alt+↓**. [Quick add →](docs/guide.md#quick-add)
-- **Right-click a to-do** (or press its **⋯**, **Shift+F10** or the Menu key) to start an agent on it, move it, set its priority or due date, duplicate it, copy it as Markdown or delete it. [Row menu →](docs/guide.md#row-menu)
-- **Find things**: search with `/` (`@codex` finds what an agent worked on, `#bug` a label), filter by agent or label, sort, and save the filters as a view. **Today**, built in, shows what is due today or overdue. [Saved views →](docs/guide.md#saved-views)
-- **Due and recurring dates**, with a desktop alert when a to-do is due. [Due dates →](docs/guide.md#due-dates)
-- **Change several at once**, with one Undo. Ticking one to-do done can be undone too. [Select several →](docs/guide.md#select-several)
-- **Standup report**: what was done by day or week, by project, ready to copy as markdown. [Standup report →](docs/guide.md#standup-report)
-- **Notes**: markdown notes with titles, pins, search and a word count, a formatting toolbar while you write, and `.md` files beside them. [Notes pane →](docs/guide.md#notes-pane)
+| | What you get |
+| --- | --- |
+| **List or board** | Backlog, Ready, In progress, In review and Done, in the sidebar or a large tab. Drag to move. [Large view →](docs/guide.md#large-view) |
+| **Details** | Description, checklists with a progress bar, labels, priority, links to issues and PRs, sub-issues one level deep. Every to-do gets an address such as `WEB-12`. [Quick add →](docs/guide.md#quick-add) |
+| **Right-click menu** | Start an agent, move, set priority or due date, duplicate, copy as Markdown, delete. Also on **⋯**, **Shift+F10** and the Menu key. [Row menu →](docs/guide.md#row-menu) |
+| **Search and views** | `/` searches (`@codex` finds what an agent worked on, `#bug` a label). Filter, sort and save views. **Today** shows what is due or overdue. [Saved views →](docs/guide.md#saved-views) |
+| **Due dates** | One-off or recurring, with a desktop alert. [Due dates →](docs/guide.md#due-dates) |
+| **Change several** | Select many to-dos and change them at once, with one Undo. [Select several →](docs/guide.md#select-several) |
+| **Standup report** | What was done by day or week and by project, ready to copy as markdown. [Standup report →](docs/guide.md#standup-report) |
+| **Notes** | Markdown notes with titles, pins, search and a formatting toolbar, saved beside your to-dos. [Notes pane →](docs/guide.md#notes-pane) |
 
 <p align="center">
   <picture>
@@ -77,21 +118,39 @@ For agents that read and tick to-dos from a terminal, turn on **Agent CLI** in D
 </p>
 <p align="center"><sub>Answer an agent, queue the next to-dos, or run an action on one.</sub></p>
 
-- **Pick your agents** in **Settings** › **Agents to show**: any agent Orca can start.
-- **Start an agent** on a to-do, in an open workspace or a new branch and worktree. The to-do's status follows the agent, and the agent reports when it is done or stuck.
-- **Queue**: line up to-dos, press **Start**, and agents take them in new worktrees, 2 at once. It pauses on a usage limit or a failed start; it can resume by itself once the limit resets (off by default).
-- **Split, review, flesh out or triage**, from a to-do’s **Actions** menu: an agent breaks a to-do into sub-issues, reviews the work on it, writes its description and checklist, or suggests a priority, labels and a project, which you accept one by one. In a note, an agent suggests to-dos or a summary the same way. In each case it is told to change none of your files.
-- **Run steps**: after one confirmation, agents work through a to-do's sub-issues one at a time, at most 8 in a run.
-- **Retry with another agent** when one stopped on a usage limit or an error.
-- **Needs you**: a tab that appears when an agent waits for your answer, and the agent's newest report at the top of the to-do, with who finished it.
-- **Agents now**, in the line under the list, shows what each agent is doing and for how long, and lists agents that are on no to-do, so you can make one.
-- **Checks before done**: a command per project, such as `npm test`, must pass before an agent's report ticks a to-do. **Hold unfinished checklists** (off by default) sends a report on a to-do with open checklist items to review instead. **Review by another agent** (off by default) has a different agent review each to-do an agent finishes; a finding sends it back to review.
-- **Answer an agent** from the to-do, with quick replies, and edit what **Start** tells it.
-- **Stay informed**: desktop notifications, counts in the status bar, and a shortcut to the agent that needs you (`Cmd+Shift+X`, Ctrl on Windows and Linux).
+### Start
 
-More: [Agents and the CLI →](docs/guide.md#cli)
+| Way | What happens |
+| --- | --- |
+| **Start in new session** | A new agent takes the to-do, in an open workspace or a new branch and worktree. |
+| **Send to running agent** (**Actions**) | An agent already running takes it. |
+| **Queue** (**Add to queue**, then **Start**) | Agents take the to-dos in new worktrees, 2 at once, at most 8 per Start. |
+| **Run steps** | After one confirmation, agents work through a to-do's sub-issues one at a time, at most 8 in a run. |
+
+The **Actions** menu can also ask an agent to **split** a to-do into sub-issues, **review** the work, **flesh out** its description, or **triage** it (priority, labels, project; you accept each). The agent is told to change none of your files.
+
+### Stay on top
+
+- **Needs you** appears when an agent waits for your answer. Reply from the to-do, with quick replies.
+- **Agents now**, under the list, shows what each agent is doing and for how long.
+- Desktop notifications and counts in the status bar.
+- `Cmd+Shift+X` (Ctrl on Windows and Linux) jumps to the agent that needs you.
+- If an agent stops on a usage limit or an error, **retry with another agent**.
+
+### Checks and automation
+
+All off until you set them up:
+
+- **Check command**: a command per project, such as `npm test`, must pass before an agent's report ticks a to-do.
+- **Hold unfinished checklists**: a report on a to-do with open checklist items goes to review instead of Done.
+- **Review by another agent**: a different agent reviews each to-do an agent finishes. This starts an agent without you.
+- **Resume after a usage limit**: the queue starts again by itself. This starts agents without you.
+
+More: [Settings →](docs/guide.md#settings) · [Agents and the CLI →](docs/guide.md#cli)
 
 ## To-dos as files in your repo
+
+Connect a project to a folder, and each to-do is a `.md` file that syncs both ways.
 
 <p align="center">
   <picture>
@@ -101,15 +160,47 @@ More: [Agents and the CLI →](docs/guide.md#cli)
 </p>
 <p align="center"><sub>A connected folder keeps the file and the to-do in step.</sub></p>
 
-- **Connect folder**: two-way sync between a project and a folder of `.md` to-dos in its repo. [Connect folder →](docs/guide.md#connect-folder)
+```md
+---
+ref: WEB-12
+title: "Fix: the login bug"
+status: doing
+priority: high
+labels: [auth]
+---
+
+- [x] Reproduce it
+- [ ] Fix the redirect
+```
+
+- **Connect folder**: two-way sync between a project and a folder of to-dos. [Connect folder →](docs/guide.md#connect-folder)
 - **List files**: many small to-dos in one markdown checklist. [List files →](docs/guide.md#list-files)
-- **Repo-declared folders**: a repo can name its to-do folder in `.dandori/config.json`, and Dandori offers to connect it. [Repo-declared folders →](docs/guide.md#repo-declared-folders)
+- **Repo-declared folders**: a repo names its to-do folder in `.dandori/config.json`, and Dandori offers to connect it. [Repo-declared folders →](docs/guide.md#repo-declared-folders)
 
-The [guide](docs/guide.md) covers everything; a short tour is in the panel: **More** (`⋯`) › **Guide** in the header.
+## Your data
 
-## Develop
+- To-dos and notes stay in Orca's plugin storage on your computer. A connected project also keeps them as files in your repo.
+- Agent reports, CLI files and exports are in `~/.dandori`.
+- [Export and restore →](docs/guide.md#export-and-restore) · [What Dandori can access →](SECURITY.md)
 
-To work on Dandori itself, load its folder as a development plugin: `orca plugin dev load <folder>`. `.github/art/make.sh` renders the images (macOS).
+## Troubleshooting
+
+<details>
+<summary><strong>Common problems</strong></summary>
+
+| Problem | What to do |
+| --- | --- |
+| Install or update stops with `approval_required` | Read the access list, then run the `--approve` command Orca prints. |
+| **Start** does not work | Open a workspace in Orca, or tick **New worktree**. |
+| An agent is missing from the menu | Tick it in **Settings** › **Agents to show**. |
+| An agent cannot read or tick to-dos from a terminal | Turn on **Agent CLI** in Dandori's Settings. |
+| The queue is paused | A usage limit, a failed start or a restart pauses it. Press **Start**. |
+
+</details>
+
+## More
+
+[Guide](docs/guide.md) (also in the panel: **More** `⋯` › **Guide**) · [Keys](docs/guide.md#keys) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
 ## License
 
