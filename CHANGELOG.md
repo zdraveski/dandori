@@ -64,6 +64,31 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 - 📝 A note with text has an **Edit** button for the keyboard, an untouched editor keeps a newer change, and links with brackets open the right page.
 - ⌨️ **Escape** and arrow keys work in text boxes and dropdowns, also while typing Japanese or Chinese.
 - 🐛 The **Queue** section shows **Pause** instead of code, and progress says 100% only when everything is done.
+- ✅ Mouse **Back** or **Forward** while you type a title no longer renames another to-do with that text.
+- ✅ A new project no longer takes a prefix an existing to-do carries, which renumbered that to-do.
+- ✅ A bulk status change right after ticking a repeating to-do no longer creates its next one twice, and **Duplicate** leaves `- [x](url)` links and code blocks as written.
+- ✅ `!constructor` in quick add stays a word.
+- ✅ The note about a to-do added outside the current view follows **Follow workspace**, and goes once the to-do is in view.
+- ✅ A section you open in a short panel no longer folds itself again.
+- 📝 The **Checklist** button keeps ticked items ticked, and **Enter** right after a list marker adds a line instead of deleting the marker.
+- 📝 Underscores inside words in non-Latin scripts are kept.
+- 📝 **Copy** in an open note no longer closes its editor.
+- 🤖 A **Prompt** you type while **Start** is running is no longer replaced by the default.
+- 🤖 A to-do removed while its agent is starting no longer comes back to the queue when the start fails.
+- 🤖 An agent picked in the sidebar or the large tab is now picked in the other one too.
+- 🤖 A terminal that is gone no longer reads as **Working**, and an agent just started is not shown as gone.
+- 🤖 A **Check command** that cannot find its workspace now fails, instead of leaving the agent's done report waiting for ever.
+- 🤖 **Turn into to-dos** and **Summarise** give the agent the note with your last edit, and **Add to the note** puts the summary after a leading code block or table.
+- 🤖 Agent reports keep the quotes around quoted words, and triage keeps labels with letters outside English.
+- 🤖 In the CLI, adding a sub-issue no longer reports Orca as down after saving it, and `status` no longer names a waiting step as the next one.
+- 📁 The notice for a to-do changed in its file also names the due date, repeat, wait and who ticked it.
+- 📁 A list file with unclosed front matter no longer gets a duplicate line.
+- 📁 A list line with a word such as `date:friday` stays readable.
+- 📁 Renaming a file that has no `id` keeps its to-do.
+- 📁 A repo config or an export saved with a byte-order mark (BOM) is read.
+- 📁 A drive root typed as a **Code folder** is kept.
+- 📁 Importing `todo.txt` keeps Windows paths in titles and does not import a ticked `pri:A` task twice.
+- 📁 **Copy prompt** checks the **Other folder** path as **Connect** does, and a slow **Connect** reply no longer lands on another page.
 
 ## [1.1.0] - 2026-12-19
 

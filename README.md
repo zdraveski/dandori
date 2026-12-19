@@ -131,7 +131,8 @@ The **Actions** menu can also ask an agent to **split** a to-do into sub-issues,
 
 ### Stay on top
 
-- **Needs you** appears when an agent waits for your answer. Reply from the to-do, with quick replies.
+- **Needs you** appears when an agent waits for your answer. Answer a question or a permission prompt in the agent's terminal.
+- Once an agent's turn is over, send it a reply or a change request from the to-do, with quick replies.
 - **Agents now**, under the list, shows what each agent is doing and for how long.
 - Desktop notifications and counts in the status bar.
 - `Cmd+Shift+X` (Ctrl on Windows and Linux) jumps to the agent that needs you.
@@ -179,7 +180,7 @@ labels: [auth]
 
 ## Your data
 
-- To-dos and notes stay in Orca's plugin storage on your computer. A connected project also keeps them as files in your repo.
+- To-dos and notes stay in Orca's plugin storage on your computer. A connected project also keeps its to-dos as files in your repo.
 - Agent reports, CLI files and exports are in `~/.dandori`.
 - [Export and restore →](docs/guide.md#export-and-restore) · [What Dandori can access →](SECURITY.md)
 
