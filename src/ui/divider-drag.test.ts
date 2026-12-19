@@ -8,6 +8,7 @@ function setup() {
   const captured = new Set<number>()
   const classes = new Set<string>()
   const log: string[] = []
+  const grabs: number[] = []
   const el = {
     addEventListener: (t: string, l: (e: any) => void) => void handlers.set(t, l),
     setPointerCapture: (id: number) => void captured.add(id),
@@ -16,7 +17,7 @@ function setup() {
     classList: { add: (n: string) => void classes.add(n), remove: (n: string) => void classes.delete(n) }
   }
   attachDividerDrag(el, { win: { addEventListener: (t, l, o) => void (winHandlers.set(t, l), winOptions.set(t, o)) } }, {
-    start: () => undefined,
+    start: (y) => void grabs.push(y),
     move: (y) => log.push('move' + y),
     end: (c) => log.push(c ? 'cancel' : 'end')
   })
@@ -26,8 +27,14 @@ function setup() {
     e.preventDefault ??= () => {}
     return winHandlers.get(t)!(e)
   }
-  return { fire, win, winOptions, captured, classes, log }
+  return { fire, win, winOptions, captured, classes, log, grabs }
 }
+
+test('a drag begins with where the pointer took hold', () => {
+  const s = setup()
+  s.fire('pointerdown', { clientY: 312 })
+  assert.deepEqual(s.grabs, [312])
+})
 
 test('a divider drag follows the pointer and ends on release', () => {
   const s = setup()

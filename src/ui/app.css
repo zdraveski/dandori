@@ -802,6 +802,10 @@ html.dark[data-appearance='auto'] .menu-list {
   background: var(--hover);
 }
 
+.menu-item:active {
+  background: var(--active);
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .menu-chevron {
     transition: transform var(--dur-2) var(--ease-out);
@@ -909,6 +913,11 @@ html.dark[data-appearance='auto'] .menu-list {
 
 .row:hover {
   background: var(--hover);
+}
+
+/* A press on the row itself, not on one of the controls in it. */
+.row:active:not(:has(.status-icon:active, .menu:active, .row-actions:active, .links:active)) {
+  background: var(--active);
 }
 
 /* A line between the link chips and the ref, only where a ref follows (the plugin links may sit between). */
@@ -2048,7 +2057,6 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   height: 16px;
   border-radius: 999px;
   background: var(--c-dot);
-  transition: transform var(--dur-1);
 }
 
 /* 24px to the pointer (2.5.8): the gap is 8px, so two areas do not overlap. */
@@ -2393,8 +2401,24 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   .label-x:active,
   .session-chip:active,
   .menu-button:active,
-  .link-btn:active {
+  .link-btn:active,
+  .start-btn:not([aria-disabled='true']):active,
+  .split-btn:not([aria-disabled='true']):active,
+  .pick-chip:not([aria-disabled='true']):active,
+  .ref-chip:active,
+  .link-chip:active,
+  .parent-link:active,
+  .notes-toggle:active,
+  .notes-btn:active,
+  .offers-dismiss:active,
+  .sec-more:active,
+  .lo-make:active,
+  .swatch:active {
     transform: scale(0.96);
+  }
+
+  .swatch {
+    transition: transform var(--dur-1);
   }
 
   button:focus-visible,
@@ -3751,6 +3775,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 }
 
 .note-send {
+  transform-origin: top right;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -4043,10 +4068,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   overflow: hidden;
   color: var(--text-2);
   font-size: 12px;
-  transition:
-    opacity var(--dur-2) var(--ease-out),
-    height var(--dur-2) var(--ease-out),
-    margin var(--dur-2) var(--ease-out);
+  transition: opacity var(--dur-2) var(--ease-out);
 }
 
 .send-note.is-error {
@@ -4067,6 +4089,10 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 @media (prefers-reduced-motion: no-preference) {
   .send-note {
     animation: rise-in var(--dur-2) var(--ease-out);
+    transition:
+      opacity var(--dur-2) var(--ease-out),
+      height var(--dur-2) var(--ease-out),
+      margin var(--dur-2) var(--ease-out);
   }
 
   /* Whole eased turns; app.ts stops it on a turn's end. */
@@ -4205,8 +4231,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   }
 
   .swipe.is-tracking {
-    transition-duration: var(--dur-2);
-    transition-timing-function: var(--ease-out);
+    transition: none;
   }
 
   .swipe-dot {
@@ -4216,6 +4241,11 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
       color var(--dur-2),
       background-color var(--dur-2),
       border-color var(--dur-2);
+  }
+
+  /* While the fingers move, the dot's size follows them at once; its colours still ease. */
+  .swipe.is-tracking .swipe-dot {
+    transition-property: color, background-color, border-color;
   }
 
   .swipe.is-armed .swipe-dot {
@@ -5600,9 +5630,9 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
       transform 140ms var(--ease-out);
   }
 
-  /* The toast rises on the spring; notes.ts fades a copy down and out when it goes. */
+  /* The toast rises without a bounce, since no gesture threw it; notes.ts and app.ts fade a copy down and out when it goes. */
   .notes-undo:not([hidden]) {
-    animation: toast-in var(--dur-3) var(--ease-spring);
+    animation: toast-in var(--dur-3) var(--ease-out);
   }
 }
 
@@ -6581,6 +6611,44 @@ html.dark[data-appearance='auto'] .segmented::before {
   }
 }
 
+/* Folds open and close rather than snap; with reduced motion they only fade. An engine without ::details-content snaps. */
+:is(.d-prompt, .d-more, .guide-fold)::details-content {
+  opacity: 0;
+  transition:
+    opacity var(--dur-2) var(--ease-out),
+    content-visibility var(--dur-2) allow-discrete;
+}
+
+:is(.d-prompt, .d-more, .guide-fold)[open]::details-content {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(.d-prompt, .d-more, .guide-fold) {
+    interpolate-size: allow-keywords;
+  }
+
+  :is(.d-prompt, .d-more, .guide-fold)::details-content {
+    block-size: 0;
+    overflow: clip;
+    transition:
+      block-size var(--dur-2) var(--ease-out),
+      opacity var(--dur-2) var(--ease-out),
+      content-visibility var(--dur-2) allow-discrete;
+  }
+
+  /* Once open nothing is clipped, so a menu inside can reach past the fold. */
+  :is(.d-prompt, .d-more, .guide-fold)[open]::details-content {
+    block-size: auto;
+    overflow: visible;
+    transition:
+      block-size var(--dur-2) var(--ease-out),
+      opacity var(--dur-2) var(--ease-out),
+      content-visibility var(--dur-2) allow-discrete,
+      overflow 0s var(--dur-2) allow-discrete;
+  }
+}
+
 .guide-fold > :not(summary) {
   margin-inline: 10px;
 }
@@ -7351,7 +7419,10 @@ html.dark[data-appearance='auto'] .segmented::before {
   }
 
   /* A full-width row: the same share of its size would move it much further. */
-  .setting-link:active {
+  .setting-link:active,
+  .note-row:active,
+  .note-send-item:active,
+  .proj-add:active {
     transform: scale(0.99);
   }
 
@@ -8584,6 +8655,62 @@ html.dark[data-appearance='auto'] .segmented::before {
 .due-pick:hover {
   background: var(--hover);
   color: var(--text);
+}
+
+.due-pick:active {
+  background: var(--active);
+}
+
+/* A press shows without movement too: the controls that only scale under a press also fade for those who ask for less motion. */
+.sec-head:active,
+.switch:not([aria-disabled='true']):active {
+  opacity: 0.7;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .brand-star:active,
+  .tab:active,
+  .chip:active,
+  .icon-btn:active,
+  .text-btn:active,
+  .back:active,
+  .label-x:active,
+  .session-chip:active,
+  .menu-button:active,
+  .link-btn:active,
+  .status-icon:active,
+  .card:active,
+  .segment:active,
+  .setting-link:active,
+  .md-copy:active,
+  .promote:active,
+  .start-btn:not([aria-disabled='true']):active,
+  .split-btn:not([aria-disabled='true']):active,
+  .pick-chip:not([aria-disabled='true']):active,
+  .ref-chip:active,
+  .link-chip:active,
+  .parent-link:active,
+  .notes-toggle:active,
+  .notes-btn:active,
+  .offers-dismiss:active,
+  .sec-more:active,
+  .lo-make:active,
+  .swatch:active,
+  .note-row:active,
+  .note-send-item:active,
+  .proj-add:active {
+    opacity: 0.7;
+  }
+}
+
+/* More contrast asked for: stronger edges and muted text. Three times :root, so it wins over every theme's own values. */
+@media (prefers-contrast: more) {
+  :root:root:root {
+    --text-2: var(--text);
+    --text-3: color-mix(in srgb, var(--text) 82%, var(--bg));
+    --border: color-mix(in srgb, var(--text) 45%, var(--bg));
+    --border-strong: color-mix(in srgb, var(--text) 60%, var(--bg));
+  }
 }
 
 /* The details editor's format bar sits over the textarea, as in notes. */

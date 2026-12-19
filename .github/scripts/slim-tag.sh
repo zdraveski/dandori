@@ -13,7 +13,7 @@ git read-tree "$src"
 git ls-files -z -- \
   ':(glob)**/*.test.ts' ':(glob)**/*.test.mjs' \
   .github scripts tsconfig.json .gitignore CODE_OF_CONDUCT.md CONTRIBUTING.md \
-  bin/fake-orca.mjs bin/next.d.mts src/node.d.ts src/notes-v081-fixture.ts |
+  bin/fake-orca.mjs bin/next.d.mts src/node.d.ts |
   git update-index --force-remove -z --stdin
 
 tree=$(git write-tree)

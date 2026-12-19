@@ -28,13 +28,17 @@ export const FILE_TIMEOUT_MS = 10_000
 
 const USAGE = `usage: dandori <command>
   help                            this list
-  list [--waiting] [--all]        active tasks (or waiting ones, or all)
+  list [--waiting] [--all] [+PROJECT]
+                                  active tasks (or waiting ones, or all), of one project
   get REF                         one task with its notes
   next PARENT                     the step to work on: a doing one to resume, else the next to build
   claim REF [--reopen]            mark it as being worked on (--reopen: also a done one)
   done REF [--by NAME]            tick it; the next backlog sibling not waiting becomes ready
                                   (--by, else $DANDORI_BY: who ticked it, shown in Done today)
   add "text !prio #tag +Proj ^PARENT due:DATE repeat:RULE"
+  rename REF "title"              change its title
+  checklist REF                   its checklist items, numbered
+  check REF N                     tick checklist item N (never unticks)
   due REF DATE|none               set or clear the due date (YYYY-MM-DD, today, tomorrow, friday)
   repeat REF RULE|none            daily, weekly, monthly, yearly or a count such as 2w;
                                   done then creates the next one
@@ -256,9 +260,18 @@ export async function run(argv, { request, env = {}, out, err }) {
         const { rest } = options(args, [])
         const waiting = rest.includes('--waiting')
         const every = rest.includes('--all')
-        if (rest.some((a) => a !== '--waiting' && a !== '--all')) throw new UsageError('list takes --waiting or --all')
+        const others = rest.filter((a) => a !== '--waiting' && a !== '--all')
+        const wanted = others.length === 1 && others[0].startsWith('+') ? others[0].slice(1) : null
+        if (others.length && !wanted) throw new UsageError('list takes --waiting, --all and one +PROJECT')
         const list = await all()
-        const shown = list.filter((t) => (waiting ? waitingWhy(t, list).length > 0 : every || ACTIVE.includes(t.status)))
+        // A sub-issue with no project of its own is in its parent's.
+        const projectOf = (t) => t.project ?? list.find((p) => p.id === t.parentId)?.project ?? null
+        const mine = (t) => !wanted || projectOf(t)?.toLowerCase() === wanted.toLowerCase()
+        if (!list.some(mine)) {
+          const names = [...new Set(list.map(projectOf).filter(Boolean))].sort()
+          if (wanted) throw new UsageError(`no project ${wanted} (projects: ${names.join(', ') || 'none'})`)
+        }
+        const shown = list.filter((t) => mine(t) && (waiting ? waitingWhy(t, list).length > 0 : every || ACTIVE.includes(t.status)))
         for (const t of shown) out(lineOf(t, list))
         return 0
       }
@@ -394,6 +407,38 @@ export async function run(argv, { request, env = {}, out, err }) {
         const added = await request('todos.add', sub ? { text, status: 'backlog' } : { text })
         const shown = added.parentId ? await resolve(added.ref) : added
         out(lineOf(shown))
+        return 0
+      }
+      case 'rename': {
+        const [ref, text] = exactly(args, 2, 'rename REF "title"')
+        const title = text.replace(/\s+/g, ' ').trim()
+        if (!title) throw new UsageError('rename needs a title')
+        const t = await resolve(ref)
+        const set = await update(t.id, { title })
+        out(lineOf({ ...set, parent: t.parent }))
+        return 0
+      }
+      case 'checklist': {
+        const [ref] = exactly(args, 1, 'checklist REF')
+        const t = await resolve(ref)
+        const items = t.checklist ?? []
+        if (!items.length) out(`${t.ref} has no checklist.`)
+        for (const [i, item] of items.entries()) out(`${i + 1}. [${item.done ? 'x' : ' '}] ${item.text}`)
+        return 0
+      }
+      case 'check': {
+        const [ref, number] = exactly(args, 2, 'check REF N')
+        const t = await resolve(ref)
+        const items = t.checklist ?? []
+        const n = Number(number)
+        const item = items[n - 1]
+        if (!item) throw new UsageError(`no checklist item ${number}: ${t.ref} has ${items.length}`)
+        if (item.done) {
+          out(`Item ${n} on ${t.ref} is checked already: ${item.text}`)
+          return 0
+        }
+        await amend(t.id, { check: n, text: item.text })
+        out(`Checked ${n} on ${t.ref}: ${item.text}`)
         return 0
       }
       case 'due': {

@@ -18,7 +18,7 @@ import { continueList, lineBox, lineEndOffset } from './markdown'
 import { applyFormat, formatBarHtml, formatKey, moveInBar, type Format } from './md-format'
 import { notesFold, notesHeadHtml, notesListHtml, notesToggleTitle, noteViewHtml, splitAria, undoHtml } from './notes-view'
 import { COPIED } from './view'
-import { exitGhost } from './flip'
+import { arrive, exitGhost } from './flip'
 import {
   afterFailure,
   alertFocus,
@@ -905,14 +905,22 @@ export function startNotes(): NotesNav {
         render()
         body.querySelector<HTMLElement>('.note-send-toggle')?.focus({ preventScroll: true })
         if (!sendOpen) break
+        // It drops from the Send button. The agents' answer redraws the note, so an entrance still running carries on.
+        const drop = (at?: number): Animation | undefined => arrive(body.querySelector('.note-send'), 'translateY(-6px) scale(0.98)', undefined, at)
+        const entering = drop()
+        const redraw = (): void => {
+          const at = entering?.playState === 'running' ? Number(entering.currentTime) : null
+          render()
+          if (at !== null) drop(at)
+        }
         void context.running().then(
           (list) => {
             running = list
-            render()
+            redraw()
           },
           (error: unknown) => {
             running = []
-            render()
+            redraw()
             say(`<span class="notes-undo-text">${esc(error instanceof Error ? error.message : 'Could not list the running agents.')}</span>`, 6000)
           }
         )
@@ -1178,11 +1186,14 @@ export function startNotes(): NotesNav {
   }
   // Every end of a drag (release, cancelled pointer, lost capture, blur, Escape) cleans up the same way; Escape puts the divider back.
   let splitBeforeDrag = ui.split
+  let grabY = 0
   attachDividerDrag(divider, { win: window }, {
-    start: () => {
+    start: (clientY) => {
       splitBeforeDrag = ui.split
+      grabY = clientY
     },
-    move: (clientY) => setSplit((innerHeight - clientY) / innerHeight, false),
+    // By how far the pointer has moved, so the divider does not jump to it from wherever on the handle it was taken.
+    move: (clientY) => setSplit(splitBeforeDrag + (grabY - clientY) / innerHeight, false),
     end: (cancelled) => setSplit(cancelled ? splitBeforeDrag : ui.split, true)
   })
   divider.addEventListener('dblclick', () => setSplit(0.5, true))

@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { isListFile, itemHash, listItemFile, listPath, parseList, patchList, splitListPath, type ListItem, type ListTodo } from './listfile'
+import { isListFile, itemHash, keepsTitle, listItemFile, listPath, parseList, patchList, splitListPath, type ListItem, type ListTodo } from './listfile'
 import { LEGACY_LIST_KEY } from './legacy'
 import { parseTodoFile } from './todofile'
 
@@ -500,4 +500,11 @@ test('a list item path splits back into its file and key', () => {
   assert.deepEqual(splitListPath(listPath('/repo/agent/todos/todo-list.md', 'GEN-4')), { file: '/repo/agent/todos/todo-list.md', key: 'GEN-4' })
   assert.deepEqual(splitListPath('/repo/a#b/todo-list.md#new-2'), { file: '/repo/a#b/todo-list.md', key: 'new-2' })
   assert.equal(splitListPath('/repo/agent/todos/GEN-4.md'), null)
+})
+
+test('a title keeps its words in a list line, or says it would not', () => {
+  for (const title of ['Fix the login', 'Ask about C# and e-mail', 'Why! now', 'Fix #42', 'Note: later']) assert.equal(keepsTitle('WEB-1', title), true, title)
+  for (const title of ['Fix #crash', 'Pwn !high', 'Move ^WEB-2', 'See https://example.com/x', 'Look @review', 'Pay due:2026-12-20', 'Shipped done:2026-12-19']) {
+    assert.equal(keepsTitle('WEB-1', title), false, title)
+  }
 })

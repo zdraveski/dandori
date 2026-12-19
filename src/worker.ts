@@ -67,7 +67,8 @@ import {
   linkedSessions,
   markStopped,
   takeResets,
-  checklist
+  checklist,
+  checklistItems
 } from './model'
 import { ToolTracker } from './tools'
 import { clip, DUE_TOLD_KEY, NOTIFICATIONS_SETTING, NOTIFIED_KEY, notesFullNotice, notesTrimmedNotice, parseNotified, planDue, planNotices, resetNotice, sameNotified, type Notice } from './notify'
@@ -161,7 +162,7 @@ import {
 import { ensureFile, fileStamp, isMainCheckout, listMarkdown, readText, removeFile, saveBeside, scanTree, writeAtomic } from './filesync'
 import { rankFolders } from './folders'
 import { LEGACY_TODO_DIR } from './legacy'
-import { isListFile, itemHash, listItemFile, listPath, parseList, patchList, splitListPath, type ListChange, type ListItem, type ListTodo } from './listfile'
+import { isListFile, itemHash, keepsTitle, listItemFile, listPath, parseList, patchList, splitListPath, type ListChange, type ListItem, type ListTodo } from './listfile'
 import { convertBrief, setupBrief } from './convert'
 import {
   applyMine,
@@ -290,7 +291,8 @@ export const BOARD_FILE = '.dandori/To-dos'
 const BOARD_IGNORE = '.dandori/.gitignore'
 const BOARD_IGNORE_TEXT = '# Dandori: the large view opens To-dos as a tab; it stays empty and out of git.\nTo-dos\n.gitignore\n'
 
-const FILES_DEBOUNCE_MS = 300
+/** The pause before a write pass over the to-do files; tests shorten it. */
+export const filesDebounce = { ms: 300 }
 /** How often connected folders are looked at (tests hold it off), and how long a changed file must be still before it is read. */
 export const folderPoll = { ms: 2000 }
 /** How long after a failed file write it is tried again: `ms`, doubled after every further failure up to `maxMs`. Tests shorten both. */
@@ -1056,8 +1058,13 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   // The CLI's `note`, `needs`, `wait` and `block`: applied to the to-do as it is now, so an edit since the CLI read it stays.
-  shared('todos.amend', (input) => {
+  shared('todos.amend', async (input) => {
     const key = idOf(input)
+    // Only the CLI sends `check`, for an agent: the switches over agents' ticks hold here too.
+    if (fields(input).check !== undefined) {
+      if (!(await reportsOn())) throw invalid('Agents check off items needs Agent reports: turn it on in Settings')
+      if (!(await ticksOn())) throw invalid('Agents check off items is off in Settings')
+    }
     return changeOne((todos) => {
       const id = idIn(todos, key)
       const current = todos.find((t) => t.id === id)!
@@ -1115,6 +1122,17 @@ export default function activate(orca: OrcaWorkerApi): void {
   /** `before` with the one changed to-do in place. */
   const withOne = (before: readonly Todo[], one: Todo): Todo[] => before.map((t) => (t.id === one.id ? one : t))
   forCli.set('todos.update', async (input) => {
+    // A list file keeps a to-do in one line, where a word such as `#42` or `!high` is read back as a field: the CLI cannot set those.
+    const { title } = fields(input)
+    if (typeof title === 'string') {
+      const key = idOf(input)
+      const todos = await readList()
+      const todo = byIdOrRef(todos, key, (await loadRefs()).moved)
+      const path = todo && (await syncedPathOf(todo))
+      if (todo && path && splitListPath(path) && !keepsTitle(todo.ref, title)) {
+        throw invalid('this to-do is kept in a list file, where a word of that title is read as a field (such as #label, !high, @status, ^parent or a link): reword it')
+      }
+    }
     let before: readonly Todo[] = []
     const done = await updateOne(input, (todos) => (before = todos))
     unblocked(before, withOne(before, done), false)
@@ -3005,7 +3023,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     filesTimer = setTimeout(() => {
       filesTimer = undefined
       void syncFiles()
-    }, FILES_DEBOUNCE_MS)
+    }, filesDebounce.ms)
   }
   stopFiles = async () => {
     if (filesTimer === undefined) return
@@ -3209,7 +3227,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     const parent = parentOf(todos, todo)
     const family = {
       parent: parent ? { id: parent.id, ref: parent.ref, title: parent.title } : null,
-      children: childrenOf(todos, todo.id).map((c) => ({ id: c.id, ref: c.ref, title: c.title, status: c.status }))
+      children: childrenOf(todos, todo.id).map((c) => ({ id: c.id, ref: c.ref, title: c.title, status: c.status })),
+      checklist: checklistItems(todo.description)
     }
     return path ? { ...todo, ...family, file: list?.file ?? path, ...(list ? { list: true } : {}) } : { ...todo, ...family }
   })

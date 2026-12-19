@@ -452,7 +452,8 @@ export function parsePatch(input: unknown): TodoPatch | string {
   const patch: TodoPatch = {}
   if ('title' in r) {
     if (typeof r.title !== 'string' || !r.title.trim()) return 'title must be a non-empty string'
-    patch.title = r.title.trim()
+    // One line: a break in a title would write lines of its own into a list file.
+    patch.title = r.title.replace(/[\r\n\u2028\u2029]+/g, ' ').trim()
   }
   if ('status' in r) {
     if (!isStatus(r.status)) return `status must be one of ${STATUSES.map((s) => `"${s}"`).join(', ')}`
@@ -1338,6 +1339,21 @@ export function checklist(markdown: string): { done: number; total: number } {
     if (match[2] !== ' ') done++
   }
   return { done, total }
+}
+
+/** The checklist items as they render (fenced code holds none), in order; `at` is the index toggleChecklistItem takes. */
+export function checklistItems(markdown: string): { done: boolean; text: string; at: number }[] {
+  const items: { done: boolean; text: string; at: number }[] = []
+  const lines = markdown.split('\n')
+  const fenced = fencedLines(lines)
+  let at = -1
+  for (const [i, line] of lines.entries()) {
+    const match = CHECK_LINE.exec(line)
+    if (!match) continue
+    at++
+    if (!fenced[i]) items.push({ done: match[2] !== ' ', text: line.slice(match[0].length).trim(), at })
+  }
+  return items
 }
 
 export function toggleChecklistItem(markdown: string, index: number): string {

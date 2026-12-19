@@ -15,6 +15,7 @@ dandori: list
 `
 
 const every = workerModule.folderPoll.ms
+workerModule.filesDebounce.ms = 20
 let worker: TestWorker | undefined
 let dir: string | undefined
 /** The file writes into which fail, as `lock` left it. */
@@ -58,7 +59,7 @@ afterEach(async () => {
 const wait = (ms: number): Promise<unknown> => new Promise((resolve) => setTimeout(resolve, ms))
 /** Past the pause before a write pass, then a request queued behind it: a queued pass has run. */
 const writePass = async (): Promise<void> => {
-  await wait(400)
+  await wait(60)
   await worker!.request('todos.list')
 }
 
@@ -66,7 +67,7 @@ async function until(done: () => Promise<boolean> | boolean, why: string): Promi
   const deadline = Date.now() + 8000
   while (!(await done())) {
     if (Date.now() > deadline) assert.fail(`timed out: ${why}`)
-    await wait(50)
+    await wait(10)
   }
 }
 

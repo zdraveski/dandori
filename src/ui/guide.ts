@@ -24,7 +24,7 @@ export const LIST_EXAMPLE = [
 
 /** The brief's CLI part, when **Agent CLI** is on: how an agent reads and changes the list from a terminal. */
 const cliBrief = (command: string): string => `
-With Orca running, this CLI reads and changes the list: \`${command} list\`. Other commands: \`get REF\`, \`next PARENT\`, \`claim REF\`, \`done REF --by <your name>\`, \`add "text"\`, \`note REF "text"\`, \`needs REF "text"\`; \`${command} help\` lists all of them.
+With Orca running, this CLI reads and changes the list: \`${command} list\`. Other commands: \`get REF\`, \`next PARENT\`, \`claim REF\`, \`done REF --by <your name>\`, \`add "text"\`, \`checklist REF\`, \`check REF N\`, \`note REF "text"\`, \`needs REF "text"\`; \`${command} help\` lists all of them.
 `
 
 /** Ready to paste into AGENTS.md, CLAUDE.md or a prompt; true for installed plugins (see model.ts handoffText, todofile.ts). */
@@ -107,7 +107,9 @@ const CONTENT: readonly Content[] = [
       {
         items: [
           'Click the circle to mark a to-do done; drag to move it.',
-          ['Details', 'Click a to-do: description, checklists, labels, links and agents.'],
+          ['Details', 'Click a to-do: description, checklists, labels, links and agents. The arrows on top step to the previous or next one.'],
+          ['Right-click menu', 'On a to-do, or its **⋯**: **Start agent**, status, priority, due date, **Duplicate**, **Copy as Markdown** and **Delete**.'],
+          ['Needs you', 'A tab that appears while an agent waits for your answer, listing just those to-dos.'],
           ['List or board', '{board} in the header switches. {expand} opens either in a large tab of its own.'],
           ['Focus', 'Click **All work** to focus on one project, repo or workspace.']
         ]
@@ -163,7 +165,7 @@ const CONTENT: readonly Content[] = [
         title: 'Search, sort and saved views',
         fold: true,
         items: [
-          ['Search', 'Matches every word you type; `#label`, `!high` and `+project` narrow by that field, and an address such as `WEB-12` finds its to-do.'],
+          ['Search', 'Matches every word you type; `#label`, `!high` and `+project` narrow by that field, and an address such as `WEB-12` finds its to-do. `@codex` finds what that agent worked on; the **Agent · Label** filter writes it for you.'],
           ['Sort', 'Orders the list and board by due date, priority or age; reordering by hand works in **Manual order**.'],
           ['Due', 'Beside the priority filter: shows only what is overdue, due today or due in the next 7 days. The status bar counts the overdue.'],
           ['Views', 'The bookmark at the end of the filter line saves the filters, sort and search under a name; **Today** is built in.']
@@ -175,20 +177,20 @@ const CONTENT: readonly Content[] = [
     id: 'keys',
     title: 'Keys and gestures',
     nav: 'Keys',
-    lead: 'On Windows and Linux, press Ctrl for ⌘ (⌘⇧X is Ctrl+Shift+X).',
     keys: [
       { group: 'Find and add', keys: ['/'], text: 'Search the to-dos, or the notes while you are in them.' },
       { group: 'Find and add', keys: ['n'], text: 'Add a new to-do.' },
       { group: 'Focused or open to-do', keys: ['s'], text: 'Change its status.' },
       { group: 'Focused or open to-do', keys: ['p'], text: 'Change its priority.' },
-      { group: 'Focused or open to-do', keys: ['Alt+↑', 'Alt+↓'], text: 'Move the focused to-do up or down one place in its group or column; Option on a Mac.' },
-      { group: 'Select several', keys: ['x'], text: 'Select the focused to-do; so does Ctrl/Cmd+click, Shift+click or Select over the list. Then set status, priority, project or due, or delete, with one Undo.' },
+      { group: 'Focused or open to-do', keys: ['⌥↑', '⌥↓'], text: 'Move the focused to-do up or down one place in its group or column. In an open to-do, go to the previous or next one.' },
+      { group: 'Focused or open to-do', keys: ['Shift+F10'], text: 'Open the focused to-do’s menu; so does the Menu key.' },
+      { group: 'Select several', keys: ['x'], text: 'Select the focused to-do; so does ⌘click, Shift+click or Select over the list. Then set status, priority, project or due, or delete, with one Undo.' },
       { group: 'Select several', keys: ['Shift+Space'], text: 'While selecting, pick every row from the last one toggled; Shift+click does the same.' },
       { group: 'Select several', keys: ['⌘A'], text: 'While selecting, select all shown.' },
       { group: 'Move around', keys: ['Esc'], text: 'Leave selection, or close the details, a page or the search.' },
       { group: 'Move around', keys: ['⌘Z'], text: 'While an Undo bar shows (a to-do ticked done or deleted, or a change to several), undo it.' },
       { group: 'Move around', keys: ['⌘[', '⌘]'], text: 'Back and forward.' },
-      { group: 'Editing a note', keys: ['⌘B', '⌘I'], text: 'Bold or italic; the buttons over the text add the other marks. Orca uses ⌘B for its left sidebar first: move **Toggle Sidebar** in Orca’s shortcut settings to use it here.' },
+      { group: 'Editing text', keys: ['⌘B', '⌘I'], text: 'Bold or italic, in a note or a to-do’s description and notes; the buttons over the text add the other marks. Orca uses ⌘B for its left sidebar first: move **Toggle Sidebar** in Orca’s shortcut settings to use it here.' },
       { group: 'Anywhere in Orca', keys: ['⌘⇧X'], text: 'Go to the agent that needs you. Orca’s palette has it as **Dandori: Go to the agent that needs you**, beside **Start the queue** and **New note** (no key: it opens a blank note, then you click its editor to type, as a plugin cannot move your typing there).' },
       { group: 'Anywhere in Orca', keys: ['⌘⇧P'], text: 'Reload to-dos from connected folders.' }
     ],
@@ -211,6 +213,7 @@ const CONTENT: readonly Content[] = [
           ['Copy for agent', 'Copies the same hand-off for anywhere else.'],
           ['Send a note', 'In an open note, **Send** pastes its text into a running agent, or starts a new session with it, with any agent ticked in **Settings**. A note too long for a first message (over 4096 characters) is saved to a file the agent is told to read; an agent on another computer gets such a note only by Send to a running one.'],
           ['Link a past session', 'Ties in one you already ran.'],
+          ['Newest report', 'What an agent said last (done, needs you, review) is at the top of the **Agent** section.'],
           ['Prompt', 'Shows what Start will say: edit it for one Start, or save it as a template.'],
           ['Agents to show', 'The menus offer Claude, Codex, Cursor, Antigravity, Gemini, Grok, Hermes, OpenClaw and Pi; tick the ones you have in **Settings**.'],
           'In a project connected to a folder, the hand-off names the to-do’s file.'
@@ -261,7 +264,7 @@ const CONTENT: readonly Content[] = [
           ['Check command', 'A project’s **check command** (Projects page), such as `npm test`, must pass before an agent’s done ticks a to-do; a failure moves it to In review.'],
           ['Hold unfinished checklists', 'Off by default, in **Settings**: sends an agent’s done to review, with a Needs you line naming the open checklist items, instead of ticking it; it stops mistakes, nothing more.'],
           ['Review by another agent', 'Off by default, in **Settings**: when an agent reports a to-do done, another agent than its builder reviews the work, as **Review with agent** does, and adds its findings to the notes. A finding takes the to-do back to In review; nothing found leaves it Done. It starts an agent without you, at most two in ten minutes, and changes no file.'],
-          ['Agent CLI', 'An agent can also list, add, claim and tick to-dos itself from a terminal: turn it on in **Settings**, which shows the command.'],
+          ['Agent CLI', 'An agent can also list, add, claim, rename and tick to-dos and their checklist items itself from a terminal: turn it on in **Settings**, which shows the command.'],
           ['Export and restore', '**Settings** › **Export** saves to-dos, notes, projects, label colours, saved views and prompt templates to one file in `~/.dandori/exports`. **Restore** adds what such a file has and Dandori lacks, deleted things too, and never changes or removes anything. Restored projects are not connected to their folders again.']
         ]
       }
@@ -378,8 +381,9 @@ const line = (item: Item): string => (typeof item === 'string' ? item : `${item[
 
 export const GUIDE_SECTIONS: readonly Section[] = CONTENT.map((s) => ({ ...s, items: (s.groups ?? []).flatMap((g) => g.items.map(line)) }))
 
-const ICONS: Record<string, string> = { expand: EXPAND_ICON, board: BOARD_ICON }
-const text = (md: string): string => inline(md).replace(/\{(\w+)\}/g, (all, name: string) => (ICONS[name] ? `<span class="guide-icon">${ICONS[name]}</span>` : all))
+/** The header's icons, each with its button's name. */
+const ICONS: Record<string, readonly [svg: string, name: string]> = { expand: [EXPAND_ICON, 'Open large'], board: [BOARD_ICON, 'Board view'] }
+const text = (md: string): string => inline(md).replace(/\{(\w+)\}/g, (all, name: string) => (ICONS[name] ? `<span class="guide-icon" role="img" aria-label="${ICONS[name][1]}">${ICONS[name][0]}</span>` : all))
 
 /** One block per line, so a wrapped bullet hangs under its text. */
 const codeHtml = (lines: readonly string[]): string =>
@@ -394,7 +398,7 @@ const STATUS_PILLS = `<ul class="guide-statuses">${STATUSES.map((s) => `<li data
 
 function groupHtml(g: Group): string {
   const items = g.items
-    .map((i) => (typeof i === 'string' ? `<li>${text(i)}</li>` : `<li class="guide-term">${g.syntax ? `<span class="guide-token">${text(i[0])}</span>` : `<strong>${text(i[0])}</strong>`}<span>${text(i[1])}</span></li>`))
+    .map((i) => (typeof i === 'string' ? `<li>${text(i)}</li>` : `<li class="guide-term">${g.syntax ? `<span class="guide-token">${text(i[0])}</span>` : `<strong>${text(i[0])}</strong>`} <span>${text(i[1])}</span></li>`))
     .join('')
   const body = `${g.note ? para(g.note) : ''}<ul class="${g.syntax ? 'guide-syntax' : 'guide-list'}">${items}</ul>`
   if (!g.title) return body
@@ -408,7 +412,7 @@ function keysHtml(keys: readonly Key[]): string {
   return [...groups]
     .map(
       ([name, list]) =>
-        `<h3 class="guide-sub">${name}</h3><ul class="guide-keys">${list.map((k) => `<li><span class="guide-kbd">${k.keys.map((key) => `<kbd>${text(key)}</kbd>`).join('')}</span><span>${text(k.text)}</span></li>`).join('')}</ul>`
+        `<h3 class="guide-sub">${name}</h3><ul class="guide-keys">${list.map((k) => `<li><span class="guide-kbd">${k.keys.map((key) => `<kbd>${text(key)}</kbd>`).join(' ')}</span> <span>${text(k.text)}</span></li>`).join('')}</ul>`
     )
     .join('')
 }
@@ -456,6 +460,10 @@ export function guideJump(
   find(topics ? '.guide-toc button' : `#g-${id}-h`)?.focus({ preventScroll: true })
 }
 
+/** The keys are written for a Mac; elsewhere ⌘ reads Ctrl and ⌥ reads Alt. */
+const forPlatform = (html: string, mac: boolean): string =>
+  mac ? html : html.replace(/⌘(⇧?)/g, (_, shift: string) => (shift ? 'Ctrl+Shift+' : 'Ctrl+')).replaceAll('⌥', 'Alt+')
+
 /** `nav`: the page's way out (pageNavHtml); `copied`: the instructions' Copy feedback; `command`: the CLI's, while Agent CLI is on; `fresh`: no to-do yet. */
-export const guideHtml = (nav: string, copied: Copied, command: string | null = null, fresh = false): string =>
-  `${nav}\n<h1 class="page-title" tabindex="-1">Guide</h1>\n<div class="guide"><div class="guide-slot">${fresh ? firstHtml() : ''}</div>${tocHtml()}${setupHtml(copied)}${GUIDE_SECTIONS.map((s) => sectionHtml(s, copied, command)).join('')}</div>`
+export const guideHtml = (nav: string, copied: Copied, command: string | null = null, fresh = false, mac = true): string =>
+  forPlatform(`${nav}\n<h1 class="page-title" tabindex="-1">Guide</h1>\n<div class="guide"><div class="guide-slot">${fresh ? firstHtml() : ''}</div>${tocHtml()}${setupHtml(copied)}${GUIDE_SECTIONS.map((s) => sectionHtml(s, copied, command)).join('')}</div>`, mac)

@@ -16,8 +16,8 @@ export interface DragEnv {
 }
 
 export interface DragHandlers {
-  /** Called when a drag begins. */
-  start(): void
+  /** Called when a drag begins, with where the pointer took hold. */
+  start(clientY: number): void
   /** Called on every move while dragging. */
   move(clientY: number): void
   /** Called once when the drag ends. `cancelled` is true for Escape: put the divider back. */
@@ -43,7 +43,7 @@ export function attachDividerDrag(el: DragTarget, env: DragEnv, on: DragHandlers
     pointer = event.pointerId
     el.setPointerCapture(event.pointerId)
     el.classList.add('is-dragging')
-    on.start()
+    on.start(event.clientY)
   })
   el.addEventListener('pointermove', (event: PointerEvent) => {
     if (pointer === event.pointerId) on.move(event.clientY)

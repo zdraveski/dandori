@@ -31,8 +31,9 @@ async function settled(path: string, done: (text: string) => boolean): Promise<s
     await new Promise((resolve) => setTimeout(resolve, 250))
   }
 }
+workerModule.filesDebounce.ms = 20
 /** Past the write debounce. */
-const pastDebounce = (): Promise<unknown> => new Promise((resolve) => setTimeout(resolve, 600))
+const pastDebounce = (): Promise<unknown> => new Promise((resolve) => setTimeout(resolve, 100))
 
 let worker: TestWorker | undefined
 let dir: string | undefined

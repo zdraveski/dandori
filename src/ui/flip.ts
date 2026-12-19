@@ -230,9 +230,38 @@ export function play(before: Shot | null, root: HTMLElement | null, selector: st
   }
 }
 
+/**
+ * Brings `el` in once, after the click or change that drew it; with reduced motion it only fades. Run from script, as the list
+ * and a note are redrawn with new elements, where a CSS animation would play again each time. `at` carries one on.
+ */
+export function arrive(el: Element | null | undefined, from = 'translateY(6px)', ms?: number, at = 0): Animation | undefined {
+  if (!el) return
+  const t = tokens()
+  const a = el.animate([{ opacity: 0, transform: calm() ? 'none' : from }, { opacity: 1, transform: 'none' }], { duration: ms ?? t.d2, easing: t.out })
+  if (at) a.currentTime = at
+  return a
+}
+
+/** Sends off an element a redraw has already taken out: from where it stood (`box`), back the way `arrive` brought it. */
+export function depart(el: HTMLElement, box: DOMRect): void {
+  if (!box.height) return
+  const t = tokens()
+  el.inert = true
+  el.setAttribute('aria-hidden', 'true')
+  Object.assign(el.style, { position: 'fixed', boxSizing: 'border-box', left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px`, margin: '0', pointerEvents: 'none' })
+  document.body.append(el)
+  const out = el.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: calm() ? 'none' : 'translateY(6px)' }], { duration: t.d2, easing: t.in, fill: 'forwards' })
+  out.finished.then(
+    () => el.remove(),
+    () => el.remove()
+  )
+}
+
 /** Fades out a copy of `el` where it stands, then removes it; call it just before `el` hides. A copy takes no space, focus or clicks. */
 export function exitGhost(el: HTMLElement | null, frames: Keyframe[], ms?: number): void {
-  if (!el || el.hidden || !el.offsetParent || calm()) return
+  if (!el || el.hidden || !el.getClientRects().length || calm()) return
+  // A fixed element (the board's error) has no offset parent: its copy is fixed too, and keeps the stylesheet's layer.
+  const fixed = !el.offsetParent
   const t = tokens()
   const copy = el.cloneNode(true) as HTMLElement
   for (const node of [copy, ...copy.querySelectorAll<HTMLElement>('*')]) {
@@ -244,14 +273,14 @@ export function exitGhost(el: HTMLElement | null, frames: Keyframe[], ms?: numbe
   copy.setAttribute('aria-hidden', 'true')
   copy.style.animation = 'none'
   Object.assign(copy.style, {
-    position: 'absolute',
+    position: fixed ? 'fixed' : 'absolute',
     left: `${el.offsetLeft}px`,
     top: `${el.offsetTop}px`,
     width: `${el.offsetWidth}px`,
     height: `${el.offsetHeight}px`,
     margin: '0',
     pointerEvents: 'none',
-    zIndex: '4'
+    zIndex: fixed ? '' : '4'
   })
   el.after(copy)
   const out = copy.animate(frames, { duration: ms ?? t.d2, easing: t.in, fill: 'forwards' })

@@ -2,7 +2,7 @@
 // now (todos.amend). The CLI used to read the to-do and write its notes or whole wait back, so an edit made in the
 // panel in between was lost.
 import { BLOCK, splitHead, WAIT } from '../bin/next.mjs'
-import type { Todo, Wait } from './model'
+import { checklistItems, toggleChecklistItem, type Todo, type Wait } from './model'
 
 /** The old first line of the notes that each part of a wait replaces. */
 const HEAD_OF: Record<string, string> = { for: WAIT, by: BLOCK }
@@ -28,16 +28,24 @@ export function mergeWait(typed: Wait | null, base: Wait, current: Wait | undefi
 
 /**
  * The fields of a `todos.update` for what was asked, or a string naming what is wrong. `append` adds an entry to the
- * notes; `status` can only move to review; `wait` sets the parts it names and clears those sent as null.
+ * notes; `status` can only move to review; `wait` sets the parts it names and clears those sent as null; `check`
+ * ticks the checklist item of that number (from 1) in the description, and never unticks one; with `text`, only while that
+ * item still reads so.
  */
 export function amendPatch(todo: Todo, input: unknown): Record<string, unknown> | string {
-  const { append, status, wait } = input as Record<string, unknown>
+  const { append, status, wait, check, text } = input as Record<string, unknown>
   if (append !== undefined && (typeof append !== 'string' || !append.trim())) return 'append must be a non-empty string'
   if (status !== undefined && status !== 'review') return 'status must be "review"'
   if (wait !== undefined && (typeof wait !== 'object' || wait === null || Array.isArray(wait))) {
     return 'wait must be { for?, by?, until? }, null clearing a part'
   }
+  const items = check === undefined ? [] : checklistItems(todo.description)
+  const item = typeof check === 'number' ? items[check - 1] : undefined
+  if (check !== undefined && !item) return `no checklist item ${String(check)}: ${todo.ref} has ${items.length}`
+  // The number was picked from an earlier read: an item added or removed above since would move another one there.
+  if (item && text !== undefined && item.text !== text) return `checklist item ${String(check)} of ${todo.ref} changed: list it again`
   const patch: Record<string, unknown> = {}
+  if (item && !item.done) patch.description = toggleChecklistItem(todo.description, item.at)
   let notes = todo.notes
   if (wait) {
     const merged: Record<string, unknown> = { ...todo.wait, ...wait }

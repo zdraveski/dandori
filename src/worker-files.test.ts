@@ -30,6 +30,8 @@ async function until(done: () => Promise<boolean> | boolean, why: string): Promi
 let worker: TestWorker | undefined
 
 let dir: string | undefined
+workerModule.filesDebounce.ms = 20
+
 afterEach(async () => {
   await worker?.deactivate()
   if (dir) await rm(dir, { recursive: true, force: true })
@@ -483,7 +485,8 @@ test('a moved to-do leaves its edited file: Refresh neither moves it back nor re
 
   await host.request('todos.update', { id: one.id, project: 'web' })
   await host.request('todos.add', { text: 'Signal +web' })
-  await settledFiles(folder, ['WEB-1.md', 'WEB-3.md', 'WEB-4.md'])
+  // WEB-1.md is taken by the edited file, so the new to-do's file shows that the write pass has run.
+  assert.deepEqual(await settledFiles(folder, ['WEB-1.md', 'WEB-3.md', 'WEB-5.md']), ['WEB-1.md', 'WEB-3.md', 'WEB-5.md'])
   assert.equal(await readFile(`${folder}/WEB-1.md`, 'utf8'), edited, 'not written over')
   const read = (await host.request('todos.refresh')) as RefreshSummary
   assert.deepEqual([read.updated, read.kept], [1, undefined])
@@ -607,7 +610,8 @@ test('the folder status lists an edited file a moved-back to-do has not been wri
   await settledFiles(folder, ['WEB-1.md', 'WEB-3.md'])
   await host.request('todos.update', { id: one.id, project: 'web' })
   await host.request('todos.add', { text: 'Signal +web' })
-  await settledFiles(folder, ['WEB-1.md', 'WEB-3.md', 'WEB-4.md'])
+  // WEB-1.md is taken by the edited file, so the new to-do's file shows that the write pass has run.
+  assert.deepEqual(await settledFiles(folder, ['WEB-1.md', 'WEB-3.md', 'WEB-5.md']), ['WEB-1.md', 'WEB-3.md', 'WEB-5.md'])
   const unread = async (): Promise<string[] | undefined> => ((await host.request('projects.list')) as ProjectInfo[]).find((p) => p.name === 'web')!.sync?.unread
   let got = await unread()
   for (let i = 0; i < 100 && !got; i++, got = await unread()) await new Promise((r) => setTimeout(r, 50))
@@ -709,7 +713,8 @@ test('an older file read at connect has its text saved, then matches its to-do',
   // The next edit is written, not refused as a change in the file.
   await host.request('todos.update', { id: one.id, priority: 'high' })
   await host.request('todos.refresh')
-  assert.equal(await unreadOf(host), undefined)
+  // Read once: `unreadOf` would wait 5 s for an entry that must not come.
+  assert.equal(((await host.request('projects.list')) as ProjectInfo[]).find((p) => p.name === 'web')!.sync?.unread, undefined)
   assert.match(await readFile(`${folder}/WEB-1.md`, 'utf8'), /priority: high/)
 })
 

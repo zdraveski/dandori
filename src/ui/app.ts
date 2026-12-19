@@ -248,7 +248,7 @@ import { readEach, together } from './startup'
 import { startLiveTools } from './livetools'
 import { controlsOf, needsRead, NO_READING, parseSince, WORKING_LONG_MS, workingFor, type WorkingReading } from './working'
 import { enteredRows, freedIds, keepEntering, waitingIds, type Entering } from './motion'
-import { barShot, calm, dotStates, exitGhost, growBar, measure, play, popChangedDots, tokens, type KeyOf, type PlayOptions, type Shot } from './flip'
+import { arrive, barShot, calm, depart, dotStates, exitGhost, growBar, measure, play, popChangedDots, tokens, type KeyOf, type PlayOptions, type Shot } from './flip'
 import { startSwipe, swipeArmed, swipeDirection, swipeProgress, swipeWheel, type Direction } from './swipe'
 
 /** Links in typed text, and the first word that is not one. */
@@ -1152,7 +1152,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       // A list change from elsewhere redraws the rows: the one being selected keeps the focus.
       const focusedPick = document.activeElement?.closest<HTMLElement>('#list [data-action="pick"]')?.dataset.id
       // The offers bar arrives late: after the rows, and stuck to the list's foot, so it moves none of them.
+      // The offers line arrives when it is new to a list already on show, not with the first drawing.
+      const unoffered = list.childElementCount > 0 && !list.querySelector('.offers')
       paintHeld(list, (l) => problemsBarHtml(scopedProblems(scope), problemsShown) + listHtml(inScope, ui.filter, query, narrow(), colors, showProject, l, marks, ui.subs === 'parent', todos, offer, undefined, menu, limits, picked, chips()) + offersBarHtml(offers, offersBusy))
+      if (unoffered) arrive(list.querySelector('.offers'))
       if (focusedPick && picked && document.activeElement === document.body) focusPick(focusedPick)
       drawPicks()
       const footer = asBoard ? '' : footHtml({ done: inScope.filter((t) => t.status === 'done').length, clearing: confirmingClear, none: scope === 'none' ? inScope.length : 0, confirmingNone: confirmingDeleteAll })
@@ -1370,7 +1373,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       if (!fresh && typing && document.activeElement === typing) return
       const html =
         kind === 'guide'
-          ? guideHtml(nav, copied?.what === 'brief' ? copied.result : null, cliEnabled ? cliCommand : null, todos.length === 0)
+          ? guideHtml(nav, copied?.what === 'brief' ? copied.result : null, cliEnabled ? cliCommand : null, todos.length === 0, isMac)
           : kind === 'report'
             ? reportHtml({ ...reportView((reportDrawn = Date.now())), copied: copied?.what === 'report' ? copied.result : null }, nav)
             : kind === 'connect'
@@ -2030,8 +2033,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   function dismissOffers(): void {
     const repos = offers.map((o) => o.repo)
     if (offersBusy || repos.length === 0) return
+    const bar = list?.querySelector<HTMLElement>('.offers')
+    const box = bar?.getBoundingClientRect()
     offers = []
     render()
+    if (bar && box && !bar.isConnected) depart(bar, box)
     addInput.focus()
     run(Promise.all(repos.map((repo) => orca.plugin.request('folders.dismissOffer', { repo }))), loadOffers)
   }
@@ -2169,6 +2175,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   function toggleRestore(): void {
     dataView = { ...dataView, open: !dataView.open }
     render()
+    if (dataView.open) arrive(detailsView.querySelector('.setting-restore'))
     if (!dataView.open || dataView.path) return
     orca.plugin.request('data.exports').then(
       (result) => {
@@ -2648,7 +2655,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   function paintError(html: string | null): void {
     const toggles = errorBar.hidden !== (html === null)
     const blocks = toggles ? measure(app, BLOCKS, blockKey) : null
-    if (html === null && !errorBar.hidden) exitGhost(errorBar, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-4px)' }])
+    // It leaves the way it came: up in the panel, down on the board.
+    if (html === null && !errorBar.hidden) exitGhost(errorBar, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateY(${mode === 'board' ? 6 : -4}px)` }])
     errorBar.innerHTML = html ?? ''
     errorBar.hidden = html === null
     play(blocks, app, BLOCKS, blockKey)
@@ -2789,6 +2797,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       if (!leaving.delete(id)) return
       render()
       const back = itemOf(id)
+      // The last row has folded away: what stands in its place arrives.
+      if (fadeIn && item && !back) arrive(list?.querySelector('.empty'), undefined, tokens().d3)
       if (fadeIn && back && !reducedMotion.matches) back.animate([{ opacity: 0 }, { opacity: 1 }], { duration: tokens().d2, easing: tokens().out })
       if (hadFocus && nextId) itemOf(nextId)?.querySelector<HTMLElement>('.status-icon')?.focus()
     }
@@ -2892,7 +2902,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     },
     () => {
       if (undoBar.contains(document.activeElement)) addInput.focus()
-      undoBar.hidden = true
+      hideUndo()
       // Not left behind for a screen reader to find once there is no Undo.
       announcer.unsay('Undo is available.')
     },
@@ -2909,6 +2919,24 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   const undoText = undoBar.querySelector<HTMLElement>('.notes-undo-text')
   /** What Undo says once it has undone the held action. */
   let undone = 'Delete undone.'
+
+  /** The to-do toast sinks and fades as it goes, as the notes one does. It is fixed, which `exitGhost` cannot place. */
+  function hideUndo(): void {
+    if (undoBar.hidden) return
+    if (!calm()) {
+      const t = tokens()
+      const copy = ghost(undoBar)
+      const out = copy.animate(
+        [
+          { opacity: 1, transform: 'none' },
+          { opacity: 0, transform: 'translateY(8px) scale(0.98)' }
+        ],
+        { duration: t.d2, easing: t.in, fill: 'forwards' }
+      )
+      out.finished.then(() => copy.remove(), () => copy.remove())
+    }
+    undoBar.hidden = true
+  }
 
   function deleteTodo(todo: Todo, byKey: boolean): void {
     release(todo.id)
@@ -2956,7 +2984,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (!deletion.ticked(id)) return
     deletion.undo()
     release(id)
-    undoBar.hidden = true
+    hideUndo()
     announcer.unsay('Undo is available.')
   }
 
@@ -2966,7 +2994,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const tick = held !== null && deletion.ticked(held)
     const id = deletion.undo()
     if (id === null) return
-    undoBar.hidden = true
+    hideUndo()
     const refocus = byKey || (onBox && !!itemOf(id)?.contains(document.activeElement))
     if (tick) release(id)
     await loadTodos()
@@ -4100,6 +4128,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         keepFocus(target, () => {
           agentsOpen = !agentsOpen
           render()
+          if (agentsOpen) arrive(detailsView.querySelector('.agent-picks'))
         })
         break
       case 'toggle-agent': {
@@ -4719,7 +4748,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         if (current?.ref) void copyText(current.ref).then((ok) => flashCopied('ref', ok))
         break
       case 'copy-brief':
-        void copyText(agentBrief(cliEnabled ? cliCommand : null)).then((ok) => flashCopied('brief', ok))
+        void copyText(agentBrief(cliEnabled ? cliCommand : null)).then((ok) => {
+          flashCopied('brief', ok)
+          announce(ok ? 'Instructions copied' : 'Could not copy the instructions.')
+        })
         break
       case 'copy-markdown':
         if (current) void copyText(todoMarkdown(current, todos)).then((ok) => say(ok ? 'Copied as Markdown' : 'Could not copy the to-do.', !ok))

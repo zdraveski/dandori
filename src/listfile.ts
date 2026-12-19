@@ -196,6 +196,10 @@ function readWords(
   return { ref, title: title.join(' '), priority, tags, links, extra: extra.join('\n'), parent, done, created, override, warnings }
 }
 
+/** Whether `title`, written in the line of item `ref`, is read back as that title, with no word of it taken as a field. */
+export const keepsTitle = (ref: string, title: string): boolean =>
+  readWords(`${ref || 'A-1'} ${title}`).title === (title.match(WORD) ?? []).join(' ')
+
 /** An item and its raw lines; `implicit`: its status comes from its section (no `[x]`, no `@status`). */
 type Node = { item: ListItem; lines: string[]; implicit: boolean; valid: boolean }
 /** A top-level item, then its sub-issues and the other indented lines among them. */

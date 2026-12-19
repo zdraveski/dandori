@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
-import { parseQuickAdd } from '../src/model.ts'
+import { checklistItems, parseQuickAdd } from '../src/model.ts'
 import { nextId } from '../src/repeat.ts'
 import { amendPatch } from '../src/amend.ts'
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -49,6 +49,7 @@ function fakeList(todos, { claim = true } = {}) {
       const parent = todos.find((p) => p.id === t.parentId)
       return {
         ...t,
+        checklist: checklistItems(t.description),
         parent: parent ? { id: parent.id, ref: parent.ref, title: parent.title } : null,
         children: todos.filter((c) => c.parentId === t.id).map((c) => ({ id: c.id, ref: c.ref, title: c.title, status: c.status }))
       }
@@ -937,5 +938,78 @@ test('a garbled answer is a plain message and exit 2, not a stack trace', async 
     await worker
     assert.equal(code, 2)
     assert.match(err.join('\n'), /^dandori: .*could not be read.*may have been applied$/)
+  }
+})
+
+/** Two projects and one to-do in none; a sub-issue without its own project is in its parent's. */
+function twoProjects() {
+  const p = T('WEB-1', 'Site', 'doing', { project: 'Web' })
+  return fakeList([
+    p,
+    T('WEB-2', 'Footer', 'ready', { parentId: p.id }),
+    T('WEB-3', 'Old header', 'done', { project: 'Web' }),
+    T('API-1', 'Keys', 'ready', { project: 'Back end' }),
+    T('GEN-1', 'Lunch', 'ready')
+  ])
+}
+const refs = (out) => out.split('\n').filter(Boolean).map((line) => line.split(' ')[0])
+
+test('list +PROJECT shows that project only, its sub-issues with it, case aside', async () => {
+  assert.deepEqual(refs((await dandori(['list', '+web'], twoProjects())).out), ['WEB-1', 'WEB-2'])
+  assert.deepEqual(refs((await dandori(['list', '--all', '+WEB'], twoProjects())).out), ['WEB-1', 'WEB-2', 'WEB-3'])
+  assert.deepEqual(refs((await dandori(['list', '+Back end'], twoProjects())).out), ['API-1'])
+})
+
+test('list +PROJECT refuses a project no to-do is in, naming the ones there are; only one is taken', async () => {
+  const none = await dandori(['list', '+Wbe'], twoProjects())
+  assert.equal(none.code, 1)
+  assert.match(none.err, /no project Wbe \(projects: Back end, Web\)/)
+  assert.equal((await dandori(['list', '+web', '+Back end'], twoProjects())).code, 1)
+})
+
+test('rename changes the title and nothing else, on one line', async () => {
+  const list = twoProjects()
+  const r = await dandori(['rename', 'WEB-2', '  Footer\nlinks '], list)
+  assert.equal(r.code, 0)
+  assert.match(r.out, /^WEB-2 ready - Footer links \(\^WEB-1\)/)
+  assert.deepEqual(writes(list), [['todos.update', { id: 'id-WEB-2', title: 'Footer links' }]])
+})
+
+test('rename refuses an empty title', async () => {
+  const list = twoProjects()
+  assert.equal((await dandori(['rename', 'WEB-2', '  '], list)).code, 1)
+  assert.deepEqual(writes(list), [])
+})
+
+const boxes = '- [x] one\n\n```\n- [ ] in code\n```\n\n- [ ] two\n- [ ] three'
+const boxed = () => fakeList([T('AR-1', 'Ship', 'doing', { description: boxes }), T('AR-2', 'Plain', 'ready')])
+
+test('checklist numbers the items as they render; a box in fenced code is none', async () => {
+  const r = await dandori(['checklist', 'AR-1'], boxed())
+  assert.equal(r.out, '1. [x] one\n2. [ ] two\n3. [ ] three\n')
+  assert.equal((await dandori(['checklist', 'AR-2'], boxed())).out, 'AR-2 has no checklist.\n')
+})
+
+test('check ticks the numbered item only, and says which', async () => {
+  const list = boxed()
+  const r = await dandori(['check', 'AR-1', '2'], list)
+  assert.equal(r.code, 0)
+  assert.equal(r.out, 'Checked 2 on AR-1: two\n')
+  assert.equal(list.todos[0].description, boxes.replace('- [ ] two', '- [x] two'))
+})
+
+test('check of a checked item writes nothing; it never unchecks', async () => {
+  const list = boxed()
+  const r = await dandori(['check', 'AR-1', '1'], list)
+  assert.equal(r.code, 0)
+  assert.equal(r.out, 'Item 1 on AR-1 is checked already: one\n')
+  assert.deepEqual(writes(list), [])
+})
+
+test('check refuses a number with no item', async () => {
+  for (const n of ['0', '4', '1.5', 'two']) {
+    const list = boxed()
+    assert.equal((await dandori(['check', 'AR-1', n], list)).code, 1, n)
+    assert.deepEqual(writes(list), [], n)
   }
 })

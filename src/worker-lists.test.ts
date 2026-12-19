@@ -238,3 +238,13 @@ test('fleshing a to-do of a list file adds checklist lines that stay its checkli
     await rm(home, { recursive: true, force: true })
   }
 })
+
+test('the agent CLI cannot rename a list to-do into new fields', async () => {
+  const { folder } = await connected({ 'todo-list.md': ADDRESSED })
+  const plant = await byRef('GEN-10')
+  const asCli = (title: string): Promise<unknown> => worker!.request('todos.update', { id: plant.id, title }, { panel: 'orca-cli' })
+  await assert.rejects(asCli('Water the plants !high'), /list file/)
+  assert.equal((await byRef('GEN-10')).title, 'Water the plants')
+  await asCli('Water the ferns')
+  assert.ok((await settledText(`${folder}/todo-list.md`, (t) => t.includes('ferns'))).includes('- [ ] GEN-10 Water the ferns'))
+})

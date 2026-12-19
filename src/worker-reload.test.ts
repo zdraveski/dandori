@@ -22,6 +22,9 @@ dandori: list
 
 let worker: TestWorker | undefined
 let dir: string | undefined
+workerModule.filesDebounce.ms = 20
+workerModule.folderPoll.ms = 100
+
 afterEach(async () => {
   await worker?.deactivate()
   worker = undefined

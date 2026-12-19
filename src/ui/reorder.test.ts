@@ -41,9 +41,9 @@ for (const page of ['panel', 'board']) {
 
 test('the Guide lists Alt+Up and Alt+Down', () => {
   const keys = GUIDE_SECTIONS.find((s) => s.id === 'keys')?.keys ?? []
-  const move = keys.find((k) => k.keys.includes('Alt+↑'))
+  const move = keys.find((k) => k.keys.includes('⌥↑'))
   assert.ok(move, 'no Alt+↑ line')
-  assert.ok(move?.keys.includes('Alt+↓'))
+  assert.ok(move?.keys.includes('⌥↓'))
   assert.match(move?.text ?? '', /up or down one place/)
 })
 

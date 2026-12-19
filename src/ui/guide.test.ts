@@ -15,6 +15,48 @@ test('a topic list at the top names every section, and each section leads back t
   assert.ok(html.indexOf('guide-toc') < html.indexOf('id="g-basics"'))
 })
 
+test('the keys read Ctrl where there is no Cmd key, and ⌘ on a Mac', () => {
+  const other = guideHtml('', null, null, false, false)
+  assert.ok(!/[⌘⇧]/.test(other))
+  for (const key of ['Ctrl+A', 'Ctrl+[', 'Ctrl+Shift+X', 'Ctrl+Shift+P']) assert.ok(other.includes(`<kbd>${key}</kbd>`), key)
+  assert.ok(other.includes('Orca uses Ctrl+B for its left sidebar'))
+  const mac = guideHtml('', null)
+  assert.ok(mac.includes('<kbd>⌘⇧X</kbd>') && !mac.includes('Ctrl+Shift+X'))
+})
+
+test('Alt reads ⌥ on a Mac, and each platform sees only its own keys', () => {
+  const other = guideHtml('', null, null, false, false)
+  const mac = guideHtml('', null)
+  assert.ok(!other.includes('⌥') && !/on a Mac|Cmd/.test(other))
+  assert.ok(other.includes('<kbd>Alt+↑</kbd>') && other.includes('Ctrl+click'))
+  assert.ok(mac.includes('<kbd>⌥↑</kbd>') && mac.includes('⌘click') && !mac.includes('Ctrl/Cmd'))
+})
+
+test('the Guide names what a to-do can do since 1.0', () => {
+  const basics = GUIDE_SECTIONS.find((s) => s.id === 'basics')!.items.join(' ')
+  for (const part of ['Right-click', 'Duplicate', 'Copy as Markdown', 'Needs you', '@codex', 'previous or next']) assert.ok(basics.includes(part) || GUIDE_SECTIONS.find((s) => s.id === 'quick-add')!.items.join(' ').includes(part), part)
+  assert.ok(guideHtml('', null).includes('<kbd>Shift+F10</kbd>'))
+  const agents = GUIDE_SECTIONS.find((s) => s.id === 'agents')!.items.join(' ')
+  assert.match(agents, /newest report/i)
+  assert.match(agents, /rename and tick to-dos and their checklist items/)
+})
+
+test('the header icons in the text are named for a screen reader', () => {
+  const icons = [...guideHtml('', null).matchAll(/<span class="guide-icon"([^>]*)>/g)].map((m) => m[1])
+  assert.ok(icons.length >= 2)
+  for (const attrs of icons) assert.match(attrs, / role="img" aria-label="(Board view|Open large)"/)
+})
+
+test('a name and its text, and two keys, do not read as one word', () => {
+  const html = guideHtml('', null)
+  assert.ok(!/<\/strong><span>|<\/kbd><kbd>|<\/span><span>/.test(html))
+})
+
+test('copying the instructions is said aloud', async () => {
+  const app = await readFile('src/ui/app.ts', 'utf8')
+  assert.match(app, /case 'copy-brief':[\s\S]{0,260}announce\(/)
+})
+
 test('the agent instructions name every file name Dandori never reads as a to-do', () => {
   const names = /`README`[^.]*?files/.exec(AGENT_BRIEF)?.[0] ?? ''
   for (const name of ['README', 'INDEX', 'CHANGELOG', 'LICENSE', 'CONTRIBUTING', 'AGENTS', 'CLAUDE']) {

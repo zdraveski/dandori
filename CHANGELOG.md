@@ -10,6 +10,7 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| [1.1.0](#110---2026-12-19) | 2026-12-19 | ⌨️ Agent CLI lists one project, renames and ticks checklist items, 📖 fuller Guide, 💅 calmer motion |
 | [1.0.0](#100---2026-12-19) | 2026-12-19 | 🎉 Right-click menu on every to-do, 📬 Needs you tab, 🤖 agent reports up top, 📝 notes to agents |
 | [0.14.0](#0140---2026-12-18) | 2026-12-18 | 🤖 Pick which agents show, 📝 formatting toolbar, 🧭 clearer narrow panel |
 | [0.13.1](#0131---2026-12-18) | 2026-12-18 | 🐛 No lost edits, safer repo config, ⌨️ `/` searches notes |
@@ -35,6 +36,21 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 | [0.1.0](#010---2026-12-03) | 2026-12-03 | 🎉 First version |
 
 ## [Unreleased]
+
+## [1.1.0] - 2026-12-19
+
+### ✨ New
+
+- 🤖 **Agent CLI**: `list +Project` shows one project, `rename` changes a title, `checklist` and `check` list and tick a to-do's checklist items.
+
+### 💅 Improved
+
+- 📝 The **Guide** covers the right-click menu, the **Needs you** tab, `@agent` search and stepping between to-dos, and names each platform's own keys.
+- 🐛 With a screen reader, the **Guide** names its header icons and says when the instructions are copied.
+- 🧭 Buttons and rows answer a press, and the delete **Undo** bar and board errors leave the way they came.
+- 🧭 **All clear**, the folder offer, folding sections and a note's **Send** list now move instead of jumping; reduced motion turns movement into fades.
+- 📝 Dragging the notes divider no longer makes it jump.
+- 🧭 With your system's higher contrast setting on, text and borders are stronger.
 
 ## [1.0.0] - 2026-12-19
 

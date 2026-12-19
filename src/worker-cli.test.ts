@@ -132,6 +132,53 @@ test('todos.amend changes the notes and the wait as they are now', async () => {
   assert.equal(cleared.wait, undefined)
 })
 
+test('todos.get lists the checklist and todos.amend ticks one item of it', async () => {
+  await mount({ ...ON, 'reports.enabled': true })
+  await ready()
+  const todo = (await ask('todos.add', { text: 'Ship' })).result as Todo
+  assert.equal(((await ask('todos.update', { id: todo.id, title: 'Ship\n- [ ] it' })).result as Todo).title, 'Ship - [ ] it')
+  await worker!.request('todos.update', { id: todo.id, description: '- [ ] one\n- [ ] two' })
+  const got = (await ask('todos.get', { ref: todo.ref })).result as { checklist: unknown }
+  assert.deepEqual(got.checklist, [{ done: false, text: 'one', at: 0 }, { done: false, text: 'two', at: 1 }])
+  const after = (await ask('todos.amend', { id: todo.id, check: 2 })).result as Todo
+  assert.equal(after.description, '- [ ] one\n- [x] two')
+  assert.equal((await ask('todos.amend', { id: todo.id, check: 3 })).code, 'invalid_params')
+})
+
+test('todos.amend refuses a tick while Agents check off items is off', async () => {
+  await mount({ ...ON, 'reports.enabled': true, 'reports.tick': false })
+  await ready()
+  const todo = (await ask('todos.add', { text: 'Ship' })).result as Todo
+  await worker!.request('todos.update', { id: todo.id, description: '- [ ] one' })
+  const no = await ask('todos.amend', { id: todo.id, check: 1 })
+  assert.deepEqual([no.ok, no.code], [false, 'invalid_params'])
+  assert.match(no.message!, /Agents check off items/)
+  assert.equal((await listed())[0].description, '- [ ] one')
+})
+
+test('todos.amend refuses a tick while Agent reports are off, as Settings shows', async () => {
+  await mount()
+  await ready()
+  const todo = (await ask('todos.add', { text: 'Ship' })).result as Todo
+  await worker!.request('todos.update', { id: todo.id, description: '- [ ] one' })
+  const no = await ask('todos.amend', { id: todo.id, check: 1 })
+  assert.deepEqual([no.ok, no.code], [false, 'invalid_params'])
+  assert.match(no.message!, /Agent reports/)
+  assert.equal((await listed())[0].description, '- [ ] one')
+})
+
+test('todos.amend refuses a tick when the item of that number is no longer the one read', async () => {
+  await mount({ ...ON, 'reports.enabled': true })
+  await ready()
+  const todo = (await ask('todos.add', { text: 'Ship' })).result as Todo
+  await worker!.request('todos.update', { id: todo.id, description: '- [ ] new\n- [ ] one' })
+  const no = await ask('todos.amend', { id: todo.id, check: 1, text: 'one' })
+  assert.deepEqual([no.ok, no.code], [false, 'invalid_params'])
+  assert.match(no.message!, /changed/)
+  assert.equal((await listed())[0].description, '- [ ] new\n- [ ] one')
+  assert.equal((await ask('todos.amend', { id: todo.id, check: 2, text: 'one' })).ok, true)
+})
+
 test('todos.amend: a blocker since done refuses blocking on it again, not the other changes', async () => {
   await mount()
   await ready()
@@ -154,7 +201,6 @@ test('only the six requests, and only the fields the CLI sends', async () => {
   }
   const refused: [string, unknown][] = [
     ['todos.update', { id: todo.id, codeFolder: '/etc' }],
-    ['todos.update', { id: todo.id, title: 'x' }],
     ['todos.update', { id: todo.id, description: 'x' }],
     ['todos.update', { id: todo.id, project: 'x' }],
     ['todos.update', { id: todo.id, parent: null }],

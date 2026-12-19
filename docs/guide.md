@@ -121,7 +121,7 @@ A linked to-do's details also have **Show or hide checks**: it shows the newest 
 
 ## CLI
 
-`bin/dandori.mjs` reads and changes the list from a terminal (it needs Node): `list`, `get`, `next`, `claim`, `done`, `add`, `due`, `repeat`, `note`, `needs`, `wait`, `unwait`, `block`, `unblock` and `status`; `help` prints the usage. Outside Windows it runs the `orca` on your PATH; set `DANDORI_ORCA` to the `orca` CLI's path if it is elsewhere.
+`bin/dandori.mjs` reads and changes the list from a terminal (it needs Node): `list`, `get`, `next`, `claim`, `done`, `add`, `rename`, `checklist`, `check`, `due`, `repeat`, `note`, `needs`, `wait`, `unwait`, `block`, `unblock` and `status`; `help` prints the usage. `list +NAME` shows one project. `checklist REF` numbers a to-do's checklist items and `check REF N` ticks one (never unticks; refused unless **Agent reports** and **Agents check off items** are on). Outside Windows it runs the `orca` on your PATH; set `DANDORI_ORCA` to the `orca` CLI's path if it is elsewhere.
 
 For an installed Dandori, turn on **Agent CLI** in Settings (off by default). Settings then shows the command to run, with this install's full path:
 
