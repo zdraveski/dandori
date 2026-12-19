@@ -73,3 +73,8 @@ test('an offer names the linked project, else an unlinked one named like the rep
   const offers = decideOffers([{ ...repo('web', 'todos'), project: 'Site' }], [project('Site', 'other')], [])
   assert.equal(offers[0].project, 'Site 2')
 })
+
+test('two repos that declare one project name are offered as two projects', () => {
+  const offers = decideOffers([{ ...repo('a', 'todos'), project: 'Shop' }, { ...repo('b', 'todos'), project: 'Shop' }], [], [])
+  assert.deepEqual(offers.map((o) => o.project), ['Shop', 'Shop 2'])
+})

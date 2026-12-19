@@ -21,6 +21,11 @@ test('queue: folds like the other sections, asked only when it shows', () => {
   assert.match(queueHtml(busy, []), /aria-expanded="true"/)
 })
 
+test('queue: Pause and Start carry their marks', () => {
+  assert.match(queueHtml({ ...busy, on: true }, []), /data-action="queue-pause"><svg [^>]*>.*?<\/svg>Pause<\/button>/)
+  assert.match(queueHtml(busy, []), /data-action="queue-start"[^>]*><svg [^>]*>.*?<\/svg>Start<\/button>/)
+})
+
 test('queue: the paused reason wraps, and each Remove names its to-do', async () => {
   assert.match(queueHtml({ ...busy, why: 'Claude hit its usage limit' }, []), /class="queue-state is-paused"/)
   assert.ok(!queueHtml(busy, []).includes('is-paused'))

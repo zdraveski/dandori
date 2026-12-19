@@ -18,7 +18,7 @@ test('an open note has a Send button, with or without the other two', () => {
 
 test('Send is aria-disabled for an empty note, so a press does not close the editor', () => {
   assert.match(noteAgentHtml(makeNote({ body: ' ' }, 'n2', 1), null, send()), /send-menu"[^>]*aria-disabled="true"/)
-  assert.match(noteAgentHtml(note, null, send({ busy: true })), /send-menu"[^>]*aria-disabled="true"[^>]*>Sending…/)
+  assert.match(noteAgentHtml(note, null, send({ busy: true })), /send-menu"[^>]*aria-disabled="true"[^>]*><svg.*<\/svg>Sending…/)
 })
 
 test('the open list offers running agents and a new session with each ticked agent', () => {

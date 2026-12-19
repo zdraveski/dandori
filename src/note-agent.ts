@@ -56,14 +56,30 @@ export function withoutNoteIdea(all: NoteIdeas, noteId: string, gone: NoteIdea):
   return next
 }
 
+/** The last line of the block that starts at `at`: a fence, a table and front matter are not cut in two. */
+const blockEnd = (lines: readonly string[], at: number): number => {
+  const head = lines[at].trim()
+  const fence = /^(`{3,}|~{3,})/.exec(head)?.[1]
+  // Front matter has a `key:` right under its `---`; without one the line is a rule.
+  if (fence || (head === '---' && /^[A-Za-z_][\w.-]*\s*:/.test(lines[at + 1]?.trim() ?? ''))) {
+    const close = lines.findIndex((l, i) => i > at && (fence ? l.trim().startsWith(fence) : l.trim() === '---'))
+    // An open fence runs to the end; a `---` with no second one is only a rule.
+    return close >= 0 ? close : fence ? lines.length - 1 : at
+  }
+  let end = at
+  if (head.includes('|') && /^[\s|:-]*-[\s|:-]*$/.test(lines[at + 1] ?? '')) while (lines[end + 1]?.includes('|')) end++
+  return end
+}
+
 /** The note's text with the summary under its first line, as Add puts it in: that line is the title a note without a heading takes, so it stays. */
 export function withSummary(body: string, summary: string): string {
   const quote = `> **Summary:** ${summary}`
   const lines = body.split('\n')
   const first = lines.findIndex((l) => l.trim() !== '')
   if (first < 0) return quote
-  const rest = lines.slice(first + 1).join('\n').replace(/^\n+/, '')
-  return `${lines.slice(0, first + 1).join('\n')}\n\n${quote}${rest ? `\n\n${rest}` : ''}`
+  const end = blockEnd(lines, first)
+  const rest = lines.slice(end + 1).join('\n').replace(/^\n+/, '')
+  return `${lines.slice(0, end + 1).join('\n')}\n\n${quote}${rest ? `\n\n${rest}` : ''}`
 }
 
 /** What an agent asked to work on a note is told, with the line that adds one result. */

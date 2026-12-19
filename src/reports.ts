@@ -136,7 +136,7 @@ export function parseReports(text: string): Report[] {
     const ref = match[3].replace(UNSAFE, '')
     if (!ref) continue
     const said = (match[4] ?? '')
-      .replace(/^(['"])(.*)\1$/, '$2')
+      .replace(/^(['"])((?:(?!\1).)*)\1$/, '$2')
       .replace(UNSAFE, '')
       .trim()
       .slice(0, REPORT_TEXT_MAX)
@@ -343,10 +343,9 @@ function withTick(description: string, said: string): string {
 
 /**
  * `todo`'s description with the `desc` or `item` report added at its end; as it was when it says so already, or
- * null when there is no room for it. `listed`: a list file holds the to-do, where a box indented under 5 columns is a
- * sub-issue.
+ * null when there is no room for it.
  */
-function withFlesh(todo: Todo, kind: 'desc' | 'item', said: string, listed: boolean): string | null {
+function withFlesh(todo: Todo, kind: 'desc' | 'item', said: string): string | null {
   const { description, notes } = todo
   const text = asText(said)
   if (!text) return description
@@ -357,7 +356,7 @@ function withFlesh(todo: Todo, kind: 'desc' | 'item', said: string, listed: bool
     if ([...lines, ...notes.split(/\r?\n/)].some((l) => CHECK_LINE.test(l) && itemText(l) === wanted)) return description
     if (checklist(description).total >= CHECKS_MAX) return null
   } else if (lines.some((l) => l.trim() === text)) return description
-  const line = item ? `${listed ? '   ' : ''}- [ ] ${text}` : text
+  const line = item ? `- [ ] ${text}` : text
   const kept = description.trimEnd()
   // Items run on from a checklist; anything else is its own paragraph.
   const joint = item && CHECK_LINE.test(lines.filter((l) => l.trim()).pop() ?? '') ? '\n' : '\n\n'
@@ -367,7 +366,7 @@ function withFlesh(todo: Todo, kind: 'desc' | 'item', said: string, listed: bool
 
 /**
  * Applies the reports in order: done ticks the to-do done by its agent and adds the text as a note; stuck
- * moves an open to-do to review with a `Needs you:` line; step adds a sub-issue (see withStep); note adds a `Review:` line to the notes and nothing else, and one the notes have no room for comes back in `full`; desc and item add text and unchecked items to the description and nothing else; tick checks one item off (see withTick; see withFlesh; `from.listed`: the ids held in list files), and one with no room comes back in `dropped`. Applying the same report again changes nothing; with `leftover` (lines from a `.taken` a stopped run left), a stuck one whose line you already answered is skipped too.
+ * moves an open to-do to review with a `Needs you:` line; step adds a sub-issue (see withStep); note adds a `Review:` line to the notes and nothing else, and one the notes have no room for comes back in `full`; desc and item add text and unchecked items to the description and nothing else; tick checks one item off (see withTick, see withFlesh), and one with no room comes back in `dropped`. Applying the same report again changes nothing; with `leftover` (lines from a `.taken` a stopped run left), a stuck one whose line you already answered is skipped too.
  * `from.gate` (the Hold unfinished checklists setting, with ticks on) turns a done of a to-do with an unchecked checklist item into review with a `Needs you:` line naming them (done-gate.ts).
  * A held done's `Needs you:` line is not left out when the notes are full: once per held episode, agent lines and then the oldest text make room for it (withHeldNeed), and what went comes back in `trimmed` (see trimmedLog); the agent's own text with no room comes back in `dropped`. A stuck report never cuts the notes.
  * `from.moved` (RefState.moved) lets the address a to-do had before it changed project still find it.
@@ -380,7 +379,7 @@ export function applyReports(
   reports: readonly Report[],
   now: number,
   sent: ReadonlySet<string>,
-  from: { leftover?: boolean; moved?: Readonly<Record<string, string>>; takes?: readonly Report['kind'][]; listed?: ReadonlySet<string>; gate?: boolean } = {}
+  from: { leftover?: boolean; moved?: Readonly<Record<string, string>>; takes?: readonly Report['kind'][]; gate?: boolean } = {}
 ): { todos: Todo[]; changed: boolean; unknown: string[]; full: { ref: string; text: string }[]; refused: Report[]; dropped: Report[]; trimmed: { ref: string; text: string }[] } {
   const refused: Report[] = []
   const dropped: Report[] = []
@@ -418,7 +417,7 @@ export function applyReports(
       next = updated.todos
       changed = true
     } else if (report.kind === 'desc' || report.kind === 'item') {
-      const description = withFlesh(todo, report.kind, report.text, !!from.listed?.has(todo.id))
+      const description = withFlesh(todo, report.kind, report.text)
       if (description === null) dropped.push(report)
       if (description === null || description === todo.description) continue
       const updated = updateTodo(next, todo.id, { description }, now)

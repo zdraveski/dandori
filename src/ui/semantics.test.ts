@@ -73,7 +73,7 @@ test('a waiting card says it waits; the meta and foot lines are described, and o
   assert.match(rich, /data-id="w" tabindex="0" aria-labelledby="card-title-w card-status-w" aria-describedby="card-wait-w card-meta-w">/)
   assert.match(rich, /<div class="card-meta" id="card-meta-w">/)
   const foot = boardHtml([todo({ id: 'f', notes: '- [x] a\n- [ ] b' })], '', 'any', {})
-  assert.match(foot, /data-id="f" tabindex="0" aria-labelledby="card-title-f card-status-f" aria-describedby="card-foot-f">/)
+  assert.match(foot, /data-id="f" tabindex="0" aria-labelledby="card-title-f card-status-f" aria-describedby="card-next-f card-foot-f">/)
   assert.match(foot, /<div class="card-foot" id="card-foot-f">/)
 })
 

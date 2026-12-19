@@ -18,7 +18,7 @@ import { continueList, lineBox, lineEndOffset } from './markdown'
 import { applyFormat, formatBarHtml, formatKey, moveInBar, type Format } from './md-format'
 import { notesFold, notesHeadHtml, notesListHtml, notesToggleTitle, noteViewHtml, splitAria, undoHtml } from './notes-view'
 import { COPIED } from './view'
-import { arrive, exitGhost } from './flip'
+import { arrive, depart, exitGhost } from './flip'
 import {
   afterFailure,
   alertFocus,
@@ -122,6 +122,8 @@ export function startNotes(): NotesNav {
     title: HTMLInputElement
     /** The title field's text as last sent (or as it opened): a different one is a change to save. */
     sentTitle: string
+    /** The text as it opened or was last sent: an editor nobody typed in saves nothing over a newer one. */
+    sentText: string
     stats: HTMLElement
     limit: HTMLElement
     live: HTMLElement
@@ -351,6 +353,8 @@ export function startNotes(): NotesNav {
 
   /** Sending a note: the note whose list is open, the note being sent, and the running agents (null while loading). */
   let sendOpen: string | null = null
+  /** The note whose Send list the last draw showed. */
+  let sendDrawn: string | null = null
   let sending: string | null = null
   let running: RunningAgent[] | null = null
 
@@ -380,12 +384,17 @@ export function startNotes(): NotesNav {
     const held = sendFocus()
     const context = sendContext.get()
     const send = note && context ? { open: sendOpen === note.id, busy: sending === note.id, running, agents: context.agents, workspace: context.workspace } : null
+    // The Send list closing on the note it was drawn for: a copy leaves from where it stood.
+    const sendList = note && !send?.open && sendDrawn === note.id ? body.querySelector<HTMLElement>('.note-send') : null
+    const leaving = sendList && { copy: sendList.cloneNode(true) as HTMLElement, box: sendList.getBoundingClientRect() }
+    sendDrawn = note && send?.open ? note.id : null
     if (note) body.innerHTML = noteViewHtml(note, Date.now(), agentContext.get() ? { busy: asking?.id === note.id ? asking.action : null, ideas: ideas[note.id] ?? [] } : null, send)
     else {
       const list = visibleNotes()
       listed = list.length
       body.innerHTML = notesListHtml(list, last, Date.now(), query)
     }
+    if (leaving) depart(leaving.copy, leaving.box)
     restoreFocus(mark)
     if (held) body.querySelector<HTMLElement>(held)?.focus({ preventScroll: true })
   }
@@ -482,6 +491,7 @@ export function startNotes(): NotesNav {
     clearTimeout(editing.timer)
     const { id, area, title, sentTitle } = editing
     const text = area.value
+    if (text === editing.sentText && title.value === sentTitle && !drafts.get(id) && notes.some((n) => n.id === id)) return
     // A title set by hand goes with every save of the editor, so a new note made of a deleted one keeps it.
     const asked = title.value !== sentTitle || title.value !== '' ? title.value : undefined
     const plan = savePlan(notes.find((n) => n.id === id)?.body, text, drafts.get(id)?.text, title.value !== sentTitle)
@@ -491,6 +501,7 @@ export function startNotes(): NotesNav {
     }
     switch (plan) {
       case 'send':
+        editing.sentText = text
         send(id, text, true)
         break
       case 'gone':
@@ -683,7 +694,7 @@ export function startNotes(): NotesNav {
     const size = limitOf(area.value)
     limit.textContent = size.message
     live.textContent = size.message
-    editing = { id: note.id, area, title, sentTitle: title.value, stats, limit, live, level: size.level, prev: area.value }
+    editing = { id: note.id, area, title, sentTitle: title.value, sentText: area.value, stats, limit, live, level: size.level, prev: area.value }
     paintStats()
     fit(area)
     if (focus) area.focus({ preventScroll: true })
@@ -1007,8 +1018,9 @@ export function startNotes(): NotesNav {
         break
       }
       case 'edit': {
-        // Links, and selecting text, are not a click to edit.
-        if (!note || target.closest('a, button:not(.md-empty)') || window.getSelection()?.toString()) break
+        // Links, other buttons, and selecting text are not a click to edit; a button that says edit always is.
+        const button = target.closest('button[data-note-action="edit"]')
+        if (!note || (!button && (target.closest('a, button') || window.getSelection()?.toString()))) break
         const line = Number(target.closest<HTMLElement>('[data-line]')?.dataset.line)
         openEditor(note, Number.isInteger(line) ? line : null)
         break
@@ -1102,8 +1114,11 @@ export function startNotes(): NotesNav {
     } else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       const before = area.value.slice(0, area.selectionStart)
       const line = before.slice(before.lastIndexOf('\n') + 1)
-      const next = continueList(line)
+      let next = continueList(line)
       if (next === null) return
+      // Text after the caret: the item is not empty, so it gets a new line.
+      const tail = area.value.slice(area.selectionEnd).split('\n', 1)[0]
+      if (next === '' && tail.trim()) next = continueList(line + tail)
       event.preventDefault()
       if (next === '') area.setRangeText('', area.selectionStart - line.length, area.selectionStart, 'end')
       else area.setRangeText(`\n${next}`, area.selectionStart, area.selectionEnd, 'end')

@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- The README's three pictures (images/loop-*, plan-*, files-*): clips of the real panel and board, each under a caption drawn large
+<!-- The README's four pictures (images/loop-*, plan-*, agents-*, files-*): clips of the real panel and board, each under a caption drawn large
      enough to read when GitHub scales the picture to about 830 px wide. make.sh renders each at 1200 wide ×1.6, as tall as it needs;
      the hash picks the picture and the theme (#loop-dark). -->
 <html>
@@ -19,6 +19,11 @@
   p { margin-top: 8px; color: var(--sub); font-size: 23px; line-height: 31px; }
   .shots { display: flex; flex: 1; flex-direction: column; justify-content: center; align-items: center; gap: 6px; margin-top: 14px; }
   .shots img { display: block; max-width: 100%; }
+  /* A section clipped whole starts with its divider line. */
+  img:is([src*="watch-agents"], [src*="queue-queue"]) { clip-path: inset(3px 0 0); }
+  img[src*="review-today"] { clip-path: inset(16px 0 0); }
+  .top { justify-content: flex-start; }
+  img[src*="actions-menu"] { border-radius: 14px; }
   .then { color: var(--chip); font-size: 30px; line-height: 30px; }
   .rule { width: 100%; border-top: 1px solid var(--line); margin: 6px 0; }
   /* A long list is cut at the card's height and fades out. */
@@ -71,7 +76,13 @@
         card('A file in your repo', 'One markdown file per to-do.',
           `<div class="name">agent/todos/ship-dark-mode.md</div><pre>${escape(window.demoFile.trim()).replace(/^(---|id:.*|links:.*|created:.*|updated:.*|completed:.*)$/gm, '<span>$1</span>')}</pre>`),
         card('The same to-do in Dandori', 'Connect a folder and changes sync both ways.',
-          shots(`${shot('file-todo', 1.3)}<div class="rule"></div>${shot('file-path', 1.3)}`))
+          shots(`${shot('file-todo', 1.3)}${shot('file-props', 1.3)}<div class="rule"></div>${shot('file-path', 1.3)}`, 'top'))
+      ],
+      agents: () => [
+        card('Answer from the to-do', 'An agent that stops with a question shows it here. Reply without opening its terminal.',
+          shots(shot('reply-agent', 1.45))),
+        card('Queue the next ones', 'Line to-dos up. Dandori starts each one when an agent is free.',
+          shots(`${shot('queue-queue', 1.45)}<div class="rule"></div>${shot('actions-menu', 1.45)}`, 'top'))
       ]
     }
     document.querySelector('main').innerHTML = PICTURES[picture]().join('')

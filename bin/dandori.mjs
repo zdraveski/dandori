@@ -405,7 +405,8 @@ export async function run(argv, { request, env = {}, out, err }) {
         // Same ^REF rule as parseQuickAdd (src/model.ts); the plugin parses the rest of the text.
         const sub = /(^|\s)\^[A-Za-z0-9]{1,6}-[1-9]\d*(?=\s|$)/.test(text)
         const added = await request('todos.add', sub ? { text, status: 'backlog' } : { text })
-        const shown = added.parentId ? await resolve(added.ref) : added
+        // Saved already: a failed look-up of the parent's ref must not read as a failed add.
+        const shown = added.parentId ? await resolve(added.ref).catch(() => added) : added
         out(lineOf(shown))
         return 0
       }
@@ -539,8 +540,9 @@ export async function run(argv, { request, env = {}, out, err }) {
           const at = kids.indexOf(current)
           // A waiting step is skipped, as `next` skips it.
           const open = (t) => (t.status === 'ready' || t.status === 'backlog') && !waitingWhy(t, list).length
-          const anyOpen = kids.some((t) => t !== current && (t.status === 'ready' || t.status === 'backlog'))
-          const next = current.status === 'ready' ? current : kids.slice(at + 1).find(open) ?? kids.find((t) => t !== current && open(t))
+          const stuck = current.status === 'ready' && waitingWhy(current, list).length > 0
+          const anyOpen = kids.some((t) => (t !== current || stuck) && (t.status === 'ready' || t.status === 'backlog'))
+          const next = current.status === 'ready' ? nextStep(kids, list).free : kids.slice(at + 1).find(open) ?? kids.find((t) => t !== current && open(t))
           const state = p.status === 'doing' ? 'running' : p.status
           const where = k ? `, step ${k} of ${counted.length}` : ` ${current.ref} (no step number), ${counted.length} steps`
           out(`Todo: ${p.ref} ${state}${where}, ${next ? `next ${next.ref} ${next.title}` : anyOpen ? 'no step free to start' : 'last step'}${also}`)

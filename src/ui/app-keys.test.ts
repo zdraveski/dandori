@@ -64,3 +64,8 @@ test('app: the arrow keys walk each toolbar menu’s own items', async () => {
   const of = app.slice(app.indexOf('function menuOf('), app.indexOf('// Project suggestions, narrowed by what is typed.'))
   for (const [name, items] of [['priority', 'priorityItems'], ['due-filter', 'dueItems'], ['sort', 'sortItems']]) assert.ok(of.includes(`name === '${name}') return { items: ${items}(`), name)
 })
+
+test('notes: the Edit button of an open note is not skipped as just another button', async () => {
+  const notes = await readFile('src/ui/notes.ts', 'utf8')
+  assert.match(notes, /const button = target\.closest\('button\[data-note-action="edit"\]'\)\s+if \(!note \|\| \(!button &&/)
+})

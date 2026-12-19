@@ -84,6 +84,8 @@ function lines(text: string, start: number, end: number, format: LineFormat): Ed
   let count = 0
   const next = rows.map((r) => {
     if (!used.includes(r)) return r
+    // A row already a checklist item keeps its mark, ticked or not.
+    if (!off && format === 'check' && HAS.check.test(r.mark)) return r
     const mark = off ? '' : { heading: '## ', bullet: '- ', number: `${++count}. `, check: '- [ ] ', quote: '> ' }[format]
     return { ...r, mark }
   })

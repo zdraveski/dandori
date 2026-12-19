@@ -843,6 +843,20 @@ html.dark[data-appearance='auto'] .menu-list {
   height: 14px;
 }
 
+/* A status in a menu is the row's own drawing; its ring runs past the box. */
+.status-mark {
+  display: grid;
+  place-items: center;
+}
+
+.status-mark svg {
+  overflow: visible;
+}
+
+.menu-mark .is-overdue {
+  color: var(--danger);
+}
+
 .menu-dot {
   width: 8px;
   height: 8px;
@@ -1041,36 +1055,44 @@ html.dark[data-appearance='auto'] .menu-list {
   stroke-dashoffset: 1;
 }
 
-.status-icon[data-status='backlog'] .s-ring {
+.status-icon[data-status='backlog'] .s-ring,
+.status-mark[data-status='backlog'] .s-ring {
   stroke-linecap: butt;
   stroke-dasharray: 1.6 1.4;
 }
 
-.status-icon[data-status='doing'] {
+.status-icon[data-status='doing'],
+.status-mark[data-status='doing'] {
   color: var(--doing);
 }
 
-.status-icon[data-status='doing'] .s-pie {
+.status-icon[data-status='doing'] .s-pie,
+.status-mark[data-status='doing'] .s-pie {
   stroke-dasharray: 50 100;
 }
 
-.status-icon[data-status='review'] {
+.status-icon[data-status='review'],
+.status-mark[data-status='review'] {
   color: var(--review);
 }
 
-.status-icon[data-status='review'] .s-pie {
+.status-icon[data-status='review'] .s-pie,
+.status-mark[data-status='review'] .s-pie {
   stroke-dasharray: 75 100;
 }
 
-.status-icon[data-status='done'] {
+.status-icon[data-status='done'],
+.status-mark[data-status='done'] {
   color: var(--done);
 }
 
-.status-icon[data-status='done'] .s-fill {
+.status-icon[data-status='done'] .s-fill,
+.status-mark[data-status='done'] .s-fill {
   opacity: 1;
 }
 
-.status-icon[data-status='done'] .s-tick {
+.status-icon[data-status='done'] .s-tick,
+.status-mark[data-status='done'] .s-tick {
   stroke: #fff;
   stroke-dashoffset: 0;
 }
@@ -1494,6 +1516,16 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   padding-top: 2px;
 }
 
+.wait-mark {
+  display: flex;
+  color: var(--text-3);
+}
+
+.wait-mark svg {
+  width: 14px;
+  height: 14px;
+}
+
 .group .dot {
   margin-right: 1px;
 }
@@ -1790,11 +1822,10 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   padding: 0;
 }
 
-/* A shade, a bar and a ticked box: the mark does not rest on colour alone. */
+/* A shade and a ticked box: the mark does not rest on colour alone. */
 .row.is-picked,
 .row.is-picked:hover {
   background: var(--active);
-  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .pick-row {
@@ -2445,7 +2476,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   }
 
   /* A card dips under a press. */
-  .card:active:not(.is-dragging) {
+  .card:active:not(.is-dragging, :has(.row-actions:active)) {
     transform: scale(0.99);
     transition-duration: var(--dur-1);
   }
@@ -2909,6 +2940,31 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   padding-bottom: 10px;
 }
 
+/* A card's menu floats over the page, where the board's sideways scrolling cannot clip it, and opens above its button when
+   there is no room below. */
+.board .row-actions {
+  anchor-scope: --card-menu;
+}
+
+.board .row-actions .row-more {
+  anchor-name: --card-menu;
+}
+
+.board .row-actions .menu-list {
+  position: fixed;
+  position-anchor: --card-menu;
+  inset: anchor(bottom) anchor(right) auto auto;
+  margin: 4px 0;
+  max-height: min(300px, calc(100vh - 8px));
+  position-try-fallbacks: flip-block, --card-menu-top;
+}
+
+/* A window too short for either side: from the top. */
+@position-try --card-menu-top {
+  top: 4px;
+  bottom: auto;
+}
+
 /* A thin, quiet scrollbar, shown only while the board is under the pointer. Styled with
    ::-webkit-scrollbar on purpose: Chromium ignores it once scrollbar-width or scrollbar-color is set. */
 .board::-webkit-scrollbar {
@@ -3131,6 +3187,55 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 }
 
 /* A quiet last line: checklist progress, links and the agent session. */
+/* What the agent asks, and the next checklist line: two lines and one. */
+.card-ask,
+.card-next {
+  display: -webkit-box;
+  margin: 6px 0 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+  color: var(--text-3);
+}
+
+.card-ask {
+  -webkit-line-clamp: 2;
+  color: var(--text);
+}
+
+/* The card's ⋯, after the ref: shown with the card's hover or focus, as a row's is. */
+.card-head > .row-actions {
+  flex: none;
+  margin: -3px -5px -3px 0;
+}
+
+/* An open menu lies over the cards after it, whatever a card's own transform or fade does. Its card takes no transform
+   meanwhile: that would hold the floating menu inside the card. */
+.card:has(.row-actions.is-open) {
+  position: relative;
+  z-index: 2;
+  transition: none;
+}
+
+.card:has(.row-actions.is-open):active {
+  transform: none;
+}
+
+@media (hover: hover) {
+  .card-head > .row-actions .row-more {
+    opacity: 0;
+  }
+
+  .card:hover .card-head > .row-actions .row-more,
+  .card:focus-within .card-head > .row-actions .row-more,
+  .card-head > .row-actions .row-more[aria-expanded='true'] {
+    opacity: 1;
+  }
+}
+
 .card-foot {
   display: flex;
   flex-wrap: wrap;
@@ -3691,6 +3796,14 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   stroke: none;
 }
 
+/* The reply's paper plane is a line drawing, not the filled play mark. */
+.start-btn[data-action='reply-send'] svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+}
+
 .split-btn {
   flex: none;
   height: 26px;
@@ -3762,6 +3875,13 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   flex-direction: column;
   gap: 6px;
   margin: 6px 0 10px;
+}
+
+/* A reply on its way, and a checklist line whose sub-issue is being made. */
+#d-reply [data-action='reply-send'][aria-disabled='true'],
+.md-task.is-promoting {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .note-agent [aria-disabled='true'] {
@@ -4414,6 +4534,11 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
       0 24px,
       calc(100% - 32px) 100%;
   }
+}
+
+/* A mask also clips `position: fixed` children, so it steps aside while a row menu is open at the pointer. */
+.mode-panel #list-view > #list:has(.row-actions.is-open) {
+  mask-image: none;
 }
 
 @keyframes list-fade-top {
@@ -8321,7 +8446,8 @@ html.dark[data-appearance='auto'] .segmented::before {
 
   /* The legend's counts are told apart by the bar's patterns, above; the done tick is white on a filled circle. */
 
-  .status-icon[data-status='done'] .s-tick {
+  .status-icon[data-status='done'] .s-tick,
+  .status-mark[data-status='done'] .s-tick {
     stroke: Canvas;
   }
 
@@ -8679,7 +8805,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   .menu-button:active,
   .link-btn:active,
   .status-icon:active,
-  .card:active,
+  .card:active:not(:has(.row-actions:active)),
   .segment:active,
   .setting-link:active,
   .md-copy:active,

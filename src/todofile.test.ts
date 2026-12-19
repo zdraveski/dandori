@@ -149,8 +149,12 @@ test('hand-written files are read leniently; broken ones say why', () => {
     createdAt: 0,
     updatedAt: 0,
     doneAt: null,
-    extra: 'extra: ignored'
+    // A link that is no URL is kept, so the next write does not delete it.
+    extra: 'extra: ignored\nlinks_other:\n  - not a link'
   })
+  // A `links_other:` the file already has takes the new values: the key is not written twice.
+  const twice = parseTodoFile('---\ntitle: x\nlinks: [./a.md]\nlinks_other:\n  - ./b.md\n---\n') as { extra: string }
+  assert.equal(twice.extra, 'links_other:\n  - "./b.md"\n  - "./a.md"')
   assert.equal(parseTodoFile('just text'), 'missing frontmatter: the file must start with a --- line')
   assert.equal(parseTodoFile('---\ntitle: x\n'), 'missing the --- line that closes the frontmatter')
   assert.equal(parseTodoFile('---\nstatus: ready\n---\n'), 'title is missing')
@@ -1454,4 +1458,12 @@ test("a file at a new path in the project's folder is its own when the recorded 
   const edited = serializeTodo({ ...x, title: 'X edited', updatedAt: T0 + 100 })
   const merged = readAll([x], { 'WEB-1.md': edited }, { '/old/web/todos/WEB-1.md': wrote(x) })
   assert.deepEqual([merged.todos[0].title, merged.summary.kept?.some((k) => k.note.includes('same id'))], ['X edited', false])
+})
+
+test('an emptied file does not wipe its to-do, and git conflict markers are refused', () => {
+  const kept = todo({ id: 'k', title: 'Keep me', project: 'Web' })
+  const merged = readAll([kept], { 'WEB-1.md': '' }, { [`${dir1}/WEB-1.md`]: wrote(kept) })
+  assert.equal(merged.todos[0].title, 'Keep me')
+  assert.match(merged.summary.errors[0].error, /the file is empty/)
+  assert.match(parseTodoFile('---\ntitle: x\n<<<<<<< HEAD\nstatus: done\n=======\nstatus: ready\n>>>>>>> b\n---\n') as string, /conflict markers/)
 })

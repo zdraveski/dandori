@@ -124,7 +124,8 @@ export function createChecks(deps: ChecksDeps) {
 
   const one = async (pending: Pending): Promise<void> => {
     if (stopped || waiting.get(pending.id) !== pending) return
-    const target = await deps.serial(() => deps.target(pending))
+    // A host that cannot answer fails the check, so the to-do does not wait for ever.
+    const target = await deps.serial(() => deps.target(pending)).catch((error: unknown): Target => ({ why: error instanceof Error ? error.message : String(error) }))
     // Stopped or taken back while the host was asked: nothing is started.
     if (stopped || waiting.get(pending.id) !== pending) return
     const outcome: Outcome | null =

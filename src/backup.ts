@@ -1,7 +1,7 @@
 // Export and restore: everything a user would not want to lose, in one file. Restoring only adds what is missing.
 import { parseTagColors, parseTodos, type TagColor, type Todo } from './model'
 import { parseNotes, type Note } from './notes'
-import { parseProjects, type Project } from './projects'
+import { parseProjects, repoOwner, type Project } from './projects'
 import { MOVED_MAX, NO_PROJECT_PREFIX, parseRef, parseRefState, type RefState } from './refs'
 import { fitsItem } from './store'
 import { parseTemplates, TEMPLATES_MAX, type Template } from './templates'
@@ -69,7 +69,8 @@ export function parseExport(text: string): Backup | { error: string } {
   if (text.length > EXPORT_MAX_BYTES) return { error: `The file is too big to be a Dandori export (over ${EXPORT_MAX_BYTES / 1_000_000} MB).` }
   let file: unknown
   try {
-    file = JSON.parse(text)
+    // Without the byte order mark an editor on Windows may add.
+    file = JSON.parse(text.replace(/^\uFEFF/, ''))
   } catch {
     file = null
   }
@@ -177,13 +178,17 @@ export function mergeExport(current: Backup, incoming: Backup): { data: Backup; 
     allNotes.splice(at < 0 ? allNotes.length : at, 0, note)
   }
 
-  const newProjects = missing(current.projects, incoming.projects, (p) => p.name.toLowerCase()).map((p) => {
+  const newProjects: Project[] = []
+  for (const p of missing(current.projects, incoming.projects, (p) => p.name.toLowerCase())) {
     const { check, ...rest } = p
     // Connecting writes files and a check command runs by itself: neither comes from a file unasked.
     if (p.folder) notes.push(`${p.name}: its folder ${p.folder} is not connected again. Connect it in Projects.`)
     if (check) notes.push(`${p.name}: its check command was not restored. Set it again if you want it.`)
-    return { ...rest, folder: null }
-  })
+    // One repo is one project's.
+    const owner = p.repo ? repoOwner([...current.projects, ...newProjects], p.repo) : undefined
+    if (owner) notes.push(`${p.name}: ${p.repo} is not linked to it, because ${owner.name} has that repo.`)
+    newProjects.push({ ...rest, folder: null, ...(owner ? { repo: null } : {}) })
+  }
 
   const newViews: SavedView[] = []
   const names = new Set([TODAY_VIEW, ...current.views].map((v) => v.name.toLowerCase()))

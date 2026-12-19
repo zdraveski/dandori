@@ -1,17 +1,17 @@
-/** Clipboard API first; the frame may refuse it, so fall back to a hidden field and execCommand. */
+/** Clipboard API first; the frame may refuse it, so fall back to execCommand and a one-time `copy` listener. */
 export async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text)
     return true
   } catch {
-    const area = document.createElement('textarea')
-    area.value = text
-    area.setAttribute('readonly', '')
-    area.style.cssText = 'position:fixed;top:0;left:0;opacity:0'
-    document.body.append(area)
-    area.select()
+    // Focus stays where it is: moving it would close an open editor.
+    const put = (event: ClipboardEvent): void => {
+      event.clipboardData?.setData('text/plain', text)
+      event.preventDefault()
+    }
+    document.addEventListener('copy', put, { once: true })
     const copied = document.execCommand('copy')
-    area.remove()
+    document.removeEventListener('copy', put)
     return copied
   }
 }

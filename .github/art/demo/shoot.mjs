@@ -121,6 +121,9 @@ const SCENES = {
     }
   },
   board: { page: 'board', size: [1280, 800] },
+  // The README's first picture (app.html): the board beside the sidebar, where an open to-do asks for an answer.
+  'app-board': { page: 'board', size: [1280, 760], story: true, answered: true },
+  'app-side': { page: 'panel', size: [360, 760], story: true, answered: true, notesUi: { collapsed: true }, steps: async (tab) => (await hideUnread(tab), await openTodo(tab, 'api-1')) },
   list: { page: 'panel', size: HERO, notesUi: { collapsed: true }, steps: async (tab) => (await hideUnread(tab), await fold(tab, 'agents', 'loose', 'today')) },
   // The cover's panel: the whole Active list.
   cover: { page: 'panel', size: TALL, notesUi: { collapsed: true }, steps: async (tab) => (await hideUnread(tab), await fold(tab, 'loose', 'today')) },
@@ -167,7 +170,7 @@ const SCENES = {
       await tab.click('#add')
       await tab.evaluate(`window.had = [...document.querySelectorAll('#list .row')].map((el) => el.dataset.dragId)`)
       await tab.type('Fix flaky tests !high +web due:today')
-      await tab.clip('typed', ['.composer'])
+      await tab.clip('typed', ['.composer'], 3)
       await tab.press('Enter', 13)
       const added = () => [...document.querySelectorAll('#list .row')].find((el) => el.textContent.includes('Fix flaky tests') && !window.had.includes(el.dataset.dragId))
       await tab.waitFor(added)
@@ -195,7 +198,26 @@ const SCENES = {
       await tab.clip('today', ['section[data-key="today"]'])
     }
   },
-  'story-board': { page: 'board', size: [1180, 800], scale: 2, story: true, steps: (tab) => tab.clip('columns', ['.column:has([data-drop-status="ready"])', '.column:has([data-drop-status="doing"])', '.column:has([data-drop-status="review"])']) },
+  'story-reply': { ...STORY, answered: true, steps: async (tab) => (await openTodo(tab, 'api-1'), tab.clip('agent', ['#d-title', '#d-agent'])) },
+  'story-queue': {
+    ...STORY,
+    agents: true,
+    steps: async (tab) => {
+    await openDrawer(tab)
+    // The sticky summary bar would cover the queue's own heading.
+    await tab.call(() => [...document.querySelectorAll('button')].find((b) => /queued/.test(b.textContent))?.remove())
+    await tab.clip('queue', ['section[data-key="queue"]'], 0)
+    }
+  },
+  'story-actions': {
+    ...STORY,
+    steps: async (tab) => {
+      await openTodo(tab, 'api-1')
+      await tab.click('[data-action="menu"][data-value="agent-actions"]', '[data-menu="agent-actions"] .menu-list')
+      await tab.clip('menu', ['[data-menu="agent-actions"] .menu-list'], 0)
+    }
+  },
+  'story-board': { page: 'board', size: [1180, 800], scale: 2, story: true, answered: true,steps: (tab) => tab.clip('columns', ['.column:has([data-drop-status="ready"])', '.column:has([data-drop-status="doing"])', '.column:has([data-drop-status="review"])']) },
   'story-report': {
     ...STORY,
     notesUi: { split: 0.42 },
@@ -213,8 +235,9 @@ const SCENES = {
     size: [400, 1100],
     steps: async (tab) => {
       await openTodo(tab, 'web-2')
-      await tab.clip('todo', ['#d-title', '#d-description', '.props > :nth-child(-n+2)'])
-      await tab.clip('path', ['#d-file-row'])
+      await tab.clip('todo', ['#d-title', '#d-description', '#d-progress'])
+      await tab.clip('props', ['.props:not(.d-agent-sec) > :nth-child(-n+2)'])
+      await tab.clip('path', ['#d-file-row'], 0)
       writeFileSync(join(tab.out, 'story-file.js'), `window.demoFile = ${JSON.stringify(await tab.evaluate('globalThis.demoFile'))}\n`)
     }
   },

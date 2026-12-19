@@ -13,6 +13,7 @@ test('snippetOf: marks stripped, title line and code fences skipped, lines joine
   assert.equal(snippetOf('intro\n## Release plan\ntext', '', 'Release plan'), 'intro · text', 'a hand-set or later title is left out wherever it is')
   assert.equal(snippetOf('snake_case_name and _em_', '', 'x'), 'snake_case_name and em')
   assert.equal(snippetOf('![alt text](a.png) after', '', 'x'), 'alt text after')
+  assert.equal(snippetOf('a [wiki](https://x.org/A_(b)) link', '', 'x'), 'a wiki link')
   assert.equal(snippetOf(''), '')
 })
 

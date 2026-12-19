@@ -15,31 +15,31 @@ export function lineBox(target: Element): HTMLElement | null {
 }
 
 // The label has no `[`, so each `[` scans at most to the next one: many `[` without `]` stay linear.
-const LINK = /\[([^\][]+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)|(https?:\/\/[^\s<]+)/g
+// A URL may hold one level of brackets, as Wikipedia's do, and ends before a set-aside code span.
+const LINK = /\[([^\][]+)\]\(((?:https?:\/\/|mailto:)(?:[^\s()\u0000]|\([^\s()\u0000]*\))+)\)|(https?:\/\/[^\s<\u0000]+)/g
 
 export function inline(text: string): string {
-  return text
-    .split(/(`[^`]+`)/)
-    .map((part) => {
-      if (/^`[^`]+`$/.test(part)) return `<code>${esc(part.slice(1, -1))}</code>`
-      // Set links aside so `_` or `*` in a URL is not read as emphasis.
-      const anchors: string[] = []
-      const keep = (html: string): string => `\u0000${anchors.push(html) - 1}\u0000`
-      return esc(part.replace(/\u0000/g, '')) // a NUL in the text would read as a placeholder
-        .replace(LINK, (_match, label: string | undefined, href: string | undefined, bare: string | undefined) => {
-          if (label && href) return keep(`<a href="${href}" data-action="link" data-href="${href}">${label}</a>`)
-          const url = trimLinkEnd(bare ?? '')
-          const tail = (bare ?? '').slice(url.length)
-          const name = esc(describeLink(unesc(url)).label)
-          return keep(`<a href="${url}" data-action="link" data-href="${url}" title="${url}">${name}</a>`) + tail
-        })
-        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-        .replace(/(^|[^*\w])\*([^*\s][^*]*)\*(?!\w)/g, '$1<em>$2</em>')
-        .replace(/(^|[^_\w])_([^_\s][^_]*)_(?!\w)/g, '$1<em>$2</em>')
-        .replace(/~~([^~]+)~~/g, '<del>$1</del>')
-        .replace(/\u0000(\d+)\u0000/g, (_match, index: string) => anchors[Number(index)])
-    })
-    .join('')
+  // Code spans and links are set aside, so nothing in them is read as emphasis, and a link's label may hold code.
+  const kept: string[] = []
+  const keep = (html: string): string => `\u0000${kept.push(html) - 1}\u0000`
+  const restore = (html: string): string => html.replace(/\u0000(\d+)\u0000/g, (_match, index: string) => restore(kept[Number(index)]))
+  const coded = text
+    .replace(/\u0000/g, '') // a NUL in the text would read as a placeholder
+    .replace(/`([^`]+)`/g, (_match, code: string) => keep(`<code>${esc(code)}</code>`))
+  return restore(
+    esc(coded)
+      .replace(LINK, (_match, label: string | undefined, href: string | undefined, bare: string | undefined) => {
+        if (label && href) return keep(`<a href="${href}" data-action="link" data-href="${href}">${label}</a>`)
+        const url = trimLinkEnd(bare ?? '')
+        const tail = (bare ?? '').slice(url.length)
+        const name = esc(describeLink(unesc(url)).label)
+        return keep(`<a href="${url}" data-action="link" data-href="${url}" title="${url}">${name}</a>`) + tail
+      })
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/(^|[^*\w])\*([^*\s][^*]*)\*(?!\w)/g, '$1<em>$2</em>')
+      .replace(/(^|[^_\p{L}\p{N}])_([^_\s][^_]*)_(?![\p{L}\p{N}_])/gu, '$1<em>$2</em>')
+      .replace(/~~([^~]+)~~/g, '<del>$1</del>')
+  )
 }
 
 const depth = (indent: string): number => Math.min(3, Math.floor(indent.replace(/\t/g, '  ').length / 2))

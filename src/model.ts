@@ -115,6 +115,12 @@ export const SORTS: readonly Sort[] = ['manual', 'due', 'priority', 'newest', 'o
 export type Narrow = PriorityFilter | { priority: PriorityFilter; due: DueFilter; sort?: Sort }
 export const narrowed = (n: Narrow): { priority: PriorityFilter; due: DueFilter; sort?: Sort } => (typeof n === 'string' ? { priority: n, due: 'any' } : n)
 
+/** `tag` as quick add and a list file read one: letters, digits, `_` and `-`, not all digits; else ''. */
+export const cleanTag = (tag: string): string => {
+  const clean = tag.split(/[^\p{L}\p{N}_-]+/u).filter(Boolean).join('-').toLowerCase()
+  return /^\d+$/.test(clean) ? '' : clean
+}
+
 const PRIORITY_WORDS: Record<string, Priority> = {
   high: 'high',
   h: 'high',
@@ -315,7 +321,9 @@ export function parseQuickAdd(
       parent = ref.toUpperCase()
       continue
     }
-    const level = word.startsWith('!') ? PRIORITY_WORDS[word.slice(1).toLowerCase()] : undefined
+    const urgency = word.startsWith('!') ? word.slice(1).toLowerCase() : ''
+    // Own keys only: `!constructor` is a word of the title.
+    const level = Object.hasOwn(PRIORITY_WORDS, urgency) ? PRIORITY_WORDS[urgency] : undefined
     if (level) {
       priority = level
       continue
@@ -409,7 +417,7 @@ export function duplicateTodo(todos: readonly Todo[], id: string, newId: string,
     status,
     priority: t.priority,
     tags: [...t.tags],
-    description: t.description.replace(/^(\s*[-*+]\s+\[)[xX](\])/gm, '$1 $2'),
+    description: unticked(t.description),
     notes: '',
     links: [...t.links],
     sessions: [],
@@ -557,6 +565,8 @@ function patched(
 ): Todo {
   const { wait, doneBy, codeFolder, due, repeat, ...rest } = patch
   const todo: Todo = { ...old, ...rest }
+  // A tag already there stays as it is; a new one must be one a list file can hold.
+  if (patch.tags) todo.tags = [...new Set(patch.tags.map((t) => (old.tags.includes(t) ? t : cleanTag(t))).filter(Boolean))]
   if (due) todo.due = due
   else if (due === null) delete todo.due
   if (repeat) todo.repeat = repeat
@@ -843,7 +853,7 @@ export function applyAgentEvent(todos: readonly Todo[], event: AgentEvent, now: 
     const status =
       event.state === 'working' && (old.status === 'backlog' || old.status === 'ready' || (old.status === 'review' && resumed))
         ? 'doing'
-        : event.state === 'done' && old.status === 'doing' && !FAILED.includes(event.outcome ?? '')
+        : event.state === 'done' && old.status === 'doing' && !FAILED.includes(event.outcome ?? '') && old.sessions.some((s) => matches(s) && s.state !== 'done')
           ? 'review'
           : null
     if (status) {

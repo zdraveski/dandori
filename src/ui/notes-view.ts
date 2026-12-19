@@ -5,7 +5,7 @@ import { esc, renderMarkdown } from './markdown'
 import { statsLine } from './notes-count'
 import { markHtml, noMatchHtml, snippetOf, tokensOf } from './notes-search'
 import type { NoteAction, NoteIdea } from '../note-agent'
-import { agentName, ago, COPY, runningItems, type RunningAgent } from './view'
+import { agentName, ago, COPY, PENCIL_ICON, runningItems, SEND_ICON, type RunningAgent } from './view'
 
 const icon = (paths: string): string => `<svg viewBox="0 0 16 16" aria-hidden="true">${paths}</svg>`
 const PLUS = icon('<path d="M8 3v10M3 8h10"/>')
@@ -114,7 +114,7 @@ export function noteAgentHtml(note: Note, agent: NoteAgentPanel | null | undefin
       ? `<button class="text-btn" type="button" data-note-action="agent-${action}" title="${esc(why)}"${agent.busy || empty ? ' aria-disabled="true"' : ''}>${agent.busy === action ? 'Asking…' : esc(label)}</button>`
       : ''
   const sendButton = send
-    ? `<button class="text-btn note-send-toggle" type="button" data-note-action="send-menu" aria-expanded="${send.open}" title="Send this note to an agent"${send.busy || empty ? ' aria-disabled="true"' : ''}>${send.busy ? 'Sending…' : 'Send'}</button>`
+    ? `<button class="text-btn note-send-toggle" type="button" data-note-action="send-menu" aria-expanded="${send.open}" title="Send this note to an agent"${send.busy || empty ? ' aria-disabled="true"' : ''}>${SEND_ICON}${send.busy ? 'Sending…' : 'Send'}</button>`
     : ''
   const row = (i: NoteIdea): string => {
     const data = `data-id="${esc(note.id)}" data-kind="${i.kind}" data-text="${esc(i.text)}"`
@@ -129,7 +129,7 @@ export function noteAgentHtml(note: Note, agent: NoteAgentPanel | null | undefin
 
 /** An open note: back, Copy and Delete on top, its dates and source, then the markdown (a click edits). */
 export function noteViewHtml(note: Note, now: number, agent?: NoteAgentPanel | null, send?: NoteSendPanel | null): string {
-  const nav = `<div class="note-nav"><button class="back" type="button" data-note-action="back" title="Back to the notes (Esc)">${BACK}Notes</button><span class="note-tools">${pinButton(note, 'back note-action note-pin', 'Pin')}<button class="back note-action" type="button" data-note-action="copy" title="Copy the markdown">${COPY}<span>Copy</span></button><button class="back note-action is-danger" type="button" data-note-action="delete" title="Delete the note">${TRASH}<span>Delete</span></button></span></div>`
+  const nav = `<div class="note-nav"><button class="back" type="button" data-note-action="back" title="Back to the notes (Esc)">${BACK}Notes</button><span class="note-tools">${pinButton(note, 'back note-action note-pin', 'Pin')}<button class="back note-action" type="button" data-note-action="copy" title="Copy the markdown">${COPY}<span>Copy</span></button>${note.body.trim() ? '<button class="back note-action" type="button" data-note-action="edit" title="Edit the note">' + PENCIL_ICON + '<span>Edit</span></button>' : ''}<button class="back note-action is-danger" type="button" data-note-action="delete" title="Delete the note">${TRASH}<span>Delete</span></button></span></div>`
   const source = note.source ? ` · <span class="note-source">${esc(note.source)}</span>` : ''
   const body = note.body.trim()
     ? `<div class="md note-md" data-note-action="edit" title="Click to edit">${renderMarkdown(note.body, 'note')}</div>`

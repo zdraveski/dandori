@@ -205,9 +205,11 @@ export function createQueue(deps: QueueDeps) {
         })
       } catch (error) {
         await change(() => {
+          // Taken out of the queue while its agent was starting: it stays out.
+          const kept = queue.active.some((a) => a.id === next.item.id)
           free(next.item.id)
           // Back at the front: Start tries it again.
-          queue = { ...queue, items: [next.item, ...queue.items], started: queue.started - 1 }
+          queue = { ...queue, items: kept ? [next.item, ...queue.items] : queue.items, started: queue.started - 1 }
           pause(`no agent started on ${nameOf(next.todo)}: ${said(error)}`)
         })
       }

@@ -2,6 +2,7 @@ import { assert, test } from 'orca/testing'
 import type { Scope } from '../model'
 import { TAG_COLORS, parseQuickAdd, tagColor, type Session, type Status, type Todo } from '../model'
 import type { FileTodo } from '../todofile'
+import { MARK } from './icons'
 import { linkIcon } from './links'
 import { REPLY_CHIPS } from '../reply-chips'
 import { renderMarkdown } from './markdown'
@@ -95,7 +96,11 @@ import {
   conflictNoticeHtml,
   problemsBarHtml,
   offersBarHtml,
-  parseSuggestions
+  parseSuggestions,
+  dueItems,
+  headItems,
+  rowActionItems,
+  sortItems
 } from './view'
 
 const todo = (over: Partial<Todo>): Todo => ({
@@ -139,6 +144,21 @@ test('links show as chips that open on a click: one on a row, all in the details
   assert.equal(actions(detailsLinksHtml(todo({ links }))).filter((a) => a === 'link-remove').length, 3)
   assert.match(detailsLinksHtml(todo({ links })), /<span>acme\/web#7<\/span>/)
   assert.match(boardHtml([todo({ links })], '', 'any', {}), /data-action="link"/)
+})
+
+test('a board card has the row menu, and says what its agent asks and the next checklist item', () => {
+  const session: Session = { workspaceId: 'w', workspace: 'w', branch: null, agent: 'claude', terminalId: 't', sessionId: null, state: 'blocked', at: 0, startedAt: 0 }
+  const asked = todo({ id: 'a', status: 'review', sessions: [session], notes: 'Needs you: which <db>?', description: '- [x] one\n- [ ] two' })
+  const html = boardHtml([asked], '', 'any', {})
+  assert.match(html, /data-action="menu" data-value="row:a"/)
+  assert.match(html, /<p class="card-ask"[^>]*>Needs you: which &lt;db&gt;\?<\/p>/)
+  assert.match(html, />Next: two<\/p>/)
+  assert.match(html, /aria-describedby="card-ask-a card-next-a /)
+  const live = { working: { asked: 0, since: {} }, stale: new Set<string>(), tools: { t: 'Bash' } }
+  const blocked = boardHtml([todo({ id: 'b', sessions: [session] })], '', 'any', {}, true, new Map(), {}, [], 0, new Map(), live)
+  assert.match(blocked, />Asks to run Bash<\/p>/)
+  const done = boardHtml([todo({ id: 'c', status: 'done', description: '- [ ] left' })], '', 'any', {})
+  assert.ok(!/card-next|card-ask/.test(done))
 })
 
 test('a row ticks only from its box, opens details from its title, drags, and has no delete', () => {
@@ -416,7 +436,7 @@ test('projects show as a dot and name unless the view is focused on one; the pic
       ['manage-projects', 'Manage projects…', undefined, undefined]
     ]
   )
-  assert.equal(items[0].mark, undefined)
+  assert.equal(items[0].mark, MARK.allWork)
   assert.equal(items[3].mark, projectMark('Nova'))
   assert.match(items[3].mark ?? '', new RegExp(`class="project" data-color="${tagColor('nova', {})}"`), 'the colour of its row chip')
   assert.match(items[4].mark ?? '', /class="project is-none"/)
@@ -665,7 +685,7 @@ test('details: Send to running agent lists running agents with their state and p
 test('refs: muted on rows and cards, a copy chip in the details', () => {
   const t = todo({ id: 'a', ref: 'WEB-12', title: 'Fix login' })
   assert.match(listHtml([t], 'active', '', 'any', {}), /<\/div><span class="row-ref">WEB-12<\/span>\n  <span class="menu prio"/)
-  assert.match(boardHtml([t], '', 'any', {}), /<p class="card-title" id="card-title-[^"]+"><span>Fix login<\/span><\/p><span class="card-ref">WEB-12<\/span><\/div>/)
+  assert.match(boardHtml([t], '', 'any', {}), /<p class="card-title" id="card-title-[^"]+"><span>Fix login<\/span><\/p><span class="card-ref">WEB-12<\/span><span class="menu row-actions"/)
   assert.ok(!listHtml([todo({})], 'active', '', 'any', {}).includes('row-ref'), 'no ref yet, nothing shown')
   assert.match(detailsHtml(t, 'panel'), /<div class="d-nav"><button class="back"[^]*<\/button><span id="d-ref" class="d-ref"><\/span><span id="d-step" class="d-step"[^>]*><\/span><\/div>/)
   assert.match(refChipHtml('WEB-12', null), /^<button class="ref-chip copy-btn" type="button" data-action="copy-ref" title="Copy WEB-12" aria-label="Copy WEB-12"><span class="copy-idle">WEB-12<\/span><span class="copy-done" aria-hidden="true">/)
@@ -1404,7 +1424,7 @@ test('a waiting row has a dashed circle and its reason under the title, in every
 test('the Waiting tab groups its rows under their kind, with no status drop zones', () => {
   const list = [todo({ id: 't', wait: { until: at(11, 9) } }), todo({ id: 'b', wait: { by: 'x' } }), todo({ id: 'f', status: 'backlog', wait: { for: 'Sam' } }), todo({ id: 'x' })]
   const html = listHtml(list, 'waiting', '', 'any', {}, true, new Map(), {}, false, list, null, NOW)
-  assert.deepEqual([...html.matchAll(/<h2 class="group wait-group"[^>]*>([^<]+)<span class="n">(\d+)/g)].map((m) => `${m[1]} ${m[2]}`), [
+  assert.deepEqual([...html.matchAll(/<h2 class="group wait-group"[^>]*><span class="wait-mark"><svg.*?<\/svg><\/span>([^<]+)<span class="n">(\d+)/g)].map((m) => `${m[1]} ${m[2]}`), [
     'Clears by itself 1',
     'After another task 1',
     'Needs a person 1'
@@ -1510,6 +1530,8 @@ test('a tools post changes Agents now only when a row it shows gets another tool
   const many = [1, 2, 3, 4, 5].map((n) => todo({ id: `a${n}`, status: 'doing', sessions: [session({ terminalId: `t${n}`, at: n })] }))
   assert.equal(toolChangeShows(many, none, {}, { t1: 'Bash' }), false, 'a row under "+N more" is not shown')
   assert.equal(toolChangeShows(many, none, {}, { t5: 'Bash' }), true)
+  assert.equal(toolChangeShows(agentList(), none, {}, { tw: 'Bash' }, true), false, 'a board card says nothing of a working agent’s tool')
+  assert.equal(toolChangeShows(agentList(), none, {}, { tn: 'Bash' }, true), true, 'it does of one that needs you')
 })
 
 test('reconcile with agents.list: live-state sessions whose terminal is gone are stale', () => {
@@ -1877,4 +1899,17 @@ test('New worktree takes actions out of the menu, and the details say how to get
   const over = { split: { reports: true, busy: false }, worktree: { on: true, project: 'web', projectId: 'p1', reason: null } } as unknown as Partial<AgentPanel>
   assert.ok(detailsStartHtml(todo({}), panel(over), 0).includes('Untick New worktree to split'))
   assert.ok(!detailsStartHtml(todo({}), panel({}), 0).includes('Untick New worktree to split'))
+})
+
+test('menus: every item carries a small icon', () => {
+  const t = todo({ id: 'a', status: 'review', priority: 'high', due: '2026-12-20' })
+  const q = { reports: true, busy: false }
+  const lists = [
+    rowActionItems(t),
+    headItems('auto', 'idle'),
+    sortItems(),
+    dueItems([t], 'all'),
+    agentActionItems(t, panel({ split: q, review: q, flesh: q, triage: q, queue: { reports: true, queued: false }, worktree: false, workspaceId: 'w', workspaces: [{ id: 'w' }] } as unknown as Partial<AgentPanel>))
+  ]
+  for (const items of lists) assert.deepEqual(items.filter((i) => !i.mark).map((i) => i.value), [])
 })

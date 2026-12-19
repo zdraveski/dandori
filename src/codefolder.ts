@@ -27,7 +27,10 @@ export function cleanCodeFolder(input: unknown): string | null | { error: string
   if (WINDOWS.test(path) ? /["<>|?*]/.test(path) || path.indexOf(':', /^[a-zA-Z]:/.test(path) ? 2 : 0) !== -1 : path.includes('"')) {
     return { error: 'codeFolder must not contain " < > | ? * or a colon after the drive' }
   }
-  return ROOT.test(path) ? path : path.replace(/[\\/]+$/, '') || path
+  if (ROOT.test(path)) return path
+  const trimmed = path.replace(/[\\/]+$/, '') || path
+  // A drive keeps its slash: `C:` alone names the folder last used on it.
+  return /^[a-zA-Z]:$/.test(trimmed) ? `${trimmed}${path[2]}` : trimmed
 }
 
 /** A stored value: kept only when it is still a usable full path. */

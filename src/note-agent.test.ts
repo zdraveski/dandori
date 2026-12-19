@@ -40,6 +40,8 @@ test('a summary goes under the first line, which stays the title', () => {
   assert.equal(withSummary('\n\nPlan\n\nBody', 'S.'), '\n\nPlan\n\n> **Summary:** S.\n\nBody')
   assert.equal(withSummary(' ', 'S.'), '> **Summary:** S.')
   assert.equal(titleOf(withSummary('Plan for Q1\n- a', 'S.')), 'Plan for Q1')
+  // A rule at the top is no front matter: the summary does not jump past the next rule.
+  assert.equal(withSummary('---\nPlan\n\n---\nEnd', 'S.'), '---\n\n> **Summary:** S.\n\nPlan\n\n---\nEnd')
 })
 
 test('the prompt hands over the note, says what to change (nothing) and how to report', () => {

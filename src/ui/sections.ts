@@ -78,8 +78,10 @@ export function startSections(
       const now = notesOpen()
       if (now === notesWere) return
       notesWere = now
-      if (now) for (const key of new Set([...seen, ...keys()])) foldByNotes(key)
-      else {
+      if (now) {
+        opened = null
+        for (const key of new Set([...seen, ...keys()])) foldByNotes(key)
+      } else {
         for (const key of byNotes) shut.delete(key)
         byNotes.clear()
       }
@@ -89,6 +91,8 @@ export function startSections(
   // After a fold, its section eases shut and the list grows meanwhile; measured then, the list still looks short and the next
   // section would fold too. So resizes wait until the fold ends (its transitionend, or SETTLE_MS without one), then measure once.
   let settling: unknown
+  /** The section you just opened: it does not fold itself again. */
+  let opened: string | null = null
   const settled = (): void => {
     if (settling === undefined) return
     env.cancel(settling)
@@ -106,7 +110,7 @@ export function startSections(
     // What the sections' height cap hides does not count: they scroll it, and take no more from the list.
     const room = list.clientHeight - Math.max(0, top.scrollHeight - top.clientHeight)
     const all = keys()
-    const i = foldFor(room, all.map((k) => !shut.has(k)))
+    const i = foldFor(room, all.map((k) => !shut.has(k) && k !== opened))
     if (i < 0) return
     shut.add(all[i])
     settling = env.later(settled, SETTLE_MS)
@@ -125,7 +129,8 @@ export function startSections(
     toggle(key) {
       // A section the user folds or opens is theirs: closing Notes leaves it as they set it.
       byNotes.delete(key)
-      if (!shut.delete(key)) shut.add(key)
+      opened = shut.delete(key) ? key : null
+      if (!opened) shut.add(key)
       redraw()
     }
   }

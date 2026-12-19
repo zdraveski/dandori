@@ -3,7 +3,8 @@ import { dueInput, dueText } from '../due'
 import { scopesOf, STATUSES, STATUS_NAME, type BulkChange, type BulkPatch, type Todo } from '../model'
 import { projectColors, type Project } from '../projects'
 import { esc } from './html'
-import { menuHtml, PRIORITY_NAME, projectMark, rowPriorityItems, STATUS_COLOR, type MenuItem, type OpenMenu } from './view'
+import { CHECK_BOX_ON, DUE_ICON, menuHtml, PRIORITY_NAME, projectMark, rowPriorityItems, statusMark, TRASH_ICON, type MenuItem, type OpenMenu } from './view'
+import { MARK } from './icons'
 
 const MENUS = [
   ['pick:status', 'Status'],
@@ -14,7 +15,7 @@ const MENUS = [
 
 /** The choices of one of the bar's menus; `clear` choices are `none`. */
 export function bulkItems(name: string, todos: readonly Todo[], projects: readonly Project[]): MenuItem[] {
-  if (name === 'pick:status') return STATUSES.map((s) => ({ value: s, label: STATUS_NAME[s], mark: `<span class="menu-dot" data-color="${STATUS_COLOR[s]}"></span>` }))
+  if (name === 'pick:status') return STATUSES.map((s) => ({ value: s, label: STATUS_NAME[s], mark: statusMark(s) }))
   if (name === 'pick:priority') return rowPriorityItems()
   if (name === 'pick:project') {
     const colors = projectColors(projects)
@@ -24,10 +25,10 @@ export function bulkItems(name: string, todos: readonly Todo[], projects: readon
     ]
   }
   return [
-    { value: 'today', label: 'Today' },
-    { value: 'tomorrow', label: 'Tomorrow' },
-    { value: 'date', label: 'Pick a date…' },
-    { value: 'none', label: 'No due date' }
+    { value: 'today', label: 'Today', mark: DUE_ICON.today },
+    { value: 'tomorrow', label: 'Tomorrow', mark: MARK.tomorrow },
+    { value: 'date', label: 'Pick a date…', mark: MARK.pickDate },
+    { value: 'none', label: 'No due date', mark: MARK.noDue }
   ]
 }
 
@@ -79,8 +80,8 @@ export function pickBarHtml(count: number, shown: number, menu: OpenMenu, todos:
   }).join('')
   return `<div class="pick-head">
 <p class="pick-count">${count} selected${note ? `. ${esc(note)}` : ''}</p>
-<button class="text-btn" type="button" data-action="pick-all"${count >= shown ? ' disabled' : ''}>Select all shown</button>
+<button class="text-btn" type="button" data-action="pick-all"${count >= shown ? ' disabled' : ''}>${CHECK_BOX_ON}Select all shown</button>
 <button class="text-btn" type="button" data-action="pick-done" title="Leave selection (Esc)">Cancel</button>
 </div>
-<fieldset class="pick-actions" aria-label="Change the selected"${count === 0 ? ' disabled' : ''}>${menus}<button class="text-btn danger" type="button" data-action="pick-delete">Delete</button></fieldset>`
+<fieldset class="pick-actions" aria-label="Change the selected"${count === 0 ? ' disabled' : ''}>${menus}<button class="text-btn danger" type="button" data-action="pick-delete">${TRASH_ICON}Delete</button></fieldset>`
 }

@@ -8,8 +8,8 @@ const base: Todo = {
   id: 'a1', ref: 'K-1', title: 'Fix login', status: 'ready', priority: null, tags: [], description: '', notes: '', links: [],
   sessions: [], project: null, order: 0, createdAt: 1, updatedAt: 1, doneAt: null, parentId: null
 }
-const apply = (text: string, over: Partial<Todo> = {}, listed?: ReadonlySet<string>) =>
-  applyReports([{ ...base, ...over }], parseReports(text), 2, new Set(['a1']), { takes: INBOXES.flesh.takes, listed })
+const apply = (text: string, over: Partial<Todo> = {}) =>
+  applyReports([{ ...base, ...over }], parseReports(text), 2, new Set(['a1']), { takes: INBOXES.flesh.takes })
 const fleshed = (text: string, over: Partial<Todo> = {}): string => apply(text, over).todos[0].description
 
 test('flesh lines add description and unchecked items after what was written, once', () => {
@@ -68,11 +68,6 @@ test('the agent adds no items past the cap, and nothing past the text limit', ()
   assert.deepEqual([full.changed, full.dropped.length], [false, 1])
 })
 
-test('a to-do held in a list file gets its items indented past the sub-issue column', () => {
-  const out = apply('item K-1 one\nitem K-1 two\n', {}, new Set(['a1']))
-  assert.equal(out.todos[0].description, '   - [ ] one\n   - [ ] two')
-})
-
 /** Writes to-do K-1 with `description` into a list file, as a top item or a sub-issue, and reads the file back. */
 const listTrip = (description: string, depth: 0 | 1) => {
   const todo: ListTodo = { ref: 'K-1', title: 'Fix login', status: 'ready', priority: null, tags: [], links: [], extra: '', description, notes: 'keep', parent: depth ? 'K-9' : null, done: null }
@@ -89,15 +84,12 @@ const BOXES = [
 
 test('no agent line is structure to a list file or a to-do file, and text typed after it stays', () => {
   const said = [...BOXES.map((t) => `desc K-1 ${t}`), 'desc K-1 - Notes:', 'desc K-1 ## Notes', 'desc K-1 ---', ...BOXES.map((t) => `item K-1 ${t}`)].join('\n')
-  for (const listed of [undefined, new Set(['a1'])]) {
-    const out = apply(said, { description: 'Mine.' }, listed).todos[0]
-    const description = `${out.description}\n\nTyped after.`
-    const file = parseTodoFile(serializeTodo({ ...out, parent: null, description, notes: 'keep' } as FileTodo))
-    assert.ok(typeof file !== 'string', String(file))
-    assert.deepEqual([file.description, file.notes], [description, 'keep'])
-    if (!listed) continue
-    for (const depth of [0, 1] as const) assert.deepEqual(listTrip(description, depth), { errors: [], count: depth + 1, description, notes: 'keep' })
-  }
+  const out = apply(said, { description: 'Mine.' }).todos[0]
+  const description = `${out.description}\n\nTyped after.`
+  const file = parseTodoFile(serializeTodo({ ...out, parent: null, description, notes: 'keep' } as FileTodo))
+  assert.ok(typeof file !== 'string', String(file))
+  assert.deepEqual([file.description, file.notes], [description, 'keep'])
+  for (const depth of [0, 1] as const) assert.deepEqual(listTrip(description, depth), { errors: [], count: depth + 1, description, notes: 'keep' })
   const words = BOXES.map((t) => t.slice(-1))
   assert.equal(fleshed(BOXES.map((t) => `desc K-1 ${t}`).join('\n')), words.join('\n\n'))
   assert.equal(fleshed(BOXES.map((t) => `item K-1 ${t}`).join('\n')), words.map((w) => `- [ ] ${w}`).join('\n'))

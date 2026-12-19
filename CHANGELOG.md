@@ -10,6 +10,7 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| [1.2.0](#120---2026-12-19) | 2026-12-19 | 📋 Card menu and agent questions on the board, 🐛 no lost text in to-do and list files |
 | [1.1.0](#110---2026-12-19) | 2026-12-19 | ⌨️ Agent CLI lists one project, renames and ticks checklist items, 📖 fuller Guide, 💅 calmer motion |
 | [1.0.0](#100---2026-12-19) | 2026-12-19 | 🎉 Right-click menu on every to-do, 📬 Needs you tab, 🤖 agent reports up top, 📝 notes to agents |
 | [0.14.0](#0140---2026-12-18) | 2026-12-18 | 🤖 Pick which agents show, 📝 formatting toolbar, 🧭 clearer narrow panel |
@@ -36,6 +37,33 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 | [0.1.0](#010---2026-12-03) | 2026-12-03 | 🎉 First version |
 
 ## [Unreleased]
+
+## [1.2.0] - 2026-12-19
+
+### 💅 Improved
+
+- 📋 Board cards have the row’s **⋯** menu (also right-click or **Shift+F10**), and show what the agent asks and the next unticked checklist item.
+- 📝 Menus, the **Waiting** headings and a few buttons carry small icons.
+- ⏳ A reply and **Turn into sub-issue** show that they are under way.
+- 🖱️ A right-click menu opens at the pointer. A card’s menu floats over the board, and its question starts with **Needs you:**.
+- ✨ The note’s Send list, the agent picks and **Restore** fade out as they fade in.
+
+### 🐛 Fixed
+
+- 📝 A checklist in the description or notes of a to-do kept in a list file stays a checklist, instead of coming back as sub-issues.
+- 📝 A title edit of a to-do kept in a list file keeps words such as `#crash` or `!high` in the title, instead of turning them into a label or priority.
+- 🐛 On a Mac, the step arrows' tooltips name ⌥ instead of Alt.
+- 🐛 With a screen reader, the **Guide** keeps a name and its text, and two keys, apart.
+- 📁 Files and lists: an emptied to-do file, git conflict markers, `.dandoriignore`, a parent that arrives late and a line Dandori cannot read no longer wipe, delete or overwrite your text.
+- 📁 Apostrophes in labels, links that are no web address, `Notes:` lines and lines under a removed parent are kept.
+- 📁 A label a list file cannot hold, such as `don't`, is written there as `don-t` instead of moving into the title.
+- 📁 Moving a to-do to its own file, importing a backup and connecting several repositories no longer overwrite a file or mix two projects.
+- ✅ Ticking a checklist box or **Turn into sub-issue** no longer loses lines; a due date left untouched is not written back over a newer one.
+- 📅 A **Due** or **Waiting on** field left untouched now shows a value set elsewhere once you leave it, not the old one.
+- 🤖 A reply is sent once, the queue does not start a to-do twice, and an agent that says it is done again leaves a to-do you moved back where it is.
+- 📝 A note with text has an **Edit** button for the keyboard, an untouched editor keeps a newer change, and links with brackets open the right page.
+- ⌨️ **Escape** and arrow keys work in text boxes and dropdowns, also while typing Japanese or Chinese.
+- 🐛 The **Queue** section shows **Pause** instead of code, and progress says 100% only when everything is done.
 
 ## [1.1.0] - 2026-12-19
 

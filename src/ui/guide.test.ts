@@ -49,7 +49,10 @@ test('the header icons in the text are named for a screen reader', () => {
 
 test('a name and its text, and two keys, do not read as one word', () => {
   const html = guideHtml('', null)
-  assert.ok(!/<\/strong><span>|<\/kbd><kbd>|<\/span><span>/.test(html))
+  assert.ok(!/<\/strong><span>|<\/kbd><kbd>/.test(html))
+  // A grid drops the space between its cells, so a screen reader needs a mark that stays.
+  assert.ok(html.includes('<span class="sr-only">: </span>') && html.includes('</kbd><span class="sr-only">, </span>'))
+  assert.ok(!/<\/(strong|kbd|span)> <span>/.test(html), 'no term or key is followed by its text with only a space')
 })
 
 test('copying the instructions is said aloud', async () => {

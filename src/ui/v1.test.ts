@@ -99,6 +99,13 @@ test('duplicateTodo: an open copy sits right after its original', () => {
   assert.ok(copy && copy.order > 1 && copy.order < 2)
 })
 
+test('the step buttons name ⌥ on a Mac and Alt elsewhere', () => {
+  const t = (id: string) => ({ t: { id, ref: '', title: id } as never, child: false })
+  const n = neighbours([{ key: 'g', items: [t('a'), t('b'), t('c')] }], 'b')
+  assert.ok(stepperHtml(n, true).includes('(⌥↑)') && stepperHtml(n, true).includes('(⌥↓)'))
+  assert.ok(stepperHtml(n).includes('(Alt+↑)'))
+})
+
 test('neighbours and stepperHtml: the to-dos above and below, across groups', () => {
   const [a, b, c] = ['a', 'b', 'c'].map((id) => todo({ id, title: id.toUpperCase() }))
   const groups: ListGroup[] = [

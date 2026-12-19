@@ -396,9 +396,12 @@ const fold = (title: string, body: string): string => `<details class="guide-fol
 
 const STATUS_PILLS = `<ul class="guide-statuses">${STATUSES.map((s) => `<li data-status="${s}"><span class="guide-dot" aria-hidden="true"></span>${STATUS_NAME[s]}</li>`).join('')}</ul>`
 
+/** Heard, not seen: what keeps a term and its text, or two keys, apart where the grid drops the space between them. */
+const pause = (mark: string): string => `<span class="sr-only">${mark} </span>`
+
 function groupHtml(g: Group): string {
   const items = g.items
-    .map((i) => (typeof i === 'string' ? `<li>${text(i)}</li>` : `<li class="guide-term">${g.syntax ? `<span class="guide-token">${text(i[0])}</span>` : `<strong>${text(i[0])}</strong>`} <span>${text(i[1])}</span></li>`))
+    .map((i) => (typeof i === 'string' ? `<li>${text(i)}</li>` : `<li class="guide-term">${g.syntax ? `<span class="guide-token">${text(i[0])}</span>` : `<strong>${text(i[0])}</strong>`}${pause(':')}<span>${text(i[1])}</span></li>`))
     .join('')
   const body = `${g.note ? para(g.note) : ''}<ul class="${g.syntax ? 'guide-syntax' : 'guide-list'}">${items}</ul>`
   if (!g.title) return body
@@ -412,7 +415,7 @@ function keysHtml(keys: readonly Key[]): string {
   return [...groups]
     .map(
       ([name, list]) =>
-        `<h3 class="guide-sub">${name}</h3><ul class="guide-keys">${list.map((k) => `<li><span class="guide-kbd">${k.keys.map((key) => `<kbd>${text(key)}</kbd>`).join(' ')}</span> <span>${text(k.text)}</span></li>`).join('')}</ul>`
+        `<h3 class="guide-sub">${name}</h3><ul class="guide-keys">${list.map((k) => `<li><span class="guide-kbd">${k.keys.map((key) => `<kbd>${text(key)}</kbd>`).join(pause(','))}</span>${pause(':')}<span>${text(k.text)}</span></li>`).join('')}</ul>`
     )
     .join('')
 }

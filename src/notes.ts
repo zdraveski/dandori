@@ -104,14 +104,14 @@ function titleLine(body: string): string {
     .replace(/^>\s*/, '')
     .replace(/^[-*+]\s+(\[[ xX]\]\s+)?/, '')
     .replace(/^\d+[.)]\s+/, '')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
 }
 
 /** The first heading, else the first non-empty line, without its markdown marks. */
 export function titleOf(body: string): string {
   const plain = titleLine(body)
     .replace(/[*`~]+/g, '')
-    .replace(/(^|\W)_+|_+(?=\W|$)/g, '$1') // emphasis underscores only; `snake_case` keeps its own
+    .replace(/(^|[^\p{L}\p{N}_])_+|_+(?=[^\p{L}\p{N}_]|$)/gu, '$1') // emphasis underscores only; `snake_case` keeps its own
     .trim()
   return cut(plain || 'Untitled', TITLE_MAX)
 }

@@ -12,11 +12,11 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="images/loop-dark.webp" />
-    <img src="images/loop-light.webp" alt="How Dandori works, in four steps: type a to-do with its priority, project and due date; open it, pick an agent and a workspace, and start; watch the agents, one of which needs you; then check what is in review and what was done today, and by whom" width="960" />
+    <source media="(prefers-color-scheme: dark)" srcset="images/app-dark.webp" />
+    <img src="images/app-light.webp" alt="Dandori: the board with columns from Backlog to Done, beside the sidebar, where an open to-do shows the agent&#39;s question, a reply box and quick replies" width="960" />
   </picture>
 </p>
-<p align="center"><sub>Add a to-do, hand it to an agent, watch it work, review it.</sub></p>
+<p align="center"><sub>The board and the sidebar, with demo data.</sub></p>
 
 ## Install
 
@@ -33,6 +33,14 @@ Needs Orca 1.4.274 or newer.
 If Orca says plugins are off, run `orca plugin system on` first. [SECURITY.md](SECURITY.md) says what each permission is for.
 
 ## First steps
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/loop-dark.webp" />
+    <img src="images/loop-light.webp" alt="How Dandori works, in four steps: type a to-do with its priority, project and due date; open it, pick an agent and a workspace, and start; watch the agents, one of which needs you; then check what is in review and what was done today, and by whom" width="960" />
+  </picture>
+</p>
+<p align="center"><sub>Add a to-do, hand it to an agent, watch it work, review it.</sub></p>
 
 1. Open Dandori in the sidebar. The first time, it shows the Guide: press **Add your first to-do**.
 2. Type a to-do in **Add a to-do** and press Enter.
@@ -60,6 +68,14 @@ For agents that read and tick to-dos from a terminal, turn on **Agent CLI** in D
 <p align="center"><sub>The board, the Standup report and Notes.</sub></p>
 
 ## Hand it to agents
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/agents-dark.webp" />
+    <img src="images/agents-light.webp" alt="Handing work to agents in Dandori: a to-do showing the agent&#39;s question with a reply box; the queue with two agents working and two to-dos waiting; and the Actions menu with split, review, flesh out, triage, send, copy and link" width="960" />
+  </picture>
+</p>
+<p align="center"><sub>Answer an agent, queue the next to-dos, or run an action on one.</sub></p>
 
 - **Pick your agents** in **Settings** › **Agents to show**: any agent Orca can start.
 - **Start an agent** on a to-do, in an open workspace or a new branch and worktree. The to-do's status follows the agent, and the agent reports when it is done or stuck.

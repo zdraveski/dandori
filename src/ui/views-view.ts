@@ -1,7 +1,8 @@
 // The Views button on the filter line, its menu, and the line under it (a name to type, Undo, what is gone).
 import { sameFilters, TODAY_VIEW, VIEW_NAME_MAX, type SavedView, type ViewFilters } from '../views'
 import { esc } from './markdown'
-import { menuHtml, type MenuItem } from './view'
+import { DUE_ICON, menuHtml, PENCIL_ICON, TRASH_ICON, type MenuItem } from './view'
+import { MARK } from './icons'
 
 export type ViewNote =
   /**
@@ -37,12 +38,12 @@ export function viewInEffect(views: readonly SavedView[], now: ViewFilters, appl
 
 /** Picks: `view:<id>` applies; `save`; `update`, `rename` and `delete` act on your own view last applied. */
 export function viewItems(views: readonly SavedView[], now: ViewFilters, applied: string, noTab: boolean): MenuItem[] {
-  const items: MenuItem[] = [TODAY_VIEW, ...views].map((v) => ({ value: `view:${v.id}`, label: v.name, group: 'Views' }))
-  items.push({ value: 'save', label: 'Save current filters…', divider: true })
+  const items: MenuItem[] = [TODAY_VIEW, ...views].map((v) => ({ value: `view:${v.id}`, label: v.name, group: 'Views', ...(v.id === TODAY_VIEW.id ? { mark: DUE_ICON.today } : {}) }))
+  items.push({ value: 'save', label: 'Save current filters…', mark: MARK.viewSave, divider: true })
   const mine = views.find((v) => v.id === applied)
   if (mine) {
-    if (!sameFilters(mine, now, noTab)) items.push({ value: 'update', label: `Update “${mine.name}” to these filters` })
-    items.push({ value: 'rename', label: `Rename “${mine.name}”…` }, { value: 'delete', label: `Delete “${mine.name}”`, danger: true })
+    if (!sameFilters(mine, now, noTab)) items.push({ value: 'update', label: `Update “${mine.name}” to these filters`, mark: MARK.viewUpdate })
+    items.push({ value: 'rename', label: `Rename “${mine.name}”…`, mark: PENCIL_ICON }, { value: 'delete', label: `Delete “${mine.name}”`, mark: TRASH_ICON, danger: true })
   }
   return items
 }

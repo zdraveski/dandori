@@ -569,6 +569,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** Lower-case project → whether its code folder is found on this computer. */
   let codeFound: Record<string, boolean> = {}
   let startingId: string | null = null
+/** The to-dos whose reply, and the checklist lines whose sub-issue, are being sent. */
+const replying = new Set<string>()
+const promotions = new Set<string>()
+/** Where the right-click was that opened the menu `name`. */
+let menuAt: { name: string; x: number; y: number } | null = null
   /** Drops answers meant for an earlier details opening. */
   let agentLoads = 0
   /** The Send menu's agents, loaded each time it opens; null while loading. */
@@ -679,8 +684,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     /** The pick before Other folder… opened, which Escape puts back. */
     folderBefore?: string | null
     busy: 'connect' | 'setup' | null
+    /** Which opening of the page this is: a slow reply for an earlier one leaves this one alone. */
+    token: number
     result: { read: RefreshSummary; written: number } | null
   } | null = null
+  let connectToken = 0
   /** The folder scan of one repo (for one project); `list` null while scanning, `error` once it failed. */
   let folderScan: { key: string; list: FolderSuggestion[] | null; error: string | null } | null = null
   /** The Guide section to scroll to once it shows. */
@@ -714,7 +722,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** Since when the working agents have worked, as last read (`readLive`); never stored. */
   let working: WorkingReading = NO_READING
   /** What the rows' and cards' agent chips say their state from. */
-  const chips = (): LiveChips => ({ working, stale: stale() })
+  const chips = (): LiveChips => ({ working, stale: stale(), tools: liveTools.now() })
   /** The terminals whose chip says stuck: a change in these redraws the rows and cards, not the sections alone. */
   const stuckNow = (): string =>
     linkedSessions(todos)
@@ -785,7 +793,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   const projectInput = (): HTMLInputElement | null => detailsView.querySelector<HTMLInputElement>('#d-project')
 
   /** What to change so `todo` shows in the list or board; null when it shows. */
-  const hiddenBy = (todo: Todo): Partial<Viewing> | null => reveal(todo, { scope: ui.scope, filter: listFilter(), query, priority, due }, projectRepos(projects))
+  const hiddenBy = (todo: Todo): Partial<Viewing> | null => reveal(todo, { scope: scopeNow(), filter: listFilter(), query, priority, due }, projectRepos(projects))
 
   /** A to-do just added that this view does not show gets the note above the list. */
   function noteLanded(result: unknown): void {
@@ -805,7 +813,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (change?.due) due = change.due
     if (change?.query !== undefined) openSearch(false)
     const next: Partial<Ui> = {}
-    if (change?.scope) next.scope = change.scope
+    // Another scope than the followed workspace's is picked by hand: following stops.
+    if (change?.scope) Object.assign(next, { scope: change.scope, follow: false })
     if (change?.filter) next.filter = change.filter
     saveUi(next)
     if (todo && uncap(todo.id)) render()
@@ -944,11 +953,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     }
   })
 
-  /** The worker's open tool by terminal (agents.tools): a post repaints Agents now alone, only for a row it shows, never mid-drag. */
+  /** The worker's open tool by terminal (agents.tools): a post repaints Agents now alone, or the board's cards, only for one it shows, never mid-drag. */
   const liveTools = startLiveTools({
-    shows: (before, after) => toolChangeShows(scoped(), stale(), before, after),
+    shows: (before, after) => toolChangeShows(scoped(), stale(), before, after, !board.hidden),
     busy: () => dragId !== null,
-    paint: () => drawSections()
+    paint: () => (board.hidden ? drawSections() : render())
   })
 
   /** The to-dos waiting at the last render; a row whose wait has cleared since glows once. */
@@ -1119,7 +1128,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     paint(filterNote, note)
     filterNote.hidden = note === ''
     // Gone once the new to-do shows, however it got there.
-    if (landed && !hiddenBy(landed) && !capped(landed)) landed = null
+    // As the to-do is now: it may have come into view since it was added.
+    const landedNow = landed && (findTodo(landed.id) ?? landed)
+    if (landedNow && !hiddenBy(landedNow) && !capped(landedNow)) landed = null
     const added = landed ? addedNoteHtml(findTodo(landed.id) ?? landed) : ''
     paint(addNote, added)
     addNote.hidden = added === ''
@@ -1131,7 +1142,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       // A focused card an edit or a sync pushed past its column's limit stays drawn.
       const focusedCard = document.activeElement?.closest<HTMLElement>('#board [data-drag-id]:not(.is-leaving)')?.dataset.dragId
       if (focusedCard) uncap(focusedCard)
-      paintHeld(board, (l) => boardHtml(inScope, query, narrow(), colors, showProject, l, marks, todos, Date.now(), limits, chips()))
+      paintHeld(board, (l) => boardHtml(inScope, query, narrow(), colors, showProject, l, marks, todos, Date.now(), limits, chips(), menu))
       // The board draws no sections, which is where the list asks: it reads for its own working agents.
       if (document.visibilityState === 'visible' && boardWorking() && (needsRead(inScope.flatMap((t) => (isDone(t) ? [] : t.sessions)), liveAsked, Date.now()) || Date.now() - liveAsked > CLOCK_MS)) readLive()
     }
@@ -1154,7 +1165,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       // The offers bar arrives late: after the rows, and stuck to the list's foot, so it moves none of them.
       // The offers line arrives when it is new to a list already on show, not with the first drawing.
       const unoffered = list.childElementCount > 0 && !list.querySelector('.offers')
-      paintHeld(list, (l) => problemsBarHtml(scopedProblems(scope), problemsShown) + listHtml(inScope, ui.filter, query, narrow(), colors, showProject, l, marks, ui.subs === 'parent', todos, offer, undefined, menu, limits, picked, chips()) + offersBarHtml(offers, offersBusy))
+      paintHeld(list, (l) => problemsBarHtml(scopedProblems(scope), problemsShown) + listHtml(inScope, ui.filter, query, narrow(), colors, showProject, l, marks, ui.subs === 'parent', todos, offer, undefined, asBoard ? null : menu, limits, picked, chips()) + offersBarHtml(offers, offersBusy))
       if (unoffered) arrive(list.querySelector('.offers'))
       if (focusedPick && picked && document.activeElement === document.body) focusPick(focusedPick)
       drawPicks()
@@ -1165,6 +1176,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     }
     markHeld()
     followDrag()
+    placeMenu()
   }
 
   /** The ids of the rows the list draws while selecting, top to bottom: all a selection can hold. */
@@ -1310,7 +1322,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
             // Reconcile once on opening: a session whose terminal no agent list shows has no row. A failed list drops nothing.
             reconciled = true
             staleAgents = staleTerminals(todos, live)
-            staleSince = Date.now()
+            // From when it was asked: an agent started since is not in the answer.
+            staleSince = asked
             render()
           } else if (dragId === null) {
             if (stuck !== stuckNow()) render()
@@ -1490,6 +1503,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     folder: null,
     otherField: false,
     busy: null,
+    token: ++connectToken,
     result: null
   })
 
@@ -1596,7 +1610,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     paint(element('#d-palette', detailsView), paletteTag ? paletteHtml(paletteTag, tagColor(paletteTag, colors)) : '')
     paint(element('#d-dates', detailsView), detailsDatesHtml(todo, Date.now()))
     paint(element('#d-progress', detailsView), detailsChecklistHtml(todo))
-    paint(element('#d-step', detailsView), stepperHtml(neighbours(groupsNow(), todo.id)))
+    paint(element('#d-step', detailsView), stepperHtml(neighbours(groupsNow(), todo.id), isMac))
     renderPrompt(todo)
     // To its own agent, once that one has something to answer or to change.
     const target = replyTarget(todo)
@@ -1604,7 +1618,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     // Named, so you see where the text goes: any program of yours can link a terminal to a to-do through the CLI.
     const send = element('#d-reply [data-action="reply-send"]', detailsView)
     send.dataset.terminal = target?.terminalId ?? ''
-    send.textContent = target ? `Send to ${agentName(target.agent)} in ${target.workspace}` : 'Send to its agent'
+    const posting = replying.has(todo.id)
+    element('span', send).textContent = posting ? 'Sending…' : target ? `Send to ${agentName(target.agent)} in ${target.workspace}` : 'Send to its agent'
+    send.setAttribute('aria-disabled', String(posting))
     // Send is the primary button while its agent waits, and the ready-made answers show once it waits or is done.
     send.className = !!target && (target.state === 'waiting' || target.state === 'blocked' || needsYou(todo)) ? 'start-btn' : 'text-btn'
     element('#d-reply .d-reply-chips', detailsView).hidden = target?.state === 'working'
@@ -1633,6 +1649,18 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     renderWait(todo)
     renderMore(todo)
     for (const field of ['description', 'notes'] as const) renderField(todo, field)
+    markPromoting(todo)
+  }
+
+  /** Dims a checklist line while its sub-issue is being made, and marks its button as off. */
+  function markPromoting(todo: Todo): void {
+    for (const button of detailsView.querySelectorAll<HTMLElement>('[data-action="promote-item"]')) {
+      const { field, index } = button.dataset
+      if (!isTextField(field)) continue
+      const pending = promotions.has(`${todo.id}:${field}:${removeChecklistItem(todo[field], Number(index)).text}`)
+      button.setAttribute('aria-disabled', String(pending))
+      button.closest('.md-task')?.classList.toggle('is-promoting', pending)
+    }
   }
 
   function renderDue(todo: Todo): void {
@@ -1640,7 +1668,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (row.dataset.todo !== todo.id) element('#d-due-error', detailsView).hidden = true
     row.dataset.todo = todo.id
     const field = element<HTMLInputElement>('#d-due', detailsView)
-    if (document.activeElement !== field) field.value = todo.due ?? ''
+    if (document.activeElement !== field) showStored(field, todo.due ?? '')
     element('#d-due-clear', detailsView).hidden = !todo.due
   }
 
@@ -1653,7 +1681,12 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     error.textContent = bad ? 'Fill in a whole date.' : ''
     error.hidden = !bad
     if (bad) field.value = todo.due ?? ''
-    else if (field.value !== (todo.due ?? '')) update(todo.id, { due: field.value || null })
+    // Untouched: a date set elsewhere while the field had focus is not overwritten by the old one still in it, and shows.
+    else if (field.value === field.dataset.shown) showStored(field, todo.due ?? '')
+    else if (field.value !== (todo.due ?? '')) {
+      field.dataset.shown = field.value
+      update(todo.id, { due: field.value || null })
+    }
   }
 
   /** Repeat and Waiting on stay folded while unset. Opens for a to-do that has one, or when one arrives; else stays as left. */
@@ -1764,8 +1797,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       showStored(field, localInput(selected()?.wait?.until))
       return
     }
-    // A time set elsewhere while the field had focus is not overwritten by the old one still in it.
-    if (field.value === field.dataset.shown) return
+    // A time set elsewhere while the field had focus is not overwritten by the old one still in it, and shows.
+    if (field.value === field.dataset.shown) return showStored(field, localInput(selected()?.wait?.until))
     saveWait({ until: field.value })
   }
 
@@ -2171,10 +2204,23 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     )
   }
 
+  /** Runs `change`, which redraws, and sends off a copy of the `selector` element if that took it away. */
+  function departing(selector: string, change: () => void): void {
+    const el = detailsView.querySelector<HTMLElement>(selector)
+    const box = el?.getBoundingClientRect()
+    const copy = el?.cloneNode(true) as HTMLElement | undefined
+    change()
+    if (!box || !copy || detailsView.querySelector(selector)) return
+    for (const node of copy.querySelectorAll('[id]')) node.removeAttribute('id')
+    depart(copy, box)
+  }
+
   /** Opens the Restore field with the newest export in it, unless a path was typed. */
   function toggleRestore(): void {
-    dataView = { ...dataView, open: !dataView.open }
-    render()
+    departing('.setting-restore', () => {
+      dataView = { ...dataView, open: !dataView.open }
+      render()
+    })
     if (dataView.open) arrive(detailsView.querySelector('.setting-restore'))
     if (!dataView.open || dataView.path) return
     orca.plugin.request('data.exports').then(
@@ -2311,10 +2357,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const owner = folderOwner(projects, repo, folder, p ?? undefined)
     if (owner) return showError(`${folder} is already connected to ${owner.name}.`)
     connectPage = { ...connectPage, busy: 'connect' }
+    const { token } = connectPage
     render()
     connectProject(p, name, repo)
-      .then((target) => orca.plugin.request('projects.connect', { name: target.name, repo, folder }).then((result) => connected(target, result)))
-      .catch((error: unknown) => connectFailed(error instanceof Error ? error.message : 'Could not connect the folder.'))
+      .then((target) => orca.plugin.request('projects.connect', { name: target.name, repo, folder }).then((result) => connected(token, target, result)))
+      .catch((error: unknown) => connectFailed(token, error instanceof Error ? error.message : 'Could not connect the folder.'))
   }
 
   /** The picked project, else the new one named after the repo, created with it first. */
@@ -2342,28 +2389,31 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (!folder) return render()
     const agent = agentName(running?.find((a) => a.terminalId === terminalId)?.agent ?? null)
     connectPage = { ...connectPage, busy: 'setup' }
+    const { token } = connectPage
     render()
     connectProject(p, name, repo)
       .then((target) =>
         orca.plugin.request('projects.setup', { name: target.name, repo, folder, terminalId }).then((result) => {
-          connected(target, result)
+          connected(token, target, result)
           say(`Sent to ${agent}`, false)
         })
       )
-      .catch((error: unknown) => connectFailed(error instanceof Error ? error.message : `Could not send to ${agent}.`))
+      .catch((error: unknown) => connectFailed(token, error instanceof Error ? error.message : `Could not send to ${agent}.`))
   }
 
-  function connected(p: Project, result: unknown): void {
+  function connected(token: number, p: Project, result: unknown): void {
     const reply = fieldsOf(result)
     const read = parseSummary(reply.read)
-    if (connectPage) connectPage = { ...connectPage, busy: null, result: { read, written: typeof reply.written === 'number' ? reply.written : 0 } }
-    problemsOpen = read.errors.length ? p.name.toLowerCase() : null
+    if (connectPage?.token === token) {
+      connectPage = { ...connectPage, busy: null, result: { read, written: typeof reply.written === 'number' ? reply.written : 0 } }
+      problemsOpen = read.errors.length ? p.name.toLowerCase() : null
+    }
     showError(keptText(reply.read) || null)
     reloadTodos()
   }
 
-  function connectFailed(message: string): void {
-    if (connectPage) connectPage = { ...connectPage, busy: null }
+  function connectFailed(token: number, message: string): void {
+    if (connectPage?.token === token) connectPage = { ...connectPage, busy: null }
     showError(message)
     render()
   }
@@ -2376,8 +2426,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       showError('Choose a repo first.')
       return render()
     }
+    if (folder === null) return showError('Choose a folder first.')
+    const checked = typedFolder(folder)
+    if (!checked) return render()
     render()
-    void copyText(setupBrief({ repo, folder: folder ?? TODO_DIR, project })).then((ok) => say(ok ? 'Prompt copied' : 'Could not copy the prompt.', !ok))
+    void copyText(setupBrief({ repo, folder: checked, project })).then((ok) => say(ok ? 'Prompt copied' : 'Could not copy the prompt.', !ok))
   }
 
   /** Back to In Dandori; no files are deleted. */
@@ -2849,7 +2902,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const { appearance, subs, agents, agent, agentPicked } = stored
     const { follow } = stored
     const moved = follow !== ui.follow
-    if (appearance === ui.appearance && subs === ui.subs && !moved && String(agents) === String(ui.agents)) return
+    if (appearance === ui.appearance && subs === ui.subs && !moved && String(agents) === String(ui.agents) && agent === ui.agent && agentPicked === ui.agentPicked) return
     ui = { ...ui, appearance, subs, agents, agent, agentPicked, ...(moved ? { follow, scope: stored.scope } : {}) }
     if (moved) {
       followSay = null
@@ -3036,6 +3089,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   function holdMany(ids: string[], change: BulkChange, byKey: boolean): void {
     /** How many the panel saw change elsewhere and left out of the request. */
     let left = 0
+    // Another status answers a held tick: dropped, not sent first, or a repeating to-do would make its next one.
+    const ticked = 'patch' in change && change.patch.status && change.patch.status !== 'done' ? ids.filter((id) => deletion.ticked(id)) : []
+    ticked.forEach(dropTick)
     todos = deletion.holdBulk(
       todos,
       ids,
@@ -3065,6 +3121,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     )
     if (picked) endPicks()
     render()
+    // The next occurrence a dropped tick drew goes with it.
+    if (ticked.length) reloadTodos()
     deletedFrom = null
     undone = 'Undone.'
     const said = bulkText(change, ids.length)
@@ -3340,6 +3398,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   /** `navigate` without the focus: takes `next` as the history and draws its view, `from` and `to` its view keys before and after. */
   function showNext(next: History, from: string, to: string, direction?: Direction): void {
+    // A title still being typed is saved now, while its to-do is the open one.
+    const typing = document.activeElement
+    if (to !== from && typing instanceof HTMLElement && typing.id === 'd-title') typing.blur()
     // Read while the list still shows.
     if (from === viewKey(LIST) && to !== from) {
       const opened = currentId(next)
@@ -3625,6 +3686,30 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     revealMenu()
   }
 
+  /**
+   * After a draw: a right-click's menu goes to the pointer, turned back from an edge it would cross, and a card's menu that
+   * had to open above its button grows from its bottom corner. A redraw drops these styles, so this runs after each one.
+   */
+  function placeMenu(): void {
+    if (menuAt && menu?.name !== menuAt.name) menuAt = null
+    if (!menu) return
+    const host = document.querySelector<HTMLElement>(`.row-actions[data-menu="${CSS.escape(menu.name)}"]`)
+    const list = host?.querySelector<HTMLElement>(':scope > .menu-list:not(.is-closing)')
+    if (!host || !list) return
+    if (!menuAt) {
+      if (host.closest('.board')) list.style.transformOrigin = list.offsetTop < host.getBoundingClientRect().top ? 'bottom right' : ''
+      return
+    }
+    Object.assign(list.style, { position: 'fixed', positionTryFallbacks: 'none', margin: '0', right: 'auto', bottom: 'auto', maxHeight: `min(300px, ${innerHeight - 8}px)` })
+    const { x, y } = menuAt
+    const { offsetWidth: width, offsetHeight: height } = list
+    const leftward = x + width > innerWidth - 4
+    const upward = y + height > innerHeight - 4
+    list.style.left = `${Math.max(4, Math.min(leftward ? x - width : x, innerWidth - width - 4))}px`
+    list.style.top = `${Math.max(4, Math.min(upward ? y - height : y, innerHeight - height - 4))}px`
+    list.style.transformOrigin = `${upward ? 'bottom' : 'top'} ${leftward ? 'right' : 'left'}`
+  }
+
   /** Under a last row the menu starts below the fold; its rows may arrive later. */
   function revealMenu(): void {
     if (menu) document.querySelector('.menu-list:not(.is-closing)')?.scrollIntoView({ block: 'nearest' })
@@ -3851,8 +3936,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (event.key === 'Escape' && !event.isComposing) closeViewNote()
     if (event.key === 'Escape') event.stopPropagation()
   })
-  /** A level picked on a row's pill; focus stays on the pill, else (a priority filter took the row out) goes to the first to-do or the add box. */
-  /** A pick in a row's actions menu (view.ts rowActionItems). */
+  /** A pick in a row's or card's actions menu (view.ts rowActionItems); focus stays on its ⋯, else goes to the first to-do or the add box. */
   function pickRowAction(id: string, value: string, byKey: boolean): void {
     const todo = findTodo(id)
     if (!todo) return render()
@@ -3870,7 +3954,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     else if (kind === 'delete') return deleteTodo(todo, byKey)
     render()
     focusTrigger(rowActionsMenu(id))
-    if (!document.activeElement || document.activeElement === document.body) (document.querySelector<HTMLElement>('#list .title') ?? addInput).focus()
+    if (!document.activeElement || document.activeElement === document.body) (document.querySelector<HTMLElement>(board.hidden ? '#list .title' : '#board .card') ?? addInput).focus()
   }
 
   /**
@@ -3964,7 +4048,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (!menu || fieldMenu(menu.name)) return
     if (event.target instanceof Element && event.target.closest('.menu')) return
     // A right-click's own focus can land on the row after its menu opened: the row keeps its menu.
-    if (menu.name.startsWith('row:') && event.target instanceof Element && event.target.closest<HTMLElement>('#list .row[data-drag-id]')?.dataset.dragId === menu.name.slice('row:'.length)) return
+    if (menu.name.startsWith('row:') && event.target instanceof Element && event.target.closest<HTMLElement>('#list .row[data-drag-id], #board .card[data-drag-id]')?.dataset.dragId === menu.name.slice('row:'.length)) return
     menu = null
     render()
   })
@@ -4012,15 +4096,18 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   document.addEventListener('contextmenu', (event) => {
     if (picked || isTyping(event.target) || window.getSelection()?.toString()) return
     if (event.target instanceof Element && event.target.closest('a[href], .menu-list')) return
-    if (openRowActions(event.target)) event.preventDefault()
+    // The Menu key has no pointer: its menu opens at the ⋯.
+    if (openRowActions(event.target, event.button === 2 ? { x: event.clientX, y: event.clientY } : undefined)) event.preventDefault()
   })
 
-  /** Opens the actions menu of the row `from` is in; false when it is in none. */
-  function openRowActions(from: EventTarget | null): boolean {
-    const id = from instanceof Element ? from.closest<HTMLElement>('#list .row[data-drag-id]')?.dataset.dragId : undefined
+  /** Opens the actions menu of the row or card `from` is in, at `at` when given; false when it is in none. */
+  function openRowActions(from: EventTarget | null, at?: { x: number; y: number }): boolean {
+    const id = from instanceof Element ? from.closest<HTMLElement>('#list .row[data-drag-id], #board .card[data-drag-id]')?.dataset.dragId : undefined
     if (!id || !findTodo(id)) return false
     const name = rowActionsMenu(id)
+    menuAt = at ? { name, ...at } : null
     if (menu?.name !== name) toggleMenu(name)
+    else render()
     return true
   }
 
@@ -4076,6 +4163,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       }
     }
     if (!target) return
+    // A menu's gap or group heading is not a click on the card it opened from.
+    if (target.matches('.card') && event.target instanceof Element && event.target.closest('.menu')) return
     const todo = findTodo(target.dataset.id)
     const current = selected()
     const value = target.dataset.value
@@ -4118,16 +4207,34 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         const field = target.dataset.field
         const index = Number(target.dataset.index)
         if (!current || !isTextField(field) || !Number.isInteger(index)) break
-        const { markdown, text } = removeChecklistItem(current[field], index)
-        if (!text.trim()) break
-        update(current.id, { [field]: markdown })
-        run(orca.plugin.request('todos.add', { text, parent: current.id }))
+        const { text } = removeChecklistItem(current[field], index)
+        const { id } = current
+        const promoting = `${id}:${field}:${text}`
+        if (!text.trim() || promotions.has(promoting)) break
+        promotions.add(promoting)
+        render()
+        // The line goes only once the sub-issue is there: a refused one loses nothing.
+        run(
+          orca.plugin
+            .request('todos.add', { text, parent: id })
+            .then(() => {
+              const now = findTodo(id)
+              const removed = now && removeChecklistItem(now[field], index)
+              if (removed?.text === text) update(id, { [field]: removed.markdown, [`${field}Base`]: now![field] })
+            })
+            .finally(() => {
+              promotions.delete(promoting)
+              render()
+            })
+        )
         break
       }
       case 'agents-fold':
         keepFocus(target, () => {
-          agentsOpen = !agentsOpen
-          render()
+          departing('.agent-picks', () => {
+            agentsOpen = !agentsOpen
+            render()
+          })
           if (agentsOpen) arrive(detailsView.querySelector('.agent-picks'))
         })
         break
@@ -4194,7 +4301,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         const field = target.dataset.field
         const index = Number(target.dataset.index)
         if (current && isTextField(field) && Number.isInteger(index)) {
-          keepFocus(target, () => update(current.id, { [field]: toggleChecklistItem(current[field], index) }))
+          keepFocus(target, () => update(current.id, { [field]: toggleChecklistItem(current[field], index), [`${field}Base`]: current[field] }))
         }
         break
       }
@@ -4379,10 +4486,12 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         render()
         const box = detailsView.querySelector<HTMLTextAreaElement>('#d-prompt-text')
         const prompt: Record<string, string> = box?.dataset.edited && box.value.trim() ? { prompt: box.value } : {}
+        const asked = box?.value
         const started = orca.plugin
           .request('todos.start', fresh ? { id: todo.id, agent: ui.agent, newWorktree: true, ...prompt } : { id: todo.id, workspaceId, agent: ui.agent, ...prompt })
           .then(() => {
-            if (box) delete box.dataset.edited
+            // Text typed while it started is kept.
+            if (box && box.value === asked) delete box.dataset.edited
           })
         run(
           started.finally(() => {
@@ -4549,11 +4658,21 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       case 'reply-send': {
         const box = detailsView.querySelector<HTMLTextAreaElement>('#d-reply-text')
         const text = box?.value.trim()
-        if (!todo || !box || !text) break
+        // A second press before the answer would paste it twice.
+        if (!todo || !box || !text || replying.has(todo.id)) break
+        const { id } = todo
+        replying.add(id)
+        render()
         run(
-          orca.plugin.request('todos.reply', { id: todo.id, text, terminalId: detailsView.querySelector<HTMLElement>('#d-reply [data-action="reply-send"]')?.dataset.terminal ?? '' }).then(() => {
-            if (box.value.trim() === text) box.value = ''
-          })
+          orca.plugin
+            .request('todos.reply', { id, text, terminalId: detailsView.querySelector<HTMLElement>('#d-reply [data-action="reply-send"]')?.dataset.terminal ?? '' })
+            .then(() => {
+              if (box.value.trim() === text) box.value = ''
+            })
+            .finally(() => {
+              replying.delete(id)
+              render()
+            })
         )
         break
       }
@@ -4824,6 +4943,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   })
 
   detailsView.addEventListener('keydown', (event) => {
+    // Escape or Enter that ends an input method's composition is not the panel's.
+    if (event.isComposing) return
     const field = event.target
     // Enter saves a prefix, through its change on blur.
     if (field instanceof HTMLInputElement && field.classList.contains('proj-prefix-input')) {
@@ -5027,12 +5148,17 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       if ((event.key === 'Escape' && !event.isComposing) || (event.key === 'Enter' && (event.metaKey || event.ctrlKey))) {
         event.preventDefault()
         event.stopPropagation()
-        closeEditor()
+        // Only a markdown editor has a view to go back to.
+        if (field.classList.contains('md-editor')) closeEditor()
+        else field.blur()
       } else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         const before = field.value.slice(0, field.selectionStart)
         const line = before.slice(before.lastIndexOf('\n') + 1)
-        const next = continueList(line)
+        let next = continueList(line)
         if (next === null) return
+        // Text after the caret: the item is not empty, so it gets a new line.
+        const tail = field.value.slice(field.selectionEnd).split('\n', 1)[0]
+        if (next === '' && tail.trim()) next = continueList(line + tail)
         event.preventDefault()
         if (next === '') {
           field.setRangeText('', field.selectionStart - line.length, field.selectionStart, 'end')
@@ -5133,6 +5259,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (field instanceof HTMLInputElement && field.id === 'd-due') {
       if (document.hasFocus()) saveDue(field)
       return
+    }
+    // Its `change` saves what was typed; left untouched, it takes a text set elsewhere while it had focus.
+    if (field instanceof HTMLInputElement && field.id === 'd-wait-for' && document.hasFocus() && ofShown(field) && field.value === field.dataset.shown) {
+      showStored(field, selected()?.wait?.for ?? '')
     }
     if (field instanceof HTMLInputElement && field.id === 'd-wait-until') {
       // The window losing focus (another app, a screenshot) is not leaving the field: a half-typed time stays.
@@ -5290,6 +5420,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   }
 
   document.addEventListener('keydown', (event) => {
+    // A dropdown's keys are its own (Alt+Down opens it); Escape still closes what is open.
+    if (event.target instanceof HTMLSelectElement && event.key !== 'Escape') return
     if (menu && !fieldMenu(menu.name) && menuKey(event)) return
     const typing = isTyping(event.target)
     if (radioKey(event)) return
@@ -5729,12 +5861,17 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       liveDirty = true
       if (dragId === null) drawSections()
     })
+    watchTools()
+    readLive()
+  }
+
+  /** The tools open right now, then live posts: Agents now and the board's cards say what an agent asks from them. */
+  function watchTools(): void {
     orca.plugin.on('agents.tools', (payload) => liveTools.post(parseToolsNow(payload)))
     orca.plugin.request('agents.tools').then(
       (result) => liveTools.reply(parseToolsNow(result)),
       () => undefined
     )
-    readLive()
   }
 
   let prefsLost = false
@@ -5800,6 +5937,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     void loadTemplates()
     void loadViews()
     if (mode === 'panel') watchAgents()
+    else watchTools()
     loadOffers()
     void loadDefaultFolder()
     // A fresh install opens the Guide once; the worker decides and keeps the flag.

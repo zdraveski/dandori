@@ -366,7 +366,7 @@ test('app: the clicks that redraw the control they came from keep focus on the r
   }
   assert.match(caseOf('set-status'), /keepFocus\(target, \(\) => update\(current\.id, \{ status: value \}\)\)/, 'a status chip in the details')
   assert.match(caseOf('set-priority'), /keepFocus\(target, \(\) => update\(current\.id, \{ priority: /, 'a priority chip in the details')
-  assert.match(caseOf('check-item'), /keepFocus\(target, \(\) => update\(current\.id, \{ \[field\]: toggleChecklistItem\(current\[field\], index\) \}\)\)/, 'a checklist box')
+  assert.match(caseOf('check-item'), /keepFocus\(target, \(\) => update\(current\.id, \{ \[field\]: toggleChecklistItem\(current\[field\], index\), \[`\$\{field\}Base`\]: current\[field\] \}\)\)/, 'a checklist box')
   assert.match(caseOf('tag-remove'), /keepFocus\(target, \(\) => update\(current\.id, \{ tags: [^\n]*\}\), '#d-tag-add'\)/, 'a label’s remove button, and the label box when it was the last')
   assert.match(caseOf('link-remove'), /keepFocus\(target, \(\) => update\(current\.id, \{ links: [^\n]*\}\), '#d-link-add'\)/, 'a link’s remove button, and the link box when it was the last')
 })

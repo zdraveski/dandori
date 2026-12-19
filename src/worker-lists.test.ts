@@ -221,10 +221,10 @@ test('fleshing a to-do of a list file adds checklist lines that stay its checkli
     assert.match(text, /\n  Notes\n\n     - \[ \] Make a new token\n/)
     await worker!.request('todos.refresh')
     assert.equal((await todos()).length, count)
-    assert.equal((await byRef('GEN-9')).description, 'Notes\n\n   - [ ] Make a new token')
+    assert.equal((await byRef('GEN-9')).description, 'Notes\n\n- [ ] Make a new token')
     assert.equal((await byRef('GEN-9')).notes, '')
     // What is typed after the agent's lines is still the to-do's when the file is read again.
-    const typed = 'Notes\n\n   - [ ] Make a new token\n\nTyped after.'
+    const typed = 'Notes\n\n- [ ] Make a new token\n\nTyped after.'
     await worker!.request('todos.update', { id: todo.id, description: typed })
     await settledText(file, (t) => t.includes('Typed after.'))
     await worker!.request('todos.refresh')
@@ -239,12 +239,15 @@ test('fleshing a to-do of a list file adds checklist lines that stay its checkli
   }
 })
 
-test('the agent CLI cannot rename a list to-do into new fields', async () => {
+test('a title edit with field words stays a title in a list file, from the panel and the agent CLI', async () => {
   const { folder } = await connected({ 'todo-list.md': ADDRESSED })
   const plant = await byRef('GEN-10')
-  const asCli = (title: string): Promise<unknown> => worker!.request('todos.update', { id: plant.id, title }, { panel: 'orca-cli' })
-  await assert.rejects(asCli('Water the plants !high'), /list file/)
-  assert.equal((await byRef('GEN-10')).title, 'Water the plants')
-  await asCli('Water the ferns')
-  assert.ok((await settledText(`${folder}/todo-list.md`, (t) => t.includes('ferns'))).includes('- [ ] GEN-10 Water the ferns'))
+  for (const [panel, title] of [[undefined, 'Water the #ferns !high'], ['orca-cli', 'Water the @review plants']] as const) {
+    await worker!.request('todos.update', { id: plant.id, title }, panel ? { panel } : undefined)
+    const line = `GEN-10 ${title.replace(/(?<=\s)(?=[#!@])/g, '\\')}`
+    assert.ok((await settledText(`${folder}/todo-list.md`, (t) => t.includes(line))).includes(line), line)
+    await worker!.request('todos.refresh')
+    const after = await byRef('GEN-10')
+    assert.deepEqual([after.title, after.tags, after.priority, after.status], [title, [], null, 'ready'])
+  }
 })

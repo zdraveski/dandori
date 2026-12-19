@@ -16,7 +16,7 @@ test('a card has one transition, which eases its press, and it does not lift und
   assert.equal(transitions.length, 1)
   assert.match(transitions[0] ?? '', /transform 140ms var\(--ease-out\)/)
   assert.ok(!css.includes('.card:hover:not(.is-dragging)'))
-  assert.match(css, /\.card:active:not\(\.is-dragging\) \{\s*transform: scale\(0\.99\);/)
+  assert.match(css, /\.card:active:not\(\.is-dragging, :has\(\.row-actions:active\)\) \{\s*transform: scale\(0\.99\);/)
 })
 
 test('one ease-out curve serves the exits too', async () => {

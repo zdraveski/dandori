@@ -1,5 +1,7 @@
 // Pure HTML builders for the panel and the board; app.ts wires the events.
 import {
+  agentNeedsYou,
+  checklistItems,
   counts,
   FILTERS,
   parseScope,
@@ -40,7 +42,8 @@ import {
   type Scope,
   type Todo,
   type Wait,
-  WAIT_FOR_MAX
+  WAIT_FOR_MAX,
+  cleanTag
 } from '../model'
 import type { CodeFolder } from '../codefolder'
 import type { Suggestion, Suggestions } from '../triage'
@@ -55,6 +58,7 @@ import { isConfigFile } from '../offers'
 import { folderOwner, isConnected, projectColors, type Project, type ProjectInfo } from '../projects'
 import { TODO_DIR, type FileTodo, type FolderStatus, type RefreshSummary } from '../todofile'
 import { linkIcon, linkChip } from './links'
+import { icon16, MARK } from './icons'
 import { esc, renderMarkdown } from './markdown'
 import { connectReady } from './connect-folder'
 import type { LooseAgent } from './loose'
@@ -93,12 +97,11 @@ export function ago(at: number, now: number): string {
 
 /** `#a #b` or `a, b` → lower-cased tags, each once. */
 export const parseTagInput = (text: string): string[] => [
-  ...new Set(text.split(/[\s,]+/).map((t) => t.replace(/^#+/, '').toLowerCase()).filter(Boolean))
+  ...new Set(text.split(/[\s,]+/).map((t) => cleanTag(t.replace(/^#+/, ''))).filter(Boolean))
 ]
 
 export const CHECK_ICON ='<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.6 6.3 5 8.6l4.4-5"/></svg>'
 const X_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 3.5l5 5m0-5-5 5"/></svg>'
-const icon16 = (paths: string): string => `<svg viewBox="0 0 16 16" aria-hidden="true">${paths}</svg>`
 export const COPY = icon16('<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h.5"/>')
 /** The check a copy button shows once it has copied. */
 export const COPIED = icon16('<path d="M3.5 8.4 6.6 11.5 12.5 4.8"/>')
@@ -118,6 +121,9 @@ export const refChipHtml = (ref: string, copied: Copied): string =>
   ref ? copyButton('copy-ref', 'ref-chip', `Copy ${ref}`, esc(ref), copied) : ''
 
 const refHtml = (todo: Todo, className: string): string => (todo.ref ? `<span class="${className}">${esc(todo.ref)}</span>` : '')
+
+/** A status's mark in a menu: the row's own drawing, coloured as there. */
+export const statusMark = (status: Status): string => `<span class="status-mark" data-status="${status}">${STATUS_ICON}</span>`
 
 /** One drawing for every status; app.css shows its ring, pie, fill and tick per data-status. */
 const STATUS_ICON =
@@ -161,7 +167,10 @@ export function subChipHtml(progress: { done: number; total: number }): string {
   return `<span class="sub-chip${done === total ? ' is-complete' : ''}" title="${done} of ${total} sub-issues done">${SUB_MARK}${done}/${total}</span>`
 }
 
-const DUE_ICON = {
+/** The overdue chip's triangle, red in the Due filter too. */
+const OVERDUE_MARK = '<svg class="is-overdue" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5 14 13H2zM8 6.5v3M8 11.3v.2"/></svg>'
+
+export const DUE_ICON = {
   later: icon16('<path d="M3 4.5h10v9H3zM3 7.5h10M5.5 3v3M10.5 3v3"/>'),
   today: icon16('<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/>'),
   overdue: icon16('<path d="M8 2.5 14 13H2zM8 6.5v3M8 11.3v.2"/>')
@@ -265,7 +274,8 @@ export const clockOf = (at: number, now: number): string => {
 
 /** The newest session, as a button: beside a row's title button in its chip box (never inside it: a button cannot hold a button), and on cards. */
 /** What a row's or card's chip needs besides the to-do: how long agents have worked, and the terminals Orca no longer lists. */
-export type LiveChips = { working: WorkingReading; stale: ReadonlySet<string> }
+/** `tools`: the tool each terminal waits on or runs, for a card to say what its agent asks. */
+export type LiveChips = { working: WorkingReading; stale: ReadonlySet<string>; tools?: Readonly<Record<string, string>> }
 const NO_CHIPS: LiveChips = { working: NO_READING, stale: new Set() }
 
 /** The agent's state in a word, for a chip: the workspace stands in its place once there is nothing to watch. */
@@ -280,11 +290,13 @@ function chipWord(s: Session, live: LiveChips, now: number): string | null {
 export function sessionChip(todo: Todo, live: LiveChips = NO_CHIPS, now: number = Date.now()): string {
   const s = todo.sessions[0]
   if (!s) return ''
-  const state = sessionStateName(s)
+  // A terminal that is gone says nothing: neither the state it had nor its dot.
+  const gone = !s.stopped && !!s.terminalId && live.stale.has(s.terminalId)
+  const state = gone ? '' : sessionStateName(s)
   const word = s.stopped ? null : chipWord(s, live, now)
   const stuck = word?.startsWith('stuck') ?? false
-  const title = `${agentName(s.agent)}: ${stuck ? `${state}, ${word}` : state} in ${whereOf(s)}. Click to open.`
-  return `<button class="session-chip" type="button" data-action="session-open" data-id="${esc(todo.id)}" data-key="${esc(sessionKey(s))}" title="${esc(title)}" aria-label="${esc(`Open ${agentName(s.agent)} session in ${whereOf(s)}, ${state}${stuck ? `, ${word}` : ''}`)}"${s.state === 'working' && !s.stopped ? ' data-working' : ''}>${agentDot(s)}<span class="session-agent">${esc(agentName(s.agent))}</span><span class="session-where${stuck ? ' is-long' : word || s.stopped ? '' : ' is-name'}">· ${esc(s.stopped ? state : word ?? s.workspace)}</span></button>`
+  const title = `${agentName(s.agent)}${gone ? '' : `: ${stuck ? `${state}, ${word}` : state}`} in ${whereOf(s)}. Click to open.`
+  return `<button class="session-chip" type="button" data-action="session-open" data-id="${esc(todo.id)}" data-key="${esc(sessionKey(s))}" title="${esc(title)}" aria-label="${esc(`Open ${agentName(s.agent)} session in ${whereOf(s)}${gone ? '' : `, ${state}`}${stuck ? `, ${word}` : ''}`)}"${s.state === 'working' && !s.stopped && !gone ? ' data-working' : ''}>${agentDot(gone ? { ...s, state: null } : s)}<span class="session-agent">${esc(agentName(s.agent))}</span><span class="session-where${stuck ? ' is-long' : word || s.stopped ? '' : ' is-name'}">· ${esc(s.stopped ? state : word ?? s.workspace)}</span></button>`
 }
 
 /**
@@ -368,17 +380,17 @@ export function rowActionItems(todo: Todo | undefined): MenuItem[] {
   if (!todo) return []
   const open = !isDone(todo)
   return [
-    ...(open ? [{ value: 'start', label: 'Start agent', title: 'Start an agent on it in a new session, as Start in its details does' }] : []),
-    ...STATUSES.filter((s) => s !== todo.status).map((s) => ({ value: `status:${s}`, label: STATUS_NAME[s], group: 'Move to' })),
+    ...(open ? [{ value: 'start', label: 'Start agent', mark: PLAY_ICON, title: 'Start an agent on it in a new session, as Start in its details does' }] : []),
+    ...STATUSES.filter((s) => s !== todo.status).map((s) => ({ value: `status:${s}`, label: STATUS_NAME[s], group: 'Move to', mark: statusMark(s) })),
     ...(open
       ? (['high', 'med', 'low', 'none'] as const)
           .filter((p) => (todo.priority ?? 'none') !== p)
           .map((p) => ({ value: `prio:${p}`, label: PRIORITY_NAME[p], group: 'Priority', mark: `<span class="menu-dot" data-color="${p === 'none' ? 'gray' : PRIORITY_COLOR[p]}"></span>` }))
       : []),
-    ...(open ? [...DUE_PICKS.map(([word, label]) => ({ value: `due:${word}`, label, group: 'Due' })), ...(todo.due ? [{ value: 'due:none', label: 'No due date', group: 'Due' }] : [])] : []),
-    { value: 'duplicate', label: 'Duplicate', divider: true },
-    { value: 'markdown', label: 'Copy as Markdown' },
-    { value: 'delete', label: 'Delete', danger: true }
+    ...(open ? [...DUE_PICKS.map(([word, label]) => ({ value: `due:${word}`, label, group: 'Due', mark: { today: DUE_ICON.today, tomorrow: MARK.tomorrow, monday: MARK.week }[word] })), ...(todo.due ? [{ value: 'due:none', label: 'No due date', group: 'Due', mark: MARK.noDue }] : [])] : []),
+    { value: 'duplicate', label: 'Duplicate', mark: MARK.duplicate, divider: true },
+    { value: 'markdown', label: 'Copy as Markdown', mark: COPY },
+    { value: 'delete', label: 'Delete', mark: TRASH_ICON, danger: true }
   ]
 }
 
@@ -455,7 +467,7 @@ export function summaryHtml(todos: readonly Todo[]): string {
   const n = counts(todos)
   const present = SUMMARY_ORDER.filter((s) => n[s] > 0)
   const segments = present.map((s) => `<span class="seg" data-status="${s}" data-n="${n[s]}"></span>`).join('')
-  const percent = n.all ? Math.round((n.done / n.all) * 100) : 0
+  const percent = n.all ? Math.floor((n.done / n.all) * 100) : 0
   const text = n.all ? `${n.done} of ${n.all} done · ${percent}%` : 'Nothing to do yet'
   const legend = present
     .map(
@@ -472,12 +484,12 @@ export function summaryHtml(todos: readonly Todo[]): string {
 /** The header's More menu: what has no button of its own, with the Guide and Settings. */
 export const HEAD_MENU = 'more'
 export const headItems = (appearance: 'light' | 'auto', refresh: Refresh = 'off'): MenuItem[] => [
-  ...(refresh === 'off' ? [] : [{ value: 'refresh', label: refresh === 'busy' ? 'Reloading…' : 'Reload from files', title: 'Reload the to-dos from connected folders' }]),
-  { value: 'report', label: 'Standup report' },
-  { value: 'connect', label: 'Connect a folder' },
-  { value: 'theme', label: appearance === 'light' ? 'Match Orca theme' : 'Always light' },
-  { value: 'guide', label: 'Guide', divider: true },
-  { value: 'settings', label: 'Settings' }
+  ...(refresh === 'off' ? [] : [{ value: 'refresh', label: refresh === 'busy' ? 'Reloading…' : 'Reload from files', mark: MARK.reload, title: 'Reload the to-dos from connected folders' }]),
+  { value: 'report', label: 'Standup report', mark: MARK.report },
+  { value: 'connect', label: 'Connect a folder', mark: MARK.folderPlus },
+  { value: 'theme', label: appearance === 'light' ? 'Match Orca theme' : 'Always light', mark: appearance === 'light' ? MARK.contrast : MARK.sun },
+  { value: 'guide', label: 'Guide', mark: MARK.book, divider: true },
+  { value: 'settings', label: 'Settings', mark: MARK.sliders }
 ]
 
 /** `expand`: the panel's button that opens the large view, a tab of its own; `page`: the open page whose button shows on. */
@@ -578,9 +590,9 @@ export function queueHtml(queue: Queue, todos: readonly Todo[], isShut: (key: st
   const cancel = resumes === null ? '' : '<button class="text-btn" type="button" data-action="queue-pause">Don’t resume</button>'
   const state = queue.on ? `${queue.active.length} working · ${queue.items.length} waiting` : queue.why ? `Paused: ${queue.why}${then}` : 'Not started'
   const button = queue.on
-    ? '<button class="text-btn" type="button" data-action="queue-pause">Pause</button>'
+    ? `<button class="text-btn" type="button" data-action="queue-pause">${MARK.pause}Pause</button>`
     : queue.items.length
-      ? `<button class="text-btn" type="button" data-action="queue-start" title="Starts at most ${QUEUE_STARTS_MAX} agents, ${QUEUE_PARALLEL} at once, each in a new worktree">Start</button>`
+      ? `<button class="text-btn" type="button" data-action="queue-start" title="Starts at most ${QUEUE_STARTS_MAX} agents, ${QUEUE_PARALLEL} at once, each in a new worktree">${PLAY_ICON}Start</button>`
       : ''
   const shut = isShut('queue')
   const paused = !queue.on && queue.why ? ' is-paused' : ''
@@ -653,11 +665,13 @@ export function toolChangeShows(
   todos: readonly Todo[],
   stale: ReadonlySet<string>,
   before: Readonly<Record<string, string>>,
-  after: Readonly<Record<string, string>>
+  after: Readonly<Record<string, string>>,
+  /** The board shows every card, but a tool only for an agent that needs you: the others' tools change nothing there. */
+  board = false
 ): boolean {
   return agentsNow(todos, after, stale)
-    .slice(0, SECTION_ROWS)
-    .some(({ session: { terminalId: t } }) => t !== null && (before[t] ?? null) !== (after[t] ?? null))
+    .slice(0, board ? Infinity : SECTION_ROWS)
+    .some(({ needsYou, session: { terminalId: t } }) => t !== null && (!board || needsYou) && (before[t] ?? null) !== (after[t] ?? null))
 }
 
 /** The worker's `agents.live`: terminal ids of every agent Orca lists, and the workspaces whose `agents.list` failed. */
@@ -841,6 +855,7 @@ export function dueItems(todos: readonly Todo[], current: Filter, now: number = 
   return (['any', 'overdue', 'today', 'week'] as const).map((value) => ({
     value,
     label: DUE_NAME[value],
+    mark: { any: DUE_ICON.later, overdue: OVERDUE_MARK, today: DUE_ICON.today, week: MARK.week }[value],
     ...(value === 'any' ? {} : { hint: String(inTab.filter((t) => matchesDue(t, value, now)).length) })
   }))
 }
@@ -889,7 +904,9 @@ export function termMenuHtml(todos: readonly Todo[], current: Filter, query: str
 
 export const SORT_NAME: Record<Sort, string> = { manual: 'Manual order', due: 'Due date', priority: 'Priority', newest: 'Newest', oldest: 'Oldest' }
 
-export const sortItems = (): MenuItem[] => SORTS.map((value) => ({ value, label: SORT_NAME[value], ...(value === 'manual' ? { hint: 'drag to reorder' } : {}) }))
+const sortMark = (sort: Sort): string => ({ manual: MARK.sortManual, due: DUE_ICON.later, priority: MARK.sortPriority, newest: MARK.sortNewest, oldest: MARK.sortOldest })[sort]
+
+export const sortItems = (): MenuItem[] => SORTS.map((value) => ({ value, label: SORT_NAME[value], mark: sortMark(value), ...(value === 'manual' ? { hint: 'drag to reorder' } : {}) }))
 
 export function sortMenuHtml(sort: Sort, open: boolean, active: number): string {
   const label = sort === 'manual' ? 'Sort' : `<span class="chip" data-color="gray">${esc(SORT_NAME[sort])}</span>`
@@ -906,6 +923,8 @@ const WAIT_GROUP_NAME: Record<WaitKind, string> = { until: 'Clears by itself', b
 
 /** The part that holds a wait longest: a person only clears by hand, another task once it is done, a time by itself. */
 export const waitKind = (wait: Wait): WaitKind => (wait.for ? 'for' : wait.by ? 'by' : 'until')
+
+const WAIT_MARK: Record<WaitKind, string> = { until: MARK.waitUntil, by: MARK.waitBy, for: MARK.waitFor }
 
 /** Waiting to-dos (done ones never wait) by the part that holds them longest; timed ones soonest first; empty groups left out. */
 export function waitGroups(todos: readonly Todo[]): { kind: WaitKind; name: string; items: Todo[] }[] {
@@ -1029,12 +1048,12 @@ const UP_ICON = icon16('<path d="m4.5 10 3.5-3.5 3.5 3.5"/>')
 const DOWN_ICON = icon16('<path d="m4.5 6 3.5 3.5 3.5-3.5"/>')
 
 /** Previous and next to-do in the list, beside the way back; empty when the to-do is not in the list or is its only row. */
-export function stepperHtml(n: ReturnType<typeof neighbours>): string {
+export function stepperHtml(n: ReturnType<typeof neighbours>, mac = false): string {
   if (!n || n.total < 2) return ''
   const button = (to: Todo | null, dir: 'prev' | 'next'): string => {
     const name = dir === 'prev' ? 'Previous to-do' : 'Next to-do'
     const said = to ? `${name}: ${to.ref ? `${to.ref} ` : ''}${to.title}` : name
-    return `<button class="icon-btn d-step-btn" type="button" data-action="step-todo" data-value="${dir}"${to ? ` data-id="${esc(to.id)}"` : ' disabled'} aria-label="${esc(said)}" title="${esc(said)} (Alt+${dir === 'prev' ? '↑' : '↓'})">${dir === 'prev' ? UP_ICON : DOWN_ICON}</button>`
+    return `<button class="icon-btn d-step-btn" type="button" data-action="step-todo" data-value="${dir}"${to ? ` data-id="${esc(to.id)}"` : ' disabled'} aria-label="${esc(said)}" title="${esc(said)} (${mac ? '⌥' : 'Alt+'}${dir === 'prev' ? '↑' : '↓'})">${dir === 'prev' ? UP_ICON : DOWN_ICON}</button>`
   }
   return `<span class="d-step-at" aria-hidden="true">${n.at} / ${n.total}</span>${button(n.prev, 'prev')}${button(n.next, 'next')}`
 }
@@ -1134,7 +1153,7 @@ export function listHtml(
         const kind = g.key.slice('wait-'.length) as WaitKind
         const name = WAIT_GROUP_NAME[kind]
         const { rows, more } = cut(g, name)
-        return `<h2 class="group wait-group" id="group-wait-${kind}" data-kind="${kind}" aria-label="${esc(name)}, ${countName(g.items.length)}">${esc(name)}<span class="n">${g.items.length}</span></h2><div class="group-items" role="group" aria-labelledby="group-wait-${kind}">${rows}</div>${more}`
+        return `<h2 class="group wait-group" id="group-wait-${kind}" data-kind="${kind}" aria-label="${esc(name)}, ${countName(g.items.length)}"><span class="wait-mark">${WAIT_MARK[kind]}</span>${esc(name)}<span class="n">${g.items.length}</span></h2><div class="group-items" role="group" aria-labelledby="group-wait-${kind}">${rows}</div>${more}`
       })
       .join('')
   // Under the very first to-do only: a second one, or an agent on it, takes the line away.
@@ -1153,9 +1172,32 @@ export function listHtml(
 /** The count in a group or column heading's spoken name. */
 const countName = (n: number): string => `${n} to-do${n === 1 ? '' : 's'}`
 
+/** What the agent asks: its "Needs you:" report line in review, else the tool a session that needs you waits to run. */
+function askText(todo: Todo, live: LiveChips): string {
+  if (isDone(todo)) return ''
+  const report = latestReport(todo)
+  if (report?.kind === 'needs' && report.text) return `Needs you: ${report.text}`
+  for (const s of todo.sessions) {
+    const tool = agentNeedsYou(s) && s.terminalId && !live.stale.has(s.terminalId) ? live.tools?.[s.terminalId] : undefined
+    if (tool) return `Asks to run ${toolLabel(tool)}`
+  }
+  return ''
+}
+
+/** The first unticked checklist line, of the description and then the notes; '' for a done to-do or without one. */
+function nextStep(todo: Todo): string {
+  if (isDone(todo)) return ''
+  return [todo.description, todo.notes].flatMap(checklistItems).find((i) => !i.done && i.text)?.text ?? ''
+}
+
 /** Title; then priority (at the same spot on every card), parent, project and labels; then a quiet line of progress, sub-issues, links and the agent session. */
-function cardHtml(todo: Todo, colors: Colors, showProject: boolean, leaving: string, projectColors: Colors, family: Family, wait: string, now: number, live?: LiveChips): string {
+function cardHtml(todo: Todo, colors: Colors, showProject: boolean, leaving: string, projectColors: Colors, family: Family, wait: string, now: number, live: LiveChips = NO_CHIPS, menu: OpenMenu = null): string {
   const id = esc(todo.id)
+  const ask = askText(todo, live)
+  const next = nextStep(todo)
+  const lines =
+    (ask ? `<p class="card-ask" id="card-ask-${id}" title="${esc(ask)}">${esc(ask)}</p>` : '') +
+    (next ? `<p class="card-next" id="card-next-${id}" title="${esc(next)}">Next: ${esc(next)}</p>` : '')
   const meta = [
     todo.priority ? priorityChip(todo.priority) : '',
     dueHtml(todo, now),
@@ -1166,10 +1208,10 @@ function cardHtml(todo: Todo, colors: Colors, showProject: boolean, leaving: str
   const foot = [progressHtml(todo), subChipHtml(family.subs), linksHtml(todo, 2), sessionChip(todo, live, now)].join('')
   // The name is the visible title, then the status ("Waiting, Ready" for a waiting to-do); project, priority,
   // labels and progress are the description, so a focused card reads what it showed before.
-  const described = [wait ? `card-wait-${id}` : '', meta ? `card-meta-${id}` : '', foot ? `card-foot-${id}` : ''].filter(Boolean).join(' ')
+  const described = [wait ? `card-wait-${id}` : '', ask ? `card-ask-${id}` : '', next ? `card-next-${id}` : '', meta ? `card-meta-${id}` : '', foot ? `card-foot-${id}` : ''].filter(Boolean).join(' ')
   const status = `${isWaiting(todo) ? 'Waiting, ' : ''}${STATUS_NAME[todo.status]}`
   return `<article class="card${isDone(todo) ? ' is-done' : ''}${leaving}" draggable="true" data-drag-id="${id}" data-action="open" data-id="${id}" tabindex="0" aria-labelledby="card-title-${id} card-status-${id}"${described ? ` aria-describedby="${described}"` : ''}>
-  <div class="card-head">${statusIcon(todo)}<p class="card-title" id="card-title-${id}"><span>${esc(todo.title)}</span></p>${refHtml(todo, 'card-ref')}</div>${wait.replace('class="row-wait"', `class="row-wait" id="card-wait-${id}"`)}${meta ? `<div class="card-meta" id="card-meta-${id}">${meta}</div>` : ''}${foot ? `<div class="card-foot" id="card-foot-${id}">${foot}</div>` : ''}<span class="sr-only" id="card-status-${id}">, ${esc(status)}</span>
+  <div class="card-head">${statusIcon(todo)}<p class="card-title" id="card-title-${id}"><span>${esc(todo.title)}</span></p>${refHtml(todo, 'card-ref')}${rowActionsHtml(todo, menu)}</div>${wait.replace('class="row-wait"', `class="row-wait" id="card-wait-${id}"`)}${lines}${meta ? `<div class="card-meta" id="card-meta-${id}">${meta}</div>` : ''}${foot ? `<div class="card-foot" id="card-foot-${id}">${foot}</div>` : ''}<span class="sr-only" id="card-status-${id}">, ${esc(status)}</span>
 </article>`
 }
 
@@ -1203,7 +1245,8 @@ export function boardHtml(
   all: readonly Todo[] = todos,
   now: number = Date.now(),
   limits: ReadonlyMap<string, number> = new Map(),
-  live?: LiveChips
+  live?: LiveChips,
+  menu: OpenMenu = null
 ): string {
   const byId = new Map(todos.map((t) => [t.id, t]))
   return boardGroups(todos, query, priority, leaving).map(({ key, items }) => {
@@ -1211,7 +1254,7 @@ export function boardHtml(
     const end = cutAt(items, limits.get(key) ?? PAGE_ROWS)
     const cards = items.slice(0, end).map(({ t }) => {
       const real = byId.get(t.id) ?? t
-      return cardHtml(real, colors, showProject, leaveClass(leaving, t.id, real !== t), projectColors, familyOf(all, real), waitLineHtml(real, all, now), now, live)
+      return cardHtml(real, colors, showProject, leaveClass(leaving, t.id, real !== t), projectColors, familyOf(all, real), waitLineHtml(real, all, now), now, live, menu)
     })
     return `<section class="column" aria-labelledby="column-${esc(status)}">
   <h2 class="column-head" id="column-${esc(status)}" data-color="${esc(STATUS_COLOR[status])}" aria-label="${esc(STATUS_NAME[status])}, ${countName(items.length)}"><span class="dot"></span>${esc(STATUS_NAME[status])}<span class="n">${items.length}</span></h2>
@@ -1284,12 +1327,12 @@ export function scopeItems(todos: readonly Todo[], scope: Scope, records: readon
   }
   const open = todos.filter((t) => !isDone(t)).length
   return [
-    { value: 'all', label: 'All work', hint: `${open} open` },
+    { value: 'all', label: 'All work', hint: `${open} open`, mark: MARK.allWork },
     { value: FOLLOW_WORKSPACE, label: 'Follow workspace', hint: 'the open repo', mark: FOLLOW_ICON },
     ...projectItems,
     ...repoItems,
     ...workspaceItems,
-    { value: MANAGE_PROJECTS, label: 'Manage projects…', divider: true }
+    { value: MANAGE_PROJECTS, label: 'Manage projects…', mark: MARK.manage, divider: true }
   ]
 }
 
@@ -1467,7 +1510,7 @@ export function detailsHtml(todo: Todo, mode: 'panel' | 'board', fromReport = fa
 <div id="d-description" class="md-field" data-field="description"></div>
 <div id="d-progress"></div>
 <div class="props d-agent-sec">
-  <div class="prop prop-top"><span class="prop-name">Agent</span><div class="prop-value agent-edit"><div id="d-sessions"></div><div class="d-reply" id="d-reply" hidden><textarea id="d-reply-text" rows="2" maxlength="4000" aria-label="Reply to the agent" placeholder="Answer it, or ask for a change"></textarea><button class="text-btn" type="button" data-action="reply-send" data-id="${esc(todo.id)}">Send to its agent</button><div class="d-reply-chips" role="group" aria-label="Quick replies">${REPLY_CHIPS.map((c) => `<button class="text-btn reply-chip" type="button" data-action="reply-chip" data-value="${esc(c)}">${esc(c)}</button>`).join('')}</div></div><div class="agent-next" id="d-agent"></div></div></div>
+  <div class="prop prop-top"><span class="prop-name">Agent</span><div class="prop-value agent-edit"><div id="d-sessions"></div><div class="d-reply" id="d-reply" hidden><textarea id="d-reply-text" rows="2" maxlength="4000" aria-label="Reply to the agent" placeholder="Answer it, or ask for a change"></textarea><button class="text-btn" type="button" data-action="reply-send" data-id="${esc(todo.id)}">${SEND_ICON}<span>Send to its agent</span></button><div class="d-reply-chips" role="group" aria-label="Quick replies">${REPLY_CHIPS.map((c) => `<button class="text-btn reply-chip" type="button" data-action="reply-chip" data-value="${esc(c)}">${esc(c)}</button>`).join('')}</div></div><div class="agent-next" id="d-agent"></div></div></div>
   <details class="d-prompt" id="d-prompt"><summary>Prompt</summary><select id="d-template" aria-label="Template"></select><textarea id="d-prompt-text" rows="6" maxlength="20000" aria-label="Prompt for Start" spellcheck="false"></textarea><p>Start adds the code folder line and, with Agent reports on, the report instructions.</p><div class="d-prompt-row"><button class="text-btn" type="button" data-action="prompt-reset">Reset</button><input id="d-template-name" maxlength="60" aria-label="Template name" placeholder="Template name"><button class="text-btn" type="button" data-action="template-save">Save as template</button><button class="text-btn" type="button" data-action="template-delete">Delete template</button></div></details>
 </div>
 <section id="d-subs-wrap" class="d-subs"><div id="d-subs"></div><label class="sub-add">${PLUS_ICON}<input id="d-sub-add" class="tag-add" placeholder="Add sub-issue" maxlength="300" autocomplete="off" aria-label="Add a sub-issue" /></label></section>
@@ -1504,7 +1547,7 @@ export function detailsHtml(todo: Todo, mode: 'panel' | 'board', fromReport = fa
   <div id="d-dates"></div>
 </div>
 <section class="d-notes"><h2 class="d-section">Notes</h2><div id="d-notes" class="md-field" data-field="notes"></div></section>
-<div class="d-foot"><button class="text-btn" type="button" data-action="duplicate" data-id="${esc(todo.id)}"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h.5"/></svg>Duplicate</button><button class="text-btn danger" type="button" data-action="delete" data-id="${esc(todo.id)}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/></svg>Delete to-do</button></div>`
+<div class="d-foot"><button class="text-btn" type="button" data-action="duplicate" data-id="${esc(todo.id)}">${MARK.duplicate}Duplicate</button><button class="text-btn danger" type="button" data-action="delete" data-id="${esc(todo.id)}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/></svg>Delete to-do</button></div>`
 }
 
 export function detailsStatusHtml(todo: Todo): string {
@@ -1622,8 +1665,8 @@ const CLOSE_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 
 const NEXT_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg>'
 const DOTS_ICON = '<svg class="dots" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="0.9"/><circle cx="8" cy="8" r="0.9"/><circle cx="12.5" cy="8" r="0.9"/></svg>'
 const PLUS_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>'
-const PENCIL_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.6 3.4a1.4 1.4 0 0 1 2 2L6 12l-2.5.5L4 10z"/></svg>'
-const TRASH_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/></svg>'
+export const PENCIL_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.6 3.4a1.4 1.4 0 0 1 2 2L6 12l-2.5.5L4 10z"/></svg>'
+export const TRASH_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/></svg>'
 
 /** A page's way out: back to the list, or to the page it came from (Settings, Projects); the board's drawer also closes. */
 export function pageNavHtml(mode: 'panel' | 'board', from: 'Settings' | 'Projects' | null): string {
@@ -1777,7 +1820,7 @@ ${dataRows(s.data ?? {})}
 }
 
 export const projectsPageHtml = (nav: string): string =>
-  `${nav}\n<div class="page-head"><h1 class="page-title" tabindex="-1">Projects</h1><button class="text-btn page-action" type="button" data-action="connect">${FOLDER_ICON}Connect folder</button></div>\n<div id="p-rows" class="proj-list"></div>\n<div id="p-add" class="proj-new"></div>\n<p class="page-hint">Code folder: where a project’s code is on this computer. Agents you start on its to-dos work there.</p>`
+  `${nav}\n<div class="page-head"><h1 class="page-title" tabindex="-1">Projects</h1><button class="text-btn page-action" type="button" data-action="connect">${MARK.folderPlus}Connect folder</button></div>\n<div id="p-rows" class="proj-list"></div>\n<div id="p-add" class="proj-new"></div>\n<p class="page-hint">Code folder: where a project’s code is on this computer. Agents you start on its to-dos work there.</p>`
 
 /** The menu name of a project's row. */
 export const projectMenu = (name: string): string => `proj:${name}`
@@ -1785,7 +1828,7 @@ export const projectMenu = (name: string): string => `proj:${name}`
 /** A project's ⋯ menu. */
 export const projectActions = (p: Project): MenuItem[] => [
   { value: 'rename', label: 'Rename', mark: PENCIL_ICON },
-  { value: 'prefix', label: 'Prefix…' },
+  { value: 'prefix', label: 'Prefix…', mark: MARK.prefix },
   { value: 'color', label: 'Colour', mark: `<span class="menu-dot" data-color="${esc(p.color)}"></span>` },
   { value: 'repo', label: 'Repository', mark: linkIcon('repo'), hint: p.repo ? repoLabel(p.repo) : 'None' },
   { value: 'folder', label: 'Folder', mark: FOLDER_ICON, hint: p.folder ?? 'In Dandori' },
@@ -1897,7 +1940,11 @@ const EDIT_PART: Partial<Record<keyof FileTodo, (m: FileTodo) => string>> = {
   links: () => 'links changed',
   parent: (m) => (m.parent ? `parent ${m.parent}` : 'no parent'),
   description: () => 'description changed',
-  notes: () => 'notes changed'
+  notes: () => 'notes changed',
+  due: (m) => (m.due ? `due ${m.due}` : 'no due date'),
+  repeat: (m) => (m.repeat ? `repeat ${m.repeat}` : 'no repeat'),
+  wait: (m) => (m.wait ? 'waiting changed' : 'no longer waiting'),
+  doneBy: (m) => (m.doneBy ? `done by ${m.doneBy}` : 'done by nobody')
 }
 
 /** The edit the write pass skipped because the file changed, and what it was (`fields`, from `mine`): Use mine writes it, Keep file drops it. */
@@ -2439,9 +2486,9 @@ export const runningItems = (running: readonly RunningAgent[]): MenuItem[] =>
 
 const PLAY_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.8v8.4L12 8z"/></svg>'
 const LINK_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-3.7-3.7l-.8.8M9.2 6.8a2.6 2.6 0 0 0-3.7 0l-2 2a2.6 2.6 0 0 0 3.7 3.7l.8-.8"/></svg>'
-const SEND_ICON = icon16('<path d="M2.5 8h8.5M7.5 4.5 11 8l-3.5 3.5M13.5 3.5v9"/>')
+export const SEND_ICON = icon16('<path d="M2.5 8h8.5M7.5 4.5 11 8l-3.5 3.5M13.5 3.5v9"/>')
 const CHECK_BOX_OFF = icon16('<rect x="2.5" y="2.5" width="11" height="11" rx="2"/>')
-const CHECK_BOX_ON = icon16('<rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5 8.2 7 10.2 11 5.8"/>')
+export const CHECK_BOX_ON = icon16('<rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5 8.2 7 10.2 11 5.8"/>')
 
 /** Run steps: its menu item is in agentActionItems; here are the lines under the actions (the confirm, the run). `id` is escaped. */
 function runHtml(id: string, p: AgentPanel, fresh: boolean): string {
@@ -2625,22 +2672,22 @@ export function detailsStartHtml(todo: Todo, p: AgentPanel, now: number): string
 export function agentActionItems(todo: Todo, p: AgentPanel): MenuItem[] {
   const fresh = startsWorktree(p.worktree)
   const here = !fresh && !!p.workspaces?.some((w) => w.id === p.workspaceId)
-  const ask = (value: string, label: string, q: { reports: boolean; busy: boolean } | undefined): MenuItem[] => (q && q.reports && !q.busy && here ? [{ value, label }] : [])
+  const ask = (value: string, label: string, mark: string, q: { reports: boolean; busy: boolean } | undefined): MenuItem[] => (q && q.reports && !q.busy && here ? [{ value, label, mark }] : [])
   const run = p.run
   const items: MenuItem[] = [
-    ...ask('session-split', 'Split with agent', p.split),
-    ...ask('session-review', 'Review with agent', todo.status === 'review' ? p.review : undefined),
-    ...ask('session-flesh', 'Flesh out with agent', p.flesh),
-    ...ask('session-triage', 'Triage with agent', p.triage),
-    ...ask('run-ask', 'Run steps', run && run.open && run.view?.state !== 'on' && !run.confirming ? run : undefined),
-    ...(p.queue?.queued ? [{ value: 'queue-remove', label: 'Remove from queue' }] : p.queue?.reports ? [{ value: 'queue-add', label: 'Add to queue' }] : []),
-    { value: 'send-session', label: 'Send to running agent…', divider: true },
-    { value: 'copy-handoff', label: 'Copy for agent' },
-    { value: 'copy-markdown', label: 'Copy as Markdown' },
-    { value: 'link-session', label: 'Link a past session…' }
+    ...ask('session-split', 'Split with agent', MARK.split, p.split),
+    ...ask('session-review', 'Review with agent', MARK.review, todo.status === 'review' ? p.review : undefined),
+    ...ask('session-flesh', 'Flesh out with agent', MARK.flesh, p.flesh),
+    ...ask('session-triage', 'Triage with agent', MARK.triage, p.triage),
+    ...ask('run-ask', 'Run steps', MARK.steps, run && run.open && run.view?.state !== 'on' && !run.confirming ? run : undefined),
+    ...(p.queue?.queued ? [{ value: 'queue-remove', label: 'Remove from queue', mark: MARK.queueRemove }] : p.queue?.reports ? [{ value: 'queue-add', label: 'Add to queue', mark: MARK.queueAdd }] : []),
+    { value: 'send-session', label: 'Send to running agent…', mark: SEND_ICON, divider: true },
+    { value: 'copy-handoff', label: 'Copy for agent', mark: COPY },
+    { value: 'copy-markdown', label: 'Copy as Markdown', mark: COPY },
+    { value: 'link-session', label: 'Link a past session…', mark: LINK_ICON }
   ]
   // With reports off, the actions that need them are absent: say where to turn them on.
-  if ([p.split, p.flesh, p.triage, p.queue].some((q) => q && !q.reports)) items.push({ value: 'settings', label: 'Turn on Agent reports…', divider: true })
+  if ([p.split, p.flesh, p.triage, p.queue].some((q) => q && !q.reports)) items.push({ value: 'settings', label: 'Turn on Agent reports…', mark: MARK.power, divider: true })
   return items
 }
 

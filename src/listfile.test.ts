@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { isListFile, itemHash, keepsTitle, listItemFile, listPath, parseList, patchList, splitListPath, type ListItem, type ListTodo } from './listfile'
+import { isListFile, itemHash, listItemFile, listPath, parseList, patchList, splitListPath, type ListItem, type ListTodo } from './listfile'
 import { LEGACY_LIST_KEY } from './legacy'
 import { parseTodoFile } from './todofile'
 
@@ -446,6 +446,13 @@ test('remove deletes the item; sub-issues of a removed parent become top-level i
   ])
 })
 
+test('removing a parent does not turn an indented heading under it into a section', () => {
+  const text = [...HEAD, '- [ ] A-1 parent', '  - [ ] A-2 sub', '  ## Done', '- [ ] A-3 other', ''].join('\n')
+  const out = patchList(text, [{ kind: 'remove', key: 'A-1' }])
+  assert.ok(out.split('\n').includes(' ## Done'))
+  assert.ok(!out.split('\n').includes('## Done'))
+})
+
 test('an item keeps its parent when the parent lives elsewhere', () => {
   const text = [...HEAD, '## Doing', '- [ ] KS-1 Lists', '  - [ ] KS-2 Parse', '  - [x] KS-3 Patch', '', '## Ready', '- [ ] KS-4 Docs', ''].join('\n')
   // KS-1 moved to its own file: its sub-issues still name it.
@@ -502,9 +509,46 @@ test('a list item path splits back into its file and key', () => {
   assert.equal(splitListPath('/repo/agent/todos/GEN-4.md'), null)
 })
 
-test('a title keeps its words in a list line, or says it would not', () => {
-  for (const title of ['Fix the login', 'Ask about C# and e-mail', 'Why! now', 'Fix #42', 'Note: later']) assert.equal(keepsTitle('WEB-1', title), true, title)
-  for (const title of ['Fix #crash', 'Pwn !high', 'Move ^WEB-2', 'See https://example.com/x', 'Look @review', 'Pay due:2026-12-20', 'Shipped done:2026-12-19']) {
-    assert.equal(keepsTitle('WEB-1', title), false, title)
+test('a checklist in a description or notes is read back as written, not as sub-issues', () => {
+  const list = '---\ndandori: list\n---\n## Ready\n- [ ] GEN-1 Ship\n  - [ ] GEN-2 A real step\n'
+  const description = 'Steps:\n- [ ] one\n- [x] two\n  - [ ] nested\n+ [ ] plus\n- [] empty box\nAfter.'
+  const notes = '- [ ] ask Sam'
+  const out = patchList(list, [{ kind: 'set', key: 'GEN-1', todo: { ...item(list, 'GEN-1'), description, notes } }])
+  const { items, errors } = parseList(out)
+  assert.deepEqual(items.map((i) => i.ref), ['GEN-1', 'GEN-2'])
+  assert.deepEqual(errors, [])
+  assert.deepEqual([items[0].description, items[0].notes], [description, notes])
+  assert.equal(patchList(out, [{ kind: 'set', key: 'GEN-1', todo: items[0] }]), out)
+})
+
+test('a title with words a line reads as fields comes back as typed', () => {
+  const list = '---\ndandori: list\n---\n## Ready\n- [ ] GEN-1 Ship\n'
+  const titles = ['Fix #crash now', 'Pwn !high ^GEN-2', 'See https://example.com/x @review', 'Pay due:2026-12-20 done:2026-12-19', 'Keep \\#literal', 'Ask waiting_for:"a #b"', 'Fix #42, C# and !foo']
+  for (const title of titles) {
+    const out = patchList(list, [{ kind: 'set', key: 'GEN-1', todo: { ...item(list, 'GEN-1'), title } }])
+    const got = item(out, 'GEN-1')
+    assert.deepEqual([got.title, got.tags, got.priority, got.parent, got.links, got.extra, got.status], [title, [], null, null, [], '', 'ready'], out)
   }
+  const plain = patchList(list, [{ kind: 'set', key: 'GEN-1', todo: { ...item(list, 'GEN-1'), title: 'Fix #42, C# and !foo' } }])
+  assert.ok(plain.includes('GEN-1 Fix #42, C# and !foo'), 'only a word that needs it is escaped')
+})
+
+test('removing a parent keeps the lines under it that are no item, and a typed Notes: line stays in the description', () => {
+  const list = '---\ndandori: list\n---\n## Ready\n'
+  const text = `${list}- [ ] KS-1 Parent\n  - [ ] KS-2 Child\n  - [] KS-3 broken child\n  - [ ] KS-4 Child two\n  stray text under parent\n`
+  const out = patchList(text, [{ kind: 'remove', key: 'KS-1' }])
+  assert.match(out, /KS-3 broken child/)
+  assert.match(out, /^stray text under parent$/m)
+  const typed = patchList(list, [{ kind: 'add', todo: todo({ title: 'N', description: 'Notes:\nmore' }) }])
+  const [read] = parseList(typed).items
+  const file = parseTodoFile(listItemFile(read))
+  assert.equal(typeof file === 'string' ? file : file.description, 'Notes:\nmore')
+})
+
+test('a tag a list line cannot hold is written as one it can, not left to become title text', () => {
+  const list = '---\ndandori: list\n---\n## Ready\n'
+  const out = patchList(list, [{ kind: 'add', todo: todo({ title: 'N', tags: ["don't", 'don-t', 'urgent'] }) }])
+  const [read] = parseList(out).items
+  assert.equal(read.title, 'N')
+  assert.deepEqual(read.tags, ['don-t', 'urgent'])
 })

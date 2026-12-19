@@ -11,7 +11,7 @@ export type Suggestion = { field: 'priority'; value: Priority } | { field: 'tag'
 export type Suggestions = Record<string, Suggestion[]>
 
 const PRIORITIES: readonly Priority[] = ['high', 'med', 'low']
-const TAG = /^[a-z0-9][a-z0-9_-]{0,29}$/
+const TAG = /^[\p{L}\p{N}][\p{L}\p{N}_-]{0,29}$/u
 
 /**
  * The suggestion in a `suggest` line's text (`priority=high`, `tag=bug`, `project=web`), or null: a priority is one of high, med

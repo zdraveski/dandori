@@ -24,7 +24,7 @@ export type RepoFolder = { repo: string; folder: string; source: OfferSource; ex
 export function parseConfig(text: string, file: string = CONFIG_FILE): { todos: string | null; prefix?: string; project?: string } | { error: string } {
   let value: unknown
   try {
-    value = JSON.parse(text)
+    value = JSON.parse(text.replace(/^\uFEFF/, ''))
   } catch {
     return { error: `${file} is not valid JSON` }
   }
@@ -75,8 +75,15 @@ export function offerProject(projects: readonly Project[], repo: string, preferr
 export function decideOffers(repos: readonly RepoFolder[], projects: readonly Project[], dismissed: readonly string[]): Offer[] {
   const connected = new Set(projects.filter(isConnected).map((p) => p.repo.toLowerCase()))
   const hidden = new Set(dismissed.map((r) => r.toLowerCase()))
+  // Each offer is named against the stored projects and the offers before it, so two repos never get one name.
+  let known = [...projects]
   return repos
     .filter((r) => r.exists && !connected.has(r.repo.toLowerCase()) && !hidden.has(r.repo.toLowerCase()))
-    .map((r) => ({ repo: r.repo, folder: r.folder, project: offerProject(projects, r.repo, r.project), source: r.source }))
     .sort((a, b) => a.repo.localeCompare(b.repo))
+    .map((r) => {
+      const project = offerProject(known, r.repo, r.project)
+      const same = findProject(known, project)
+      known = [...known.filter((p) => p !== same), { ...same, name: project, repo: r.repo } as Project]
+      return { repo: r.repo, folder: r.folder, project, source: r.source }
+    })
 }

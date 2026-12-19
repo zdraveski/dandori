@@ -36,7 +36,8 @@ function lineHead(words: string[]): { done: boolean; priority: FileTodo['priorit
 /** A line without its `x `, completion and creation dates and `(A)` priority, spaces collapsed: what stays when a task is ticked or re-dated. */
 export const taskText = (line: string): string => {
   const words = line.trim().split(/\s+/)
-  return words.slice(lineHead(words).i).join(' ')
+  // An app that ticks a task writes its priority as `pri:A`: the task is the same one.
+  return words.slice(lineHead(words).i).filter((w) => words[0] !== 'x' || !/^pri:[A-Z]$/.test(w)).join(' ')
 }
 
 function parseLine(line: string): TodoTxtTask | null {
@@ -50,7 +51,8 @@ function parseLine(line: string): TodoTxtTask | null {
     const kv = KEY_VALUE.exec(w)
     if (URL.test(w)) links.push(w)
     else if (/^[+@]\S/.test(w)) tags.push(w.slice(1).toLowerCase())
-    else if (kv && !OWN_KEYS.test(kv[1]) && !extra.some((e) => e.startsWith(`${kv[1].toLowerCase()}:`)))
+    // `C:\Code` is a path, not a `key:value`.
+    else if (kv && !/^[\\/]/.test(kv[2]) && !OWN_KEYS.test(kv[1]) && !extra.some((e) => e.startsWith(`${kv[1].toLowerCase()}:`)))
       extra.push(`${kv[1].toLowerCase()}: ${yamlValue(kv[2])}`)
     else title.push(w)
   }

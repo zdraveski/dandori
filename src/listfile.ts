@@ -1,5 +1,5 @@
 // List files, pure side: many to-dos as one checklist file, read into items and patched line by line.
-import { LINKS_MAX, normalizeLink, parseQuickAdd, REF_PATTERN, STATUSES, type Priority, type Status } from './model'
+import { cleanTag, LINKS_MAX, normalizeLink, parseQuickAdd, REF_PATTERN, STATUSES, type Priority, type Status } from './model'
 import { LEGACY_LIST_KEY } from './legacy'
 import { serializeTodo } from './todofile'
 
@@ -143,7 +143,9 @@ const WORD = /(?<!\S)(?:was_)?(?:waiting_for|done_by):"(?:\\.|[^"\\])*"(?!\S)|\S
 const QUOTED_WORD = /^((?:was_)?(?:waiting_for|done_by)):(".*")$/
 /** Front-matter keys Dandori reads; such `key:value` words stay in the title. */
 const FRONT_KEYS = new Set(['id', 'ref', 'parent', 'title', 'status', 'priority', 'labels', 'links', 'created', 'updated', 'completed'])
-const isField = (key: string, value: string): boolean => !FRONT_KEYS.has(key) && !normalizeLink(value)
+/** Keys the single-file reader also takes as dates: a word such as `date:friday` is title text, not a field. */
+const DATE_KEYS = new Set(['date', 'created_at', 'closed_at', 'done_at'])
+const isField = (key: string, value: string): boolean => !FRONT_KEYS.has(key) && !normalizeLink(value) && !(DATE_KEYS.has(key) && Number.isNaN(Date.parse(value)))
 
 /** What an `@word` that is no status should be. */
 function statusHint(word: string): string {
@@ -169,6 +171,10 @@ function readWords(
   let done: string | null = null
   let created: string | null = null
   for (const word of words) {
+    if (word.startsWith('\\') && escapable(word) !== null) {
+      title.push(word.slice(1))
+      continue
+    }
     const quoted = QUOTED_WORD.exec(word)
     if (quoted) {
       extra.push(`${quoted[1]}: ${quoted[2]}`)
@@ -196,9 +202,22 @@ function readWords(
   return { ref, title: title.join(' '), priority, tags, links, extra: extra.join('\n'), parent, done, created, override, warnings }
 }
 
-/** Whether `title`, written in the line of item `ref`, is read back as that title, with no word of it taken as a field. */
-export const keepsTitle = (ref: string, title: string): boolean =>
-  readWords(`${ref || 'A-1'} ${title}`).title === (title.match(WORD) ?? []).join(' ')
+/** Whether `word`, bare in an item's line, is read as a field rather than as part of the title. */
+const isToken = (word: string): boolean => readWords(`A-1 ${word}`).title !== word
+/** A word after its backslashes, when it is one a line reads as a field; else null. */
+const escapable = (word: string): string | null => {
+  const bare = word.replace(/^\\+/, '')
+  return bare && isToken(bare) ? bare : null
+}
+/** `title` as an item's line holds it: a word that would be read as a field gets a `\`, which the reader takes off. */
+const titleWords = (title: string): string => title.replace(/\S+/g, (w) => (escapable(w) === null ? w : `\\${w}`))
+
+/**
+ * A checkbox line, or one like it, in the text of a top-level item is written this much further in: 2 spaces in, it would be
+ * read as a sub-issue (or end the item). It is taken off again on read, so the text comes back as typed.
+ */
+const BOX_SHIFT = '   '
+const boxLike = (line: string): boolean => checkbox(line) !== null || badBox(line) !== null
 
 /** An item and its raw lines; `implicit`: its status comes from its section (no `[x]`, no `@status`). */
 type Node = { item: ListItem; lines: string[]; implicit: boolean; valid: boolean }
@@ -208,7 +227,15 @@ type Part = string | Group
 type Doc = { head: string[]; parts: Part[]; trailing: boolean; cr: string; nodes: Node[]; problems: ListProblem[] }
 
 /** Description lines dedented by the item's indent `pad`, as one block. */
-const block = (lines: readonly string[], pad: number): string => trimBlock(lines.map((l) => (blank(l) ? '' : dedent(l, pad))).join('\n'))
+const block = (lines: readonly string[], pad: number, depth: 0 | 1): string => {
+  const text = lines.map((l) => {
+    if (blank(l)) return ''
+    const out = dedent(l, pad)
+    const shifted = (depth === 0 && boxLike(out)) || out.trim() === 'Notes:'
+    return shifted && indentOf(out).width >= BOX_SHIFT.length ? dedent(out, BOX_SHIFT.length) : out
+  })
+  return trimBlock(text.join('\n'))
+}
 
 function read(text: string): Doc {
   const trailing = text.endsWith('\n')
@@ -231,8 +258,8 @@ function read(text: string): Doc {
     const item: ListItem = {
       ...words,
       status: box.done ? 'done' : (override ?? section),
-      description: block(split === -1 ? own : own.slice(0, split), pad),
-      notes: split === -1 ? '' : block(own.slice(split + 1), pad),
+      description: block(split === -1 ? own : own.slice(0, split), pad, depth),
+      notes: split === -1 ? '' : block(own.slice(split + 1), pad, depth),
       parent: depth ? parent : words.parent,
       key: '',
       depth,
@@ -362,6 +389,12 @@ function hash(text: string): string {
   return h.toString(16).padStart(8, '0')
 }
 
+/** A list whose front matter is not closed: no line of it is read, so none is written. */
+export const unclosed = (text: string): boolean => {
+  const [first, ...rest] = text.split('\n')
+  return first.trim() === '---' && !rest.some((l) => l.trim() === '---')
+}
+
 /** Hash of the item's own lines, null when absent: tells whether it changed outside since last read. */
 export function itemHash(text: string, key: string): string | null {
   const node = read(text).nodes.find((n) => n.valid && n.item.key === key)
@@ -384,9 +417,9 @@ function itemLines(todo: ListTodo, depth: 0 | 1, section: Status, cr: string): s
   const done = todo.status === 'done'
   const words = [
     todo.ref,
-    todo.title,
+    titleWords(todo.title),
     todo.priority ? `!${todo.priority}` : '',
-    ...todo.tags.map((t) => `#${t}`),
+    ...new Set(todo.tags.map((t) => `#${cleanTag(t) || t}`)),
     ...todo.links.map(shortLink),
     depth === 0 && todo.parent ? `^${todo.parent}` : '',
     !done && todo.status !== section ? `@${todo.status}` : '',
@@ -397,7 +430,9 @@ function itemLines(todo: ListTodo, depth: 0 | 1, section: Status, cr: string): s
   const pad = depth ? '    ' : '  '
   const indented = (text: string): string[] => {
     const lines = trimBlock(text.replace(/\r\n?/g, '\n'))
-    return lines ? lines.split('\n').map((l) => (blank(l) ? '' : pad + (l === '---' ? '***' : l))) : []
+    // A typed `Notes:` line goes further in too, or it would be read as the heading of the notes.
+    const shift = (l: string): string => ((depth === 0 && boxLike(l)) || l.trim() === 'Notes:' ? BOX_SHIFT : '')
+    return lines ? lines.split('\n').map((l) => (blank(l) ? '' : pad + shift(l) + (l === '---' ? '***' : l))) : []
   }
   const notes = indented(todo.notes)
   const body = [...indented(todo.description), ...(notes.length ? [`${pad}Notes:`, ...notes] : [])]
@@ -530,6 +565,10 @@ function apply(doc: Doc, change: ListChange): void {
   if (change.kind === 'remove') {
     if (nested) return dropSub(group, node)
     cut(parts, index)
+    // Lines under it that are no item (a broken sub-issue, stray text) stay where it was, at the line start so the item
+    // above does not take them; a checkbox or heading among them stays indented, so it does not become a to-do or a section.
+    const loose = group.rest.flatMap((r) => (typeof r === 'string' && !blank(r) ? [(checkbox(r) || sectionOf(r.trimStart()) ? ' ' : '') + r.replace(/^[ \t]+/, '')] : []))
+    parts.splice(index, 0, ...loose)
     // Its sub-issues become top-level items in their own sections, still naming it as their parent.
     for (const sub of group.rest) if (typeof sub !== 'string') promote(doc, sub, fields(sub.item))
     return
