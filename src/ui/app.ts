@@ -4,6 +4,7 @@ import {
   type BulkChange,
   childrenOf,
   handoffText,
+  todoMarkdown,
   STATUS_NAME,
   isAgentState,
   isDone,
@@ -42,7 +43,7 @@ import {
   agentPrompt
 } from '../model'
 import { cleanCodeFolder, type CodeFolder } from '../codefolder'
-import { isDate } from '../due'
+import { dueInput, isDate } from '../due'
 import { repeatInput } from '../repeat'
 import { NOTES_SETTING } from '../notes'
 import { AGENTS, builderOf, chosenReviewer, isSeen, reachedAgent, reviewerLine, seenAgents, shownAgents, startAgent, suggestReviewer, type AgentChoice, type Sighting } from '../agent-choice'
@@ -51,7 +52,10 @@ import { fillReply } from '../reply-chips'
 import { NOTIFICATIONS_SETTING } from '../notify'
 import { parseTriage, TRIAGE_KEY, withoutSuggestion, type Suggestion, type Suggestions } from '../triage'
 import { REPORTS_SETTING } from '../reports'
-import { agentContext } from './agent-context'
+import { GATE_SETTING } from '../done-gate'
+import { AUTO_REVIEW_SETTING } from '../auto-review'
+import { agentContext, sendContext } from './agent-context'
+import { applyFormat, formatBar, formatKey, moveInBar } from './md-format'
 import { parseRuns, runLimit, RUNS_KEY, type Runs } from '../run-state'
 import { fillTemplate, parseTemplates, TEMPLATES_KEY, TEMPLATES_MAX, type Template } from '../templates'
 import { goneParts, parseViews, TODAY_VIEW, VIEWS_KEY, VIEWS_MAX, withoutGone, type SavedView, type ViewFilters } from '../views'
@@ -100,6 +104,9 @@ import {
   type AgentPanel,
   detailsStartHtml,
   detailsDatesHtml,
+  detailsChecklistHtml,
+  neighbours,
+  stepperHtml,
   canNest,
   detailsBackHtml,
   detailsHtml,
@@ -162,6 +169,11 @@ import {
   dueItems,
   sortItems,
   sortMenuHtml,
+  rowActionItems,
+  rowActionsMenu,
+  termItems,
+  termMenuHtml,
+  toggleTerm,
   SORT_NAME,
   addedNoteHtml,
   reveal,
@@ -189,6 +201,7 @@ import {
   offersBarHtml,
   parseSuggestions,
   settingsHtml,
+  type DataState,
   keptText,
   refreshProblemText,
   subIssuesHtml,
@@ -212,7 +225,7 @@ import {
   type RunPanel,
   startsWorktree
 } from './view'
-import { back, canBack, canForward, current, currentId, forward, LIST, previous, prune, push, startHistory, type Entry, type History, type Page } from './history'
+import { back, canBack, canForward, current, currentId, forward, LIST, previous, prune, push, replace, startHistory, type Entry, type History, type Page } from './history'
 import { letterKey, slashSearch } from './keys'
 import { focusClass, focusSelector, holdFocus, refocusOr, showView, viewFocus, type FocusMark } from './focus'
 import { syncEditor, typedEdit } from './editsync'
@@ -252,6 +265,8 @@ const fieldMenu = (name: string | undefined): boolean => name === 'project' || n
 /** The details' pickers that list to-dos, by their field's id. */
 const TODO_PICKERS: Record<string, string> = { 'd-parent-find': 'parent', 'd-wait-find': 'wait-by' }
 const UI_KEY = 'ui'
+/** `reports.tick`: the worker reads it by this name. */
+const TICK_SETTING = 'reports.tick'
 
 const fieldsOf = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
@@ -575,10 +590,22 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** The workspaces as last read, kept when a details opening clears `workspaceList`, so the Notes pane can always ask. */
   let knownList: { workspaces: WorkspaceOption[]; focused: string | null } | null = null
   // The Notes pane asks which agent and workspace Start would use; none while Agent reports are off.
-  agentContext.get = () => {
+  const noteWorkspace = (): string | null => {
     const ids = knownList?.workspaces.map((w) => w.id) ?? []
-    const workspaceId = startWorkspace() ?? (knownList?.focused && ids.includes(knownList.focused) ? knownList.focused : (ids[0] ?? null))
+    return startWorkspace() ?? (knownList?.focused && ids.includes(knownList.focused) ? knownList.focused : (ids[0] ?? null))
+  }
+  agentContext.get = () => {
+    const workspaceId = noteWorkspace()
     return reportsEnabled && workspaceId ? { agent: ui.agent, workspaceId } : null
+  }
+  sendContext.get = () => {
+    const id = noteWorkspace()
+    const found = knownList?.workspaces.find((w) => w.id === id)
+    return {
+      agents: shownAgents(ui.agents),
+      workspace: found ? { id: found.id, name: found.name } : null,
+      running: () => orca.plugin.request('agents.running').then(parseRunning)
+    }
   }
   /** What Triage with agent suggested, by to-do id, as the worker stored it. */
   let triaged: Suggestions = {}
@@ -620,6 +647,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let reportsEnabled = true
   /** `cli.enabled`, shown on the Settings page: off by default, so a missing value is off. */
   let cliEnabled = false
+  let tickEnabled = true
+  let gateEnabled = false
+  let reviewEnabled = false
+  let dataView: DataState = {}
   /** The command that runs this install's CLI, from the worker. */
   let cliCommand: string | null = null
   /** Project records: colours, linked repos, and the projects without to-dos. */
@@ -847,8 +878,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (name === 'priority') return { items: priorityItems(scoped(), listFilter()), current: priority }
     if (name === 'due-filter') return { items: dueItems(scoped(), listFilter()), current: due }
     if (name === 'sort') return { items: sortItems(), current: ui.sort }
+    if (name === 'terms') return { items: termItems(scoped(), listFilter(), query), current: '' }
     if (name === 'views') return { items: viewItems(views, viewNow(), appliedView, layoutNow() === 'board'), current: viewInEffectNow() }
     if (name === HEAD_MENU) return { items: headItems(ui.appearance, refreshOf(projects, refreshing)), current: '' }
+    if (name.startsWith('row:')) return { items: rowActionItems(findTodo(name.slice('row:'.length))), current: '' }
     if (name.startsWith('prio:')) return { items: rowPriorityItems(), current: findTodo(name.slice('prio:'.length))?.priority ?? 'none' }
     if (name === 'link-session') {
       const todo = selected()
@@ -1072,7 +1105,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const filter = listFilter()
     const priorityActive = menu?.name === 'priority' ? menu.active : null
     const dueActive = menu?.name === 'due-filter' ? menu.active : null
-    const narrowing = bareScope(inScope, priority, due) ? '' : dueMenuHtml(inScope, filter, due, dueActive !== null, dueActive ?? -1) + priorityMenuHtml(inScope, filter, priority, priorityActive !== null, priorityActive ?? -1) + sortMenuHtml(ui.sort, menu?.name === 'sort', menu?.name === 'sort' ? menu.active : -1)
+    const narrowing = bareScope(inScope, priority, due) ? '' : dueMenuHtml(inScope, filter, due, dueActive !== null, dueActive ?? -1) + priorityMenuHtml(inScope, filter, priority, priorityActive !== null, priorityActive ?? -1) + termMenuHtml(inScope, filter, query, menu?.name === 'terms', menu?.name === 'terms' ? menu.active : -1) + sortMenuHtml(ui.sort, menu?.name === 'sort', menu?.name === 'sort' ? menu.active : -1)
     paint(priorityMenu, narrowing + viewsMenuHtml(views, viewNow(), appliedView, asBoard, menu?.name === 'views', menu?.name === 'views' ? menu.active : -1))
     const said = viewNoteHtml(viewNote)
     paint(viewNoteBox, said)
@@ -1333,7 +1366,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const fresh = detailsView.dataset.id !== key
     if (fresh) detailsView.dataset.id = key
     if (kind === 'settings' || kind === 'guide' || kind === 'connect' || kind === 'report') {
-      const typing = detailsView.querySelector('#c-new, #c-folder, #s-folder')
+      const typing = detailsView.querySelector('#c-new, #c-folder, #s-folder, #s-restore')
       if (!fresh && typing && document.activeElement === typing) return
       const html =
         kind === 'guide'
@@ -1342,7 +1375,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
             ? reportHtml({ ...reportView((reportDrawn = Date.now())), copied: copied?.what === 'report' ? copied.result : null }, nav)
             : kind === 'connect'
             ? connectHtml(nav)
-            : settingsHtml({ notes: notesEnabled, notify: notifyEnabled, reports: reportsEnabled, resume: resumeEnabled, cli: cliEnabled, cliCommand, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder, agents: ui.agents, agentsOpen }, nav)
+            : settingsHtml({ notes: notesEnabled, notify: notifyEnabled, reports: reportsEnabled, resume: resumeEnabled, tick: tickEnabled, gate: gateEnabled, review: reviewEnabled, data: dataView, cli: cliEnabled, cliCommand, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder, agents: ui.agents, agentsOpen }, nav)
       if (fresh) {
         detailsView.innerHTML = html
         // A long page starts at its top, wherever the view before was scrolled.
@@ -1559,6 +1592,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     pointTo(project, 'project', suggestions.length > 0, suggesting !== null && suggesting < suggestions.length ? suggesting : -1)
     paint(element('#d-palette', detailsView), paletteTag ? paletteHtml(paletteTag, tagColor(paletteTag, colors)) : '')
     paint(element('#d-dates', detailsView), detailsDatesHtml(todo, Date.now()))
+    paint(element('#d-progress', detailsView), detailsChecklistHtml(todo))
+    paint(element('#d-step', detailsView), stepperHtml(neighbours(groupsNow(), todo.id)))
     renderPrompt(todo)
     // To its own agent, once that one has something to answer or to change.
     const target = replyTarget(todo)
@@ -1767,7 +1802,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     area.placeholder = field === 'description' ? 'Write a description… Markdown and - [ ] checklists work.' : 'Notes…'
     area.setAttribute('aria-label', field === 'description' ? 'Description' : 'Notes')
     area.style.height = `${height}px`
-    box.replaceChildren(area)
+    // The toolbar over the text, as in Notes; focus moving into it keeps the editor open (focusout below).
+    box.replaceChildren(formatBar(() => box.querySelector('textarea')), area)
     autosize(area)
     area.focus()
     const at = caretLine === null ? area.value.length : lineEndOffset(area.value, caretLine)
@@ -2082,24 +2118,83 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     reportsEnabled = (await orca.settings.get(REPORTS_SETTING)) === true
     cliEnabled = (await orca.settings.get(CLI_SETTING)) === true
     resumeEnabled = (await orca.settings.get(QUEUE_RESUME_SETTING)) === true
+    tickEnabled = (await orca.settings.get(TICK_SETTING)) !== false
+    gateEnabled = (await orca.settings.get(GATE_SETTING)) === true
+    reviewEnabled = (await orca.settings.get(AUTO_REVIEW_SETTING)) === true
     agentContext.changed()
     render()
   }
 
   /** Optimistic; Orca's Settings and the Notes pane hear it through `onDidChange`. */
-  function setSetting(key: typeof NOTES_SETTING | typeof NOTIFICATIONS_SETTING | typeof REPORTS_SETTING | typeof CLI_SETTING | typeof QUEUE_RESUME_SETTING, value: boolean): void {
+  function setSetting(key: typeof NOTES_SETTING | typeof NOTIFICATIONS_SETTING | typeof REPORTS_SETTING | typeof CLI_SETTING | typeof QUEUE_RESUME_SETTING | typeof TICK_SETTING | typeof GATE_SETTING | typeof AUTO_REVIEW_SETTING, value: boolean): void {
     if (key === NOTES_SETTING) notesEnabled = value
     else if (key === REPORTS_SETTING) {
       reportsEnabled = value
       agentContext.changed()
     } else if (key === CLI_SETTING) cliEnabled = value
     else if (key === QUEUE_RESUME_SETTING) resumeEnabled = value
+    else if (key === TICK_SETTING) tickEnabled = value
+    else if (key === GATE_SETTING) gateEnabled = value
+    else if (key === AUTO_REVIEW_SETTING) reviewEnabled = value
     else notifyEnabled = value
     render()
     orca.settings.set(key, value).catch((error: unknown) => {
       showFailure(error, 'The setting could not be saved.')
       void readSettings()
     })
+  }
+
+  const reasonOf = (error: unknown, fallback: string): string => {
+    const { message } = fieldsOf(error)
+    return typeof message === 'string' && message ? message : fallback
+  }
+
+  function exportData(): void {
+    if (dataView.exporting) return
+    dataView = { ...dataView, exporting: true, exportError: undefined }
+    render()
+    orca.plugin.request('data.export').then(
+      (result) => {
+        dataView = { ...dataView, exporting: false, exported: result as unknown as DataState['exported'] }
+        render()
+      },
+      (error: unknown) => {
+        dataView = { ...dataView, exporting: false, exported: undefined, exportError: reasonOf(error, 'The export could not be saved.') }
+        render()
+      }
+    )
+  }
+
+  /** Opens the Restore field with the newest export in it, unless a path was typed. */
+  function toggleRestore(): void {
+    dataView = { ...dataView, open: !dataView.open }
+    render()
+    if (!dataView.open || dataView.path) return
+    orca.plugin.request('data.exports').then(
+      (result) => {
+        const { latest } = fieldsOf(result)
+        if (typeof latest !== 'string' || dataView.path) return
+        dataView = { ...dataView, path: latest }
+        render()
+      },
+      () => undefined
+    )
+  }
+
+  function restoreData(): void {
+    if (dataView.restoring) return
+    dataView = { ...dataView, restoring: true, error: undefined, report: undefined }
+    render()
+    orca.plugin.request('data.restore', { path: dataView.path ?? '' }).then(
+      (result) => {
+        dataView = { ...dataView, restoring: false, report: result as unknown as DataState['report'] }
+        render()
+      },
+      (error: unknown) => {
+        dataView = { ...dataView, restoring: false, error: reasonOf(error, 'The file could not be restored.') }
+        render()
+      }
+    )
   }
 
   /** Project records with their folder status. */
@@ -3302,6 +3397,31 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     navigate(push(history, { kind: 'details', id }), 'forward')
   }
 
+  /** A copy right after the original (worker `todos.duplicate`); `open`: its details open, in place of the original's. */
+  function duplicate(id: string, open: boolean): void {
+    if (open && editing) saveEditor()
+    run(
+      orca.plugin.request('todos.duplicate', { id }).then((answer) => {
+        const copy = answer as Todo | null
+        if (!copy?.id) return
+        if (!findTodo(copy.id)) todos = [...todos, copy]
+        announce(`Duplicated: ${copy.title}`)
+        if (open) openDetails(copy.id)
+        else render()
+      })
+    )
+  }
+
+  /** The to-do before or after in the list, in place of this one: Back still goes where it went before. */
+  function stepTo(id: string, direction: Direction): void {
+    if (editing) saveEditor()
+    navigate(replace(history, { kind: 'details', id }), direction)
+    // The button pressed is redrawn: focus goes to the same one on the new to-do, or the other when this end has none.
+    const dir = direction === 'back' ? 'prev' : 'next'
+    const again = detailsView.querySelector<HTMLButtonElement>(`.d-step-btn[data-value="${dir}"]:not([disabled])`) ?? detailsView.querySelector<HTMLButtonElement>('.d-step-btn:not([disabled])')
+    again?.focus()
+  }
+
   /** A back when the list is the view before. */
   function closeDetails(): void {
     navigate(previous(history)?.kind === 'list' ? back(history) : push(history, LIST), 'back')
@@ -3507,6 +3627,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       return focusTrigger(name)
     }
     if (name.startsWith('prio:')) return pickRowPriority(name.slice('prio:'.length), value)
+    if (name.startsWith('row:')) return pickRowAction(name.slice('row:'.length), value, byKey)
     if (name === CONNECT_PROJECT || name === CONNECT_REPO || name === CONNECT_FOLDER || name === CONNECT_AGENT) return pickConnect(name, value)
     if (name === 'scope' && value === MANAGE_PROJECTS) return openPage('projects')
     if (name === 'parent') {
@@ -3554,6 +3675,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       saveUi({ sort: parseUi({ sort: value }).sort })
     } else if (name === 'due-filter') {
       due = value === 'overdue' || value === 'today' || value === 'week' ? value : 'any'
+    } else if (name === 'terms' && value) {
+      // A search word: the search row shows it, and the same pick takes it out.
+      query = toggleTerm(query, value)
+      searchInput.value = query
+      if (query) searching = true
     } else if (name === 'reviewer') {
       const todo = selected()
       if (todo && value) reviewPicks.set(todo.id, value)
@@ -3698,6 +3824,67 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (event.key === 'Escape') event.stopPropagation()
   })
   /** A level picked on a row's pill; focus stays on the pill, else (a priority filter took the row out) goes to the first to-do or the add box. */
+  /** A pick in a row's actions menu (view.ts rowActionItems). */
+  function pickRowAction(id: string, value: string, byKey: boolean): void {
+    const todo = findTodo(id)
+    if (!todo) return render()
+    const [kind, arg = ''] = value.split(':')
+    if (kind === 'status' && isStatus(arg) && arg !== todo.status) update(id, { status: arg })
+    else if (kind === 'prio') {
+      const level = arg === 'high' || arg === 'med' || arg === 'low' ? arg : null
+      if (todo.priority !== level) update(id, { priority: level })
+    } else if (kind === 'due') {
+      const day = arg === 'none' ? null : dueInput(arg, Date.now())
+      if ((day ?? undefined) !== todo.due) update(id, { due: day })
+    } else if (kind === 'start') void startFromRow(id)
+    else if (kind === 'duplicate') duplicate(id, false)
+    else if (kind === 'markdown') void copyText(todoMarkdown(todo, todos)).then((ok) => announce(ok ? 'Copied as Markdown.' : 'Could not copy the to-do.'))
+    else if (kind === 'delete') return deleteTodo(todo, byKey)
+    render()
+    focusTrigger(rowActionsMenu(id))
+    if (!document.activeElement || document.activeElement === document.body) (document.querySelector<HTMLElement>('#list .title') ?? addInput).focus()
+  }
+
+  /**
+   * Start from a row, without opening it: the agent picked in Start menus, in the to-do's own workspace (its code folder's), else the
+   * focused one; in a new worktree when its project starts there. What the details' Start would do, without its prompt edits.
+   */
+  async function startFromRow(id: string): Promise<void> {
+    const todo = findTodo(id)
+    if (!todo || startingId) return
+    startingId = id
+    render()
+    try {
+      const [list, folder] = await Promise.all([
+        orca.plugin.request('workspaces.list').then(parseWorkspaces),
+        orca.plugin.request('todos.folder', { id }).then(parseFolder, () => null)
+      ])
+      const ids = list.workspaces.map((w) => w.id)
+      const fresh = startsWorktree(folder?.worktree)
+      const workspaceId = [folder?.workspaceId ?? null, list.focused].find((w): w is string => w !== null && ids.includes(w)) ?? ids[0] ?? null
+      if (!fresh && !workspaceId) {
+        showError('No workspace is open in Orca. Open one to start an agent, or open the to-do and tick New worktree.')
+        return
+      }
+      const name = todo.ref || todo.title
+      await new Promise<void>((resolve) => {
+        run(
+          orca.plugin.request('todos.start', fresh ? { id, agent: ui.agent, newWorktree: true } : { id, workspaceId, agent: ui.agent }),
+          () => {
+            announce(`Started ${agentName(ui.agent)} on ${name}.`)
+            resolve()
+          },
+          resolve
+        )
+      })
+    } catch (error: unknown) {
+      showFailure(error, 'Could not start the agent.')
+    } finally {
+      startingId = null
+      render()
+    }
+  }
+
   function pickRowPriority(id: string, value: string): void {
     const level = value === 'high' || value === 'med' || value === 'low' ? value : null
     if (findTodo(id)?.priority !== level) update(id, { priority: level })
@@ -3748,6 +3935,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   document.addEventListener('focusin', (event) => {
     if (!menu || fieldMenu(menu.name)) return
     if (event.target instanceof Element && event.target.closest('.menu')) return
+    // A right-click's own focus can land on the row after its menu opened: the row keeps its menu.
+    if (menu.name.startsWith('row:') && event.target instanceof Element && event.target.closest<HTMLElement>('#list .row[data-drag-id]')?.dataset.dragId === menu.name.slice('row:'.length)) return
     menu = null
     render()
   })
@@ -3791,6 +3980,22 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   }
 
   // A double-click opens the editor on the line clicked; a single click on the text opens nothing.
+  // A right-click on a row opens its actions menu; on text being selected, in a field or a link, the browser's own menu stays.
+  document.addEventListener('contextmenu', (event) => {
+    if (picked || isTyping(event.target) || window.getSelection()?.toString()) return
+    if (event.target instanceof Element && event.target.closest('a[href], .menu-list')) return
+    if (openRowActions(event.target)) event.preventDefault()
+  })
+
+  /** Opens the actions menu of the row `from` is in; false when it is in none. */
+  function openRowActions(from: EventTarget | null): boolean {
+    const id = from instanceof Element ? from.closest<HTMLElement>('#list .row[data-drag-id]')?.dataset.dragId : undefined
+    if (!id || !findTodo(id)) return false
+    const name = rowActionsMenu(id)
+    if (menu?.name !== name) toggleMenu(name)
+    return true
+  }
+
   document.addEventListener('dblclick', (event) => {
     const words = event.target instanceof Element ? lineBox(event.target) : null
     if (wordTick && words && sameLine(wordTick.box, words)) endWordTick(false)
@@ -3853,6 +4058,21 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       case 'wait-clear':
         dropWait(null)
         break
+      case 'duplicate': {
+        const id = target.dataset.id
+        if (id) duplicate(id, !!current && current.id === id)
+        break
+      }
+      case 'step-todo': {
+        const id = target.dataset.id
+        if (id) stepTo(id, value === 'prev' ? 'back' : 'forward')
+        break
+      }
+      case 'due-pick': {
+        const day = current && value ? dueInput(value, Date.now()) : null
+        if (current && day && day !== current.due) update(current.id, { due: day })
+        break
+      }
       case 'due-clear':
         if (current) {
           update(current.id, { due: null })
@@ -4422,6 +4642,25 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       case 'set-cli':
         setSetting(CLI_SETTING, !cliEnabled)
         break
+      // An unavailable switch turns nothing.
+      case 'set-tick':
+        if (target.getAttribute('aria-disabled') !== 'true') setSetting(TICK_SETTING, !tickEnabled)
+        break
+      case 'set-gate':
+        if (target.getAttribute('aria-disabled') !== 'true') setSetting(GATE_SETTING, !gateEnabled)
+        break
+      case 'set-review':
+        if (target.getAttribute('aria-disabled') !== 'true') setSetting(AUTO_REVIEW_SETTING, !reviewEnabled)
+        break
+      case 'data-export':
+        exportData()
+        break
+      case 'restore-fold':
+        keepFocus(target, toggleRestore)
+        break
+      case 'data-restore':
+        restoreData()
+        break
       case 'project-reconnect':
         openPage('connect', target.dataset.tag)
         break
@@ -4481,6 +4720,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         break
       case 'copy-brief':
         void copyText(agentBrief(cliEnabled ? cliCommand : null)).then((ok) => flashCopied('brief', ok))
+        break
+      case 'copy-markdown':
+        if (current) void copyText(todoMarkdown(current, todos)).then((ok) => say(ok ? 'Copied as Markdown' : 'Could not copy the to-do.', !ok))
         break
       case 'copy-handoff':
         if (current) {
@@ -4572,6 +4814,15 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       return
     }
     // Enter saves the Default folder, through its change on blur. Esc in it or in a Code folder puts the saved one back.
+    if (field instanceof HTMLInputElement && field.id === 's-restore') {
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault()
+        // A focused field holds off redraws.
+        field.blur()
+        restoreData()
+      }
+      return
+    }
     if (field instanceof HTMLInputElement && field.id === 's-folder') {
       if (event.isComposing) return
       if (event.key === 'Escape') {
@@ -4724,6 +4975,22 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       }
       return
     }
+    const barButton = field instanceof Element ? field.closest<HTMLElement>('.md-field .format-bar [data-format]') : null
+    if (barButton) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        closeEditor()
+      } else moveInBar(event, barButton)
+      return
+    }
+    const format = field instanceof HTMLTextAreaElement && field.classList.contains('md-editor') && !event.isComposing ? formatKey(event) : null
+    if (format && field instanceof HTMLTextAreaElement) {
+      event.preventDefault()
+      event.stopPropagation()
+      applyFormat(field, format)
+      return
+    }
     if (field instanceof HTMLTextAreaElement) {
       if ((event.key === 'Escape' && !event.isComposing) || (event.key === 'Enter' && (event.metaKey || event.ctrlKey))) {
         event.preventDefault()
@@ -4772,6 +5039,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   })
   detailsView.addEventListener('input', (event) => {
     const field = event.target
+    if (field instanceof HTMLInputElement && field.id === 's-restore') {
+      dataView = { ...dataView, path: field.value }
+      return
+    }
     if (field instanceof HTMLInputElement && (field.id === 'd-project' || Object.hasOwn(TODO_PICKERS, field.id))) {
       menu = { name: TODO_PICKERS[field.id] ?? 'project', active: -1 }
       render()
@@ -4850,12 +5121,21 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       render()
       return
     }
+    // The editor's toolbar: focus moving between it and its text stays in the editor; anywhere else closes it.
+    const inField = (el: EventTarget | null): boolean => el instanceof Element && editing !== null && el.closest(`#d-${editing}`) !== null
+    if (field instanceof HTMLElement && field.closest('.md-field .format-bar')) {
+      if (!editing || inField(event.relatedTarget)) return
+      if (document.hasFocus()) closeEditor()
+      else saveEditor()
+      return
+    }
     if (!(field instanceof HTMLTextAreaElement)) return
     if (field.id === 'd-title') {
       saveTitle(field)
       return
     }
     if (!editing) return
+    if (inField(event.relatedTarget)) return
     // Leaving the app keeps the editor open.
     if (document.hasFocus()) closeEditor()
     else saveEditor()
@@ -4883,7 +5163,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** Alt+Up and Alt+Down on a focused row or card: the drag's move, one place among its neighbours; focus stays on it. True when the key was used. */
   function reorderKey(event: KeyboardEvent): boolean {
     const target = event.target instanceof HTMLElement ? event.target : null
-    const item = target?.closest<HTMLElement>('#list [data-drag-id], #board [data-drag-id]')
+    const item = target?.closest<HTMLElement>('#list .row[data-drag-id], #board [data-drag-id]')
     const zone = item?.parentElement
     const id = item?.dataset.dragId
     const status = zone?.dataset.dropStatus
@@ -4965,7 +5245,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   /** s and p, for the focused row or card, else the open to-do: its priority menu, else its details with the chosen status or priority focused. */
   function fieldKey(field: 'status' | 'priority', target: EventTarget | null): boolean {
-    const item = target instanceof Element ? target.closest<HTMLElement>('#list [data-drag-id], #board [data-drag-id]') : null
+    const item = target instanceof Element ? target.closest<HTMLElement>('#list .row[data-drag-id], #board [data-drag-id]') : null
     const id = item?.dataset.dragId ?? selectedId
     if (!id || !findTodo(id)) return false
     if (field === 'priority' && id !== selectedId && item?.querySelector('.menu.prio > .menu-button:not([disabled])')) {
@@ -4982,6 +5262,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const typing = isTyping(event.target)
     if (radioKey(event)) return
     if (tabKey(event)) return
+    // Shift+F10 or the Menu key on a row: its actions menu, as a right-click opens it.
+    if (!typing && !picked && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) && openRowActions(event.target)) {
+      event.preventDefault()
+      return
+    }
     if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && !typing && !picked && reorderKey(event)) return
     // Ctrl+A (Cmd+A on a Mac) while selecting: all that is shown.
     if (picked && !typing && (isMac ? event.metaKey : event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'a' && paneOf(document.activeElement) !== 'notes') {
@@ -5047,6 +5332,15 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       if (event.key === ' ') event.preventDefault()
       const id = event.target.dataset.id
       if (id) openDetails(id)
+    }
+    // Alt+Up and Alt+Down on an open to-do: the one before or after it in the list (its step buttons).
+    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !typing && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && keyPane !== 'notes' && !detailsView.hidden) {
+      const step = detailsView.querySelector<HTMLButtonElement>(`.d-step-btn[data-value="${event.key === 'ArrowUp' ? 'prev' : 'next'}"]:not([disabled])`)
+      if (step) {
+        event.preventDefault()
+        step.click()
+      }
+      return
     }
     // Cmd+[ and Cmd+] (Ctrl elsewhere), as in the browser.
     const command = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
@@ -5361,7 +5655,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (key === UI_KEY) void followSettings()
   })
   orca.settings.onDidChange(({ key }) => {
-    if (key === NOTES_SETTING || key === NOTIFICATIONS_SETTING || key === REPORTS_SETTING || key === CLI_SETTING || key === QUEUE_RESUME_SETTING) void readSettings()
+    if (key === NOTES_SETTING || key === NOTIFICATIONS_SETTING || key === REPORTS_SETTING || key === CLI_SETTING || key === QUEUE_RESUME_SETTING || key === TICK_SETTING || key === GATE_SETTING || key === AUTO_REVIEW_SETTING) void readSettings()
   })
   // Switching workspaces moves a following list; terminals opened, closed or renamed in the same one do not.
   orca.on('workspace.changed', ({ context }) => {
@@ -5422,9 +5716,12 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       orca.settings.get(NOTIFICATIONS_SETTING),
       orca.settings.get(REPORTS_SETTING),
       orca.settings.get(CLI_SETTING),
-      orca.settings.get(QUEUE_RESUME_SETTING)
+      orca.settings.get(QUEUE_RESUME_SETTING),
+      orca.settings.get(TICK_SETTING),
+      orca.settings.get(GATE_SETTING),
+      orca.settings.get(AUTO_REVIEW_SETTING)
     ])
-    const [stored, tags, notes, notify, reports, cli, resume] = values
+    const [stored, tags, notes, notify, reports, cli, resume, tick, gate, review] = values
     ui = parseUi(stored)
     colors = parseTagColors(tags)
     notesEnabled = notes !== false
@@ -5432,6 +5729,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     reportsEnabled = reports === true
     cliEnabled = cli === true
     resumeEnabled = resume === true
+    tickEnabled = tick !== false
+    gateEnabled = gate === true
+    reviewEnabled = review === true
     loadFollow()
     if (error !== undefined) {
       prefsLost = true

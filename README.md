@@ -36,15 +36,16 @@ If Orca says plugins are off, run `orca plugin system on` first. [SECURITY.md](S
 
 1. Open Dandori in the sidebar. The first time, it shows the Guide: press **Add your first to-do**.
 2. Type a to-do in **Add a to-do** and press Enter.
-3. Open the to-do, pick the agent and workspace, and press **Start in new session**, or **Send to running agent** in **Actions** if one is already running. Start needs a workspace open in Orca, unless you tick **New worktree**. The menu offers Claude, omp, Codex, OpenCode and Cursor; tick any other agent Orca can start in **Settings** › **Agents to show**, once it is installed on your computer.
+3. Open the to-do, pick the agent and workspace, and press **Start in new session**, or **Send to running agent** in **Actions** if one is already running. Start needs a workspace open in Orca, unless you tick **New worktree**. The menu offers Claude, Codex, Cursor, Antigravity, Gemini, Grok, Hermes, OpenClaw and Pi; tick any other agent Orca can start in **Settings** › **Agents to show**, once it is installed on your computer.
 
 For agents that read and tick to-dos from a terminal, turn on **Agent CLI** in Dandori's Settings (off by default). Settings then shows the command they run. **Start** and agent reports do not need it.
 
 ## Plan the work
 
 - **List or board**: Backlog, Ready, In progress, In review and Done, in the sidebar or in a large tab. Drag to move. [Large view →](docs/guide.md#large-view)
-- **Details**: a description, checklists, labels, priority, links to issues and PRs, and sub-issues one level deep (`^WEB-12` in a new to-do). Every to-do gets an address such as `WEB-12`. [Quick add →](docs/guide.md#quick-add)
-- **Find things**: search with `/`, sort and filter, and save the filters as a view. **Today**, built in, shows what is due today or overdue. [Saved views →](docs/guide.md#saved-views)
+- **Details**: a description with a formatting toolbar, checklists with a progress bar, labels, priority, links to issues and PRs, and sub-issues one level deep (`^WEB-12` in a new to-do). Every to-do gets an address such as `WEB-12`. Step to the next or previous to-do with the arrows at the top, or **Alt+↑** and **Alt+↓**. [Quick add →](docs/guide.md#quick-add)
+- **Right-click a to-do** (or press its **⋯**, **Shift+F10** or the Menu key) to start an agent on it, move it, set its priority or due date, duplicate it, copy it as Markdown or delete it. [Row menu →](docs/guide.md#row-menu)
+- **Find things**: search with `/` (`@codex` finds what an agent worked on, `#bug` a label), filter by agent or label, sort, and save the filters as a view. **Today**, built in, shows what is due today or overdue. [Saved views →](docs/guide.md#saved-views)
 - **Due and recurring dates**, with a desktop alert when a to-do is due. [Due dates →](docs/guide.md#due-dates)
 - **Change several at once**, with one Undo. Ticking one to-do done can be undone too. [Select several →](docs/guide.md#select-several)
 - **Standup report**: what was done by day or week, by project, ready to copy as markdown. [Standup report →](docs/guide.md#standup-report)
@@ -66,6 +67,7 @@ For agents that read and tick to-dos from a terminal, turn on **Agent CLI** in D
 - **Split, review, flesh out or triage**, from a to-do’s **Actions** menu: an agent breaks a to-do into sub-issues, reviews the work on it, writes its description and checklist, or suggests a priority, labels and a project, which you accept one by one. In a note, an agent suggests to-dos or a summary the same way. In each case it is told to change none of your files.
 - **Run steps**: after one confirmation, agents work through a to-do's sub-issues one at a time, at most 8 in a run.
 - **Retry with another agent** when one stopped on a usage limit or an error.
+- **Needs you**: a tab that appears when an agent waits for your answer, and the agent's newest report at the top of the to-do, with who finished it.
 - **Agents now**, in the line under the list, shows what each agent is doing and for how long, and lists agents that are on no to-do, so you can make one.
 - **Checks before done**: a command per project, such as `npm test`, must pass before an agent's report ticks a to-do. **Hold unfinished checklists** (off by default) sends a report on a to-do with open checklist items to review instead. **Review by another agent** (off by default) has a different agent review each to-do an agent finishes; a finding sends it back to review.
 - **Answer an agent** from the to-do, with quick replies, and edit what **Start** tells it.

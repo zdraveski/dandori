@@ -1,6 +1,6 @@
 // Saved views: a name plus the list's filters, under their own storage key. The panel reads them; only the worker
 // writes them, one at a time, so two panels do not lose each other's.
-import { parseScope, repoKey, SORTS, type DueFilter, type Filter, type PriorityFilter, type Scope, type Sort, type Todo } from './model'
+import { FILTERS, parseScope, repoKey, SORTS, type DueFilter, type Filter, type PriorityFilter, type Scope, type Sort, type Todo } from './model'
 
 export const VIEWS_KEY = 'views'
 export const VIEWS_MAX = 20
@@ -21,7 +21,7 @@ const pick = <T extends string>(value: unknown, of: readonly T[], fallback: T): 
 export function parseFilters(value: unknown): ViewFilters {
   const r = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
   return {
-    filter: pick<Filter>(r.filter, ['active', 'backlog', 'done', 'all', 'waiting'], 'active'),
+    filter: pick<Filter>(r.filter, FILTERS, 'active'),
     scope: r.scope === 'follow' ? 'follow' : parseScope(r.scope),
     priority: pick<PriorityFilter>(r.priority, ['any', 'high', 'med', 'low', 'none'], 'any'),
     due: pick<DueFilter>(r.due, ['any', 'overdue', 'today', 'week'], 'any'),

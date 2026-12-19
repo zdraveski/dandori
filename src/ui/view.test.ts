@@ -133,7 +133,7 @@ const selectedPicks = (html: string): string[] =>
 test('links show as chips that open on a click: one on a row, all in the details', () => {
   const links = ['https://github.com/acme/web/pull/7', 'https://github.com/acme/web', 'https://docs.dev/guide']
   const row = listHtml([todo({ id: 'a', links })], 'active', '', 'any', {})
-  assert.deepEqual(actions(row), ['toggle', 'open', 'link', 'menu'])
+  assert.deepEqual(actions(row), ['toggle', 'open', 'link', 'menu', 'menu'])
   assert.match(row, /data-action="link" data-href="https:\/\/github.com\/acme\/web\/pull\/7"[^>]*>.*<span>web#7<\/span>/)
   assert.match(row, /class="more"[^>]*>\+2</)
   assert.equal(actions(detailsLinksHtml(todo({ links }))).filter((a) => a === 'link-remove').length, 3)
@@ -143,7 +143,7 @@ test('links show as chips that open on a click: one on a row, all in the details
 
 test('a row ticks only from its box, opens details from its title, drags, and has no delete', () => {
   const html = listHtml([todo({ id: 'a', title: 'Fix login', tags: ['auth'], priority: 'high' })], 'active', '', 'any', {})
-  assert.deepEqual(actions(html), ['toggle', 'open', 'menu'])
+  assert.deepEqual(actions(html), ['toggle', 'open', 'menu', 'menu'])
   assert.match(html, /class="row" draggable="true" data-drag-id="a"/)
   assert.match(html, /role="checkbox" aria-checked="false" data-status="ready" aria-label="Fix login, Ready"/)
   assert.match(html, /data-action="open"[^>]*><span class="title-text">Fix login<\/span>/)
@@ -238,7 +238,7 @@ test('details: status and priority pills, description, notes, labels, palette an
   const t = todo({ id: 'a', status: 'doing', priority: 'low', tags: ['auth'] })
   const page = detailsHtml(t, 'panel')
   assert.ok(actions(page).includes('delete'))
-  assert.match(page, /<div class="d-nav"><button class="back" type="button" data-action="close"[^>]*><svg[^>]*>.*<\/svg>To-dos<\/button><span id="d-ref" class="d-ref"><\/span><\/div>/)
+  assert.match(page, /<div class="d-nav"><button class="back" type="button" data-action="close"[^>]*><svg[^>]*>.*<\/svg>To-dos<\/button><span id="d-ref" class="d-ref"><\/span><span id="d-step" class="d-step"[^>]*><\/span><\/div>/)
   assert.ok(page.indexOf('id="d-description"') < page.indexOf('id="d-notes"'), 'notes sit below')
   assert.match(detailsStatusHtml(t), /aria-checked="true" tabindex="0" data-color="yellow" data-action="set-status" data-value="doing">In progress/)
   assert.match(detailsPriorityHtml(t), /aria-checked="true" tabindex="0" data-color="blue"[^>]*>Low</)
@@ -540,7 +540,7 @@ const panel = (over: Partial<AgentPanel>): AgentPanel => ({
 test('the newest session shows as a button chip that opens it, beside the row title and on cards', () => {
   const t = todo({ id: 'a', sessions: [session({}), session({ terminalId: 'term_0', state: 'done' })] })
   const row = listHtml([t], 'active', '', 'any', {})
-  assert.deepEqual(actions(row), ['toggle', 'open', 'session-open', 'menu'])
+  assert.deepEqual(actions(row), ['toggle', 'open', 'session-open', 'menu', 'menu'])
   assert.match(row, /<span class="title-text">x<\/span><\/button><span class="title-chips"><button class="session-chip" type="button" data-action="session-open" data-id="a" data-key="term_1"/)
   assert.match(row, /aria-label="Open Claude session in web · feat\/login, Working"/, 'the row chip is named for what it does')
   assert.match(row, /<span class="agent-dot is-working"[^>]*><\/span><span class="session-agent">Claude<\/span><span class="session-where">· working<\/span>/)
@@ -591,7 +591,7 @@ test('details: the Agent section lists sessions with Open and unlink, then Start
   assert.deepEqual(picks(workspaceMenu), ['workspace:ws1', 'workspace:ws2'])
   assert.deepEqual(selectedPicks(workspaceMenu), ['ws1'])
   assert.match(workspaceMenu, /<span class="menu-label">api<\/span><span class="menu-hint">main<\/span>/)
-  assert.deepEqual(picks(detailsAgentHtml(t, panel({ menu: { name: 'agent', active: 0 } }), 0)), ['agent:claude', 'agent:omp', 'agent:codex', 'agent:opencode', 'agent:cursor'])
+  assert.deepEqual(picks(detailsAgentHtml(t, panel({ menu: { name: 'agent', active: 0 } }), 0)), ['agent:claude', 'agent:codex', 'agent:cursor', 'agent:antigravity', 'agent:gemini', 'agent:grok', 'agent:hermes', 'agent:openclaw', 'agent:pi'])
 
   const recent = [
     { sessionId: 's2', agent: 'codex', title: 'Already linked', updatedAt: 0, running: false },
@@ -626,6 +626,10 @@ test('details: the workspace picker names each branch, also one named like its p
 test('details: Start waits for a workspace and is disabled while starting; no sessions is a quiet line', () => {
   const t = todo({ id: 'a' })
   assert.match(detailsAgentHtml(t, panel({}), 0), /<p class="agent-empty">No agent on this yet\.<\/p>/)
+  // Done by an agent with no session left: its report stands in for the empty line.
+  const byAgent = detailsAgentHtml(todo({ id: 'b', status: 'done', doneBy: 'codex', notes: 'Done by codex: fine' }), panel({}), 0)
+  assert.ok(!byAgent.includes('agent-empty'))
+  assert.match(byAgent, /agent-report/)
   assert.match(detailsAgentHtml(t, panel({ starting: true }), 0), /data-action="session-start" data-id="a" disabled>.*Starting…/)
   const loading = detailsAgentHtml(t, panel({ workspaces: null, workspaceId: null }), 0)
   assert.match(loading, /data-menu="workspace">.*<span class="menu-button-label">Loading…<\/span>/)
@@ -663,7 +667,7 @@ test('refs: muted on rows and cards, a copy chip in the details', () => {
   assert.match(listHtml([t], 'active', '', 'any', {}), /<\/div><span class="row-ref">WEB-12<\/span>\n  <span class="menu prio"/)
   assert.match(boardHtml([t], '', 'any', {}), /<p class="card-title" id="card-title-[^"]+"><span>Fix login<\/span><\/p><span class="card-ref">WEB-12<\/span><\/div>/)
   assert.ok(!listHtml([todo({})], 'active', '', 'any', {}).includes('row-ref'), 'no ref yet, nothing shown')
-  assert.match(detailsHtml(t, 'panel'), /<div class="d-nav"><button class="back"[^]*<\/button><span id="d-ref" class="d-ref"><\/span><\/div>/)
+  assert.match(detailsHtml(t, 'panel'), /<div class="d-nav"><button class="back"[^]*<\/button><span id="d-ref" class="d-ref"><\/span><span id="d-step" class="d-step"[^>]*><\/span><\/div>/)
   assert.match(refChipHtml('WEB-12', null), /^<button class="ref-chip copy-btn" type="button" data-action="copy-ref" title="Copy WEB-12" aria-label="Copy WEB-12"><span class="copy-idle">WEB-12<\/span><span class="copy-done" aria-hidden="true">/)
   assert.match(refChipHtml('WEB-12', 'ok'), /class="ref-chip copy-btn is-copied"/)
   assert.equal(refChipHtml('', null), '')
@@ -717,7 +721,7 @@ test('the header keeps a More menu for the rest, lit while a page of its own is 
 
 test('settings: one row each with a hint and its control; a page goes back to the list or to Settings', () => {
   const html = settingsHtml({ notes: false, projects: 3 }, pageNavHtml('panel', null))
-  assert.deepEqual(actions(html), ['close', 'set-notes', 'set-notify', 'set-reports', 'set-resume', 'set-cli', 'set-subs', 'set-subs', 'set-theme', 'set-theme', 'agents-fold', 'open-projects', 'guide'])
+  assert.deepEqual(actions(html), ['close', 'set-notes', 'set-notify', 'open-projects', 'guide', 'set-reports', 'set-tick', 'set-gate', 'set-review', 'set-resume', 'set-cli', 'agents-fold', 'set-theme', 'set-theme', 'set-subs', 'set-subs', 'data-export', 'restore-fold'])
   assert.match(html, /Notifications<\/span><span class="setting-hint">[^<]+<\/span><\/span>\n    <button class="switch"[^>]*role="switch" aria-checked="true"[^>]*data-action="set-notify"/, 'on by default')
   assert.match(settingsHtml({ notes: true, notify: false, projects: 0 }, ''), /aria-checked="false" aria-labelledby="s-notify"/)
   assert.match(html, /Agent reports<\/span><span class="setting-hint">[^<]+<\/span><\/span>\n    <button class="switch"[^>]*role="switch" aria-checked="true"[^>]*data-action="set-reports"/, 'on by default')
@@ -1759,11 +1763,11 @@ test('the review line and picker show beside Review, and the chips sit in the re
   assert.match(on, /aria-label="Reviewing agent"/)
   assert.ok(!detailsAgentHtml(t, panel({ review: { reports: false, busy: false, reviewer: { agent: 'codex', line: 'x' } } }), 0).includes('reviewer-line'), 'off with reports')
   assert.ok(!detailsAgentHtml(t, panel({ review: { reports: true, busy: false } }), 0).includes('reviewer-line'), 'no builder, no line')
-  assert.ok(reviewerItems('gemini').some((i) => i.value === 'gemini'))
+  assert.ok(reviewerItems('aider').some((i) => i.value === 'aider'))
   assert.equal(reviewerItems('claude').length, agentItems().length)
   assert.equal(reviewerItems('Claude Code').length, agentItems().length, 'a free-text built-in name adds no second entry')
   assert.equal(reviewerItems(' Codex ').length, agentItems().length)
-  assert.deepEqual(reviewerItems('  Gemini ').at(-1), { value: 'Gemini', label: 'Gemini' }, 'an unknown name is trimmed')
+  assert.deepEqual(reviewerItems('  Aider ').at(-1), { value: 'Aider', label: 'Aider' }, 'an unticked name is trimmed')
   assert.equal(agentName('Codex'), 'Codex')
   assert.equal(agentName(' codex '), 'Codex')
   assert.equal(agentName('Claude Code'), 'Claude')
@@ -1829,11 +1833,11 @@ test('details: one primary button, and an Actions menu holding only what applies
   assert.match(html, /<div class="agent-actions"><button class="start-btn" type="button" data-action="session-start"[^]*?Start in new session<\/button><div class="menu agent-more" data-menu="agent-actions">/)
   assert.ok(!html.includes('data-action="session-split"'), 'in the menu, not a button of its own')
   assert.match(detailsAgentHtml(t, panel({ replying: true }), 0), /<div class="agent-actions"><button class="split-btn" type="button" data-action="session-start"/, 'an agent waiting for an answer makes Send the primary one')
-  assert.deepEqual(values(t, {}), ['send-session', 'copy-handoff', 'link-session'])
+  assert.deepEqual(values(t, {}), ['send-session', 'copy-handoff', 'copy-markdown', 'link-session'])
   const on = { reports: true, busy: false }
   assert.deepEqual(values(t, { split: on, flesh: on, triage: { ...on, suggestions: [] }, queue: { reports: true, queued: false } }).slice(0, 4), ['session-split', 'session-flesh', 'session-triage', 'queue-add'])
   const open = detailsAgentHtml(t, panel({ split: on, menu: { name: 'agent-actions', active: 0 } }), 0)
-  assert.deepEqual(picks(open), ['agent-actions:session-split', 'agent-actions:send-session', 'agent-actions:copy-handoff', 'agent-actions:link-session'])
+  assert.deepEqual(picks(open), ['agent-actions:session-split', 'agent-actions:send-session', 'agent-actions:copy-handoff', 'agent-actions:copy-markdown', 'agent-actions:link-session'])
 })
 
 test('details: actions that cannot run now are left out, and reports being off is said with the way to turn them on', () => {
@@ -1845,7 +1849,7 @@ test('details: actions that cannot run now are left out, and reports being off i
   for (const over of [{ workspaceId: null }, { worktree: { projectId: 'p1', project: 'web', reason: null, on: true } }])
     assert.ok(!values(t, { ...all, ...over }).some((v) => v.startsWith('session-')), 'no workspace to run in')
   assert.ok(!values(t, { split: { reports: true, busy: true } }).includes('session-split'))
-  assert.deepEqual(values(t, { split: { reports: false, busy: false }, queue: { reports: false, queued: false } }), ['send-session', 'copy-handoff', 'link-session', 'settings'])
+  assert.deepEqual(values(t, { split: { reports: false, busy: false }, queue: { reports: false, queued: false } }), ['send-session', 'copy-handoff', 'copy-markdown', 'link-session', 'settings'])
   assert.ok(values(t, { queue: { reports: false, queued: true } }).includes('queue-remove'))
 })
 

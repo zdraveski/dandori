@@ -3745,6 +3745,72 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   opacity: 0.5;
 }
 
+/* Send sits at the end of the note's button row; its list opens under the row. */
+.note-send-toggle {
+  margin-left: auto;
+}
+
+.note-send {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.note-send-list {
+  margin: 0 -6px;
+  padding: 0;
+  list-style: none;
+}
+
+.note-send-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.note-send-item:hover {
+  background: var(--hover);
+}
+
+.note-send-name {
+  flex: none;
+}
+
+/* The agents for a new session are names only: they wrap, so nine of them take three lines, not nine. */
+.note-send-list.is-new {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.note-send-list.is-new .note-send-item {
+  width: auto;
+}
+
+.note-send-hint {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-send-empty {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
 /* Run steps under the agent actions: the confirm, then the step it is on with Stop. */
 .agent-run {
   display: flex;
@@ -5236,7 +5302,20 @@ body.has-notes .split-top {
   line-height: 1.6;
 }
 
+/* An edited note takes the rest of the pane: fit() (notes.ts) raises the least height to the text's own, so a long note scrolls. */
+.notes-body:has(.note-editor) {
+  display: flex;
+  flex-direction: column;
+}
+
+.notes .note-view:has(.note-editor) {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+
 .notes .note-editor {
+  flex: 1 0 0px;
   min-height: 96px;
 }
 
@@ -5679,6 +5758,55 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 .setting-hint {
   color: var(--text-3);
   font-size: 12px;
+}
+
+.settings-head {
+  margin: 0;
+  padding: 16px 6px 2px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.settings-head:first-child {
+  padding-top: 0;
+}
+
+.setting-note {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0 6px 10px;
+  overflow-wrap: anywhere;
+}
+
+.setting-note p {
+  margin: 0;
+}
+
+.setting-note .setting-command {
+  display: block;
+}
+
+.setting-note.is-error {
+  color: var(--danger);
+}
+
+.setting-restore {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px 10px;
+}
+
+.setting-restore .setting-input {
+  flex: 1 1 0;
+}
+
+.switch[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.45;
 }
 
 .setting-command {
@@ -8261,4 +8389,204 @@ html.dark[data-appearance='auto'] .segmented::before {
 
 .d-agent-sec .prop {
   grid-template-columns: minmax(0, 1fr);
+}
+
+/* Needs you tab: its count takes the waiting ink, so the tab reads as a call without a colour of its own. */
+.tab-needs .n {
+  color: var(--waiting-ink);
+  font-weight: 600;
+}
+
+/* The newest agent report, at the top of the Agent section. */
+.agent-report {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 8px;
+  --report: var(--success);
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--report) 7%, transparent);
+  font-size: 12.5px;
+}
+
+.agent-report.is-needs,
+.agent-report.is-held {
+  --report: var(--waiting);
+}
+
+.agent-report.is-review {
+  --report: var(--review);
+}
+
+/* The kind as a dot before the head, not a stripe down the side. */
+.agent-report-head::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 6px 1px 0;
+  border-radius: 50%;
+  background: var(--report);
+  vertical-align: middle;
+}
+
+.agent-report-head {
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.agent-report-text {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+
+/* Completed: who ticked it, when an agent did. */
+.done-by {
+  color: var(--text-2);
+}
+
+/* Checklist progress under the description. */
+.d-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 8px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.d-progress-bar {
+  flex: 0 1 120px;
+  height: 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 2px;
+  background: var(--active);
+  appearance: none;
+}
+
+.d-progress-bar::-webkit-progress-bar {
+  border-radius: 2px;
+  background: var(--active);
+}
+
+.d-progress-bar::-webkit-progress-value {
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.d-progress.is-complete {
+  color: var(--success);
+}
+
+.d-progress.is-complete .d-progress-bar::-webkit-progress-value {
+  background: var(--success);
+}
+
+/* A row's actions: the ⋯ after the priority pill, shown with the row's hover or focus; a right-click opens it too. */
+.row > .row-actions {
+  flex: none;
+  margin-top: 4px;
+}
+
+.row-more {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--radius);
+  color: var(--text-3);
+}
+
+.row-more .dots {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+}
+
+.row-more .menu-chevron {
+  display: none;
+}
+
+.row-more:hover,
+.row-more[aria-expanded='true'] {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.row-actions .menu-list {
+  right: 0;
+  left: auto;
+  transform-origin: top right;
+}
+
+@media (hover: hover) {
+  .row > .row-actions .row-more {
+    opacity: 0;
+  }
+
+  .row:hover > .row-actions .row-more,
+  .row:focus-within > .row-actions .row-more,
+  .row > .row-actions .row-more[aria-expanded='true'] {
+    opacity: 1;
+  }
+}
+
+/* Details: where the to-do sits in the list, and the steps to the one above and below. */
+.d-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+}
+
+.d-step:empty {
+  display: none;
+}
+
+.d-step-at {
+  margin-right: 2px;
+  color: var(--text-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.d-step-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* Due: Today, Tomorrow, Next week, after the date field. */
+.due-picks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.due-pick {
+  height: 24px;
+  padding: 0 6px;
+  border-radius: var(--radius);
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.due-pick:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* The details editor's format bar sits over the textarea, as in notes. */
+.md-field > .format-bar {
+  margin: 0 0 4px;
 }

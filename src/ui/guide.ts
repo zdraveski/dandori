@@ -189,7 +189,7 @@ const CONTENT: readonly Content[] = [
       { group: 'Move around', keys: ['⌘Z'], text: 'While an Undo bar shows (a to-do ticked done or deleted, or a change to several), undo it.' },
       { group: 'Move around', keys: ['⌘[', '⌘]'], text: 'Back and forward.' },
       { group: 'Editing a note', keys: ['⌘B', '⌘I'], text: 'Bold or italic; the buttons over the text add the other marks. Orca uses ⌘B for its left sidebar first: move **Toggle Sidebar** in Orca’s shortcut settings to use it here.' },
-      { group: 'Anywhere in Orca', keys: ['⌘⇧X'], text: 'Go to the agent that needs you. Orca’s palette has it as **Dandori: Go to the agent that needs you**, beside **Start the queue**.' },
+      { group: 'Anywhere in Orca', keys: ['⌘⇧X'], text: 'Go to the agent that needs you. Orca’s palette has it as **Dandori: Go to the agent that needs you**, beside **Start the queue** and **New note** (no key: it opens a blank note, then you click its editor to type, as a plugin cannot move your typing there).' },
       { group: 'Anywhere in Orca', keys: ['⌘⇧P'], text: 'Reload to-dos from connected folders.' }
     ],
     after: 'The mouse’s back and forward buttons and a two-finger swipe also go back and forward, in the pane under the pointer: to-dos or Notes.'
@@ -209,9 +209,10 @@ const CONTENT: readonly Content[] = [
           ['Actions', 'Beside Start, one menu holds the rest of what an agent can do with the to-do, and only what applies now.'],
           ['Send to running agent', 'Types “Work on this to-do:” and pastes the to-do into a running agent’s prompt, so the agent starts on it. An agent in another workspace is shown first. An agent that waits for you is not sent to: answer it first.'],
           ['Copy for agent', 'Copies the same hand-off for anywhere else.'],
+          ['Send a note', 'In an open note, **Send** pastes its text into a running agent, or starts a new session with it, with any agent ticked in **Settings**. A note too long for a first message (over 4096 characters) is saved to a file the agent is told to read; an agent on another computer gets such a note only by Send to a running one.'],
           ['Link a past session', 'Ties in one you already ran.'],
           ['Prompt', 'Shows what Start will say: edit it for one Start, or save it as a template.'],
-          ['Agents to show', 'The menus offer Claude, omp, Codex, OpenCode and Cursor; tick other agents Orca can start in **Settings**.'],
+          ['Agents to show', 'The menus offer Claude, Codex, Cursor, Antigravity, Gemini, Grok, Hermes, OpenClaw and Pi; tick the ones you have in **Settings**.'],
           'In a project connected to a folder, the hand-off names the to-do’s file.'
         ]
       },
@@ -258,9 +259,10 @@ const CONTENT: readonly Content[] = [
         items: [
           ['Agent reports', 'An agent you start is asked to report back by itself: one line when it is done, which ticks the to-do, or when it is stuck, which puts it in review as needing you. An agent in a sandbox (Codex in workspace-write mode, Claude Code’s sandbox) may not be allowed to write that line. Turn it off in **Settings**.'],
           ['Check command', 'A project’s **check command** (Projects page), such as `npm test`, must pass before an agent’s done ticks a to-do; a failure moves it to In review.'],
-          ['Hold unfinished checklists', 'Off by default, in Orca’s Settings: sends an agent’s done to review, with a Needs you line naming the open checklist items, instead of ticking it; it stops mistakes, nothing more.'],
-          ['Review by another agent', 'Off by default, in Orca’s Settings: when an agent reports a to-do done, another agent than its builder reviews the work, as **Review with agent** does, and adds its findings to the notes. A finding takes the to-do back to In review; nothing found leaves it Done. It starts an agent without you, at most two in ten minutes, and changes no file.'],
-          ['Agent CLI', 'An agent can also list, add, claim and tick to-dos itself from a terminal: turn it on in **Settings**, which shows the command.']
+          ['Hold unfinished checklists', 'Off by default, in **Settings**: sends an agent’s done to review, with a Needs you line naming the open checklist items, instead of ticking it; it stops mistakes, nothing more.'],
+          ['Review by another agent', 'Off by default, in **Settings**: when an agent reports a to-do done, another agent than its builder reviews the work, as **Review with agent** does, and adds its findings to the notes. A finding takes the to-do back to In review; nothing found leaves it Done. It starts an agent without you, at most two in ten minutes, and changes no file.'],
+          ['Agent CLI', 'An agent can also list, add, claim and tick to-dos itself from a terminal: turn it on in **Settings**, which shows the command.'],
+          ['Export and restore', '**Settings** › **Export** saves to-dos, notes, projects, label colours, saved views and prompt templates to one file in `~/.dandori/exports`. **Restore** adds what such a file has and Dandori lacks, deleted things too, and never changes or removes anything. Restored projects are not connected to their folders again.']
         ]
       }
     ]

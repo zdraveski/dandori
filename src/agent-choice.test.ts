@@ -142,6 +142,8 @@ test('nothing new is stored: the saved panel settings gain no reviewer key', () 
 })
 
 test('the agents ticked in Settings: the menus’ order, never empty', () => {
+  assert.deepEqual([...AGENTS], ['claude', 'codex', 'cursor', 'antigravity', 'gemini', 'grok', 'hermes', 'openclaw', 'pi'])
+  assert.deepEqual(shownAgents([...AGENTS].reverse()), [...AGENTS], 'the default is in the menus’ order')
   assert.deepEqual(shownAgents(undefined), [...AGENTS])
   assert.deepEqual(shownAgents([]), [...AGENTS])
   assert.deepEqual(shownAgents(['nope']), [...AGENTS])
@@ -155,7 +157,7 @@ test('the picked agent counts while it is ticked; else Claude, else the first ti
   assert.equal(startAgent('codex', ['claude', 'gemini']), 'claude')
   assert.equal(startAgent(null, ['gemini']), 'gemini')
   assert.equal(parseUi({ agent: 'gemini', agentPicked: true, agents: ['claude', 'gemini'] }).agent, 'gemini')
-  assert.equal(parseUi({ agent: 'gemini', agentPicked: true }).agent, 'claude')
+  assert.equal(parseUi({ agent: 'aider', agentPicked: true }).agent, 'claude')
   assert.ok(!('agents' in parseUi({})))
 })
 

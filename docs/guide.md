@@ -28,13 +28,29 @@ A to-do that is already done when it gets a rule, or that arrives done in a file
 
 **Sort** (beside the filters) orders each group or column by **Due date** (undated last), **Priority**, **Newest** or **Oldest**; **Manual order** is your own, and breaks ties. It is remembered, for the panel and the board. While sorted, dragging to another group still changes the status, but reordering (drag or `Alt+↑` `Alt+↓`) is off, so your manual order stays as it was.
 
-**Search** (`/`) shows the to-dos that match every word, in any order, in the address, title, description, notes, labels, links, or a linked session's workspace and agent. `#label` looks at labels only, `!high`, `!med` and `!low` at the priority, and `+web` at projects whose name starts with it. The `query` of `todos.list` reads the same way.
+**Search** (`/`) shows the to-dos that match every word, in any order, in the address, title, description, notes, labels, links, or a linked session's workspace and agent. `#label` looks at labels only, `!high`, `!med` and `!low` at the priority, and `+web` at projects whose name starts with it, and `@codex` at the to-dos that agent worked on or finished. **Agent · Label** (beside the priority filter) lists the agents and labels in the list, with counts, and writes the term into the search; picking it again takes it out. The `query` of `todos.list` reads the same way.
+
+The **Needs you** tab shows while at least one agent waits for your answer, and lists only those to-dos.
 
 **Due** (beside the priority filter) narrows the list or board to **Overdue**, **Due today** or **Next 7 days** (the last two include what is overdue). It works with the priority filter and the search, only open to-dos with a date match, and, like the priority filter, it is not remembered.
 
+## Row menu
+
+Right-click a to-do in the list, or press the **⋯** that shows on hover, or **Shift+F10** or the Menu key on a focused row. The menu has:
+
+- **Start agent**: the agent you picked last starts on it in its project's workspace, without opening the to-do. Open to-dos only.
+- **Move to** another status, **Priority**, and **Due** today, tomorrow or next week (Monday), or none. Status, priority and due are for open to-dos.
+- **Duplicate**: a copy right below it (a done one's copy goes to Ready), with its own ref, its checklist unticked and no notes or agent sessions.
+- **Copy as Markdown**: the title, facts, description, sub-issues and links, ready to paste.
+- **Delete**, with **Undo**.
+
+## Open to-do
+
+The arrows at the top of an open to-do (**Alt+↑** and **Alt+↓**) step to the previous or next to-do in the list as it is filtered, and say where you are, such as **2 / 14**. A checklist in the description shows its progress under it. **Today**, **Tomorrow** and **Next week** beside **Due** set the date in one press. The agent's newest report (done, needs you, in review) sits at the top of the Agent section, and **Completed** says which agent finished it.
+
 ## Writing a note
 
-While a note is edited, a toolbar over the text has **Bold**, **Italic**, **Strikethrough**, **Heading**, **Bulleted list**, **Numbered list**, **Checklist**, **Quote**, **Code** and **Link**. Each writes markdown around the selection or on its lines, a second press takes it off, and `Cmd+Z` (Ctrl) undoes it. `Tab` reaches the toolbar once; the arrows move along it.
+While a note, or a to-do's description or notes, is edited, a toolbar over the text has **Bold**, **Italic**, **Strikethrough**, **Heading**, **Bulleted list**, **Numbered list**, **Checklist**, **Quote**, **Code** and **Link**. Each writes markdown around the selection or on its lines, a second press takes it off, and `Cmd+Z` (Ctrl) undoes it. `Tab` reaches the toolbar once; the arrows move along it.
 
 ## Reading notes
 
@@ -84,7 +100,8 @@ Ticking one to-do **Done** in the panel or on the board (its status button, the 
 | `Esc` | Leave selection, or close the details, a page or the search. |
 | `Alt+↑` `Alt+↓` | Move the focused to-do up or down one place in its group or column (Option on a Mac). A screen reader hears its new place, such as "Moved Fix login to position 3 of 7". |
 | `Cmd+[` `Cmd+]` | Back and forward; Ctrl on Windows and Linux. |
-| `Cmd+B` `Cmd+I` | While editing a note, bold or italic; Ctrl on Windows and Linux. Orca uses `Cmd+B` for its left sidebar first: move **Toggle Sidebar** in Orca's shortcut settings to use it here. |
+| `Shift+F10` `Menu` | Open the row menu of the focused to-do. |
+| `Cmd+B` `Cmd+I` | While editing a note or a to-do's description, bold or italic; Ctrl on Windows and Linux. Orca uses `Cmd+B` for its left sidebar first: move **Toggle Sidebar** in Orca's shortcut settings to use it here. |
 
 ### Commands
 
@@ -96,6 +113,7 @@ These are in Orca's command palette and work with the Dandori sidebar closed. Ct
 | **Dandori: Reload to-dos from connected folders** | `Cmd+Shift+P` | Reads the connected folders again. |
 | **Dandori: Start the queue** | none | The Queue's **Start**, at 2 agents at once; a notification says what happened. It has no key, so a stray press starts no agent. |
 | **Dandori: Toggle sidebar** | none | Orca's right sidebar; Orca has its own key for it. |
+| **Dandori: New note** | none | Opens a blank note in the Notes pane, ready to edit. It cannot open the sidebar or move your typing there (a plugin can do neither): open Dandori and click the note's editor, then type. A notification says so. The request waits 2 minutes for the panel. With the Notes pane off, the notification says to turn it on in Settings. |
 
 The two keys are Orca-wide, so a focused terminal does not get them unless Orca's terminal shortcut setting is terminal-first. Change or remove them in Orca's shortcut settings. If another installed plugin uses either key, Orca turns off every command of both plugins, in the command palette too: change or remove that key in Orca's shortcut settings, or disable the other plugin. Replies from these commands show even with **Notifications** off.
 
@@ -366,13 +384,17 @@ Each note is a row in one column: its title in bold, up to two lines of its text
 
 **Title, text and count.** Editing a note shows a title field above the text, including for an imported `.md` file. A note's title is normally its first heading, else its first line; the field is then empty and shows that title as a hint. A title you type (up to 120 characters) stays whatever the text says, and the open note shows it as a heading; clear the field and the title follows the text again. A typed title that is the same as the text’s own first heading or line counts as not typed, so it then follows the text. A note with no text is kept while it has a title of its own, and removed when it has neither. The title is saved like the text, with the same banner, **Retry** and **Discard** if a save fails. **Enter** in the title moves to the text and **Esc** closes the editor. **Tab** always moves focus (the editor does not use it to indent). Under an open note are its words and characters: an emoji counts as one character, line breaks as none, and Chinese or Japanese words are counted without spaces; while you type the count follows half a second after the last key and is not read out. It is not the size limit, which counts bytes.
 
+**The editor** takes the rest of the pane's height, with the word count under it; a long note or a short pane scrolls.
+
+**Send** on an open note hands its text to an agent: one already running, or a new session with any agent ticked in **Settings**, in the workspace **Start** would use. A running agent gets “Here is a note from Dandori:” and the whole text pasted into its prompt, submitted; an agent that waits for you is not sent to. A new session gets the same as its first message when that is at most 4096 characters. A longer note is first saved to a file beside the agent report files (`~/.dandori/`, one per note, replaced each time) and the message names it, so the agent may ask you to let it read that file; an agent on another computer cannot read it, so there a long note is refused: send it to a running agent. Nothing is linked and no to-do is made. Send needs no **Agent reports**, and is greyed out for an empty note.
+
 **Pin** keeps a note at the top of the list: press the pin on its row or in the open note. The button is always named `Pin note: <title>`, pinned or not, and says whether the note is pinned by being pressed (a screen reader says "pressed"; in the open note the button shows the word **Pin**). A pinned note shows the word **Pinned** and a filled pin, so it does not depend on colour; pinned notes come first and each group keeps its order. A pin is not an edit: it leaves the note's "Edited" time and its place among the unpinned notes alone. Pinning goes through the same safe save as a text edit (`notes.update` with `pinned: true` or `false`; a note too big for one stored value cannot be pinned, with a message). The pin shows as you pressed it while it is being saved, and focus stays on its button when the list redraws. A screen reader is told "Pinned: <title>" or "Unpinned: <title>" once the save has gone through. A pin has no draft, banner or Retry: a pin that cannot be saved shows the reason (on the status line, and "Could not pin <title>: <reason>" to a screen reader) and the note goes back as it was. **Delete** then **Undo** keeps the pin; **Save as new note** makes an unpinned note. The pin is stored on the note only while it is on (nothing is added to the note otherwise), and version 0.8.1 ignores the field and keeps it when it edits the note, so going back a version loses nothing.
 
 **Search notes** above the list filters as you type, on the title and the text, ignoring case and accents. Every word you type must be found, in any order: up to 20 words, taken from the first 200 characters you type (more are ignored). The whole title and the whole text of every note are searched. Matches are marked in the title and the snippet (bold and underlined as well as tinted, and in the system highlight in forced colours), and the snippet starts a little before the first match; the snippet and its marks are read from the first 20,000 characters of a note's text only, so a word found only further down still lists the note, with the start of its text as the snippet and nothing marked in it. The list follows your typing a tenth of a second after the last key, and a note action or **Esc** does not wait for it; focus stays in the box, with its caret, while the list redraws. A screen reader is told the count politely ("3 of 12 notes"). **Esc** in the box clears it; with no match the list says **No notes match** your words. The search is panel memory only: it is not saved, and closing the panel clears it. The box shows only on the list, not while a note is open, and a deleted note's Undo, the failed-save banner and the pinned order work as before.
 
 ## Settings
 
-Change them in Orca's Settings, or on Dandori's own Settings page, under **More** (`⋯`) › **Settings** in its header, which has most of them. **Hold unfinished checklists** and **Review by another agent** are in Orca's Settings only.
+Change them in Orca's Settings, or on Dandori's own Settings page, under **More** (`⋯`) › **Settings** in its header, which has all of them, grouped under **General**, **Agents**, **Look** and **Data**. A switch that depends on another setting that is off cannot be turned, and says which one it needs. **Default folder**, **Sub-issues**, **Agents to show** and **Theme** are on Dandori's page only.
 
 | Setting | Default | |
 | --- | --- | --- |
@@ -385,10 +407,21 @@ Change them in Orca's Settings, or on Dandori's own Settings page, under **More*
 | **Resume after a usage limit** (`queue.resume`) | off | After a usage limit paused the queue, start it again once the limit resets, with no press: once until your next Start, never after a restart. |
 | **Agent CLI** (`cli.enabled`) | off | Let `bin/dandori.mjs` list, add and update to-dos through request files in `~/.dandori`, and show the command to run. |
 | **Sub-issues** | In their status | Where sub-issues show in the list: **In their status** groups, or **Under their parent**. |
-| **Agents to show** | Claude, omp, Codex, OpenCode, Cursor | Which agents the Start, Reviewer and Retry menus offer: any agent Orca can start. On Dandori’s Settings page only. Tick the ones installed on your computer; a plugin cannot ask Orca which those are. |
+| **Agents to show** | Claude, Codex, Cursor, Antigravity, Gemini, Grok, Hermes, OpenClaw, Pi | Which agents the Start, Reviewer and Retry menus offer: any agent Orca can start. Tick the ones installed on your computer; a plugin cannot ask Orca which those are. |
 | **Theme** | Match Orca | **Match Orca** or **Light**; also in the header's **More** (`⋯`) menu. |
 
 **Default folder** on Dandori's own Settings page: repos with this folder and no `.dandori/config.json` are offered for connecting (see [Repo-declared folders](#repo-declared-folders)).
+
+## Export and restore
+
+**Export** on Dandori's Settings page writes one file, `dandori-export-<date>-<time>.json`, in `~/.dandori/exports`, and shows its full path. It holds your to-dos (with their addresses and agent links), notes, projects, label colours, saved views, prompt templates and the default folder. It does not hold Orca's settings, the queue, run history or agent reports. A user name or password inside a web link or a repository URL is left out; anything else you wrote into a to-do or a note is in the file as you wrote it, so keep the file private.
+
+**Restore** reads such a file, from the full path you give (the newest export is filled in), and only adds what is missing: to-dos and notes by id, projects, templates and label colours by name, saved views by id. It never changes or deletes anything, so something you deleted after the export comes back. It then says what it added and what was already there.
+
+- A restored to-do keeps its address unless it is in use here, or was given up by another to-do; then it gets a new one, and the report says how many did.
+- A restored project is not connected to its folder again (connect it under **Projects**), and its check command is not restored (set it again).
+- A saved view whose name is taken, and views or templates past 20, are left out and named.
+- A file that is not a Dandori export, is from a newer version, is over 20 MB or has one entry that cannot be read is refused, and nothing changes.
 
 ## Moving from the Storage setting
 

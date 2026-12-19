@@ -5,6 +5,8 @@ import type { HostCallError, OrcaWorkerApi } from 'orca/worker'
 import {
   addTodo,
   agentNeedsYou,
+  duplicateTodo,
+  FILTERS,
   needsYou,
   NEEDS_YOU_LINE,
   agentProject,
@@ -15,6 +17,7 @@ import {
   bulkTodos,
   childrenOf,
   asPaste,
+  noControls,
   SEND_LEAD,
   handoffText,
   splitPrompt,
@@ -68,7 +71,7 @@ import {
 } from './model'
 import { ToolTracker } from './tools'
 import { clip, DUE_TOLD_KEY, NOTIFICATIONS_SETTING, NOTIFIED_KEY, notesFullNotice, notesTrimmedNotice, parseNotified, planDue, planNotices, resetNotice, sameNotified, type Notice } from './notify'
-import { fitsNote, makeNote, NOTE_BYTES, noteBytes, NOTES_KEY, readNotes, setPinned, updateNote, type Note } from './notes'
+import { fitsNote, handTitle, makeNote, NEW_NOTE_KEY, newNoteWaits, NOTE_BYTES, noteBytes, NOTES_KEY, NOTES_SETTING, readNotes, setPinned, updateNote, type Note } from './notes'
 import { CONFIG_FILE, CONFIG_FILES, decideOffers, declaredFolder, DEFAULT_FOLDER_KEY, DISMISSED_KEY, parseConfig, parseDefaultFolder, parseDismissed, type RepoFolder } from './offers'
 import { nextStep } from '../bin/next.mjs'
 import { amendPatch, asksBlocker, mergeWait } from './amend'
@@ -104,11 +107,14 @@ import {
   type Project,
   type ProjectInfo
 } from './projects'
-import { mkdir, readdir, stat } from 'node:fs/promises'
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { cliDirOf, makeCliDir, removePointer, serveRequests, sweep, waiting, writePointer } from './cli'
 import { CLI_SETTING } from './cli-setting'
+import type { JsonValue } from 'orca'
+import { buildExport, EXPORT_MAX_BYTES, mergeExport, parseExport, type Backup } from './backup'
+import { parseTemplates, TEMPLATES_KEY, TEMPLATES_MAX } from './templates'
 import { INBOX_READ_MAX, readInbox } from './inbox'
 import {
   applyReports,
@@ -209,6 +215,10 @@ import { kebabName, parseTodoTxt, taskText, type TodoTxtTask } from './todotxt'
 
 export const STATUS_ITEM = 'open-count'
 const PASTE_CHUNK = 4000
+/** The most Orca takes as a new agent's prompt (`agent.launch`). */
+const PROMPT_CHARS = 4096
+/** Typed before a note handed to an agent, outside the paste, as SEND_LEAD is for a to-do. */
+const NOTE_LEAD = 'Here is a note from Dandori: '
 /** Storage key of each imported todo.txt's content hash, by absolute path. */
 const IMPORTED_KEY = 'folders.imported'
 
@@ -232,7 +242,6 @@ function keyedTasks(path: string, text: string): { key: string; task: TodoTxtTas
   })
 }
 
-const FILTERS: readonly string[] = ['active', 'backlog', 'done', 'all', 'waiting'] satisfies Filter[]
 const PRIORITY_FILTERS: readonly string[] = ['any', 'high', 'med', 'low', 'none'] satisfies PriorityFilter[]
 
 const invalid = (message: string): Error => Object.assign(new Error(message), { code: 'invalid_params' })
@@ -556,7 +565,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       typeof project === 'string' && project ? `project:${project}` : typeof repo === 'string' && repo ? `repo:${repo}` : 'all'
     return visibleTodos(
       (await readList()).filter((t) => matchesScope(t, scope, repos)),
-      typeof filter === 'string' && FILTERS.includes(filter) ? (filter as Filter) : 'all',
+      FILTERS.find((f) => f === filter) ?? 'all',
       typeof query === 'string' ? query : '',
       typeof priority === 'string' && PRIORITY_FILTERS.includes(priority) ? (priority as PriorityFilter) : 'any'
     )
@@ -1013,6 +1022,16 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (!todo) throw invalid('text needs a title besides #tags, !priority, +project, ^parent, due: and links')
       if (dated.due) todo.due = dated.due
       if (dated.repeat) todo.repeat = dated.repeat
+      return { todos: [...todos, todo], result: todo }
+    })
+  })
+
+  // Duplicate, from a to-do's details or a row's menu: the copy lands right after the original (model.ts duplicateTodo).
+  shared('todos.duplicate', (input) => {
+    const key = idOf(input)
+    return change((todos) => {
+      const todo = duplicateTodo(todos, idIn(todos, key), newId(), Date.now())
+      if (!todo) throw invalid(`no to-do with id ${key}`)
       return { todos: [...todos, todo], result: todo }
     })
   })
@@ -3351,6 +3370,49 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
+  // A note's text for an agent: pasted whole into one that runs (`terminalId`), else the prompt of a new session
+  // (`agent`, `workspaceId`). A launch prompt takes PROMPT_CHARS characters: a longer note is written to a file the
+  // prompt names, which only an agent on this computer can read. Nothing is linked and no file of the user's changes.
+  orca.panels.handle('notes.send', async (input) => {
+    const id = noteId(input)
+    // Behind any save the panel asked for first, so the last keystrokes go too.
+    const note = (await serial(loadNotes)).find((n) => n.id === id)
+    if (!note) throw invalid(`no note with id ${id}`)
+    if (!note.body.trim()) throw invalid('the note is empty: there is nothing to send')
+    const title = handTitle(note)
+    const text = noControls(`${title ? `# ${title}\n\n` : ''}${note.body.trimEnd()}`.replace(/\r\n?/g, '\n'))
+    if (fields(input).terminalId !== undefined) {
+      const agent = await agentIn(textOf(input, 'terminalId', 'a terminal id from agents.running'))
+      await pasteInto(agent, NOTE_LEAD + asPaste(text), 'the note')
+      return { id }
+    }
+    const agent = textOf(input, 'agent', 'an agent name, such as "claude" or "codex"')
+    const workspaceId = textOf(input, 'workspaceId', 'a workspace id from workspaces.list')
+    const rows = await orca.host.call('workspace.list').then((r) => r.workspaces, () => [])
+    const workspace = rows.find((w) => w.id === workspaceId)
+    if (!workspace) throw invalid(`no workspace with id ${workspaceId}; pick one from workspaces.list`)
+    let prompt = `${NOTE_LEAD.trimEnd()}\n\n${text}`
+    if (prompt.length > PROMPT_CHARS) {
+      if (!onThisComputer(rows, workspaceId)) throw invalid(`This note is too long to start an agent on another computer with (over ${PROMPT_CHARS} characters): send it to a running agent instead`)
+      const inbox = inboxFor(await serial(instanceId), 'notes')
+      const path = `${inbox.slice(0, inbox.lastIndexOf('/'))}/note-${id.replace(/[^\w-]/g, '_')}.md`
+      await writeAtomic(path, `${text}\n`)
+      prompt = `${NOTE_LEAD.trimEnd()} It is too long for this message: read the whole note in "${path}".`
+    }
+    await host(`start ${agent} in ${workspace.project ?? workspace.name}`, orca.host.call('agent.launch', { workspaceId, agent, prompt }))
+    return { id }
+  })
+
+  // The New note command's request, answered true once and only while it is fresh.
+  orca.panels.handle('notes.new.take', () =>
+    serial(async () => {
+      const stored = await orca.storage.get(NEW_NOTE_KEY)
+      if (stored === undefined || stored === null) return false
+      await orca.storage.set(NEW_NOTE_KEY, null)
+      return newNoteWaits(stored, Date.now())
+    })
+  )
+
   // A few words to the to-do's own agent: an answer to its `Needs you:`, or a change to ask for. A done to-do reopens.
   orca.panels.handle('todos.reply', async (input) => {
     const text = textOf(input, 'text', 'the text to send').trim()
@@ -3654,6 +3716,99 @@ export default function activate(orca: OrcaWorkerApi): void {
       viewName(back.name, views, back.id)
       const at = typeof index === 'number' && index >= 0 ? index : views.length
       return { views: [...views.slice(0, at), back, ...views.slice(at)], result: back }
+    })
+  })
+
+  // Export and restore (backup.ts): one file in ~/.dandori/exports, written and read here, so no request carries the data.
+  const exportsDir = (): string => `${reportInbox.home ?? homedir()}/.dandori/exports`
+  const inExports = (name: string): string => {
+    const path = `${exportsDir()}/${name}`
+    return path.includes('\\') ? path.replace(/\//g, '\\') : path
+  }
+  const everything = async (): Promise<Backup> => ({
+    todos: await load(),
+    notes: await loadNotes(),
+    projects: await loadProjects(),
+    refs: await loadRefs(),
+    tagColors: parseTagColors(await orca.storage.get(TAG_COLORS_KEY)),
+    views: parseViews(await orca.storage.get(VIEWS_KEY)),
+    templates: parseTemplates(await orca.storage.get(TEMPLATES_KEY)),
+    defaultFolder: await loadDefaultFolder()
+  })
+
+  orca.panels.handle('data.export', () =>
+    serial(async () => {
+      const data = await everything()
+      const now = Date.now()
+      const stamp = new Date(now).toISOString().replace(/[-:]/g, '').replace('T', '-').replace(/\.(\d+)Z$/, '-$1')
+      await mkdir(exportsDir(), { recursive: true, mode: 0o700 })
+      const path = inExports(`dandori-export-${stamp}-${Math.random().toString(36).slice(2, 6)}.json`)
+      // Never over an earlier export.
+      await writeFile(path, buildExport(data, now), { flag: 'wx', mode: 0o600 })
+      return { path, counts: { todos: data.todos.length, notes: data.notes.length, projects: data.projects.length } }
+    })
+  )
+
+  /** The newest export here, to offer in the Restore field. */
+  orca.panels.handle('data.exports', async () => {
+    const names = await readdir(exportsDir()).catch((): string[] => [])
+    const latest = names.filter((n) => /^dandori-export-.*\.json$/.test(n)).sort().pop()
+    return { latest: latest ? inExports(latest) : null }
+  })
+
+  /** The export in the file at `path`; why it is refused is thrown. */
+  const readExport = async (value: unknown): Promise<Backup> => {
+    const path = typeof value === 'string' ? value.trim() : ''
+    if (!/^([A-Za-z]:[\\/]|\/|\\\\).*\.json$/i.test(path)) throw invalid('Give the full path of a Dandori export, a .json file.')
+    const info = await stat(path).catch(() => null)
+    if (!info?.isFile()) throw invalid('There is no file at that path.')
+    // UTF-8 takes at most 3 bytes for a character the limit counts once.
+    if (info.size > EXPORT_MAX_BYTES * 3) throw invalid('The file is too big to be a Dandori export.')
+    const read = parseExport(await readFile(path, 'utf8'))
+    if ('error' in read) throw invalid(read.error)
+    return read
+  }
+
+  orca.panels.handle('data.restore', async (input) => {
+    const incoming = await readExport(fields(input).path)
+    // A to-do deleted while queued must not start again because it came back.
+    const have = new Set((await serial(load)).map((t) => t.id))
+    await agentQueue.forget(new Set(incoming.todos.map((t) => t.id).filter((id) => !have.has(id))))
+    return serial(async () => {
+      const current = await everything()
+      const { data, report } = mergeExport(current, incoming)
+      // Each is one stored value: checked before the first write, so a refusal changes nothing.
+      for (const value of [data.projects, data.refs, data.tagColors, data.views, data.templates]) {
+        if (!fitsItem(value as unknown as JsonValue)) throw invalid('Together with what is here this is more than Orca can store, so nothing was restored.')
+      }
+      const { added } = report
+      const done: string[] = []
+      try {
+        if (added.todos || added.projects) {
+          await orca.storage.set(REFS_KEY, data.refs)
+          const saved = await save(data.todos, data.projects)
+          const before = new Set(current.todos.map((t) => t.id))
+          const was = new Map(incoming.todos.map((t) => [t.id, t.ref]))
+          const renumbered = saved.filter((t) => !before.has(t.id) && was.get(t.id) && was.get(t.id) !== t.ref).length
+          if (renumbered) report.notes.push(`${renumbered} to-do${renumbered === 1 ? '' : 's'} got a new address: the old one was in use here.`)
+        }
+        if (added.todos || added.projects) done.push('to-dos and projects')
+        if (added.notes) await writeChunked(orca.storage, NOTES_KEY, data.notes)
+        if (added.colors) await orca.storage.set(TAG_COLORS_KEY, data.tagColors)
+        if (added.views) await orca.storage.set(VIEWS_KEY, data.views)
+        if (added.notes) done.push('notes')
+        // The panel saves templates itself: read again, so one saved since the read above stays.
+        if (added.templates) {
+          const mine = parseTemplates(await orca.storage.get(TEMPLATES_KEY))
+          const names = new Set(mine.map((t) => t.name))
+          const fresh = data.templates.slice(current.templates.length).filter((t) => !names.has(t.name))
+          await orca.storage.set(TEMPLATES_KEY, [...mine, ...fresh].slice(0, TEMPLATES_MAX))
+        }
+        if (data.defaultFolder && data.defaultFolder !== current.defaultFolder) await orca.storage.set(DEFAULT_FOLDER_KEY, data.defaultFolder)
+      } catch (error) {
+        throw invalid(`Restore stopped part way: ${message(error)}. Added so far: ${done.join(', ') || 'nothing'}. Restore again to add the rest.`)
+      }
+      return report
     })
   })
 
@@ -4059,6 +4214,16 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (focus.focused) return
       }
       await host(`open ${waiting.workspace}`, orca.host.call('workspace.open', { workspaceId: waiting.workspaceId }))
+    } catch (error) {
+      await reply(message(error))
+    }
+  })
+  // A plugin can neither open its panel nor put typing in it, so the request is stored and the reply says both.
+  orca.commands.register('dandori.newNote', async () => {
+    try {
+      if ((await orca.settings.get(NOTES_SETTING)) === false) return reply('The Notes pane is off: turn it on in Dandori’s Settings, then run New note again')
+      await orca.storage.set(NEW_NOTE_KEY, { at: Date.now() })
+      await reply('New note: open Dandori in the right sidebar, then click the note’s editor to type')
     } catch (error) {
       await reply(message(error))
     }

@@ -10,6 +10,7 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| [1.0.0](#100---2026-12-19) | 2026-12-19 | 🎉 Right-click menu on every to-do, 📬 Needs you tab, 🤖 agent reports up top, 📝 notes to agents |
 | [0.14.0](#0140---2026-12-18) | 2026-12-18 | 🤖 Pick which agents show, 📝 formatting toolbar, 🧭 clearer narrow panel |
 | [0.13.1](#0131---2026-12-18) | 2026-12-18 | 🐛 No lost edits, safer repo config, ⌨️ `/` searches notes |
 | [0.13.0](#0130---2026-12-17) | 2026-12-17 | 📁 The old name is gone from files and folders (old ones still work), 🐛 reviewer fix, ⌨️ command ids |
@@ -34,6 +35,36 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 | [0.1.0](#010---2026-12-03) | 2026-12-03 | 🎉 First version |
 
 ## [Unreleased]
+
+## [1.0.0] - 2026-12-19
+
+Dandori's first stable version. Your to-dos, notes and settings carry over as they are; an older version still reads them.
+
+### ✨ New
+
+- ✅ **Right-click a to-do** in the list, or press its **⋯** (**Shift+F10** or the Menu key from the keyboard), for one menu: **Start agent**, move it to another status, set its priority or due date, **Duplicate**, **Copy as Markdown** and **Delete**.
+- 🤖 **Start agent** from that menu starts the agent you picked last, in the to-do's own workspace, without opening the to-do.
+- 📬 A **Needs you** tab appears while an agent waits for your answer, and lists just those to-dos.
+- 🤖 The agent's newest report (done, needs you, review) is at the top of a to-do's Agent section, and **Completed** says which agent finished it.
+- 🔎 Search `@codex` for the to-dos an agent worked on or finished, and `#label` for a label. The new **Agent · Label** filter writes those for you; pick one again to take it out.
+- ✅ **Duplicate** a to-do, from its details or the menu: a fresh copy right below it (a done one's copy goes to Ready), with its checklist unticked and no notes or agent sessions.
+- 🧭 The arrows at the top of an open to-do (**Alt+↑** and **Alt+↓**) step to the previous or next to-do in the list, and say where you are, such as **2 / 14**.
+- ✅ A checklist in the description shows a progress bar under it: **1 of 3 done, 2 left**.
+- 📅 **Today**, **Tomorrow** and **Next week** set the due date in one press.
+- 📝 The description and notes editors of a to-do have the formatting toolbar and **Ctrl+B** / **Ctrl+I**, as notes do.
+- 📋 **Copy as Markdown** in a to-do's **Actions** menu copies its title, facts, description, sub-issues and links.
+- 📝 **Send** on an open note gives it to a running agent, or starts a new session with it.
+- 📝 **Dandori: New note** command opens a blank note. Open Dandori and click the editor to type. Give it a shortcut in Orca.
+- ✅ **Settings** has the three switches that were only in Orca: **Agents check off items**, **Hold unfinished checklists** and **Review by another agent**.
+- 📁 **Settings › Export** saves your to-dos, notes and projects to one file. **Restore** adds what you are missing from such a file and never changes or removes anything.
+
+### 💅 Improved
+
+- 📝 The note editor fills the pane.
+- 🧭 **Settings** is grouped under General, Agents, Look and Data.
+- 🤖 **Agents to show** now starts with Claude, Codex, Cursor, Antigravity, Gemini, Grok, Hermes, OpenClaw and Pi. If you never changed the list, omp and OpenCode leave the menus; tick them in Settings to get them back.
+- 🐛 A press on empty space no longer closes the note editor, or deletes a new empty note.
+- 🐛 A to-do finished by an agent no longer says **No agent on this yet** under the agent's report.
 
 ## [0.14.0] - 2026-12-18
 

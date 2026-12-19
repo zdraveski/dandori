@@ -66,6 +66,7 @@ orca plugin release-entry .                     # the catalog entry builds
 - No native `<select>` or `<datalist>`; use the existing menus.
 - Comments are one line.
 - Keep the UI minimal: a new control has to earn its place.
+- Stored data must still load in the version before: a user can roll back. Don't add to-do fields or statuses an older version would drop; a new value an older one reads as its default (such as a new list tab) is fine.
 
 ## Pull requests
 

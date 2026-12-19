@@ -157,6 +157,9 @@ const storage: Record<string, unknown> = {
 const settings: Record<string, unknown> = { 'notes.enabled': true, 'notifications.enabled': true, 'reports.enabled': true, 'reports.tick': true, 'cli.enabled': false }
 
 const requests: Record<string, unknown> = {
+  'data.export': { path: 'C:\\Users\\you\\.dandori\\exports\\dandori-export-20261219-153000-123-ab12.json', counts: { todos: 182, notes: 4, projects: 3 } },
+  'data.exports': { latest: 'C:\\Users\\you\\.dandori\\exports\\dandori-export-20261219-153000-123-ab12.json' },
+  'data.restore': { added: { todos: 2, notes: 1, projects: 0, views: 0, templates: 0, colors: 0 }, already: { todos: 180, notes: 3, projects: 3, views: 1, templates: 0, colors: 5 }, notes: ['1 to-do got a new address: the old one was in use here.'] },
   'workspaces.list': {
     workspaces: [
       { id: 'ws-web', name: 'web', branch: 'feat/login', project: 'acme/web' },

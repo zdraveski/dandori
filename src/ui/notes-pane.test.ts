@@ -1,7 +1,17 @@
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import { makeNote, setPinned } from '../notes'
-import { escClearsSearch, focusMarkOf, heldPins, overlayPins, pinStatus, refocusPlan, searchHidden, searchOutdated, toastHiddenFromReaders, type FocusMark, type Present } from './notes-pane'
+import { escClearsSearch, focusMarkOf, heldPins, holdsEditor, overlayPins, pinStatus, PRESSABLE, refocusPlan, searchHidden, searchOutdated, toastHiddenFromReaders, type FocusMark, type Present } from './notes-pane'
+
+test('a press on empty space in the pane keeps the note editor, and an empty note with it', async () => {
+  assert.equal(holdsEditor({ closest: () => null }), true, 'nothing to press there: focus stays in the text')
+  assert.equal(holdsEditor({ closest: () => ({}) }), false, 'a control takes its press')
+  assert.match(PRESSABLE, /button:not\(:disabled\):not\(\[aria-disabled="true"\]\)/, 'a disabled agent button is empty space')
+  assert.ok(!PRESSABLE.includes('tabindex'), 'the note’s scroll box has one, and is empty space')
+  const notes = (await readFile('src/ui/notes.ts', 'utf8')).replace(/\r/g, '')
+  assert.match(notes, /pane\.addEventListener\('mousedown', [^\n]*\n?[^\n]*editing && event\.target instanceof Element && holdsEditor\(event\.target\)\) event\.preventDefault\(\)/)
+  assert.match(notes, /if \(editing && action && action\.getAttribute\('aria-disabled'\) !== 'true' && name !== 'copy'/, 'nor does its click close the editor')
+})
 
 const none = { inSearch: false, inBody: false, action: null, id: null, selection: null }
 

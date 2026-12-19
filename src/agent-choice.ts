@@ -7,7 +7,7 @@ export type Sighting = { agent: string | null | undefined; at: number }
 /** The agent name as compared: trimmed and lower-case; '' when there is none. */
 export const agentKey = (agent: string | null | undefined): string => (typeof agent === 'string' ? agent.trim().toLowerCase() : '')
 
-/** Every agent Orca can start, by its id, with its name. The order is the menus': the five ticked at first, then by name. */
+/** Every agent Orca can start, by its id, with its name. The order is the menus': claude, omp, codex, opencode and cursor, then by name. */
 export const AGENT_NAMES = {
   claude: 'Claude', omp: 'omp', codex: 'Codex', opencode: 'OpenCode', cursor: 'Cursor',
   aider: 'Aider', amp: 'Amp', ante: 'Ante', antigravity: 'Antigravity', aug: 'Auggie', autohand: 'Autohand Code',
@@ -20,10 +20,10 @@ export const AGENT_NAMES = {
 export type Agent = keyof typeof AGENT_NAMES
 export const ALL_AGENTS = Object.keys(AGENT_NAMES) as readonly Agent[]
 
-/** Agents the menus offer until Settings says otherwise, `claude` first (upstream starts with `omp`, which is not installed here). */
-export const AGENTS: readonly Agent[] = ['claude', 'omp', 'codex', 'opencode', 'cursor']
+/** Agents the menus offer until Settings says otherwise, in the menus' order, `claude` first. */
+export const AGENTS: readonly Agent[] = ['claude', 'codex', 'cursor', 'antigravity', 'gemini', 'grok', 'hermes', 'openclaw', 'pi']
 
-/** The agents ticked in Settings, as stored, in the menus' order; the first five when none of them is one. */
+/** The agents ticked in Settings, as stored, in the menus' order; `AGENTS` when none of them is one. */
 export function shownAgents(stored: unknown): readonly Agent[] {
   const ticked = Array.isArray(stored) ? ALL_AGENTS.filter((a) => stored.includes(a)) : []
   return ticked.length ? ticked : AGENTS

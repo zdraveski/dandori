@@ -4,6 +4,15 @@ import { readChunked, type Storage } from './store'
 export const NOTES_KEY = 'notes'
 export const NOTES_UI_KEY = 'notesUi'
 export const NOTES_SETTING = 'notes.enabled'
+/** Where the New note command leaves its request (`{ at }`) for the panel, which may not be loaded yet. */
+export const NEW_NOTE_KEY = 'notes.newRequest'
+/** How long the request waits for the panel. */
+export const NEW_NOTE_MS = 2 * 60_000
+/** Whether the stored request still asks for a new note at `now`. */
+export const newNoteWaits = (stored: unknown, now: number): boolean => {
+  const at = (stored as { at?: unknown } | null | undefined)?.at
+  return typeof at === 'number' && now - at < NEW_NOTE_MS
+}
 /**
  * The most one note's text may take, in UTF-8 bytes of its stored (JSON) form, so a newline or a quote counts 2 and
  * an emoji 4. Orca keeps one value under 262142 bytes (store.ts); a note is one item, so this leaves about 22 KB for

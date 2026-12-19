@@ -143,3 +143,44 @@ export const formatBarHtml = (): string =>
     ([format, name, face], i) =>
       `<button class="notes-btn" type="button" data-format="${format}" title="${name}" aria-label="${name}" tabindex="${i ? -1 : 0}">${face}</button>`
   ).join('')
+
+/** Typed in as one edit, so the text's own Ctrl+Z takes it back. */
+export function applyFormat(area: HTMLTextAreaElement, format: Format): void {
+  const edit = formatEdit(area.value, area.selectionStart, area.selectionEnd, format)
+  area.focus({ preventScroll: true })
+  area.setSelectionRange(edit.from, edit.to)
+  if (!document.execCommand('insertText', false, edit.insert)) {
+    area.setRangeText(edit.insert, edit.from, edit.to, 'end')
+    area.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  area.setSelectionRange(edit.start, edit.end)
+}
+
+/** The arrows, Home and End move along a toolbar's buttons; the one with focus is its Tab stop. */
+export function moveInBar(event: KeyboardEvent, button: HTMLElement): void {
+  const all = [...(button.parentElement?.querySelectorAll<HTMLElement>('[data-format]') ?? [])]
+  const at = all.indexOf(button)
+  const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: all.length - 1 }[event.key]
+  if (to === undefined) return
+  event.preventDefault()
+  const next = all[(to + all.length) % all.length]
+  button.tabIndex = -1
+  next.tabIndex = 0
+  next.focus()
+}
+
+/** A formatting toolbar for `area`: a press keeps the caret and the selection in the text. */
+export function formatBar(area: () => HTMLTextAreaElement | null): HTMLDivElement {
+  const bar = document.createElement('div')
+  bar.className = 'format-bar'
+  bar.setAttribute('role', 'toolbar')
+  bar.setAttribute('aria-label', 'Formatting')
+  bar.innerHTML = formatBarHtml()
+  bar.addEventListener('mousedown', (event) => event.preventDefault())
+  bar.addEventListener('click', (event) => {
+    const button = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-format]') : null
+    const text = area()
+    if (button && text) applyFormat(text, button.dataset.format as Format)
+  })
+  return bar
+}

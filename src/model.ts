@@ -101,8 +101,9 @@ export const TEXT_FIELDS = ['description', 'notes'] as const
 export type TextField = (typeof TEXT_FIELDS)[number]
 export const TEXT_MAX = 20_000
 
-/** `waiting`: open to-dos with a wait, whatever their status. */
-export type Filter = 'active' | 'backlog' | 'done' | 'all' | 'waiting'
+/** `waiting`: open to-dos with a wait, whatever their status; `needs`: open to-dos that need you (`needsYou`). An older version reads `needs` as `active`. */
+export type Filter = 'active' | 'backlog' | 'done' | 'all' | 'waiting' | 'needs'
+export const FILTERS: readonly Filter[] = ['active', 'backlog', 'done', 'all', 'waiting', 'needs']
 
 export type PriorityFilter = 'any' | Priority | 'none'
 /** By due date: past; today and past; the next 7 days and past. */
@@ -387,6 +388,39 @@ export function addTodo(
     doneAt: status === 'done' ? now : null,
     ...(quick.due ? { due: quick.due } : {}),
     ...(quick.repeat ? { repeat: quick.repeat } : {})
+  }
+}
+
+/**
+ * A copy of to-do `id` under `newId`, placed right after it: the title, description (its checklist unticked), priority, labels,
+ * links, project, parent, code folder and due date. Not its notes, agent sessions, sub-issues, wait or repeat (two copies of a
+ * rule would make two chains). A done to-do's copy is Ready. Null when there is no such to-do.
+ */
+export function duplicateTodo(todos: readonly Todo[], id: string, newId: string, now: number): Todo | null {
+  const t = todos.find((o) => o.id === id)
+  if (!t) return null
+  const status: Status = isDone(t) ? 'ready' : t.status
+  const later = todos.filter((o) => o.status === status && o.order > t.order).map((o) => o.order)
+  const order = isDone(t) ? edgeOrder(todos, status, 'last') : later.length ? (t.order + Math.min(...later)) / 2 : t.order + 1
+  return {
+    id: newId,
+    ref: '',
+    title: t.title,
+    status,
+    priority: t.priority,
+    tags: [...t.tags],
+    description: t.description.replace(/^(\s*[-*+]\s+\[)[xX](\])/gm, '$1 $2'),
+    notes: '',
+    links: [...t.links],
+    sessions: [],
+    project: t.project,
+    parentId: t.parentId,
+    order,
+    createdAt: now,
+    updatedAt: now,
+    doneAt: null,
+    ...(t.codeFolder ? { codeFolder: t.codeFolder } : {}),
+    ...(t.due ? { due: t.due } : {})
   }
 }
 
@@ -874,8 +908,38 @@ export function handoffText(todo: Todo, file?: string | null, all: readonly Todo
     .join('\n\n')
 }
 
+/**
+ * A to-do as plain Markdown, for a doc, an issue or a chat: `# REF Title`, a line of its status, priority, due date, project and
+ * labels, the description as written (its checklist with it), the sub-issues as a checklist, then the links. No notes: they are the
+ * agents' log, not the to-do.
+ */
+export function todoMarkdown(todo: Todo, all: readonly Todo[] = []): string {
+  const facts = [
+    STATUS_NAME[todo.status],
+    todo.priority ? `${PRIORITY_LABEL[todo.priority]} priority` : '',
+    todo.due ? `due ${todo.due}` : '',
+    todo.project ? `project ${todo.project}` : '',
+    todo.tags.length ? todo.tags.map((t) => `#${t}`).join(' ') : ''
+  ].filter(Boolean)
+  const children = childrenOf(all, todo.id)
+  return [
+    `# ${todo.ref ? `${todo.ref} ` : ''}${todo.title}`,
+    facts.join(' · '),
+    todo.description.trim(),
+    children.length ? `## Sub-issues\n\n${children.map((c) => `- [${isDone(c) ? 'x' : ' '}] ${c.ref ? `${c.ref} ` : ''}${c.title}`).join('\n')}` : '',
+    todo.links.length ? `## Links\n\n${todo.links.map((url) => `- ${url}`).join('\n')}` : ''
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+const PRIORITY_LABEL: Record<Priority, string> = { high: 'High', med: 'Medium', low: 'Low' }
+
 // terminal.sendText types text as-is (a newline would submit early): one bracketed paste with CR line breaks and no control bytes, as Orca pastes its own prompts.
 /** `text` as a single paste for an agent's prompt. */
+/** `text` without the control characters a terminal would act on; line breaks and tabs stay. */
+export const noControls = (text: string): string => text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '')
+
 export const asPaste = (text: string): string =>
   `\x1b[200~${text.replace(/\r\n?|\n/g, '\r').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '')}\x1b[201~`
 
@@ -909,15 +973,21 @@ export function matchesStatus(todo: Todo, filter: Filter): boolean {
   if (filter === 'all') return true
   if (filter === 'active') return ACTIVE.includes(todo.status)
   if (filter === 'waiting') return isWaiting(todo)
+  if (filter === 'needs') return needsYou(todo)
   return todo.status === filter
 }
 
-/** One lower-case search word: `#label`, `!priority` and `+project` (a name's start) read that field alone; any other word, the text. */
+/** One lower-case search word: `#label`, `!priority`, `+project` and `@agent` (a name's start) read that field alone; any other word, the text. */
 function matchesTerm(t: Todo, term: string): boolean {
   // A number after # is an issue number in a title or link.
   if (/^#\D/.test(term)) return t.tags.some((tag) => tag.includes(term.slice(1)))
   if (term === '!high' || term === '!med' || term === '!low') return t.priority === term.slice(1)
   if (term.startsWith('+')) return !!t.project?.toLowerCase().startsWith(term.slice(1))
+  // `@claude`: a to-do with a session of that agent (a name's start), or one an agent reported done.
+  if (/^@\S/.test(term)) {
+    const who = term.slice(1)
+    return t.sessions.some((s) => !!s.agent?.toLowerCase().startsWith(who)) || !!t.doneBy?.toLowerCase().startsWith(who)
+  }
   return (
     t.ref.toLowerCase().includes(term) ||
     t.title.toLowerCase().includes(term) ||
@@ -937,7 +1007,7 @@ export function visibleTodos(
 ): Todo[] {
   const { priority, due, sort = 'manual' } = narrowed(narrow)
   const now = Date.now()
-  const terms = query.toLowerCase().split(/\s+/).filter((w) => w && w !== '#' && w !== '+')
+  const terms = query.toLowerCase().split(/\s+/).filter((w) => w && w !== '#' && w !== '+' && w !== '@')
   return todos
     .filter((t) => {
       if (!matchesStatus(t, filter) || !matchesPriority(t, priority) || !matchesDue(t, due, now)) return false
@@ -1159,7 +1229,8 @@ export function counts(todos: readonly Todo[]): Record<Filter | Status | 'open',
     ready: by('ready'),
     doing: by('doing'),
     review: by('review'),
-    waiting: todos.filter(isWaiting).length
+    waiting: todos.filter(isWaiting).length,
+    needs: todos.filter(needsYou).length
   }
 }
 

@@ -43,3 +43,9 @@ export function prune(h: History, exists: (id: string) => boolean): History {
   if (entries.length === h.entries.length) return h
   return { entries, index }
 }
+
+/** Puts `entry` in place of the shown one and drops the forward tail: a step to the next to-do is not a page Back walks through. */
+export function replace(h: History, entry: Entry): History {
+  if (same(current(h), entry)) return h
+  return { entries: [...h.entries.slice(0, h.index), entry], index: h.index }
+}

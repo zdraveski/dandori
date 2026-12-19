@@ -320,6 +320,9 @@ export function createQueue(deps: QueueDeps) {
       })
       void pump()
     },
+    /** Takes `ids` out of what waits to start. */
+    forget: (ids: ReadonlySet<string>): Promise<void> =>
+      change(() => void (queue = { ...queue, items: queue.items.filter((i) => !ids.has(i.id)), after: queue.after.filter((i) => !ids.has(i.id)) })),
     /** The setting was switched off: nothing planned survives it. */
     dropResume: (): Promise<void> => change(() => void (hold = null)),
     pause: (): Promise<void> => change(() => void (queue = { ...queue, on: false, why: 'you paused it' })),

@@ -743,6 +743,20 @@ test('search: every word must match; #label, !priority and +project narrow by th
   assert.deepEqual(found('# + '), ['a', 'b', 'c'], 'a bare mark says nothing')
 })
 
+test('search: @agent finds to-dos with a session of that agent, or reported done by it', () => {
+  const at = (id: string, over: Partial<Todo>): Todo => ({ ...addTodo([], 'x', 1, id)!, ...over })
+  const list = [
+    at('a', { sessions: [session({ agent: 'claude' })] }),
+    at('b', { sessions: [session({ agent: 'codex' })], notes: 'ask @claude later' }),
+    at('c', { status: 'done', doneBy: 'Claude' }),
+    at('d', {})
+  ]
+  const found = (query: string): string[] => visibleTodos(list, 'all', query).map((t) => t.id)
+  assert.deepEqual(found('@claude'), ['a', 'c'], 'sessions and doneBy, not text')
+  assert.deepEqual(found('@cod'), ['b'], 'a name start')
+  assert.deepEqual(found('@ '), ['a', 'b', 'c', 'd'], 'a bare @ says nothing')
+})
+
 test('sorting keeps the manual order for ties and leaves it unchanged without a sort', () => {
   const at = (id: string, order: number, over: Partial<Todo> = {}): Todo => ({ ...addTodo([], 'x', order, id)!, order, createdAt: order, ...over })
   const list = [at('a', 1, { priority: 'low' }), at('b', 2, { due: '2027-02-01' }), at('c', 3, { priority: 'high' }), at('d', 4, { due: '2027-01-01', priority: 'high' })]

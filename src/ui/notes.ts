@@ -1,20 +1,21 @@
 // The Notes pane under the panel's to-dos: reads storage, writes through the worker's notes.* requests.
 import { toggleChecklistItem } from '../model'
-import { clampSplit, handTitle, isMarkdownFile, NOTES_KEY, NOTES_SETTING, NOTES_UI_KEY, parseNotesUi, pinnedFirst, readNotes, setPinned, TITLE_MAX, titleOf, updateNote, type Note, type NotesUi } from '../notes'
+import { clampSplit, handTitle, isMarkdownFile, NEW_NOTE_KEY, NOTES_KEY, NOTES_SETTING, NOTES_UI_KEY, parseNotesUi, pinnedFirst, readNotes, setPinned, TITLE_MAX, titleOf, updateNote, type Note, type NotesUi } from '../notes'
 import { createAnnouncer } from './announcer'
 import { statsLine } from './notes-count'
 import { createSearchIndex, foundText } from './notes-search'
-import { escClearsSearch, focusMarkOf, heldPins, overlayPins, pinStatus, refocusPlan, searchHidden, searchOutdated, toastHiddenFromReaders, type FocusMark } from './notes-pane'
+import { escClearsSearch, focusMarkOf, heldPins, holdsEditor, overlayPins, pinStatus, refocusPlan, searchHidden, searchOutdated, toastHiddenFromReaders, type FocusMark } from './notes-pane'
 import { coalesceReload } from '../store'
 import { back, canBack, canForward, currentId, forward, LIST, previous, prune, push, startHistory, type History } from './history'
 import { copyText } from './clipboard'
 import { flashCopied as flashCopiedButton } from './copyflash'
 import { attachDividerDrag } from './divider-drag'
 import { esc } from './html'
-import { agentContext } from './agent-context'
+import { agentContext, sendContext } from './agent-context'
+import { agentName, type RunningAgent } from './view'
 import { NOTE_IDEAS_KEY, parseNoteIdeas, withoutNoteIdea, withSummary, type NoteAction, type NoteIdea, type NoteIdeas } from '../note-agent'
 import { continueList, lineBox, lineEndOffset } from './markdown'
-import { formatBarHtml, formatEdit, formatKey, type Format } from './md-format'
+import { applyFormat, formatBarHtml, formatKey, moveInBar, type Format } from './md-format'
 import { notesFold, notesHeadHtml, notesListHtml, notesToggleTitle, noteViewHtml, splitAria, undoHtml } from './notes-view'
 import { COPIED } from './view'
 import { exitGhost } from './flip'
@@ -348,6 +349,19 @@ export function startNotes(): NotesNav {
     for (const [name, value] of Object.entries(splitAria(split))) divider.setAttribute(name, value)
   }
 
+  /** Sending a note: the note whose list is open, the note being sent, and the running agents (null while loading). */
+  let sendOpen: string | null = null
+  let sending: string | null = null
+  let running: RunningAgent[] | null = null
+
+  /** The Send button or a row of its list that holds focus, as a selector that finds it after a repaint. */
+  function sendFocus(): string | null {
+    const held = document.activeElement?.closest<HTMLElement>('.note-send-toggle, .note-send-item')
+    if (!held || !body.contains(held)) return null
+    const { noteAction, terminal, agent } = held.dataset
+    return `[data-note-action="${noteAction}"]${terminal ? `[data-terminal="${CSS.escape(terminal)}"]` : ''}${agent ? `[data-agent="${CSS.escape(agent)}"]` : ''}`
+  }
+
   function render(): void {
     // The repaint replaces the buttons, and focus on one would drop to the page: where it is now is noted, and put back after.
     const mark = focusMark()
@@ -362,13 +376,18 @@ export function startNotes(): NotesNav {
     // No notes left to search: the box is empty again for the next one.
     if (searchOutdated({ loaded, count: shown().length, query })) clearSearch()
     const note = current()
-    if (note) body.innerHTML = noteViewHtml(note, Date.now(), agentContext.get() ? { busy: asking?.id === note.id ? asking.action : null, ideas: ideas[note.id] ?? [] } : null)
+    if (sendOpen !== note?.id) sendOpen = null
+    const held = sendFocus()
+    const context = sendContext.get()
+    const send = note && context ? { open: sendOpen === note.id, busy: sending === note.id, running, agents: context.agents, workspace: context.workspace } : null
+    if (note) body.innerHTML = noteViewHtml(note, Date.now(), agentContext.get() ? { busy: asking?.id === note.id ? asking.action : null, ideas: ideas[note.id] ?? [] } : null, send)
     else {
       const list = visibleNotes()
       listed = list.length
       body.innerHTML = notesListHtml(list, last, Date.now(), query)
     }
     restoreFocus(mark)
+    if (held) body.querySelector<HTMLElement>(held)?.focus({ preventScroll: true })
   }
 
   /** Shows the current page of `next` (deleted notes dropped); `direction` slides the new page in from its side, as the to-dos do. */
@@ -421,7 +440,7 @@ export function startNotes(): NotesNav {
   /** One load at a time; a save's index change and the next one queue just one more, and none rejects uncaught. */
   const reloadNotes = coalesceReload(load)
 
-  async function add(text: string, source: string | null, edit = false): Promise<void> {
+  async function add(text: string, source: string | null, edit = false, focus = true): Promise<void> {
     const big = tooBig(text)
     if (big) {
       say(`<span class="notes-undo-text">${esc(big)}</span>`, 6000)
@@ -432,7 +451,30 @@ export function startNotes(): NotesNav {
     notes = [note, ...notes.filter((n) => n.id !== note.id)]
     if (ui.collapsed) fold(false)
     openNote(note.id)
-    if (edit) openEditor(note, null)
+    if (edit) openEditor(note, null, focus)
+  }
+
+  /** The New note command: its request is taken once. Typing stays where Orca has it, so the editor is opened and not focused. */
+  function takeNewNote(): void {
+    void orca.plugin
+      .request('notes.new.take')
+      .then((asked) => (asked === true && enabled ? add('', null, true, false) : undefined))
+      .catch(() => undefined)
+  }
+
+  /** Sends an open note: `request` names the note and where to; `to` is said once it went. */
+  function sendNote(id: string, request: Promise<unknown>, to: string): void {
+    sending = id
+    sendOpen = null
+    render()
+    void run(request)
+      .then((done) => {
+        if (done) say(`<span class="notes-undo-text">Sent the note to ${esc(to)}.</span>`, 4000)
+      })
+      .finally(() => {
+        sending = null
+        render()
+      })
   }
 
   function save(): void {
@@ -591,6 +633,10 @@ export function startNotes(): NotesNav {
 
   function openEditor(note: Note, line: number | null, focus = true): void {
     closeEditor()
+    if (sendOpen) {
+      sendOpen = null
+      render()
+    }
     const view = body.querySelector('.note-md')
     if (!view) return
     const area = document.createElement('textarea')
@@ -645,18 +691,6 @@ export function startNotes(): NotesNav {
     area.setSelectionRange(at, at)
   }
 
-  /** Typed in as one edit, so the text's own Ctrl+Z takes it back. */
-  function applyFormat(area: HTMLTextAreaElement, format: Format): void {
-    const edit = formatEdit(area.value, area.selectionStart, area.selectionEnd, format)
-    area.focus({ preventScroll: true })
-    area.setSelectionRange(edit.from, edit.to)
-    if (!document.execCommand('insertText', false, edit.insert)) {
-      area.setRangeText(edit.insert, edit.from, edit.to, 'end')
-      area.dispatchEvent(new Event('input', { bubbles: true }))
-    }
-    area.setSelectionRange(edit.start, edit.end)
-  }
-
   /** The text, its title or a button of its toolbar: focus moving among them stays in the editor. */
   function inEditor(target: EventTarget | null): boolean {
     if (!editing || !(target instanceof Element)) return false
@@ -664,21 +698,15 @@ export function startNotes(): NotesNav {
   }
 
   /** One Tab stop for the toolbar: the arrows, Home and End move between its buttons. */
-  function moveInBar(event: KeyboardEvent, button: HTMLElement): void {
-    const all = [...(button.parentElement?.querySelectorAll<HTMLElement>('[data-format]') ?? [])]
-    const at = all.indexOf(button)
-    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: all.length - 1 }[event.key]
-    if (to === undefined) return
-    event.preventDefault()
-    const next = all[(to + all.length) % all.length]
-    button.tabIndex = -1
-    next.tabIndex = 0
-    next.focus()
-  }
-
+  /** The text's own height becomes the editor's least: CSS stretches it over the rest of the pane (app.css). */
   function fit(area: HTMLTextAreaElement): void {
-    area.style.height = 'auto'
-    area.style.height = `${area.scrollHeight}px`
+    area.style.minHeight = ''
+    area.style.flex = 'none'
+    area.style.height = '0'
+    const content = area.scrollHeight
+    area.style.flex = ''
+    area.style.height = ''
+    area.style.minHeight = `${content}px`
   }
 
   /** The count line and the title field's hint (the title the text gives). Not a live region: it is not read while typing. */
@@ -837,7 +865,7 @@ export function startNotes(): NotesNav {
     // Words typed a moment ago are shown before the action, which then acts on the pane as it will look.
     if (name) flushSearch()
     // Copying keeps the editor open; any other action saves and closes it first.
-    if (editing && action && name !== 'copy' && name !== 'copy-code' && name !== 'retry' && name !== 'discard') closeEditor()
+    if (editing && action && action.getAttribute('aria-disabled') !== 'true' && name !== 'copy' && name !== 'copy-code' && name !== 'retry' && name !== 'discard') closeEditor()
     const note = current()
     // The words of a checklist line tick it, as its box does; selecting them does not.
     const check =
@@ -867,6 +895,41 @@ export function startNotes(): NotesNav {
             asking = null
             render()
           })
+        break
+      }
+      case 'send-menu': {
+        const context = sendContext.get()
+        if (!note || !context || action?.getAttribute('aria-disabled') === 'true') break
+        sendOpen = sendOpen === note.id ? null : note.id
+        running = null
+        render()
+        body.querySelector<HTMLElement>('.note-send-toggle')?.focus({ preventScroll: true })
+        if (!sendOpen) break
+        void context.running().then(
+          (list) => {
+            running = list
+            render()
+          },
+          (error: unknown) => {
+            running = []
+            render()
+            say(`<span class="notes-undo-text">${esc(error instanceof Error ? error.message : 'Could not list the running agents.')}</span>`, 6000)
+          }
+        )
+        break
+      }
+      case 'send-running': {
+        const terminalId = action?.dataset.terminal
+        if (!note || !terminalId) break
+        const to = agentName(running?.find((a) => a.terminalId === terminalId)?.agent ?? null)
+        sendNote(note.id, orca.plugin.request('notes.send', { id: note.id, terminalId }), to)
+        break
+      }
+      case 'send-new': {
+        const agent = action?.dataset.agent
+        const workspaceId = action?.dataset.workspace
+        if (!note || !agent || !workspaceId) break
+        sendNote(note.id, orca.plugin.request('notes.send', { id: note.id, agent, workspaceId }), `a new ${agentName(agent)} session`)
         break
       }
       case 'idea-add':
@@ -959,6 +1022,12 @@ export function startNotes(): NotesNav {
     editing.prev = step.prev
     if (!composing) paintLimit(step.cut)
     fit(area)
+    // The agent buttons follow the text as it is typed: an empty note has nothing to hand over.
+    if (!asking && !sending)
+      body.querySelectorAll('.note-agent .agent-actions button').forEach((button) => {
+        if (area.value.trim()) button.removeAttribute('aria-disabled')
+        else button.setAttribute('aria-disabled', 'true')
+      })
     statsSoon()
     clearTimeout(editing.timer)
     if (step.save) editing.timer = setTimeout(save, SAVE_MS)
@@ -1032,6 +1101,10 @@ export function startNotes(): NotesNav {
       else area.setRangeText(`\n${next}`, area.selectionStart, area.selectionEnd, 'end')
       area.dispatchEvent(new Event('input', { bubbles: true }))
     }
+  })
+  // A press on empty space in the pane is not clicking away: focus stays in the editor.
+  pane.addEventListener('mousedown', (event) => {
+    if (editing && event.target instanceof Element && holdsEditor(event.target)) event.preventDefault()
   })
   // Clicking away closes the editor; leaving the app keeps it open. A pane action closes it on click instead, so its button survives.
   body.addEventListener('focusout', (event) => {
@@ -1134,6 +1207,7 @@ export function startNotes(): NotesNav {
   agentContext.changed = () => render()
   orca.storage.onDidChange(({ key }) => {
     if (key === NOTES_KEY) reloadNotes()
+    if (key === NEW_NOTE_KEY) takeNewNote()
     if (key === NOTE_IDEAS_KEY) void loadIdeas().catch(() => undefined)
   })
   orca.settings.onDidChange(({ key }) => {
@@ -1152,6 +1226,7 @@ export function startNotes(): NotesNav {
     if (ui.selected) history = push(history, { kind: 'details', id: ui.selected })
     await readSetting()
     await load()
+    takeNewNote()
   })().catch(() => say('<span class="notes-undo-text">Could not load the notes.</span>', 6000))
 
   return {
@@ -1160,6 +1235,13 @@ export function startNotes(): NotesNav {
     go: (direction) => navigate(direction === 'back' ? back(history) : forward(history), direction),
     close: () => {
       if (!enabled || ui.collapsed || !current()) return false
+      // Esc takes the Send list first.
+      if (sendOpen) {
+        sendOpen = null
+        render()
+        body.querySelector<HTMLElement>('.note-send-toggle')?.focus({ preventScroll: true })
+        return true
+      }
       closeNote()
       return true
     },

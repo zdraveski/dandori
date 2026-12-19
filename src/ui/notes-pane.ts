@@ -79,6 +79,12 @@ export function heldPins(pending: ReadonlyMap<string, boolean>, answered: Readon
   return held
 }
 
+/** What takes a press in the note pane. A disabled button does not, and the note's scroll box (focusable, `tabindex="-1"`) does not. */
+export const PRESSABLE = 'button:not(:disabled):not([aria-disabled="true"]), a[href], input, textarea, select, label, summary'
+
+/** Whether a press at `target` keeps focus in the note editor: empty space would take it, and a note left empty is then removed. */
+export const holdsEditor = (target: { closest(selector: string): unknown }): boolean => !target.closest(PRESSABLE)
+
 /** Whether the toast that shows a refusal is read out: not when the status line has said it already (once is enough). */
 export const toastHiddenFromReaders = (alsoAnnounced: boolean): boolean => alsoAnnounced
 

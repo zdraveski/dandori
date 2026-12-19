@@ -1,10 +1,11 @@
 // Pure HTML builders for the Notes pane; notes.ts wires the events (`data-note-action`).
+import { canonicalAgent } from '../agent-choice'
 import { handTitle, SPLIT_MAX, SPLIT_MIN, type Note } from '../notes'
 import { esc, renderMarkdown } from './markdown'
 import { statsLine } from './notes-count'
 import { markHtml, noMatchHtml, snippetOf, tokensOf } from './notes-search'
 import type { NoteAction, NoteIdea } from '../note-agent'
-import { ago, COPY } from './view'
+import { agentName, ago, COPY, runningItems, type RunningAgent } from './view'
 
 const icon = (paths: string): string => `<svg viewBox="0 0 16 16" aria-hidden="true">${paths}</svg>`
 const PLUS = icon('<path d="M8 3v10M3 8h10"/>')
@@ -88,24 +89,46 @@ export function notesListHtml(notes: readonly Note[], last: string | null, now: 
 /** Notes with agent: what can be asked of this note, `busy` while one is, and the results waiting for Add or Dismiss. */
 export type NoteAgentPanel = { busy: NoteAction | null; ideas: readonly NoteIdea[] }
 
-/** The agent buttons and results under an open note's dates; empty when an agent cannot be asked, or the note has no text. */
-export function noteAgentHtml(note: Note, agent: NoteAgentPanel | null | undefined): string {
-  if (!agent) return ''
+/** Sending an open note to an agent: whether its list is open, the running agents (null while loading), the ticked agents and where a new session would start. */
+export type NoteSendPanel = { open: boolean; busy: boolean; running: readonly RunningAgent[] | null; agents: readonly string[]; workspace: { id: string; name: string } | null }
+
+/** The Send list: the running agents that are ticked, then a new session with each ticked agent. */
+function sendListHtml(send: NoteSendPanel): string {
+  const item = (data: string, mark: string, label: string, hint = ''): string =>
+    `<li><button class="note-send-item" type="button" ${data}${hint ? ` title="${esc(hint)}"` : ''}>${mark}<span class="note-send-name">${esc(label)}</span>${hint ? `<span class="note-send-hint">${esc(hint)}</span>` : ''}</button></li>`
+  const list = (head: string, items: string, empty: string, kind = ''): string =>
+    `<p class="agent-suggest-head">${esc(head)}</p>${items ? `<ul class="note-send-list${kind}">${items}</ul>` : `<p class="note-send-empty">${empty}</p>`}`
+  const running = runningItems((send.running ?? []).filter((a) => send.agents.includes(canonicalAgent(a.agent))))
+    .map((i) => item(`data-note-action="send-running" data-terminal="${esc(i.value)}"`, i.mark ?? '', i.label, i.hint))
+    .join('')
+  const fresh = send.workspace === null ? '' : send.agents.map((a) => item(`data-note-action="send-new" data-agent="${esc(a)}" data-workspace="${esc(send.workspace?.id ?? '')}"`, '', agentName(a))).join('')
+  return `<div class="note-send" role="group" aria-label="Send this note">${list('Running agents', running, send.running === null ? 'Loading…' : 'No agents running')}${list(send.workspace === null ? 'New session' : `New session in ${send.workspace.name}`, fresh, 'No workspace is open in Orca', ' is-new')}</div>`
+}
+
+/** The agent buttons and results under an open note's dates: Turn into to-dos and Summarise when an agent can be asked, and Send. */
+export function noteAgentHtml(note: Note, agent: NoteAgentPanel | null | undefined, send?: NoteSendPanel | null): string {
+  if (!agent && !send) return ''
+  const empty = !note.body.trim()
   const ask = (action: NoteAction, label: string, why: string): string =>
-    `<button class="text-btn" type="button" data-note-action="agent-${action}" title="${esc(why)}"${agent.busy || !note.body.trim() ? ' aria-disabled="true"' : ''}>${agent.busy === action ? 'Asking…' : esc(label)}</button>`
+    agent
+      ? `<button class="text-btn" type="button" data-note-action="agent-${action}" title="${esc(why)}"${agent.busy || empty ? ' aria-disabled="true"' : ''}>${agent.busy === action ? 'Asking…' : esc(label)}</button>`
+      : ''
+  const sendButton = send
+    ? `<button class="text-btn note-send-toggle" type="button" data-note-action="send-menu" aria-expanded="${send.open}" title="Send this note to an agent"${send.busy || empty ? ' aria-disabled="true"' : ''}>${send.busy ? 'Sending…' : 'Send'}</button>`
+    : ''
   const row = (i: NoteIdea): string => {
     const data = `data-id="${esc(note.id)}" data-kind="${i.kind}" data-text="${esc(i.text)}"`
     const add = i.kind === 'todo' ? 'Add to-do' : 'Add to the note'
     return `<li class="suggest-row"><span class="suggest-text">${i.kind === 'summary' ? '<strong>Summary:</strong> ' : ''}${esc(i.text)}</span><button class="text-btn" type="button" data-note-action="idea-add" ${data} aria-label="${add}: ${esc(i.text)}">${add}</button><button class="text-btn" type="button" data-note-action="idea-dismiss" ${data} aria-label="Dismiss: ${esc(i.text)}">Dismiss</button></li>`
   }
-  const list = agent.ideas.length
+  const list = agent?.ideas.length
     ? `<div class="agent-suggest" role="group" aria-label="Suggested by the agent"><p class="agent-suggest-head">Suggested by the agent</p><ul class="suggest-list">${agent.ideas.map(row).join('')}</ul></div>`
     : ''
-  return `<div class="note-agent"><div class="agent-actions">${ask('todos', 'Turn into to-dos', 'An agent suggests to-dos from this note; you add each one. It changes no file.')}${ask('summary', 'Summarise', 'An agent writes a short summary; you add it or not. It changes no file.')}</div>${list}</div>`
+  return `<div class="note-agent"><div class="agent-actions">${ask('todos', 'Turn into to-dos', 'An agent suggests to-dos from this note; you add each one. It changes no file.')}${ask('summary', 'Summarise', 'An agent writes a short summary; you add it or not. It changes no file.')}${sendButton}</div>${send?.open && !empty ? sendListHtml(send) : ''}${list}</div>`
 }
 
 /** An open note: back, Copy and Delete on top, its dates and source, then the markdown (a click edits). */
-export function noteViewHtml(note: Note, now: number, agent?: NoteAgentPanel | null): string {
+export function noteViewHtml(note: Note, now: number, agent?: NoteAgentPanel | null, send?: NoteSendPanel | null): string {
   const nav = `<div class="note-nav"><button class="back" type="button" data-note-action="back" title="Back to the notes (Esc)">${BACK}Notes</button><span class="note-tools">${pinButton(note, 'back note-action note-pin', 'Pin')}<button class="back note-action" type="button" data-note-action="copy" title="Copy the markdown">${COPY}<span>Copy</span></button><button class="back note-action is-danger" type="button" data-note-action="delete" title="Delete the note">${TRASH}<span>Delete</span></button></span></div>`
   const source = note.source ? ` · <span class="note-source">${esc(note.source)}</span>` : ''
   const body = note.body.trim()
@@ -114,7 +137,7 @@ export function noteViewHtml(note: Note, now: number, agent?: NoteAgentPanel | n
   // A derived title is the text's own first line, so only one set by hand is shown.
   const title = handTitle(note) ? `<h2 class="note-title">${esc(note.title)}</h2>` : ''
   const stats = note.body.trim() ? `<p class="note-stats">${statsLine(note.body)}</p>` : ''
-  return `<article class="note-view notes-page" data-id="${esc(note.id)}">${nav}${title}<p class="note-dates">${noteMetaHtml(note, now)}${source}</p>${noteAgentHtml(note, agent)}${body}${stats}</article>`
+  return `<article class="note-view notes-page" data-id="${esc(note.id)}">${nav}${title}<p class="note-dates">${noteMetaHtml(note, now)}${source}</p>${noteAgentHtml(note, agent, send)}${body}${stats}</article>`
 }
 
 export const undoHtml = (): string =>
