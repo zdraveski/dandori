@@ -735,6 +735,11 @@ html.dark[data-appearance='auto'] .menu-list {
   padding: 0 6px;
 }
 
+/* Its label is the icon alone: inline, it would sit on the text's baseline, above the middle. */
+.views-menu .menu-button-label {
+  display: flex;
+}
+
 .views-menu .menu-chevron {
   display: none;
 }
@@ -827,6 +832,15 @@ html.dark[data-appearance='auto'] .menu-list {
 .menu-tick svg {
   width: 14px;
   height: 14px;
+}
+
+/* A list with nothing ticked, such as Actions, keeps no blank column for the tick. */
+.menu-list:not(:has([aria-selected='true'])) .menu-tick {
+  display: none;
+}
+
+.menu-list:not(:has([aria-selected='true'])) .menu-item {
+  padding-left: 8px;
 }
 
 .menu-mark {
@@ -1177,16 +1191,21 @@ html.dark[data-appearance='auto'] .menu-list {
 }
 
 .progress {
-  display: inline-flex;
+  display: inline-block;
   flex: none;
-  align-items: center;
-  gap: 3px;
+  height: 20px;
+  align-content: center;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
   color: var(--text-3);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
 
 .progress svg {
+  display: inline-block;
+  margin-right: 3px;
+  vertical-align: calc((1cap - 10px) / 2);
   width: 10px;
   height: 10px;
   stroke-width: 2;
@@ -1244,6 +1263,14 @@ html.dark[data-appearance='auto'] .menu-list {
 .due-edit .error {
   flex-basis: 100%;
   margin: 2px 0;
+}
+
+.due-edit .repeat-note {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 0 8px; /* its text level with the fields' text */
+  color: var(--text-2);
+  font-size: 12px;
 }
 
 /*
@@ -1350,6 +1377,9 @@ html.dark[data-appearance='auto'] .menu-list {
 
 /* Strike-throughs are a drawn line, so they can sweep in; a done title keeps one line so the line crosses its text. */
 .is-done .title-text {
+  /* As wide as its words, so the line stops where they do. */
+  width: fit-content;
+  max-width: 100%;
   -webkit-line-clamp: 1;
   color: var(--text-3);
   background: linear-gradient(var(--text-3), var(--text-3)) no-repeat 0 55% / 100% 1px;
@@ -1405,10 +1435,9 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 }
 
 .label {
-  display: inline-flex;
-  align-items: center;
+  display: inline-block;
+  align-content: center;
   flex: none;
-  gap: 5px;
   height: 20px;
   padding: 0 8px 0 6px;
   border: 1px solid var(--border-strong);
@@ -1416,6 +1445,8 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   color: var(--text-2);
   font-size: 12px;
   line-height: 1;
+  /* The line is cut to the small letters (a label is always lowercase), so they sit in the middle of the pill at any zoom. */
+  text-box: trim-both ex alphabetic;
   white-space: nowrap;
 }
 
@@ -1423,18 +1454,36 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   border-color: var(--text-3);
 }
 
+/* A lowercase pill drops a pixel, so its small letters keep the baseline of the text beside it. */
+.title-chips .label,
+.pick-body .label,
+.card-meta .label,
+.labels-edit .label,
+.terms-menu .chip {
+  position: relative;
+  top: 1px;
+}
+
+/* The taller pill of the details needs one more to meet the words beside it. */
+.labels-edit .label {
+  top: 2px;
+}
+
 .label::before {
   content: '';
+  display: inline-block;
   flex: none;
   width: 6px;
   height: 6px;
+  margin-right: 5px;
+  vertical-align: calc((1ex - 6px) / 2);
   border-radius: 999px;
   background: var(--c-dot);
 }
 
 .chip {
-  display: inline-flex;
-  align-items: center;
+  display: inline-block;
+  align-content: center;
   flex: none;
   height: 20px;
   padding: 0 8px;
@@ -1444,7 +1493,13 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   font-size: 11.5px;
   font-weight: 500;
   line-height: 1;
+  text-box: trim-both cap alphabetic;
   white-space: nowrap;
+}
+
+/* The agent or label picked as a filter is a lowercase word, like a label. */
+.terms-menu .chip {
+  text-box: trim-both ex alphabetic;
 }
 
 /* A done row or card dims its labels with colour, not opacity: faded text dropped under 4.5:1 (its ref went the same way).
@@ -1558,7 +1613,11 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
-  line-height: 20px;
+  height: 20px;
+  align-content: center;
+  line-height: 1;
+  /* Cut to the capitals, so the name sits level with the text of its line. */
+  text-box: trim-both cap alphabetic;
   text-overflow: ellipsis;
 }
 
@@ -1566,6 +1625,8 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 .pick-body .project .dot {
   display: inline-block;
   margin-right: 5px;
+  /* Centred like a label's dot, level with the round dots beside it. */
+  vertical-align: calc((1cap - 8px) / 2);
 }
 
 .project.is-none .dot {
@@ -1718,7 +1779,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 .foot-actions {
   display: flex;
   flex: none;
-  gap: 2px;
+  gap: 6px;
 }
 
 .confirm-text {
@@ -1727,12 +1788,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 
 .confirm-actions {
   display: flex;
-  gap: 2px;
-}
-
-.foot-actions {
-  display: flex;
-  gap: 2px;
+  gap: 6px;
 }
 
 .text-btn {
@@ -1741,12 +1797,14 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   gap: 6px;
   height: 24px;
   padding: 0 8px;
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   color: var(--text-2);
   font-size: 12px;
 }
 
 .text-btn:hover {
+  border-color: transparent;
   background: var(--hover);
   color: var(--text);
 }
@@ -2007,14 +2065,27 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 }
 
 .labels-edit .label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   max-width: 100%;
   height: 26px;
-  padding: 0 3px 0 7px;
+  padding: 0 2px 0 7px;
+}
+
+.labels-edit .label::before {
+  margin-right: 0;
+}
+
+/* The cross is drawn small in its button: pulled in, it stands as far from the name as the dot does. */
+.labels-edit .label-x {
+  margin-left: -5px;
 }
 
 .labels-edit .label-name {
   min-width: 24px;
   height: 24px;
+  text-box: trim-both ex alphabetic;
 }
 
 /* A label too long for the column ends in an ellipsis. */
@@ -2118,7 +2189,6 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 }
 
 .d-foot .text-btn {
-  margin-left: -8px;
   color: var(--text-3);
 }
 
@@ -2297,7 +2367,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 }
 
 .md-task .check {
-  margin: 2px 0 0;
+  margin: 3px 0 0;
 }
 
 .md-task.d1 { margin-left: -2px !important; }
@@ -3112,9 +3182,9 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   gap: 4px;
 }
 
-/* Centred on the title's first 20px line; the ring sits on the card's inner edge. */
+/* Centred on the capitals of the title's first 20px line; the ring sits on the card's inner edge. */
 .card-head .status-icon {
-  margin: -2px 0 -2px -5px;
+  margin: -1px 0 -3px -5px;
 }
 
 .card-title {
@@ -3172,18 +3242,15 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 }
 
 .card-meta .project {
-  line-height: 20px;
+  align-content: center;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
 }
 
-.card-meta .label {
-  line-height: 18px;
-}
-
-.card-meta .project .dot,
-.card-meta .label::before {
+.card-meta .project .dot {
   display: inline-block;
   margin-right: 5px;
-  vertical-align: 1px;
+  vertical-align: calc((1cap - 8px) / 2);
 }
 
 /* A quiet last line: checklist progress, links and the agent session. */
@@ -3338,6 +3405,10 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 }
 
 .link-chip span {
+  height: 16px;
+  align-content: center;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -3372,6 +3443,20 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   flex-wrap: wrap;
   gap: 6px;
   padding: 5px 0;
+}
+
+.links-edit .error,
+.folder-edit .error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.folder-edit {
+  flex-wrap: wrap;
+}
+
+.proj-code-error {
+  margin: 0 0 4px 28px;
 }
 
 /* Wraps within the column; a chip too long for a line ends in an ellipsis. */
@@ -5277,12 +5362,15 @@ body.has-notes .split-top {
 /* Pinned is said in words, in a box: colour is not the only cue. */
 .note-pinned {
   flex: none;
+  height: 18px;
   padding: 0 5px;
   border: 1px solid currentcolor;
   border-radius: 4px;
   color: var(--text-2);
   font-size: 10.5px;
-  line-height: 1.5;
+  line-height: 1;
+  align-content: center;
+  text-box: trim-both cap alphabetic;
 }
 
 /* At most two lines of the text; the ellipsis is the snippet's own. */
@@ -6846,13 +6934,6 @@ html.dark[data-appearance='auto'] .segmented::before {
   background: var(--active);
 }
 
-/* A narrow panel drops Open large (also a command). */
-@media (max-width: 340px) {
-  .expand-btn {
-    display: none;
-  }
-}
-
 /* The narrowest panel: six buttons (reload included) stay on the title's row. 24px is still a full target. */
 @media (max-width: 290px) {
   .head-actions {
@@ -7260,10 +7341,12 @@ html.dark[data-appearance='auto'] .segmented::before {
 
 /* A parent's done sub-issues after a branch mark; muted, like checklist progress (which has a tick). */
 .sub-chip {
-  display: inline-flex;
+  display: inline-block;
   flex: none;
-  align-items: center;
-  gap: 3px;
+  height: 20px;
+  align-content: center;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
   color: var(--text-3);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
@@ -7271,6 +7354,9 @@ html.dark[data-appearance='auto'] .segmented::before {
 
 /* Sized like the link chips' icons. */
 .sub-chip svg {
+  display: inline-block;
+  margin-right: 3px;
+  vertical-align: calc((1cap - 12px) / 2);
   width: 12px;
   height: 12px;
 }
@@ -7491,6 +7577,13 @@ html.dark[data-appearance='auto'] .segmented::before {
 
 .wait-edit .error {
   margin: 2px 0;
+}
+
+.wait-edit .wait-note {
+  margin: 2px 0;
+  padding: 0 8px; /* its text level with the fields' text */
+  color: var(--text-2);
+  font-size: 12px;
 }
 
 .wait-clear {
@@ -7841,7 +7934,7 @@ html.dark[data-appearance='auto'] .segmented::before {
     max-width: 100%;
     height: auto;
     min-height: 20px;
-    padding-block: 2px;
+    padding-block: 5px;
     line-height: 1.3;
     overflow-wrap: anywhere;
     white-space: normal;
@@ -7996,27 +8089,20 @@ html.dark[data-appearance='auto'] .segmented::before {
   padding-block: 0;
 }
 
-/* Chips: equal columns, so a second line reads as a grid and lines up with the row above and below. */
+/* Chips fill their line, so a wrapped line has no blank end. */
 .props .chips {
-  display: grid;
-  grid-template-columns: repeat(3, auto);
-  justify-content: start;
-  justify-items: start;
+  display: flex;
+  flex-wrap: wrap;
   align-content: center;
   gap: 4px;
   padding-block: 3px;
 }
 
 .props .chips .chip {
+  flex: 1 1 auto;
   max-width: 100%;
   padding: 0 8px;
-}
-
-/* Four priorities are one line. */
-.props #d-priority {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+  border: 1px solid var(--border);
 }
 
 .props .due-edit {
@@ -8043,12 +8129,27 @@ html.dark[data-appearance='auto'] .segmented::before {
   border-radius: var(--radius);
 }
 
-.props .due-edit .folder-input,
-.props .wait-field .folder-input {
-  flex: 1 1 140px;
+/* The due date is only as wide as a date, so its calendar button sits beside it. */
+.props .due-edit .folder-input {
+  flex: none;
   width: auto;
+}
+
+/* Today and the rest keep their own line under the date. */
+.props .due-edit .due-picks {
+  flex: 1 0 100%;
+}
+
+/* Until too. Chromium's own width for a date and time leaves a gap before the button; this holds "12/28/2026 10:58 PM". */
+.props .wait-field .folder-input {
+  flex: 0 1 auto;
+  width: 13.3em;
   min-width: 0;
-  max-width: 200px;
+}
+
+/* An empty one is narrower than a date and time. */
+.props .wait-field .folder-input[data-empty] {
+  width: 12.5em;
 }
 
 .props .link-item {
@@ -8102,7 +8203,10 @@ html.dark[data-appearance='auto'] .segmented::before {
   line-height: var(--row);
 }
 
+/* 1px down: level with the small letters of the name beside it. */
 .props #d-project-dot {
+  position: relative;
+  top: 1px;
   display: flex;
   padding-left: 8px;
 }
@@ -8121,7 +8225,7 @@ html.dark[data-appearance='auto'] .segmented::before {
 }
 
 .props #d-project-dot:not(:empty) + .project-input {
-  padding-left: 0;
+  padding-left: 6px;
 }
 
 .props .parent-link {
@@ -8214,7 +8318,8 @@ html.dark[data-appearance='auto'] .segmented::before {
 }
 
 .props .d-reply > [data-action='reply-send'] {
-  align-self: flex-end;
+  align-self: stretch;
+  justify-content: center;
   border: 1px solid var(--border);
 }
 
@@ -8262,8 +8367,9 @@ html.dark[data-appearance='auto'] .segmented::before {
   padding-left: 0;
 }
 
-.props .agent-worktree-row {
-  margin-left: -8px;
+.props .agent-worktree {
+  flex: 1 1 auto;
+  justify-content: center;
 }
 
 .props .agent-reviewer {
@@ -8646,6 +8752,8 @@ html.dark[data-appearance='auto'] .segmented::before {
 
 /* Completed: who ticked it, when an agent did. */
 .done-by {
+  /* The row is a flex box, which drops the space written before this. */
+  margin-left: 0.3em;
   color: var(--text-2);
 }
 

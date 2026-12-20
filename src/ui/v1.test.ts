@@ -4,6 +4,7 @@ import { parseFilters } from '../views'
 import { replace, startHistory, push, current, back } from './history'
 import {
   DUE_PICKS,
+  dueTip,
   detailsChecklistHtml,
   latestReport,
   latestReportHtml,
@@ -149,7 +150,12 @@ test('needs filter: the tab shows only while something needs you, and the filter
 test('due picks: today, tomorrow and next week', () => {
   assert.deepEqual(
     DUE_PICKS.map(([word]) => word),
-    ['today', 'tomorrow', 'monday']
+    ['today', 'tomorrow', 'in-a-week']
+  )
+  const sunday = new Date(2026, 11, 20, 13, 0).getTime()
+  assert.deepEqual(
+    DUE_PICKS.map(([word]) => dueTip(word, sunday)),
+    ['Due Sun 20 Dec', 'Due Mon 21 Dec', 'Due Sun 27 Dec']
   )
 })
 

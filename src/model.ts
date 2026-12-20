@@ -76,6 +76,8 @@ export type Session = {
   stopped?: Stopped
   /** When this run began (time on task): its link, kept on later updates, until a link or agent event after `done` or no state starts a new run. */
   startedAt: number
+  /** The to-do's status before this run moved it to Doing; Stop puts it back. */
+  from?: Status
 }
 
 export const SESSIONS_MAX = 10
@@ -760,15 +762,17 @@ export function linkSession(
   const same = old.sessions.filter((s) => sameSession(session, s))
   // A record that finished or has no state ends its run: linking it again starts a new one.
   const running = same.filter((s) => s.state !== 'done' && s.state !== null)
+  const start = session.state === 'working' && (old.status === 'backlog' || old.status === 'ready')
+  const from = start ? old.status : running.find((s) => s.from)?.from
   const linked: Session = {
     ...session,
+    ...(from ? { from } : {}),
     terminalId: session.terminalId ?? same.find((s) => s.terminalId)?.terminalId ?? null,
     sessionId: session.sessionId ?? same.find((s) => s.sessionId)?.sessionId ?? null,
     at: now,
     startedAt: running.length ? Math.min(...running.map((s) => s.startedAt)) : now
   }
   const sessions = [linked, ...old.sessions.filter((s) => !same.includes(s))].slice(0, SESSIONS_MAX)
-  const start = session.state === 'working' && (old.status === 'backlog' || old.status === 'ready')
   const moved = updateTodo(todos, id, start ? { status: 'doing' } : {}, now)
   if (!moved) return null
   const todo = { ...moved.todo, sessions, updatedAt: now }
@@ -812,6 +816,27 @@ export function unlinkSession(
   if (!old || !old.sessions.some((s) => sessionKey(s) === key)) return null
   const todo = { ...old, sessions: old.sessions.filter((s) => sessionKey(s) !== key), updatedAt: now }
   return { todos: todos.map((t) => (t.id === id ? todo : t)), todo }
+}
+
+/** Its agent has a turn under way: working, or waiting for you. */
+export const agentRunning = (s: Session): boolean => s.state === 'working' || agentNeedsYou(s)
+
+/**
+ * As `unlinkSession`, for a stopped agent: the to-do also goes back to the status it had before that start, unless another
+ * agent still works on it or the status was moved on by hand (only Doing and In review come from the agent).
+ */
+export function stopSession(
+  todos: readonly Todo[],
+  id: string,
+  key: string,
+  now: number
+): { todos: Todo[]; todo: Todo } | null {
+  const session = todos.find((t) => t.id === id)?.sessions.find((s) => sessionKey(s) === key)
+  const unlinked = session && unlinkSession(todos, id, key, now)
+  if (!session || !unlinked) return null
+  const { todo } = unlinked
+  if (!session.from || (todo.status !== 'doing' && todo.status !== 'review') || todo.sessions.some(agentRunning)) return unlinked
+  return updateTodo(unlinked.todos, id, { status: session.from }, now)
 }
 
 export type AgentEvent = {
@@ -1521,7 +1546,8 @@ function parseSessions(value: unknown): Session[] {
               : typeof r.at === 'number' && Number.isFinite(r.at)
                 ? r.at
                 : 0,
-          ...parseStop(r.stopped)
+          ...parseStop(r.stopped),
+          ...(isStatus(r.from) ? { from: r.from } : {})
         }
       ]
     })

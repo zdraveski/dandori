@@ -40,6 +40,7 @@ import {
   type TextField,
   type Todo,
   needsYou,
+  sessionKey,
   agentPrompt
 } from '../model'
 import { cleanCodeFolder, type CodeFolder } from '../codefolder'
@@ -101,6 +102,7 @@ import {
   boardHtml,
   agentActionItems,
   detailsSessionsHtml,
+  type FolderError,
   type AgentPanel,
   detailsStartHtml,
   detailsDatesHtml,
@@ -113,9 +115,10 @@ import {
   detailsLabelsHtml,
   detailsLinksHtml,
   detailsPriorityHtml,
-  detailsRepeatHtml,
+  canStop, detailsRepeatHtml, repeatNote, waitNote,
   bareScope,
   detailsStatusHtml,
+  dueTip,
   footHtml,
   drawerHtml,
   queueHtml,
@@ -242,7 +245,7 @@ import { pendingDelete } from './pending-delete'
 import { createAnnouncer } from './announcer'
 import { commitFolder, escapeField, folderToConnect, openFolderField, typeFolder } from './connect-folder'
 import { bulkItems, bulkPatchOf, bulkText, clearable, leftText, pickBarHtml, rangeOf, sendInParts } from './bulk'
-import { renamedScope, viewSettings } from './view-settings'
+import { removedScope, renamedScope, viewSettings } from './view-settings'
 import { startSections } from './sections'
 import { CLOCK_MS, showsTime, startClock } from './clock'
 import { readEach, together } from './startup'
@@ -600,6 +603,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
   /** The to-do a retry is starting for, and the retry whose warning is up (the session it was asked for and the agent). */
   let retryingId: string | null = null
   let confirmingRetry: { id: string; key: string; agent: string } | null = null
+  /** The session whose Stop asks first: closing its terminal cannot be taken back. */
+  let confirmingStop: { id: string; key: string } | null = null
+  /** A typed folder that cannot be used, by its field: it stays there with why under it, until it is fixed or Escape. */
+  const badFolders = new Map<string, FolderError>()
   let fleshingId: string | null = null
   let triagingId: string | null = null
   /** The workspaces as last read, kept when a details opening clears `workspaceList`, so the Notes pane can always ask. */
@@ -670,6 +677,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
   let cliCommand: string | null = null
   /** Project records: colours, linked repos, and the projects without to-dos. */
   let projects: Project[] = []
+  /** Until then, an empty `projects` says nothing about what was removed. */
+  let projectsRead = false
   /** Stored per-project prefixes and their next numbers, for the Prefix rows. */
   let refState: RefState = { prefixes: {}, next: {} }
   /** Why a Prefix row's last save was refused, by lower-case project. */
@@ -1402,7 +1411,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
             ? reportHtml({ ...reportView((reportDrawn = Date.now())), copied: copied?.what === 'report' ? copied.result : null }, nav)
             : kind === 'connect'
             ? connectHtml(nav)
-            : settingsHtml({ notes: notesEnabled, notify: notifyEnabled, reports: reportsEnabled, resume: resumeEnabled, tick: tickEnabled, gate: gateEnabled, review: reviewEnabled, data: dataView, cli: cliEnabled, cliCommand, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder, agents: ui.agents, agentsOpen }, nav)
+            : settingsHtml({ notes: notesEnabled, notify: notifyEnabled, reports: reportsEnabled, resume: resumeEnabled, tick: tickEnabled, gate: gateEnabled, review: reviewEnabled, data: dataView, cli: cliEnabled, cliCommand, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder, folderError: badFolders.get('default'), agents: ui.agents, agentsOpen }, nav)
       if (fresh) {
         detailsView.innerHTML = html
         // A long page starts at its top, wherever the view before was scrolled.
@@ -1452,6 +1461,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
           prefixing,
           prefixes: prefixViews(),
           prefixErrors,
+          folderErrors: Object.fromEntries([...badFolders].flatMap(([field, bad]) => (field.startsWith('project:') ? [[field.slice(8), bad]] : []))),
           prefixDraft
         })
       )
@@ -1526,9 +1536,12 @@ let menuAt: { name: string; x: number; y: number } | null = null
 
   /** What the Agent section and its Actions menu are drawn from. */
   function agentPanelOf(todo: Todo): AgentPanel {
+    // A warning whose agent finished is not drawn: dropped, so it takes no Escape and does not come back.
+    if (confirmingStop?.id === todo.id && !todo.sessions.some((s) => sessionKey(s) === confirmingStop!.key && canStop(todo, s))) confirmingStop = null
     const intro = !todos.some((t) => t.sessions.length > 0)
     const target = replyTarget(todo)
     return {
+      stopAsked: confirmingStop?.id === todo.id ? confirmingStop.key : null,
       replying: !!target && (target.state === 'waiting' || target.state === 'blocked' || needsYou(todo)),
       intro,
       // As while the list loads: Start waits until the to-do's folder says where.
@@ -1608,6 +1621,13 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (paletteTag && !todo.tags.includes(paletteTag)) paletteTag = null
     paint(element('#d-labels', detailsView), detailsLabelsHtml(todo, colors, paletteTag))
     paint(element('#d-links', detailsView), detailsLinksHtml(todo))
+    // Text left in the link field as no link stays with its to-do, not the one shown next.
+    const linkField = element<HTMLInputElement>('#d-link-add', detailsView)
+    if (linkField.dataset.todo !== todo.id) {
+      linkField.value = ''
+      sayLink(null)
+      linkField.dataset.todo = todo.id
+    }
     const project = element<HTMLInputElement>('#d-project', detailsView)
     if (document.activeElement !== project) project.value = todo.project ?? ''
     paint(element('#d-project-dot', detailsView), todo.project ? projectMark(todo.project, projectColors(projects)) : '')
@@ -1624,6 +1644,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     paint(element('#d-progress', detailsView), detailsChecklistHtml(todo))
     paint(element('#d-step', detailsView), stepperHtml(neighbours(groupsNow(), todo.id), isMac))
     renderPrompt(todo)
+    element('#d-prompt', detailsView).hidden = isDone(todo)
     // To its own agent, once that one has something to answer or to change.
     const target = replyTarget(todo)
     element('#d-reply', detailsView).hidden = !(target && (todo.status === 'review' || todo.status === 'done' || needsYou(todo)))
@@ -1640,7 +1661,11 @@ let menuAt: { name: string; x: number; y: number } | null = null
     paint(element('#d-sessions', detailsView), detailsSessionsHtml(todo, panel, Date.now()))
     paint(element('#d-agent', detailsView), detailsStartHtml(todo, panel, Date.now()))
     const codeField = element<HTMLInputElement>('#d-code-folder', detailsView)
-    if (document.activeElement !== codeField) codeField.value = todo.codeFolder ?? ''
+    const badCode = badFolders.get(`todo:${todo.id}`)
+    if (document.activeElement !== codeField) codeField.value = badCode?.typed ?? todo.codeFolder ?? ''
+    const codeError = element('#d-code-folder-error', detailsView)
+    codeError.textContent = badCode?.why ?? ''
+    codeError.hidden = !badCode
     codeField.placeholder = codeFolderPlaceholder(folderInfo?.folder ?? null)
     const stamp = folderStamp(todo)
     if (workspaceList && stamp !== folderFor) loadFolder(todo, stamp)
@@ -1682,6 +1707,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const field = element<HTMLInputElement>('#d-due', detailsView)
     if (document.activeElement !== field) showStored(field, todo.due ?? '')
     element('#d-due-clear', detailsView).hidden = !todo.due
+    for (const pick of row.querySelectorAll<HTMLButtonElement>('.due-pick')) pick.title = dueTip(pick.dataset.value ?? '', Date.now())
   }
 
   /** On leaving the field or Enter, not on each change: a half-typed year is a change too. */
@@ -1724,6 +1750,9 @@ let menuAt: { name: string; x: number; y: number } | null = null
     row.hidden = isDone(todo)
     row.dataset.todo = todo.id
     paint(element('#d-repeat', detailsView), detailsRepeatHtml(todo))
+    const note = element('#d-repeat-note', detailsView)
+    note.textContent = repeatNote(todo, Date.now())
+    note.hidden = !todo.repeat
   }
 
   /** A typed rule, on leaving the field or Enter; one that is not a rule stays in the field to be fixed. */
@@ -1759,6 +1788,9 @@ let menuAt: { name: string; x: number; y: number } | null = null
     find.setAttribute('aria-expanded', String(picking !== null))
     pointTo(find, 'wait-by', picking !== null, picking !== null && picking < items.length ? picking : -1)
     element('#d-wait-clear', detailsView).hidden = !todo.wait
+    const note = element('#d-wait-note', detailsView)
+    note.textContent = waitNote(todo)
+    note.hidden = !todo.wait
   }
 
   /** A refusal shows in the row itself: the error bar at the top may be scrolled out of view. */
@@ -1771,6 +1803,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
   /** Puts a stored value in a "Waiting on" field, and keeps what was put there: a field left as it was saves nothing. */
   function showStored(field: HTMLInputElement, value: string): void {
     field.value = field.dataset.shown = value
+    field.toggleAttribute('data-empty', !value)
   }
 
   /** Changes one part of the selected to-do's wait (null: all of it); a refusal shows and the fields go back. */
@@ -2109,19 +2142,23 @@ let menuAt: { name: string; x: number; y: number } | null = null
   /** Saves the Default folder field (empty clears it); the field shows the folder as the worker kept it. */
   function saveDefaultFolder(field: HTMLInputElement): void {
     const folder = field.value.trim() || null
-    if (folder === defaultFolder) return
+    if (folder === defaultFolder) {
+      if (badFolders.delete('default')) render()
+      return
+    }
     orca.plugin.request('folders.setDefault', { folder }).then(
       (result) => {
         const saved = fieldsOf(result).folder
         defaultFolder = typeof saved === 'string' ? saved : null
+        badFolders.delete('default')
         if (document.activeElement !== field) field.value = defaultFolder ?? ''
         showError(null)
         render()
         loadOffers()
       },
       (error: unknown) => {
-        showError(error instanceof Error ? error.message : 'The default folder could not be saved.')
-        field.value = defaultFolder ?? ''
+        badFolders.set('default', { typed: field.value, why: error instanceof Error ? error.message : 'The default folder could not be saved.' })
+        render()
       }
     )
   }
@@ -3239,9 +3276,11 @@ let menuAt: { name: string; x: number; y: number } | null = null
     conflicts = parseConflicts(skipped)
     refState = parseRefState(refs)
     todoFile = null
-    // A project renamed in the other view or by the CLI keeps the focus, so an add does not bring its old name back.
+    // A project renamed in the other view or by the CLI keeps the focus, and a removed one gives it up: an add would bring the old name back.
     const renamed = renamedScope(ui.scope, before, projects)
     if (renamed) saveUi({ scope: renamed })
+    else if (removedScope(ui.scope, projectsRead ? before : null, projects, todos)) saveUi({ scope: 'all' })
+    projectsRead = true
     render()
   }
 
@@ -3323,6 +3362,12 @@ let menuAt: { name: string; x: number; y: number } | null = null
   /** Puts the focus back on Retry (or on the warning's Cancel), else on the details, so a click that changes the panel does not drop it. */
   function focusRetry(button: 'session-retry' | 'retry-cancel'): void {
     const found = detailsView.querySelector<HTMLElement>(`[data-action="${button}"]`) ?? detailsView.querySelector<HTMLElement>('[data-action="session-retry"]')
+    ;(found ?? detailsView).focus()
+  }
+
+  /** As `focusRetry`, for Stop: its Cancel, else the Stop that asked, else the details. */
+  function focusStop(button: 'stop-ask' | 'stop-cancel', key: string | undefined): void {
+    const found = [...detailsView.querySelectorAll<HTMLElement>(`[data-action="${button}"]`)].find((b) => button === 'stop-cancel' || b.dataset.key === key)
     ;(found ?? detailsView).focus()
   }
 
@@ -3471,6 +3516,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
       if (to !== 'connect') connectPage = null
       else if (!connectPage) connectPage = freshConnect(null)
       shownFile = null
+      confirmingStop = null
+      badFolders.clear()
       problemsOpen = null
       renaming = null
       prefixing = null
@@ -3653,13 +3700,18 @@ let menuAt: { name: string; x: number; y: number } | null = null
     }
   }
 
-  /** Non-links stay in the field and show in the error bar. */
+  /** Under the link field, where it is seen: the top bar is off screen this far down a to-do. */
+  function sayLink(message: string | null): void {
+    const error = element('#d-link-error', detailsView)
+    error.textContent = message ?? ''
+    error.hidden = message === null
+  }
+
+  /** Non-links stay in the field and say so under it. */
   function addLinks(todo: Todo, field: HTMLInputElement): void {
     const { urls, bad } = linksFrom(field.value)
-    if (bad) {
-      showError(`Not a link: ${bad}. Paste a URL, or write owner/repo#123.`)
-      return
-    }
+    sayLink(bad ? `Not a link: ${bad}. Paste a URL, or write owner/repo#123.` : null)
+    if (bad) return
     field.value = ''
     const added = urls.filter((url) => !todo.links.includes(url))
     if (added.length) update(todo.id, { links: [...todo.links, ...added] })
@@ -3673,14 +3725,39 @@ let menuAt: { name: string; x: number; y: number } | null = null
     field.value = selected()?.project ?? ''
   }
 
-  /** A bad path shows why and puts the field back. */
+  /* A label, sub-issue or link is added on Enter or on leaving its field: typed text is not left behind. */
+  function addLabels(field: HTMLInputElement): void {
+    const todo = selected()
+    if (!todo) return
+    const added = parseTagInput(field.value).filter((t) => !todo.tags.includes(t))
+    field.value = ''
+    if (added.length) update(todo.id, { tags: [...todo.tags, ...added] })
+  }
+
+  function addSubIssue(field: HTMLInputElement): void {
+    const todo = selected()
+    const text = field.value
+    if (!todo || !text.trim()) return
+    run(orca.plugin.request('todos.add', { text, parent: todo.id }), undefined, () => {
+      if (field.isConnected && !field.value) field.value = text
+    })
+    field.value = ''
+  }
+
+  /** A bad path stays in the field, with why under it: the error bar at the top is scrolled out of view this far down. */
   function saveCodeFolder(field: HTMLInputElement): void {
     const todo = selected()
     if (!todo) return
     const path = field.value.trim()
     const cleaned = cleanCodeFolder(path)
-    if (cleaned !== null && typeof cleaned === 'object') showError(cleaned.error.replace(/^codeFolder/, 'The code folder'))
-    else if (path !== (todo.codeFolder ?? '')) update(todo.id, { codeFolder: path || null })
+    if (cleaned !== null && typeof cleaned === 'object') {
+      badFolders.set(`todo:${todo.id}`, { typed: field.value, why: cleaned.error.replace(/^codeFolder/, 'The code folder') })
+      render()
+      return
+    }
+    badFolders.delete(`todo:${todo.id}`)
+    if (path !== (todo.codeFolder ?? '')) update(todo.id, { codeFolder: path || null })
+    else render()
     field.value = selected()?.codeFolder ?? ''
   }
 
@@ -3694,16 +3771,30 @@ let menuAt: { name: string; x: number; y: number } | null = null
     run(orca.plugin.request('projects.update', { name: p.name, check }))
   }
 
+  /** Writes or clears the reason under a project's folder field by hand: the rows are not redrawn while the Check field beside it is typed in. */
+  function sayProjectFolder(field: HTMLInputElement, why: string | null): void {
+    const row = field.closest('.proj-code')
+    const shown = row?.nextElementSibling?.classList.contains('proj-code-error') ? row.nextElementSibling : null
+    if (why === null) return void shown?.remove()
+    const line = shown ?? Object.assign(document.createElement('p'), { className: 'error proj-code-error' })
+    line.setAttribute('role', 'alert')
+    line.textContent = why
+    if (!shown) row?.after(line)
+  }
+
   /** A project's code folder from the Projects page; the worker says whether it finds it. */
   function saveProjectFolder(field: HTMLInputElement): void {
     const p = projects.find((r) => r.name === field.dataset.tag)
     if (!p) return
     const cleaned = cleanCodeFolder(field.value)
     if (cleaned !== null && typeof cleaned === 'object') {
-      showError(cleaned.error.replace(/^codeFolder/, 'The code folder'))
-      field.value = p.codeFolder ?? ''
+      const why = cleaned.error.replace(/^codeFolder/, 'The code folder')
+      badFolders.set(`project:${p.name}`, { typed: field.value, why })
+      sayProjectFolder(field, why)
       return
     }
+    badFolders.delete(`project:${p.name}`)
+    sayProjectFolder(field, null)
     if ((cleaned ?? '') === (p.codeFolder ?? '')) {
       field.value = p.codeFolder ?? ''
       return
@@ -4542,6 +4633,25 @@ let menuAt: { name: string; x: number; y: number } | null = null
         retriable(() => own(orca.plugin.request('todos.unlinkSession', { id: todo.id, key })))
         break
       }
+      case 'stop-ask':
+      case 'stop-cancel': {
+        if (!todo) break
+        const asking = target.dataset.action === 'stop-ask'
+        const key = asking ? target.dataset.key : confirmingStop?.key
+        confirmingStop = asking && key ? { id: todo.id, key } : null
+        render()
+        focusStop(asking ? 'stop-cancel' : 'stop-ask', key)
+        break
+      }
+      case 'stop-confirm': {
+        const key = target.dataset.key
+        if (!todo || !key) break
+        confirmingStop = null
+        render()
+        detailsView.focus()
+        run(orca.plugin.request('todos.stopSession', { id: todo.id, key }), () => announce('Stopped the agent.'))
+        break
+      }
       case 'worktree-toggle': {
         const worktree = folderInfo?.worktree
         if (!folderInfo || !worktree?.projectId || worktree.reason) break
@@ -5021,6 +5131,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
     }
     if (event.target instanceof HTMLInputElement && event.target.id === 'd-project') saveProject(event.target)
     if (event.target instanceof HTMLInputElement && event.target.id === 'd-code-folder') saveCodeFolder(event.target)
+    if (event.target instanceof HTMLInputElement && event.target.id === 'd-tag-add') addLabels(event.target)
+    if (event.target instanceof HTMLInputElement && event.target.id === 'd-sub-add') addSubIssue(event.target)
+    const shown = selected()
+    if (event.target instanceof HTMLInputElement && event.target.id === 'd-link-add' && shown && event.target.value.trim()) addLinks(shown, event.target)
     if (event.target instanceof HTMLInputElement && event.target.id === 'd-wait-for' && ofShown(event.target)) saveWait({ for: event.target.value })
     if (event.target instanceof HTMLInputElement && event.target.classList.contains('proj-path')) event.target.classList.contains('proj-check') ? saveProjectCheck(event.target) : saveProjectFolder(event.target)
     if (event.target instanceof HTMLInputElement && event.target.id === 's-folder') saveDefaultFolder(event.target)
@@ -5072,8 +5186,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
+        badFolders.delete('default')
         field.value = defaultFolder ?? ''
         field.blur()
+        render()
       } else if (event.key === 'Enter') field.blur()
       return
     }
@@ -5082,6 +5198,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
+        if (!field.classList.contains('proj-check')) {
+          badFolders.delete(`project:${field.dataset.tag}`)
+          sayProjectFolder(field, null)
+        }
         field.value = projects.find((p) => p.name === field.dataset.tag)?.[field.classList.contains('proj-check') ? 'check' : 'codeFolder'] ?? ''
         field.blur()
         // The rows are not redrawn while a path is typed.
@@ -5128,8 +5248,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (!todo) return
     if (field instanceof HTMLInputElement && field.id === 'd-code-folder') {
       if (event.key === 'Escape') {
+        badFolders.delete(`todo:${todo.id}`)
         field.value = todo.codeFolder ?? ''
         field.blur()
+        render()
       }
       return
     }
@@ -5189,13 +5311,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       if (event.key === 'Escape') {
         field.value = ''
         field.blur()
-      } else if (event.key === 'Enter' && !event.isComposing && field.value.trim()) {
-        const text = field.value
-        run(orca.plugin.request('todos.add', { text, parent: todo.id }), undefined, () => {
-          if (field.isConnected && !field.value) field.value = text
-        })
-        field.value = ''
-      }
+      } else if (event.key === 'Enter' && !event.isComposing) addSubIssue(field)
       return
     }
     if (field instanceof HTMLInputElement && field.id === 'd-project') {
@@ -5272,6 +5388,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (!(field instanceof HTMLInputElement) || (field.id !== 'd-tag-add' && field.id !== 'd-link-add')) return
     if (event.key === 'Escape') {
       field.value = ''
+      if (field.id === 'd-link-add') sayLink(null)
       field.blur()
     }
     if (event.key !== 'Enter' || event.isComposing) return
@@ -5279,9 +5396,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       addLinks(todo, field)
       return
     }
-    const added = parseTagInput(field.value).filter((t) => !todo.tags.includes(t))
-    field.value = ''
-    if (added.length) update(todo.id, { tags: [...todo.tags, ...added] })
+    addLabels(field)
   })
   // Pasting links into the empty field adds them at once.
   detailsView.addEventListener('paste', (event) => {
@@ -5297,6 +5412,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
   })
   detailsView.addEventListener('input', (event) => {
     const field = event.target
+    if (field instanceof HTMLInputElement && field.id === 'd-wait-until') field.toggleAttribute('data-empty', !field.value)
+    if (field instanceof HTMLInputElement && field.id === 'd-link-add') sayLink(null)
     if (field instanceof HTMLInputElement && field.id === 's-restore') {
       dataView = { ...dataView, path: field.value }
       return
@@ -5577,6 +5694,11 @@ let menuAt: { name: string; x: number; y: number } | null = null
         confirmingDeleteAll = false
         render()
         document.querySelector<HTMLElement>('[data-action="delete-none"]')?.focus()
+      } else if (confirmingStop && confirmingStop.id === selectedId) {
+        const { key } = confirmingStop
+        confirmingStop = null
+        render()
+        focusStop('stop-ask', key)
       } else if (retryWarned()) {
         // Only a warning that is shown takes the press.
         retryClick(retryWarned()!, 'cancel')
@@ -5807,9 +5929,11 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const zone = zoneOf(event)
     if (!zone || !dragId) return
     event.preventDefault()
+    const before = dropTarget(zone, event.clientY)
+    // Dragover fires all the time: marks rewritten unchanged would restyle the whole list each time.
+    if (zone.classList.contains('is-drop-zone') && (before ? before.classList.contains('drop-before') : zone.classList.contains('drop-end'))) return
     clearDropMarks()
     zone.classList.add('is-drop-zone')
-    const before = dropTarget(zone, event.clientY)
     if (before) before.classList.add('drop-before')
     else zone.classList.add('drop-end')
   })

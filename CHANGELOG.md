@@ -10,6 +10,7 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| [1.4.0](#140---2026-12-20) | 2026-12-20 | ⏹️ Stop a running agent, ⚡ faster panel and board, 🎨 pills and rows line up |
 | [1.3.0](#130---2026-12-20) | 2026-12-20 | 🐛 120 fixes: safer files and folders, one agent per to-do, keys and focus |
 | [1.2.0](#120---2026-12-19) | 2026-12-19 | 📋 Card menu and agent questions on the board, 🐛 no lost text in to-do and list files |
 | [1.1.0](#110---2026-12-19) | 2026-12-19 | ⌨️ Agent CLI lists one project, renames and ticks checklist items, 📖 fuller Guide, 💅 calmer motion |
@@ -38,6 +39,48 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 | [0.1.0](#010---2026-12-03) | 2026-12-03 | 🎉 First version |
 
 ## [Unreleased]
+
+## [1.4.0] - 2026-12-20
+
+Stop a running agent, a faster panel and board, and rows that line up.
+
+### ✨ Added
+
+- 🔁 Under **Repeat** in a to-do’s details, a line says when the next copy would be due. Picking a rule changes nothing else until the to-do is done.
+- ⏳ Under **Waiting on**, a line says the to-do is listed under **Waiting**, and what ends the wait.
+- ⏹️ **Stop** beside a working agent in a to-do’s details. It asks first, closes that agent’s terminal, takes the session off the to-do and puts the status back to what it was before the start, unless another agent still works on it or you moved the status yourself. Files the agent changed stay.
+
+### 🐛 Fixed
+
+- 🏁 A done to-do no longer offers **Start** or anything else that puts an agent on it; **Copy for agent**, **Copy as Markdown** and **Link a past session** stay.
+- 🔖 The **Views** icon on the filter line sits level with the other filters.
+- 🟦 In a to-do, the project’s colour square no longer touches its name.
+- 📋 Menus with nothing ticked, such as **Actions**, have no blank space before their icons.
+- 🟦 On rows and cards, a project’s name and square sit level with the labels beside them.
+- 📅 The calendar button sits beside the due date, with no empty space between them.
+- ✍️ A to-do’s **Completed** line has a space again before who did it.
+- ➖ The line through a done to-do stops at the end of its title.
+- 📨 **Send** under a reply to an agent fills its row, with no blank space beside it.
+- ⏳ The calendar button of **Waiting on → Until** sits beside its date.
+- 🟦 The square beside a project's name in a to-do's details sits level with the name.
+- 🧩 **New worktree** and the Status, Priority and Repeat choices fill their rows in a to-do's details, with no blank space beside them.
+- 🏷️ The text in label, priority and status pills sits in the middle at any zoom.
+- 🔡 Lowercase words in labels and filter pills sit in the middle of their boxes, as does **Pinned** on a note.
+- 🎯 Checklist and sub-issue counts, link names and checklist boxes sit level with their icons and words, and a label’s cross stands as near its name as its dot.
+- 🏷️ A label, sub-issue or link typed in a to-do’s details is added when you leave the field, not only on Enter.
+- 💬 **Today**, **Tomorrow**, **Next week** and **Clear** under **Due** say on hover what they do, with the day the first three set.
+- 📅 **Next week** sets the date 7 days from today. It set next Monday, which on a Sunday is tomorrow.
+- ⚡ The large board opens about three times faster. It and the panel each load one file instead of dozens.
+- ⚡ A change to one to-do redraws only that row or card, and dragging over a list no longer stutters.
+- ⚡ Connected folders are read faster, and a long list file (one file, many to-dos) no longer slows down as it grows: editing one item in a list of 500 takes about 0.1 seconds instead of 5.
+- 🌑 The large board and the panel no longer flash white while they open in a dark theme.
+- 📄 Orca’s **Source** view of the large board says what the tab’s file is for, instead of a blank page.
+- ↗️ **Open large** stays beside **Board view** in a narrow panel. It was hidden at 340px and under, so the large board seemed gone.
+- 📁 A **Code folder** or **Default folder** that cannot be used stays in its field and says why under it. It vanished, with the reason in the bar at the top, out of sight.
+- 🔗 Text in **Links** that is not a link says so under the field, not in the bar at the top, and no longer follows you to the next to-do.
+- 🗂️ A project removed from the command line or the other view no longer stays in focus as an empty list, where a new to-do brought its name back.
+- 🔲 Text buttons such as **Clear done**, **Summarise** and **Send** have a border, so they look like buttons.
+- 🕒 **Created**, **Updated** and **Completed** in a to-do show the date and time, then how long ago.
 
 ## [1.3.0] - 2026-12-20
 

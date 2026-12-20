@@ -33,7 +33,7 @@ test('app: a refused quick-add or sub-issue add puts the typed text back, only i
   assert.match(app, /function run\(request: Promise<unknown>, then\?: \(\) => void, failed\?: \(\) => void\)/)
   const add = app.indexOf("addInput.addEventListener('keydown'")
   assert.match(app.slice(add, add + 900), /if \(!addInput\.value\) addInput\.value = text/)
-  const sub = app.indexOf("field.id === 'd-sub-add') {")
+  const sub = app.indexOf('function addSubIssue(')
   assert.match(app.slice(sub, sub + 800), /field\.isConnected && !field\.value\) field\.value = text/)
 })
 

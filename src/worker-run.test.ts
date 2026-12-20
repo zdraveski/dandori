@@ -62,6 +62,8 @@ type World = {
   /** Set: each `agent.launch` waits for it. */
   hold: Promise<void> | null
   reports: boolean
+  /** Set: Orca refuses to close a terminal. */
+  locked?: boolean
 }
 let world: World
 
@@ -81,6 +83,10 @@ async function mount(todos: Todo[] = THREE, extra: Record<string, unknown> = {},
       storage: { todos, 'reports.instance': ID, ...extra } as never,
       settings: { 'reports.enabled': true, ...settings },
       results: {
+        'terminal.close': () => {
+          if (world.locked) throw hostError('action_failed', 'terminal.close closes only terminals this plugin opened')
+          return { closed: true }
+        },
         'workspace.list': WORKSPACES,
         'agents.list': () => ({ agents: world.agents.map((a) => ({ ...a, title: 'Claude', agent: 'claude', stateStartedAt: 1 })) }),
         'agent.launch': async () => {
@@ -803,4 +809,19 @@ test('a run whose first state write fails is not left running', async () => {
   } finally {
     runner.deactivate()
   }
+})
+
+test('a Stop that Orca refuses leaves the run on; one that closes the terminal ends it', async () => {
+  await mount()
+  await run()
+  world.agents = [{ terminalId: 'term_1', state: 'working' }]
+  await status('term_1', 'working')
+  const stop = { id: 's1', key: 'term_1' }
+  world.locked = true
+  await assert.rejects(worker!.request('todos.stopSession', stop))
+  assert.equal(view()!.state, 'on', view()!.why ?? '')
+  world.locked = false
+  await worker!.request('todos.stopSession', stop)
+  await ended(/the agent on K-2 was stopped/)
+  await onlyLaunched(1)
 })

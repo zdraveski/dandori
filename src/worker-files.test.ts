@@ -107,7 +107,7 @@ test('send to session: lists running agents everywhere, pastes the hand-off (sho
   assert.equal(sent.status, 'doing')
   assert.deepEqual(
     sent.sessions.map(({ at: _, startedAt: _start, ...s }) => s),
-    [{ workspaceId: 'wt1', workspace: 'web', branch: 'main', agent: 'claude', terminalId: 'term_1', sessionId: 's1', state: 'working' }]
+    [{ workspaceId: 'wt1', workspace: 'web', branch: 'main', agent: 'claude', terminalId: 'term_1', sessionId: 's1', state: 'working', from: 'ready' }]
   )
   focused = []
   await worker.request('todos.send', { id: a.id, terminalId: 'term_1' })
@@ -506,7 +506,7 @@ test('deleting the kept file of a moved to-do never removes the to-do', async ()
   assert.equal(((await host.request('todos.get', { id: one.id })) as Todo).project, 'web')
 })
 
-test('board.open opens the large view on an empty .dandori/To-dos of the focused workspace, kept out of git and reused', async () => {
+test('board.open opens the large view on .dandori/To-dos of the focused workspace, kept out of git and reused', async () => {
   dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   let context: unknown = { workspaceId: 'wt1', branch: 'main', displayName: 'web', terminals: [] }
   worker = await mountWorker(workerModule, {
@@ -514,7 +514,7 @@ test('board.open opens the large view on an empty .dandori/To-dos of the focused
   })
   assert.deepEqual(await worker.request('board.open'), { opened: true })
   assert.deepEqual(worker.host.callsOf('editor.open'), [{ workspaceId: 'wt1', path: '.dandori/To-dos' }])
-  assert.equal(await readFile(`${dir}/.dandori/To-dos`, 'utf8'), '')
+  assert.match(await readFile(`${dir}/.dandori/To-dos`, 'utf8'), /^This file only opens the Dandori board/)
   assert.match(await readFile(`${dir}/.dandori/.gitignore`, 'utf8'), /\nTo-dos\n\.gitignore\n$/)
 
   await writeFile(`${dir}/.dandori/.gitignore`, 'mine\n')

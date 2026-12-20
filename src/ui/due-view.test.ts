@@ -1,6 +1,7 @@
+import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import type { Todo } from '../model'
-import { boardHtml, detailsHtml, detailsRepeatHtml, dueHtml, dueMenuHtml, filterNoteHtml, listHtml, reveal } from './view'
+import { boardHtml, detailsHtml, detailsRepeatHtml, dueHtml, dueMenuHtml, filterNoteHtml, listHtml, repeatNote, reveal } from './view'
 
 const NOW = new Date(2026, 11, 13, 12, 0).getTime()
 
@@ -47,6 +48,17 @@ test('the details offer the repeat rules as radio chips, a counted rule among th
   const details = detailsHtml(todo({}), 'panel')
   assert.ok(details.includes('id="d-repeat" role="radiogroup" aria-label="Repeat"'))
   assert.ok(details.includes('id="d-repeat-custom"'))
+})
+
+test('under Repeat, a line says when the next copy would be due', async () => {
+  assert.equal(repeatNote(todo({}), NOW), '')
+  assert.equal(repeatNote(todo({ repeat: 'weekly' }), NOW), 'If done today, a new copy is due 20 Dec.', 'no date: a week from today')
+  assert.equal(repeatNote(todo({ repeat: 'weekly', due: '2026-12-18' }), NOW), 'If done today, a new copy is due 25 Dec.', 'a week from its date')
+  assert.equal(repeatNote(todo({ repeat: 'monthly', due: '2026-12-13' }), NOW), 'If done today, a new copy is due 13 Jan 2027.')
+  assert.ok(detailsHtml(todo({}), 'panel').includes('<p id="d-repeat-note" class="repeat-note"'))
+  const app = await readFile('src/ui/app.ts', 'utf8')
+  const render = app.slice(app.indexOf('function renderRepeat('), app.indexOf('function saveRepeat('))
+  assert.match(render, /repeatNote\(todo, Date\.now\(\)\)/)
 })
 
 test('a row and a board card show the date; the details have a field to set and clear it', () => {

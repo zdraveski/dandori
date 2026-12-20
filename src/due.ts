@@ -19,14 +19,14 @@ export function localDay(ms: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
-/** A date as typed: `YYYY-MM-DD`, `today`, `tomorrow`, or a weekday (`friday`, `fri`: the next one after today); null when it is none of them. */
+/** A date as typed: `YYYY-MM-DD`, `today`, `tomorrow`, `in-a-week` (7 days on), or a weekday (`friday`, `fri`: the next one after today); null when it is none of them. */
 export function dueInput(text: string, now: number): string | null {
   const word = text.toLowerCase()
   if (word === 'today') return localDay(now)
   const d = new Date(now)
   const weekday = WEEKDAYS.findIndex((name) => word === name || word === name.slice(0, 3))
-  if (word !== 'tomorrow' && weekday < 0) return isDate(text) ? text : null
-  const ahead = weekday < 0 ? 1 : (weekday - d.getDay() + 7) % 7 || 7
+  if (word !== 'tomorrow' && word !== 'in-a-week' && weekday < 0) return isDate(text) ? text : null
+  const ahead = word === 'tomorrow' ? 1 : weekday < 0 ? 7 : (weekday - d.getDay() + 7) % 7 || 7
   return localDay(new Date(d.getFullYear(), d.getMonth(), d.getDate() + ahead).getTime())
 }
 

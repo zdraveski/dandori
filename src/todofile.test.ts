@@ -1667,3 +1667,15 @@ test('retire: unknown lines kept for a deleted to-do are dropped, a vanished fil
   const synced = { 'gone:/a.md': { ...rec, id: 'deleted', extra: {} }, 'gone:/b.md': { ...rec, id: 'away', local: { sessions: [] } } }
   assert.deepEqual(Object.keys(retire(synced as unknown as Synced, {}, [], [])), ['gone:/b.md'])
 })
+
+test('planWrites walks the records a fixed number of times, however many to-dos there are', () => {
+  const todos = Array.from({ length: 50 }, (_, i) => todo({ id: `a${i}`, ref: `WEB-${i + 1}` }))
+  const records = Object.fromEntries(todos.map((t) => [`/repo/web/todos/${t.ref}.md`, { id: t.id, hash: 'old', project: 'web' }]))
+  let walks = 0
+  const synced = new Proxy(records, { ownKeys: (target) => (walks++, Reflect.ownKeys(target)) })
+  const folders = new Map([['web', { name: 'web', root: '/repo/web', dir: '/repo/web/todos' }]])
+  const plan = planWrites(todos, folders, synced, new Set())
+  assert.equal(plan.write.length, 50)
+  assert.deepEqual(plan.remove, [])
+  assert.ok(walks < 10, `walked the records ${walks} times`)
+})

@@ -15,6 +15,18 @@ export function renamedScope(scope: string, before: readonly Named[], after: rea
 }
 
 /**
+ * Whether the focused project was removed elsewhere. On a reload: its record was there in `before` and is gone. On a view's first read
+ * (`before` is null): no record and no to-do names it, so it was removed while the view was closed.
+ */
+export function removedScope(scope: string, before: readonly Named[] | null, after: readonly Named[], todos: readonly { project?: string | null }[]): boolean {
+  if (!scope.startsWith('project:')) return false
+  const name = scope.slice('project:'.length).toLowerCase()
+  const is = (project: string | null | undefined): boolean => project?.toLowerCase() === name
+  if (after.some((p) => is(p.name))) return false
+  return before ? before.some((p) => is(p.name)) : !todos.some((t) => is(t.project))
+}
+
+/**
  * The panel and the board tab share one saved object of view settings. A save changes only what was picked
  * and keeps the rest as stored, so it never puts back a setting the other view has since changed.
  */

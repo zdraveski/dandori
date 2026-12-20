@@ -156,7 +156,10 @@ test('a done the gate holds frees the slot of the queue, and the to-do waits in 
   await writeFile(inboxOf(dir!, ID), `done ${a.ref || a.id}\n`)
   agents.term_1 = 'done'
   await until(() => creates() === 2, 'the second')
-  const held = ((await worker!.request('todos.list', { filter: 'all' })) as Todo[]).find((t) => t.id === a.id)!
+  // The slot can be free before the report's save lands: wait for the save, not for the second start.
+  const read = async (): Promise<Todo> => ((await worker!.request('todos.list', { filter: 'all' })) as Todo[]).find((t) => t.id === a.id)!
+  let held = await read()
+  for (const deadline = Date.now() + 4000; held.status !== 'review' && Date.now() < deadline; held = await read()) await pause(20)
   assert.equal(held.status, 'review')
   assert.match(held.notes, /Needs you: 1 checklist item still open: still open/)
 })

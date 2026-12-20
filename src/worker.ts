@@ -5,6 +5,7 @@ import type { HostCallError, OrcaWorkerApi } from 'orca/worker'
 import {
   addTodo,
   agentNeedsYou,
+  agentRunning,
   duplicateTodo,
   FILTERS,
   needsYou,
@@ -50,6 +51,7 @@ import {
   TAG_COLORS,
   TAG_COLORS_KEY,
   TEXT_FIELDS,
+  stopSession,
   unlinkSession,
   updateTodo,
   type TodoPatch,
@@ -160,7 +162,7 @@ import {
   type OrcaProject,
   type WorktreeTarget
 } from './worktree'
-import { ensureFile, fileStamp, isMainCheckout, listMarkdown, insideRoot, readLoose, readText, removeFile, saveBeside, scanTree, UNREADABLE, writeAtomic } from './filesync'
+import { ensureFile, fileStamp, inBatches, isMainCheckout, listMarkdown, insideRoot, readLoose, readText, removeFile, saveBeside, scanTree, UNREADABLE, writeAtomic } from './filesync'
 import { rankFolders } from './folders'
 import { LEGACY_TODO_DIR } from './legacy'
 import { isListFile, itemHash, listItemFile, listPath, parseList, patchList, splitListPath, unclosed, type ListChange, type ListItem, type ListTodo } from './listfile'
@@ -188,6 +190,7 @@ import {
   parseFolderStatuses,
   parseSynced,
   parseTodoFile,
+  pathIndex,
   pathOf,
   isHeld,
   pickList,
@@ -300,9 +303,11 @@ const focusedIn = <W extends { id: string; name: string; branch: string | null }
 
 /** The large view's tab: an empty file the board editor opens by name (the manifest's `filenames`), the same path in every workspace. */
 export const BOARD_FILE = '.dandori/To-dos'
+/** What Orca's own Source view of the tab shows, in place of a blank page. */
+const BOARD_TEXT = 'This file only opens the Dandori board and holds no to-dos.\nTo see the board again, choose "To-dos board" in the view buttons above.\n'
 /** Keeps that file, and itself, out of git; written once and never overwritten. */
 const BOARD_IGNORE = '.dandori/.gitignore'
-const BOARD_IGNORE_TEXT = '# Dandori: the large view opens To-dos as a tab; it stays empty and out of git.\nTo-dos\n.gitignore\n'
+const BOARD_IGNORE_TEXT = '# Dandori: the large view opens To-dos as a tab; it only holds a note, and stays out of git.\nTo-dos\n.gitignore\n'
 
 /** The pause before a write pass over the to-do files; tests shorten it. */
 export const filesDebounce = { ms: 300 }
@@ -434,6 +439,8 @@ export async function deactivate(): Promise<void> {
 
 export default function activate(orca: OrcaWorkerApi): void {
   let queue: Promise<unknown> = Promise.resolve()
+  /** Terminal id to its last agent status that changed nothing on the stored list; emptied by every write of the list. */
+  const quiet = new Map<string, string>()
   /** The stored list; a parentId naming no to-do (its parent was removed) reads as top-level. */
   const load = async (): Promise<Todo[]> => parseTodos(await readChunked(orca.storage, STORAGE_KEY))
   const loadProjects = async (): Promise<Project[]> => parseProjects(await orca.storage.get(PROJECTS_KEY))
@@ -491,6 +498,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const synced = syncProjects(todos, projects ?? (await loadProjects()))
     if (projects || synced.added) await orca.storage.set(PROJECTS_KEY, synced.projects)
     const refs = withRefs(synced.todos, await loadRefs())
+    quiet.clear()
     await writeChunked(orca.storage, STORAGE_KEY, refs.todos)
     if (refs.changed) await orca.storage.set(REFS_KEY, refs.state)
     armWaits(refs.todos)
@@ -1349,7 +1357,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { workspaces: list, focused: focusedIn(list, context)?.id ?? null }
   })
 
-  // The large view: the board editor in a tab of the focused workspace, on an empty `.dandori/To-dos` kept out of git.
+  // The large view: the board editor in a tab of the focused workspace, on `.dandori/To-dos`, kept out of git.
   orca.panels.handle('board.open', async () => {
     const [{ workspaces: rows }, context] = await Promise.all([
       host('list workspaces', orca.host.call('workspace.list')),
@@ -1360,7 +1368,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (w.hostId !== null && w.hostId !== 'local') throw invalid('The large view needs a workspace on this computer')
     const root = w.path.replace(/[\\/]+$/, '')
     await ensureFile(`${root}/${BOARD_IGNORE}`, BOARD_IGNORE_TEXT)
-    await ensureFile(`${root}/${BOARD_FILE}`, '')
+    // Written when missing, or left empty by an earlier version; other text in it is kept.
+    if (!(await readLoose(`${root}/${BOARD_FILE}`))) await writeAtomic(`${root}/${BOARD_FILE}`, BOARD_TEXT)
     return host('open the large view', orca.host.call('editor.open', { workspaceId: w.id, path: BOARD_FILE }))
   })
 
@@ -1602,6 +1611,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const typed = edited === undefined ? undefined : cleanPrompt(edited)
     if (typed === null) throw invalid(`prompt must be 1 to ${PROMPT_MAX} characters`)
     const todo = await todoOf(key)
+    if (isDone(todo)) throw invalid('the to-do is done; set another status to start an agent on it')
     return launchesAlone(todo.id, 'start', async () => {
       const workspace = fresh ? null : (await workspaces()).find((w) => w.id === workspaceId)
       if (workspace === undefined) throw invalid(`no workspace with id ${workspaceId}; pick one from workspaces.list`)
@@ -1940,6 +1950,38 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
+  // Stop: closes the agent's terminal and unlinks it, and the to-do goes back to the status it had before the start.
+  // Orca closes only terminals the plugin opened or those of the focused workspace; any other stays, with Orca's reason.
+  const stopping = new Set<string>()
+  orca.panels.handle('todos.stopSession', async (input) => {
+    const todoKey = idOf(input)
+    const key = textOf(input, 'key', 'a session key from the to-do’s sessions')
+    const todo = await todoOf(todoKey)
+    const session = todo.sessions.find((s) => sessionKey(s) === key)
+    if (!session) throw invalid(`to-do ${todoKey} has no session ${key}`)
+    if (isDone(todo)) throw invalid('the to-do is done; there is nothing to stop')
+    const { terminalId } = session
+    if (!terminalId) throw invalid('that session has no terminal to close')
+    // As the panel offers it: a finished agent's terminal may be doing other work by now.
+    if (!agentRunning(session)) throw invalid('that agent has no turn under way')
+    // What Orca reports as the terminal closes is not the agent finishing its work.
+    stopping.add(terminalId)
+    try {
+      await host(`stop the agent in ${session.workspace}`, orca.host.call('terminal.close', { terminalId }))
+      // Only once the terminal is closed: a refused Stop leaves its parent's run on.
+      await runner.interrupt(todo.id, (ref) => `the agent on ${ref} was stopped`)
+      const stopped = await changeOne((todos) => {
+        const next = stopSession(todos, todo.id, key, Date.now())
+        if (!next) throw invalid(`to-do ${todoKey} has no session ${key}`)
+        return { todos: next.todos, result: next.todo }
+      })
+      await agentQueue.forget(new Set([todo.id]))
+      return stopped
+    } finally {
+      stopping.delete(terminalId)
+    }
+  })
+
   // Focuses the session's terminal, else resumes it by session id, else shows its workspace.
   orca.panels.handle('sessions.open', async (input) => {
     const todoKey = idOf(input)
@@ -2016,7 +2058,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.events.on('agent.status.changed', (event) => {
     if ((event.mainAgent?.state ?? event.state) === 'done' && event.terminalId && tools.clear(event.terminalId)) postTools()
     const state = event.mainAgent?.state ?? event.state
+    if (event.terminalId && stopping.has(event.terminalId)) return
+    const same = `${event.state} ${state} ${event.sessionId} ${event.mainAgent?.outcome}`
     return serial(async () => {
+      // Orca repeats `working` on every title update: the same status on the same list is not worked out again.
+      if (event.terminalId && quiet.get(event.terminalId) === same) return
       const before = await load()
       const next = applyAgentEvent(
         before,
@@ -2039,7 +2085,10 @@ export default function activate(orca: OrcaWorkerApi): void {
           postAgents()
         }
       }
-      if (!next) return
+      if (!next) {
+        if (event.terminalId) quiet.set(event.terminalId, same)
+        return
+      }
       // Told to do more after its `done`: that `done` waits on no check now.
       if (state === 'working')
         for (const t of before)
@@ -2199,8 +2248,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   /** The lower-case titles of the to-dos in `project`. */
-  const titlesIn = async (project: string): Promise<Set<string>> =>
-    new Set((await load()).filter((t) => t.project?.toLowerCase() === project.toLowerCase()).map((t) => t.title.trim().toLowerCase()))
+  const titlesOf = (todos: readonly Todo[], project: string): Set<string> =>
+    new Set(todos.filter((t) => t.project?.toLowerCase() === project.toLowerCase()).map((t) => t.title.trim().toLowerCase()))
 
   /** Whether `path` is a file directly in `dir`. */
   const inDir = (path: string, dir: string): boolean => path.startsWith(`${dir}/`) && !path.slice(dir.length + 1).includes('/')
@@ -2585,15 +2634,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     const lists = new Map<string, string>()
     /** Every file of those folders that is a list. */
     const listFiles = new Set<string>()
+    const recordedPath = pathIndex(stored)
     for (const key of live) {
       const folder = map.get(key)!
-      if (!todos.some((t) => t.ref && t.project?.toLowerCase() === key && !pathOf(stored, t.id, folder.dir))) continue
-      const found: string[] = []
-      for (const name of listed.get(key) ?? []) {
-        if (isSkippedFile(name)) continue
-        const text = await readText(`${folder.dir}/${name}`).catch(() => null)
-        if (text !== null && isListFile(text)) found.push(name)
-      }
+      if (!todos.some((t) => t.ref && t.project?.toLowerCase() === key && !recordedPath(t.id, folder.dir))) continue
+      const names = (listed.get(key) ?? []).filter((name) => !isSkippedFile(name))
+      const texts = await inBatches(names, (name) => readText(`${folder.dir}/${name}`).catch(() => null))
+      const found = names.filter((_, i) => texts[i] !== null && isListFile(texts[i]!))
       for (const name of found) listFiles.add(`${folder.dir}/${name}`)
       const pick = pickList(found)
       if (pick) lists.set(folder.dir, `${folder.dir}/${pick}`)
@@ -2850,7 +2897,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (folder && inDir(path, folder.dir)) problems.push({ file: baseName(path), error: `${NOT_WRITTEN} (${code}); trying again`, level: 'error' })
       }
       if (outside) problems = [{ file: p.folder, error: OUTSIDE, level: 'error' }]
-      const imports = folder && !outside ? await importsOf(folder, imported, await titlesIn(p.name)).catch(() => []) : []
+      const imports = folder && !outside ? await importsOf(folder, imported, titlesOf(current, p.name)).catch(() => []) : []
       status[key] = {
         state: !folder ? 'no-repo' : gone.has(key) ? 'no-folder' : 'ok',
         files: folder ? Object.entries(next).filter(([path, rec]) => rec.project === key && inDir(path, folder.dir)).length : (prev?.files ?? 0),
@@ -2950,16 +2997,21 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (names === null) continue
         for (const name of (await listMarkdown(folder.dir)) ?? []) if (!names.includes(name)) ignored.add(`${folder.dir}/${name}`)
         const read = new Set<string>()
-        for (const name of names) {
-          if (isSkippedFile(name)) continue
-          const path = `${folder.dir}/${name}`
+        const paths = names.filter((name) => !isSkippedFile(name)).map((name) => `${folder.dir}/${name}`)
+        const loadedFiles = await inBatches(paths, async (path) => {
           let stamp: Awaited<ReturnType<typeof fileStamp>> | undefined
-          let text: string | null
           try {
             // Stamped before reading: a change during the read shows as another stamp.
             stamp = await fileStamp(path)
-            text = await readText(path)
+            return { path, stamp, text: await readText(path) }
           } catch (error) {
+            return { path, stamp, error }
+          }
+        })
+        for (const file of loadedFiles) {
+          const { path, stamp } = file
+          if ('error' in file) {
+            const error = file.error
             if ((error as { code?: string } | null)?.code === UNREADABLE) {
               // Nothing of it is written or deleted, and its to-dos stay, as an ignored file's do.
               read.add(path)
@@ -2974,6 +3026,7 @@ export default function activate(orca: OrcaWorkerApi): void {
             }
             continue
           }
+          const { text } = file
           if (text === null) continue
           read.add(path)
           if (stamp) known.set(path, stamp.sig)
@@ -3150,11 +3203,10 @@ export default function activate(orca: OrcaWorkerApi): void {
         const back = away.delete(folder.dir)
         const changes: { path: string; sig: string; mtime: number }[] = []
         const present = new Set<string>()
-        for (const name of names) {
-          if (isSkippedFile(name)) continue
-          const path = `${folder.dir}/${name}`
-          // One that cannot be looked at is still there.
-          const stamp = await fileStamp(path).catch(() => undefined)
+        const paths = names.filter((name) => !isSkippedFile(name)).map((name) => `${folder.dir}/${name}`)
+        // One that cannot be looked at is still there.
+        const stamps = await inBatches(paths, async (path) => ({ path, stamp: await fileStamp(path).catch(() => undefined) }))
+        for (const { path, stamp } of stamps) {
           if (stamp === undefined) present.add(path)
           if (!stamp) continue
           present.add(path)
@@ -3329,7 +3381,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (!folder) throw invalid(`${project.repo} is not open on this computer in Orca`)
       if (await outsideRepo(folder)) throw invalid(`${project.folder} ${OUTSIDE}`)
       const imported = await loadImported()
-      if (!(await importsOf(folder, imported, await titlesIn(project.name))).some((i) => i.file === file.trim())) throw invalid(`${file.trim()} is not a todo.txt to import; see projects.list`)
+      if (!(await importsOf(folder, imported, titlesOf(await load(), project.name))).some((i) => i.file === file.trim())) throw invalid(`${file.trim()} is not a todo.txt to import; see projects.list`)
       await flush()
       const path = `${folder.root.replace(/[\\/]+$/, '')}/${file.trim()}`
       const text = (await readLoose(path)) ?? ''
@@ -3510,7 +3562,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     const alive = new Set(agents.map((a) => a.terminalId))
     for (const [terminalId, seen] of looseStates) {
       if (alive.has(terminalId)) seen.listed = true
-      else if (seen.listed && !failed.length) looseStates.delete(terminalId)
+      else if (seen.listed && !failed.length) {
+        looseStates.delete(terminalId)
+        quiet.delete(terminalId)
+      }
     }
     // Since when each working agent has worked (Agents now, ui/working.ts): read, never stored.
     // Reversed so the newest start wins where a terminal has two rows.
@@ -4887,6 +4942,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.storage.onDidChange(({ key }) => {
     if (key !== STORAGE_KEY) return
+    quiet.clear()
     refreshStatus()
     checkNotices()
     // A person's change to a run's step or parent ends it.

@@ -138,6 +138,13 @@ export async function fileStamp(path: string): Promise<{ sig: string; mtime: num
   }
 }
 
+/** `fn` over `items`, `size` at a time (never all at once: open files run out), results in order. */
+export async function inBatches<T, R>(items: readonly T[], fn: (item: T) => Promise<R>, size = 32): Promise<R[]> {
+  const out: R[] = []
+  for (let i = 0; i < items.length; i += size) out.push(...(await Promise.all(items.slice(i, i + size).map(fn))))
+  return out
+}
+
 /** The `.md` files in `dir`, or null when it does not exist. */
 export async function listMarkdown(dir: string): Promise<string[] | null> {
   try {

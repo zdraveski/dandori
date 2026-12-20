@@ -1,6 +1,7 @@
 // Region repaints that keep menus alive, so an open list never blinks or replays its entrance.
 
 import { tokens } from './flip'
+import { patch } from './keyed'
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 
@@ -85,33 +86,54 @@ function move(node: Element, before: Element): void {
 
 const ownLists = (host: Element): HTMLElement[] => [...host.children].filter((c): c is HTMLElement => c.matches('.menu-list'))
 
+const MENUS = '.menu[data-menu]'
+
+const menusIn = (nodes: readonly Node[]): HTMLElement[] =>
+  nodes.flatMap((n) => (n instanceof Element ? [...(n.matches(MENUS) ? [n as HTMLElement] : []), ...n.querySelectorAll<HTMLElement>(MENUS)] : []))
+
+/** Each old menu with a counterpart in the new markup takes its place, keeping its elements; returns those that moved. */
+function carry(menus: readonly HTMLElement[], nextMenus: readonly HTMLElement[]): Set<Node> {
+  const next = new Map(nextMenus.map((m) => [m.dataset.menu, m]))
+  const carried = new Set<Node>()
+  for (const menu of menus) {
+    const to = next.get(menu.dataset.menu)
+    if (!to) continue
+    move(menu, to)
+    syncAttributes(menu, to)
+    const button = menu.querySelector(':scope > .menu-button')
+    const nextButton = to.querySelector(':scope > .menu-button')
+    if (button && nextButton) morph(button, nextButton)
+    syncList(menu, ownLists(menu), to.querySelector<HTMLElement>(':scope > .menu-list'))
+    to.remove()
+    carried.add(menu)
+  }
+  return carried
+}
+
 /** Sets `el` to `html`; menus present before and after keep their elements, and lists ease in and out. */
 export function repaint(el: HTMLElement, html: string): void {
-  const menus = [...el.querySelectorAll<HTMLElement>('.menu[data-menu]')]
   // Lists with no trigger of their own (project suggestions) belong to the region.
   const bare = ownLists(el)
-  const old = [...el.childNodes]
   const parsed = document.createElement('template')
   parsed.innerHTML = html
   const lists = [...parsed.content.querySelectorAll<HTMLElement>('.menu-list')]
-  const nextMenus = new Map([...parsed.content.querySelectorAll<HTMLElement>('.menu[data-menu]')].map((m) => [m.dataset.menu, m]))
   const nextBare = [...parsed.content.children].find((c): c is HTMLElement => c.matches('.menu-list')) ?? null
-  el.append(parsed.content)
-  const kept = new Set<Node>(bare)
-  for (const menu of menus) {
-    const next = nextMenus.get(menu.dataset.menu)
-    if (!next) continue
-    move(menu, next)
-    syncAttributes(menu, next)
-    const button = menu.querySelector(':scope > .menu-button')
-    const nextButton = next.querySelector(':scope > .menu-button')
-    if (button && nextButton) morph(button, nextButton)
-    syncList(menu, ownLists(menu), next.querySelector<HTMLElement>(':scope > .menu-list'))
-    next.remove()
-    kept.add(menu)
+  // A list or board already drawn keeps its unchanged rows; anything else is drawn anew.
+  if (!bare.length && !nextBare && el.querySelector('[data-drag-id]') && parsed.content.querySelector('[data-drag-id]')) {
+    const next = el.cloneNode(false) as HTMLElement
+    next.append(parsed.content)
+    const { gone, fresh } = patch(el, next, syncAttributes)
+    carry(menusIn(gone), menusIn(fresh))
+    for (const node of gone) node.remove()
+  } else {
+    const menus = menusIn([...el.childNodes])
+    const old = [...el.childNodes]
+    const nextMenus = [...parsed.content.querySelectorAll<HTMLElement>(MENUS)]
+    el.append(parsed.content)
+    const kept = new Set<Node>([...bare, ...carry(menus, nextMenus)])
+    for (const node of old) if (!kept.has(node)) node.remove()
+    syncList(el, bare, nextBare)
   }
-  for (const node of old) if (!kept.has(node)) node.remove()
-  syncList(el, bare, nextBare)
   // Lists still standing in the new markup are fresh opens.
   for (const list of lists) if (list.isConnected) enter(list, hidden())
 }

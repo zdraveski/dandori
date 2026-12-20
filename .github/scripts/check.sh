@@ -5,6 +5,29 @@ set -euo pipefail
 orca plugin types .
 npx -y -p typescript@7.0.2 tsc -p . --noEmit
 orca plugin validate .
-orca plugin test .
+
+# The pages run the committed bundles, so they must be what the sources build to.
+fresh=$(mktemp -d)
+bash .github/scripts/build.sh "$fresh"
+for page in panel board; do
+  cmp -s "$fresh/$page.bundle.js" "src/ui/$page.bundle.js" || { echo "src/ui/$page.bundle.js is out of date: run bash .github/scripts/build.sh" >&2; exit 1; }
+done
+rm -rf "$fresh"
+
+# The unit tests and the headless Chrome checks of the panel and board run side by side; either one failing fails this.
+chrome_log=$(mktemp)
+node .github/art/demo/check.mjs >"$chrome_log" 2>&1 &
+chrome=$!
+unit=0
+orca plugin test . || unit=$?
+panel=0
+wait "$chrome" || panel=$?
+cat "$chrome_log"
+rm -f "$chrome_log"
+if [ "$unit" != 0 ] || [ "$panel" != 0 ]; then
+  echo "Failed: unit tests exit $unit, panel and board checks exit $panel" >&2
+  exit 1
+fi
+
 orca plugin release-entry . >/dev/null
 echo "All checks passed"

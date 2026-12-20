@@ -12,6 +12,7 @@ test('a due date is a real calendar date, nothing more', () => {
   assert.equal(dueInput('Tomorrow', new Date(2026, 11, 31).getTime()), '2027-01-01')
   assert.equal(dueInput('2027-01-20', NOW), '2027-01-20')
   assert.equal(dueInput('next week', NOW), null)
+  assert.equal(dueInput('in-a-week', NOW), '2026-12-20')
 })
 
 test('a weekday name means the next such day after today', () => {

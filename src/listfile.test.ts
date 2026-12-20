@@ -605,3 +605,11 @@ test('a date on a list line is that local day, not UTC midnight', () => {
   assert.ok(typeof file !== 'string')
   assert.deepEqual([file.createdAt, file.doneAt], [new Date(2026, 11, 1).getTime(), new Date(2026, 11, 10).getTime()])
 })
+
+test('itemHash reads a list once, however many of its items are asked for', () => {
+  const text = `---\ndandori: list\n---\n\n## Ready\n\n${Array.from({ length: 1000 }, (_, i) => `- [ ] WEB-${i + 1} Item ${i}`).join('\n')}\n`
+  const from = performance.now()
+  for (let i = 1; i <= 1000; i++) assert.ok(itemHash(text, `WEB-${i}`))
+  assert.ok(performance.now() - from < 1000, 'the list was read again for each item')
+  assert.equal(itemHash(text, 'WEB-1001'), null)
+})

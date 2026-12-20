@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
-import { renamedScope, viewSettings } from './view-settings'
+import { removedScope, renamedScope, viewSettings } from './view-settings'
 
 test('renamedScope: a focus on a project renamed elsewhere goes to its new name', () => {
   const web = { name: 'Web', createdAt: 1 }
@@ -11,6 +11,24 @@ test('renamedScope: a focus on a project renamed elsewhere goes to its new name'
   assert.equal(renamedScope('project:Api', [web, api], [{ name: 'Website', createdAt: 1 }, api]), null)
   assert.equal(renamedScope('all', [web], [{ name: 'Website', createdAt: 1 }]), null)
   assert.equal(renamedScope('project:Web', [web], [{ name: 'X', createdAt: 1 }, { name: 'Y', createdAt: 1 }]), null, 'no telling which')
+})
+
+test('removedScope: a focus on a project removed elsewhere is given up', () => {
+  const web = { name: 'Web', createdAt: 1 }
+  const api = { name: 'Api', createdAt: 2 }
+  assert.equal(removedScope('project:web', [web, api], [api], []), true)
+  assert.equal(removedScope('project:Web', [web], [], [{ project: 'Web' }]), true, 'its to-dos are written after its record')
+  assert.equal(removedScope('project:Web', [web], [web], []), false, 'still there')
+  assert.equal(removedScope('project:Web', [api], [api], []), false, 'never had a record here')
+  assert.equal(removedScope('project:Web', null, [api], []), true, 'removed while the view was closed')
+  assert.equal(removedScope('project:Web', null, [api], [{ project: 'web' }]), false, 'a to-do still names it')
+  assert.equal(removedScope('all', [web], [], []), false)
+  assert.equal(removedScope('repo:acme/web', null, [], []), false)
+})
+
+test('app: a reload gives up the focus on a removed project', async () => {
+  const app = await readFile('src/ui/app.ts', 'utf8')
+  assert.match(app.slice(app.indexOf('async function readTodos('), app.indexOf('const reloadTodos')), /removedScope\(ui\.scope, projectsRead \? before : null, projects, todos\)/)
 })
 
 test('app: a reload follows a rename, and a rename here moves the stored focus too', async () => {

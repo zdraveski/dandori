@@ -114,3 +114,7 @@ test('an Actions item presses the button its action had, and the lists it opens 
   assert.match(app, /name === 'send-session' \|\| name === 'link-session' \? trigger\('agent-actions'\) : null/)
   assert.match(app, /element\('#d-reply \.d-reply-chips', detailsView\)\.hidden = target\?\.state === 'working'/)
 })
+
+test('neither page asks for the light theme before its code runs', async () => {
+  for (const page of ['panel.html', 'board.html']) assert.match(await source(page), /data-appearance="auto"/)
+})

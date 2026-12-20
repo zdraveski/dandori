@@ -403,17 +403,20 @@ test('typed tags and relative times', () => {
   assert.equal(ago(0, 2 * 86_400_000), '2d ago')
 })
 
-test('details show created, updated when it differs, and completed, each with the exact time on hover', () => {
+test('details show created, updated when it differs, and completed, each with the exact time and its age', () => {
   const created = new Date(2026, 11, 3, 0, 12).getTime()
   const now = created + 3 * 86_400_000
   const names = (html: string): string[] => [...html.matchAll(/prop-name">([^<]+)/g)].map((m) => m[1])
   assert.equal(exactTime(created), '3 Dec 2026, 00:12')
   const fresh = detailsDatesHtml(todo({ createdAt: created, updatedAt: created + 30_000 }), now)
   assert.deepEqual(names(fresh), ['Created'])
-  assert.match(fresh, /<time datetime="[^"]+" title="3 Dec 2026, 00:12">3d ago<\/time>/)
+  assert.match(fresh, /<time datetime="[^"]+">3 Dec 2026, 00:12 · 3d ago<\/time>/)
   const edited = detailsDatesHtml(todo({ createdAt: created, updatedAt: now - 5 * 60_000 }), now)
   assert.deepEqual(names(edited), ['Created', 'Updated'])
-  assert.match(edited, /title="[^"]+">5m ago</)
+  assert.match(edited, / · 5m ago</)
+  const old = (days: number): string => detailsDatesHtml(todo({ createdAt: created, updatedAt: created }), created + days * 86_400_000)
+  assert.match(old(45), /3 Dec 2026, 00:12 · 1mo ago</)
+  assert.match(old(800), /3 Dec 2026, 00:12 · 2y ago</)
   const done = todo({ status: 'done', createdAt: created, updatedAt: now - 60_000, doneAt: now - 60_000 })
   assert.deepEqual(names(detailsDatesHtml(done, now)), ['Created', 'Completed'], 'updated by completing says it once')
   assert.deepEqual(names(detailsDatesHtml({ ...done, updatedAt: now }, now)), ['Created', 'Updated', 'Completed'])
@@ -597,7 +600,7 @@ test('details: the Agent section lists sessions with Open and unlink, then Start
   assert.match(detailsHtml(t, 'panel'), /<span class="prop-name">Agent<\/span><div class="prop-value agent-edit"><div id="d-sessions"><\/div><div class="d-reply" id="d-reply" hidden>.*<div class="agent-next" id="d-agent"><\/div><\/div>/s)
   const html = detailsAgentHtml(t, panel({}), 5 * 60_000)
   assert.match(html, /<\/ul><button class="text-btn session-checks" type="button" data-action="session-checks" data-id="a" data-key="term_1"[^>]*>Show or hide checks<\/button>/, 'one button, for the newest session')
-  assert.deepEqual(actions(html), ['session-open', 'session-unlink', 'session-open', 'session-unlink', 'session-checks', 'menu','menu', 'session-start', 'menu'])
+  assert.deepEqual(actions(html), ['session-open', 'stop-ask', 'session-unlink', 'session-open', 'session-unlink', 'session-checks', 'menu','menu', 'session-start', 'menu'])
   assert.match(html, /agent-dot is-working.*Claude<\/span><span class="session-state">Working<\/span><\/span><span class="session-sub"><span>web<\/span><span> · feat\/login<\/span><span class="session-ago"> · 5m ago</)
   assert.match(html, /agent-dot is-waiting.*Codex<\/span><span class="session-state">Needs you<\/span><\/span><span class="session-sub"><span>web<\/span><span class="session-ago"> · 5m ago</)
   assert.match(html, /data-action="session-unlink" data-id="a" data-key="s2"/)
@@ -953,7 +956,7 @@ test('connect page: a failed scan shows its message and Retry, not Scanning…',
   assert.match(html, /data-action="connect-go" disabled>/)
 })
 
-test('header: four controls, and Open large is the one marked to give way', () => {
+test('header: four controls, Open large among them', () => {
   const html = headerHtml([], 'light', false, '<h1>x</h1>', 'list', 'idle', null, true)
   assert.equal([...html.matchAll(/<button class="(icon-btn|menu-button)/g)].length, 4)
   assert.match(html, /class="icon-btn expand-btn" type="button" data-action="expand"/)
@@ -1642,7 +1645,7 @@ test('the pinned sections: Agents now above Done today', () => {
 
 test('details: a Code folder field below Project, its placeholder naming the folder it uses otherwise', () => {
   const html = detailsHtml(todo({}), 'panel')
-  assert.match(html, /<span class="prop-name">Project<\/span>.*<span class="prop-name">Code folder<\/span><span class="prop-value folder-edit"><input id="d-code-folder" class="tag-add folder-input"[^>]* aria-label="Code folder"[^>]*\/><\/span><\/div>/s)
+  assert.match(html, /<span class="prop-name">Project<\/span>.*<span class="prop-name">Code folder<\/span><span class="prop-value folder-edit"><input id="d-code-folder" class="tag-add folder-input"[^>]* aria-label="Code folder"[^>]*\/><p id="d-code-folder-error" class="error" role="alert" hidden><\/p><\/span><\/div>/s)
   assert.equal(codeFolderPlaceholder(null), 'Where its code is, such as C:\\Code\\web')
   assert.equal(codeFolderPlaceholder({ path: 'C:\\Code\\web', from: 'parent' }), 'From its parent: C:\\Code\\web')
   assert.equal(codeFolderPlaceholder({ path: 'C:\\Code\\web', from: 'project' }), 'From its project: C:\\Code\\web')

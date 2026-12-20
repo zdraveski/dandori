@@ -7,7 +7,8 @@ Everyone taking part, in issues, pull requests and discussions, follows the [Cod
 ## Prerequisites
 
 - [Orca](https://orca.dev) 1.4.274 or newer, with its `orca` CLI.
-- Node.js, for `npx` (type checking only; the plugin itself has no build step and no dependencies).
+- Node.js, for `npx` (bundling the pages, type checking and the panel checks; the plugin has no dependencies).
+- Google Chrome, for the panel checks. `CHROME=<path>` names one that is not in the usual place.
 
 ## Setup
 
@@ -17,7 +18,7 @@ orca plugin types .      # writes the Orca typings into .orca/
 orca plugin dev load .   # then re-run with the --approve <fingerprint> it prints
 ```
 
-Orca reloads the plugin when files change. A dev-loaded Dandori answers `orca plugin dev request local.dandori <request>`. `.github/art/make.sh` renders the README and catalog images (macOS).
+Orca reloads the plugin when files change. The panel and the board run `src/ui/panel.bundle.js` and `board.bundle.js`, so after editing what they import, run `bash .github/scripts/build.sh` (or `build.sh watch` while you work) and commit the bundles with the change. A dev-loaded Dandori answers `orca plugin dev request local.dandori <request>`. `.github/art/make.sh` renders the README and catalog images (macOS).
 
 ## Checks
 
@@ -27,7 +28,9 @@ CI runs these on every push and pull request, against the Orca version pinned in
 orca plugin types .
 npx -y -p typescript@7.0.2 tsc -p . --noEmit   # types
 orca plugin validate .                          # manifest and packaging
+bash .github/scripts/build.sh                   # the page bundles; CI fails when the committed ones are out of date
 orca plugin test .                              # unit tests (*.test.{ts,mjs}: src/, bin/, scripts/)
+node .github/art/demo/check.mjs                 # the panel and board in headless Chrome
 orca plugin release-entry .                     # the catalog entry builds
 ```
 

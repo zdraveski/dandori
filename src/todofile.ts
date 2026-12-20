@@ -985,6 +985,17 @@ export function pathOf(synced: Synced, id: string, dir: string): string | undefi
   return Object.keys(synced).find((path) => synced[path].id === id && dirOf(path) === d && !isHeld(synced[path]))
 }
 
+/** `pathOf` for many lookups: one walk of the records, the first of an id in a folder winning. */
+export function pathIndex(synced: Synced): (id: string, dir: string) => string | undefined {
+  const paths = new Map<string, string>()
+  for (const path of Object.keys(synced)) {
+    if (isHeld(synced[path])) continue
+    const entry = `${synced[path].id}\n${dirOf(path)}`
+    if (!paths.has(entry)) paths.set(entry, path)
+  }
+  return (id, dir) => paths.get(`${id}\n${trimDir(dir)}`)
+}
+
 /**
  * `synced` with each renamed file's record moved along: a record whose file is gone, or now holds another to-do, goes
  * to a file of the same folder that holds its id. A left file's record stays where it is.
@@ -1187,10 +1198,11 @@ export function planWrites(
       return at && listFiles.has(at.file) ? [[nextId(rec.id, byId.get(rec.id)?.due), at.file]] : []
     })
   )
+  const recordedPath = pathIndex(synced)
   for (const t of todos) {
     const folder = t.project && t.ref ? folders.get(t.project.toLowerCase()) : undefined
     if (!folder) continue
-    let path = pathOf(synced, t.id, folder.dir)
+    let path = recordedPath(t.id, folder.dir)
     const after = followsIn.get(t.id)
     let list = path ? undefined : after !== undefined && dirOf(after) === folder.dir ? after : lists.get(folder.dir)
     // Keys a list line cannot hold (moved here from a file of its own): it gets a file, so none is lost.

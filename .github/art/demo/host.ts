@@ -1,10 +1,11 @@
 // A stand-in for Orca's frame API with neutral demo data; the page's hash picks the theme and the stored view state.
+import * as notesModel from '../../../src/notes'
 import type { Note, NotesUi } from '../../../src/notes'
 import type { Project } from '../../../src/projects'
 import { addTodo, type Status, type Todo } from '../../../src/model'
 import { fileView, serializeTodo } from '../../../src/todofile'
 
-type Seed = { theme?: 'light' | 'dark'; ui?: Record<string, unknown>; notesUi?: Partial<NotesUi>; offers?: boolean; live?: boolean; agents?: boolean; story?: boolean }
+type Seed = { theme?: 'light' | 'dark'; ui?: Record<string, unknown>; notesUi?: Partial<NotesUi>; offers?: boolean; live?: boolean; agents?: boolean; story?: boolean; hold?: string[]; gone?: string[] }
 const seed: Seed = location.hash.length > 1 ? JSON.parse(decodeURIComponent(location.hash.slice(1))) : {}
 document.documentElement.classList.add(seed.theme === 'dark' ? 'dark' : 'light')
 
@@ -175,7 +176,7 @@ const requests: Record<string, unknown> = {
   ],
   // Working times for Agents now, and one agent that is on no to-do.
   'agents.live': {
-    terminals: ['term-claude', 'term-codex', 'term-free'],
+    terminals: ['term-claude', 'term-codex', 'term-free'].filter((id) => !seed.gone?.includes(id)),
     failed: [],
     working: { 'term-claude': now - 12 * min, 'term-codex': now - 34 * min },
     agents: seed.story ? [] : [{ terminalId: 'term-free', sessionId: null, agent: 'claude', title: 'Update the API reference', state: 'working', workspaceId: 'ws-docs', workspace: 'docs', branch: 'main', repo: 'acme/docs', since: now - 6 * min }]
@@ -234,6 +235,12 @@ const replies: Record<string, (input: Record<string, unknown>) => unknown> = {
   'projects.connect': ({ name }) => ({ project: info(String(name)), read, written: 0 }),
   'projects.setup': ({ name }) => ({ project: info(String(name)), read, written: 0, sent: true }),
   'todos.openFile': () => ({ opened: true }),
+  'todos.stopSession': ({ id, key }) => {
+    const list = (storage.todos as Todo[]).map((t) => (t.id === id ? { ...t, sessions: t.sessions.filter((s) => s.terminalId !== key) } : t))
+    storage.todos = list
+    setTimeout(() => changed('todos'))
+    return list.find((t) => t.id === id)
+  },
   // To-dos in Web live in its folder, named after their titles; WEB-3 is an item of its list file.
   'todos.get': ({ id }) => {
     const t = todos.find((x) => x.id === id)
@@ -252,8 +259,57 @@ const replies: Record<string, (input: Record<string, unknown>) => unknown> = {
   },
   'folders.dismissOffer': ({ repo }) => void (offers = offers.filter((o) => o.repo !== repo)),
   'folders.default': () => ({ folder: defaultFolder }),
-  'folders.setDefault': ({ folder }) => ({ folder: (defaultFolder = typeof folder === 'string' ? folder : null) })
+  'folders.setDefault': ({ folder }) => {
+    if (typeof folder === 'string' && folder.includes('..')) throw new Error('folder must not leave the repo')
+    return { folder: (defaultFolder = typeof folder === 'string' ? folder : null) }
+  },
+  'todos.folder': () => ({}),
+  // Notes as the worker writes them: a big body in parts, and a text written elsewhere since is never replaced.
+  'notes.part': ({ upload, index, text }) => {
+    const parts = index === 0 ? [] : (uploads.get(String(upload)) ?? [])
+    parts.push(String(text))
+    uploads.set(String(upload), parts)
+    return { received: parts.length }
+  },
+  'notes.update': (sentIn) => {
+    const { upload, parts: _parts, ...input } = sentIn
+    if (upload !== undefined) input.body = (uploads.get(String(upload)) ?? []).join('')
+    const list = storage.notes as Note[]
+    const current = list.find((n) => n.id === input.id)
+    if (!current) throw new Error(`no note with id ${input.id}`)
+    let body = input.body as string | undefined
+    // Read off the module: an older one has no textMark, and check.mjs also runs against older versions.
+    const mark = (notesModel as { textMark?: (text: string) => string }).textMark
+    if (mark && body !== undefined && body !== current.body && Array.isArray(input.bases) && !input.bases.includes(mark(current.body))) {
+      if (input.unchanged !== true) throw new Error('The note was changed elsewhere since you opened it, so your text did not replace it.')
+      body = undefined
+    }
+    const next = { ...current, ...(typeof input.title === 'string' && { title: input.title }), ...(body !== undefined && { body }), updatedAt: Date.now() }
+    storage.notes = list.map((n) => (n.id === next.id ? next : n))
+    setTimeout(() => changed('notes'))
+    return next
+  }
 }
+
+// For check.mjs: what the page asked the worker, an answer it can hold back, and writes as another view would make them.
+const uploads = new Map<string, string[]>()
+const sent: { name: string; input: Record<string, unknown>; bytes: number }[] = []
+const held = new Map<string, Promise<void>>()
+const releases = new Map<string, () => void>()
+const hold = (name: string) => void held.set(name, new Promise<void>((done) => releases.set(name, done)))
+const release = (name: string) => (held.delete(name), releases.get(name)?.())
+const changed = (key: string) => watchers.forEach((w) => w({ key }))
+for (const name of seed.hold ?? []) hold(name)
+/** Orca refuses a panel message over this. */
+const MESSAGE_MAX = 65_536
+const request = async (name: string, input: Record<string, unknown> = {}) => {
+  const bytes = new TextEncoder().encode(JSON.stringify({ name, input })).length
+  sent.push({ name, input: structuredClone(input), bytes })
+  if (bytes > MESSAGE_MAX) throw new Error('Message too large')
+  await held.get(name)
+  return structuredClone(replies[name] ? await replies[name](input) : (requests[name] ?? null))
+}
+Object.assign(globalThis, { demo: { storage, sent, hold, release, changed } })
 
 // WEB-2 as its folder's file holds it, written by the plugin's own serializer.
 Object.assign(globalThis, { demoFile: serializeTodo(fileView(todos, todos.find((t) => t.id === 'web-2') as Todo)) })
@@ -271,7 +327,7 @@ Object.assign(globalThis, {
       set: async (key: string, value: unknown) => void (settings[key] = value),
       onDidChange: () => quiet
     },
-    plugin: { on: () => quiet, request: async (name: string, input: Record<string, unknown> = {}) => structuredClone(replies[name] ? await replies[name](input) : (requests[name] ?? null)) },
+    plugin: { on: () => quiet, request },
     // Orca names the focused workspace to each new subscriber: web, on its feature branch.
     on: (event: string, handler: (payload: unknown) => void) => {
       if (event === 'workspace.changed') setTimeout(() => handler({ context: { workspaceId: 'ws-web', branch: 'feat/login', displayName: 'web', terminals: [{ id: 'term-claude' }] } }))

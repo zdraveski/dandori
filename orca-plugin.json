@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "dandori",
   "name": "Dandori",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Mission Control for Agent To-Dos. Plan work on a list or kanban board, hand a to-do to Claude, Codex or another coding agent, answer its questions and review the result. Projects, a queue, markdown notes and to-do files in your repo.",
   "icon": "images/icon.webp",
   "author": {

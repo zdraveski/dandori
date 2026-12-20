@@ -220,7 +220,7 @@ test('starting an agent launches it with the to-do as its prompt, and its status
   assert.equal(started.status, 'doing')
   assert.deepEqual(
     started.sessions.map(({ at: _, startedAt: _start, ...s }) => s),
-    [{ workspaceId: 'wt1', workspace: 'web', branch: 'feat', agent: 'claude', terminalId: 'term_1', sessionId: null, state: 'working' }]
+    [{ workspaceId: 'wt1', workspace: 'web', branch: 'feat', agent: 'claude', terminalId: 'term_1', sessionId: null, state: 'working', from: 'ready' }]
   )
 
   const writes = (): number => worker!.host.callsOf('storage.set').length
@@ -577,4 +577,50 @@ test('todos.add with literal takes the text as the title: no quick-add words are
   const text = 'Document the +verbose flag, due:tomorrow, ^K-1 #x !high'
   const child = (await worker.request('todos.add', { text, parent: parent.id, literal: true })) as Todo
   assert.deepEqual([child.title, child.project, child.due, child.priority, child.tags, child.parentId], [text, null, undefined, null, [], parent.id])
+})
+
+test('Stop closes the agent’s terminal, unlinks it and puts the status back; a done to-do takes neither Start nor Stop', async () => {
+  let term = 0
+  let refuse = false
+  worker = await mountWorker(workerModule, {
+    host: mockHost({
+      results: {
+        'workspace.list': WORKSPACES,
+        'agent.launch': () => ({ terminalId: `term_${++term}` }),
+        'terminal.close': () => {
+          if (refuse) throw new Error('terminal.close closes only terminals this plugin opened')
+          return { closed: true }
+        }
+      }
+    })
+  })
+  const added = (await worker.request('todos.add', { text: 'Stop me' })) as Todo
+  const start = { id: added.id, workspaceId: 'wt1', agent: 'claude' }
+  const stop = { id: added.id, key: 'term_1' }
+  const started = (await worker.request('todos.start', start)) as Todo
+  assert.equal(started.status, 'doing')
+  const agent = (state: 'working' | 'done') =>
+    worker!.emit('agent.status.changed', { workspaceId: 'wt1', paneKey: 'p', terminalId: 'term_1', state, receivedAt: 1, mainAgent: { state, stateStartedAt: 1 } })
+  await agent('done')
+  await assert.rejects(worker.request('todos.stopSession', stop), /no turn under way/)
+  assert.equal(worker.host.callsOf('terminal.close').length, 0, 'the terminal of a finished agent stays open')
+  await agent('working')
+
+  refuse = true
+  await assert.rejects(worker.request('todos.stopSession', stop))
+  const [kept] = (await worker.request('todos.list')) as Todo[]
+  assert.equal(kept.sessions.length, 1, 'a terminal that did not close stays listed')
+  assert.equal(kept.status, 'doing')
+
+  refuse = false
+  const stopped = (await worker.request('todos.stopSession', stop)) as Todo
+  assert.deepEqual(worker.host.callsOf('terminal.close').at(-1), { terminalId: 'term_1' })
+  assert.deepEqual(stopped.sessions, [])
+  assert.equal(stopped.status, added.status)
+
+  await worker.request('todos.start', start)
+  await worker.request('todos.update', { id: added.id, status: 'done' })
+  await assert.rejects(worker.request('todos.stopSession', { id: added.id, key: 'term_2' }))
+  await assert.rejects(worker.request('todos.start', start))
+  assert.equal(term, 2, 'a done to-do starts no agent')
 })

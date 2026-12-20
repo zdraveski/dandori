@@ -1,7 +1,7 @@
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { platform, tmpdir } from 'node:os'
 import { afterEach, assert, test } from 'orca/testing'
-import { readText, writeAtomic } from './filesync'
+import { inBatches, readText, writeAtomic } from './filesync'
 
 let dir: string | undefined
 afterEach(async () => {
@@ -68,4 +68,21 @@ test('a symlinked file whose target is outside its repository is not written', a
   if (!(await linked(outside, `${dir}/repo/TODO.md`))) return
   await assert.rejects(writeAtomic(`${dir}/repo/TODO.md`, 'new'), /outside the repository/)
   assert.equal(await readFile(outside, 'utf8'), 'mine')
+})
+
+test('inBatches runs at most `size` at once and keeps the order', async () => {
+  let running = 0
+  let most = 0
+  const out = await inBatches(
+    [5, 1, 4, 2, 3],
+    async (n) => {
+      most = Math.max(most, ++running)
+      await new Promise((resolve) => setTimeout(resolve, n))
+      running--
+      return n * 10
+    },
+    2
+  )
+  assert.deepEqual(out, [50, 10, 40, 20, 30])
+  assert.equal(most, 2)
 })

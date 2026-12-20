@@ -1,6 +1,8 @@
+import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import type { Todo, Wait } from '../model'
 import { blockerItems, editWait, localInput, waitByHtml, waitRefusal } from './wait-edit'
+import { detailsHtml, waitNote } from './view'
 
 const todo = (id: string, extra: Partial<Todo> = {}): Todo => ({
   id,
@@ -83,4 +85,18 @@ test('the blocker shows as a link with a named remove button, only while there i
   assert.match(html, /data-action="open" data-id="2"/)
   assert.match(html, /data-action="wait-unblock" aria-label="Stop waiting on AR-2"/)
   assert.equal(waitByHtml(todos[1], todos), '')
+})
+
+test('under Waiting on, a line says where the to-do is listed and what ends the wait', async () => {
+  const note = (wait?: Wait) => waitNote(todo('1', wait ? { wait } : {}))
+  assert.equal(note(), '')
+  assert.equal(note({ for: 'Ana' }), 'Listed under Waiting until you clear it.')
+  assert.equal(note({ for: 'Ana', by: '2', until: LATER }), 'Listed under Waiting until you clear it.', 'a typed name never lets go by itself')
+  assert.equal(note({ until: LATER }), 'Listed under Waiting until that time.')
+  assert.equal(note({ by: '2' }), 'Listed under Waiting until that to-do is done.')
+  assert.equal(note({ by: '2', until: LATER }), 'Listed under Waiting until that to-do is done and the time has passed.')
+  assert.ok(detailsHtml(todo('1'), 'panel').includes('<p id="d-wait-note" class="wait-note"'))
+  const app = await readFile('src/ui/app.ts', 'utf8')
+  const render = app.slice(app.indexOf('function renderWait('), app.indexOf('function sayWait('))
+  assert.match(render, /waitNote\(todo\)/)
 })

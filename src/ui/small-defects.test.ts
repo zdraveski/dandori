@@ -49,7 +49,7 @@ test('app: the Clear done question takes focus, and Esc and Cancel give it back 
 })
 
 test('app: Esc in a to-do’s Code folder puts the saved folder back before leaving it', async () => {
-  assert.match(between(await app(), "detailsView.addEventListener('keydown'", "detailsView.addEventListener('paste'"), /field\.id === 'd-code-folder'\) \{\s+if \(event\.key === 'Escape'\) \{\s+field\.value = todo\.codeFolder \?\? ''\s+field\.blur\(\)/)
+  assert.match(between(await app(), "detailsView.addEventListener('keydown'", "detailsView.addEventListener('paste'"), /field\.id === 'd-code-folder'\) \{\s+if \(event\.key === 'Escape'\) \{\s+badFolders\.delete\(`todo:\$\{todo\.id\}`\)\s+field\.value = todo\.codeFolder \?\? ''\s+field\.blur\(\)/)
 })
 
 test('app: nothing starts in the focused workspace while the to-do’s folder is still being looked up', async () => {

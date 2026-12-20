@@ -404,10 +404,20 @@ export const unclosed = (text: string): boolean => {
   return (first.trim() === '---' && !rest.some((l) => l.trim() === '---')) || [first, ...rest].some((l) => CONFLICT.test(l))
 }
 
+/** Each item's hash by key, for the last few texts: the worker asks per item, and a read per item is quadratic. */
+const hashed = new Map<string, Map<string, string>>()
+
 /** Hash of the item's own lines, null when absent: tells whether it changed outside since last read. */
 export function itemHash(text: string, key: string): string | null {
-  const node = read(text).nodes.find((n) => n.valid && n.item.key === key)
-  return node ? hash(node.lines.join('\n')) : null
+  let hashes = hashed.get(text)
+  if (!hashes) {
+    hashes = new Map()
+    for (const n of read(text).nodes) if (n.valid && !hashes.has(n.item.key)) hashes.set(n.item.key, hash(n.lines.join('\n')))
+    // Four: a write compares a list before and after, and a few lists take turns.
+    if (hashed.size >= 4) hashed.delete(hashed.keys().next().value!)
+    hashed.set(text, hashes)
+  }
+  return hashes.get(key) ?? null
 }
 
 const shortLink = (url: string): string => url.replace(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/issues\/(\d+)$/, '$1/$2#$3')

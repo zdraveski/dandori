@@ -119,3 +119,13 @@ test('a second click on the Guide button goes back', async () => {
   // The Guide that opened by itself has nothing to go back to: the focus goes to the More button, not lost to the page.
   assert.match(app, /leavePage\(\)\s+if \(document\.activeElement === document\.body\) focusTrigger\(HEAD_MENU\)/)
 })
+
+test('Stop is offered while an agent has a turn under way; a done to-do offers neither Stop nor Start', () => {
+  const live = todo('a', { status: 'doing', sessions: [session] })
+  assert.match(detailsAgentHtml(live, panel(), 0), /data-action="stop-ask"/)
+  assert.match(detailsAgentHtml(live, panel({ stopAsked: 't1' }), 0), /data-action="stop-confirm"/)
+  const finished = todo('a', { sessions: [{ ...session, state: 'done' }] })
+  assert.ok(!detailsAgentHtml(finished, panel(), 0).includes('stop-ask'))
+  const done = detailsAgentHtml(todo('a', { status: 'done', doneAt: 2, sessions: [session] }), panel({ stopAsked: 't1' }), 0)
+  assert.ok(!/stop-ask|stop-confirm|session-start|agent-pick|No agent on this yet/.test(done), done)
+})

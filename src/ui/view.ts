@@ -2,6 +2,7 @@
 import { foldText } from '../fold'
 import {
   agentNeedsYou,
+  agentRunning,
   checklistItems,
   counts,
   FILTERS,
@@ -50,10 +51,10 @@ import type { CodeFolder } from '../codefolder'
 import type { Suggestion, Suggestions } from '../triage'
 import type { RunView } from '../run-state'
 import { LIMIT_WHY, QUEUE_PARALLEL, QUEUE_STARTS_MAX, RESUME_LATE_MS, type Queue } from '../queue-state'
-import { dueText, dueTone } from '../due'
+import { dueInput, dueText, dueTone } from '../due'
 import { REPLY_CHIPS } from '../reply-chips'
 import { AGENT_NAMES, AGENTS, ALL_AGENTS, canonicalAgent, shownAgents, startAgent, type Agent } from '../agent-choice'
-import { repeatText } from '../repeat'
+import { nextDue, repeatText } from '../repeat'
 import type { FolderSuggestion } from '../folders'
 import { isConfigFile } from '../offers'
 import { folderOwner, isConnected, projectColors, type Project, type ProjectInfo } from '../projects'
@@ -388,7 +389,7 @@ export function rowActionItems(todo: Todo | undefined): MenuItem[] {
           .filter((p) => (todo.priority ?? 'none') !== p)
           .map((p) => ({ value: `prio:${p}`, label: PRIORITY_NAME[p], group: 'Priority', mark: `<span class="menu-dot" data-color="${p === 'none' ? 'gray' : PRIORITY_COLOR[p]}"></span>` }))
       : []),
-    ...(open ? [...DUE_PICKS.map(([word, label]) => ({ value: `due:${word}`, label, group: 'Due', mark: { today: DUE_ICON.today, tomorrow: MARK.tomorrow, monday: MARK.week }[word] })), ...(todo.due ? [{ value: 'due:none', label: 'No due date', group: 'Due', mark: MARK.noDue }] : [])] : []),
+    ...(open ? [...DUE_PICKS.map(([word, label]) => ({ value: `due:${word}`, label, group: 'Due', mark: { today: DUE_ICON.today, tomorrow: MARK.tomorrow, 'in-a-week': MARK.week }[word] })), ...(todo.due ? [{ value: 'due:none', label: 'No due date', group: 'Due', mark: MARK.noDue }] : [])] : []),
     { value: 'duplicate', label: 'Duplicate', mark: MARK.duplicate, divider: true },
     { value: 'markdown', label: 'Copy as Markdown', mark: COPY },
     { value: 'delete', label: 'Delete', mark: TRASH_ICON, danger: true }
@@ -1506,8 +1507,15 @@ export function detailsBackHtml(fromReport: boolean): string {
   return `<button class="back" type="button" data-action="${action}" title="Back to ${to} (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>${label}</button>`
 }
 
-/** The due date's quick picks: a word `dueInput` reads, and its button's label. Next week is its Monday. */
-export const DUE_PICKS = [['today', 'Today'], ['tomorrow', 'Tomorrow'], ['monday', 'Next week']] as const
+/** The due date's quick picks: a word `dueInput` reads, and its button's label. Next week is 7 days from today. */
+export const DUE_PICKS = [['today', 'Today'], ['tomorrow', 'Tomorrow'], ['in-a-week', 'Next week']] as const
+
+/** What a quick pick's tooltip says: the day it would set. */
+export function dueTip(word: string, now: number): string {
+  const day = dueInput(word, now) ?? word
+  const [year, month, date] = day.split('-').map(Number)
+  return `Due ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(year, month - 1, date).getDay()]} ${dueText(day, now)}`
+}
 
 /** app.ts fills in the editable parts. */
 export function detailsHtml(todo: Todo, mode: 'panel' | 'board', fromReport = false): string {
@@ -1530,7 +1538,7 @@ export function detailsHtml(todo: Todo, mode: 'panel' | 'board', fromReport = fa
   <div class="prop"><span class="prop-name">Priority</span><span class="prop-value chips" id="d-priority" role="radiogroup" aria-label="Priority"></span></div>
   <div class="prop prop-top" id="d-due-row"><span class="prop-name">Due</span><div class="prop-value due-edit">
     <input id="d-due" class="tag-add folder-input" type="date" aria-label="Due date" min="1000-01-01" max="9999-12-31" />
-    <button id="d-due-clear" class="text-btn" type="button" data-action="due-clear" aria-label="Clear due date" hidden>Clear</button>
+    <button id="d-due-clear" class="text-btn" type="button" data-action="due-clear" aria-label="Clear due date" title="Clear due date" hidden>Clear</button>
     <span class="due-picks" role="group" aria-label="Set the due date to">${DUE_PICKS.map(([word, label]) => `<button class="text-btn due-pick" type="button" data-action="due-pick" data-value="${word}">${label}</button>`).join('')}</span>
     <p id="d-due-error" class="error" role="alert" hidden></p>
   </div></div>
@@ -1538,12 +1546,14 @@ export function detailsHtml(todo: Todo, mode: 'panel' | 'board', fromReport = fa
   <div class="prop prop-top" id="d-repeat-row"><span class="prop-name">Repeat</span><div class="prop-value due-edit">
     <span class="chips" id="d-repeat" role="radiogroup" aria-label="Repeat"></span>
     <input id="d-repeat-custom" class="tag-add" aria-label="Repeat every: a count and d, w, m or y" placeholder="Or every 2w, 3m…" maxlength="4" />
+    <p id="d-repeat-note" class="repeat-note" aria-live="polite" hidden></p>
     <p id="d-repeat-error" class="error" role="alert" hidden></p>
   </div></div>
   <div class="prop prop-top" id="d-wait-row"><span class="prop-name">Waiting on</span><div class="prop-value wait-edit" role="group" aria-label="Waiting on">
     <input id="d-wait-for" class="tag-add folder-input" autocomplete="off" aria-label="Waiting for: who or what" placeholder="Who or what" maxlength="${WAIT_FOR_MAX}" />
     <label class="wait-field"><span class="wait-name" aria-hidden="true">Until</span><input id="d-wait-until" class="tag-add folder-input" type="datetime-local" aria-label="Waiting until" /></label>
     <div class="wait-field parent-edit"><span class="wait-name" aria-hidden="true">After</span><span id="d-wait-by" class="parent-value"></span><input id="d-wait-find" class="tag-add parent-input" autocomplete="off" role="combobox" aria-autocomplete="list" aria-label="After another to-do" placeholder="Another to-do…" maxlength="60" /><span id="d-wait-menu" class="project-menu"></span></div>
+    <p id="d-wait-note" class="wait-note" aria-live="polite" hidden></p>
     <p id="d-wait-error" class="error" role="alert" hidden></p>
     <button id="d-wait-clear" class="text-btn wait-clear" type="button" data-action="wait-clear" hidden>Clear wait</button>
   </div></div>
@@ -1552,8 +1562,8 @@ export function detailsHtml(todo: Todo, mode: 'panel' | 'board', fromReport = fa
   <div class="prop" id="d-parent-row"><span class="prop-name">Parent</span><span class="prop-value parent-edit"><span id="d-parent" class="parent-value"></span><input id="d-parent-find" class="tag-add parent-input" autocomplete="off" role="combobox" aria-autocomplete="list" aria-label="Make sub-issue of" placeholder="Make sub-issue of…" maxlength="60" /><span id="d-parent-menu" class="project-menu"></span></span></div>
   <div class="prop prop-top"><span class="prop-name">Labels</span><span class="prop-value labels-edit"><span id="d-labels" class="labels"></span><input id="d-tag-add" class="tag-add" aria-label="Add a label" placeholder="Add label" maxlength="40" /></span></div>
   <div id="d-palette"></div>
-  <div class="prop prop-top"><span class="prop-name">Links</span><span class="prop-value links-edit"><span id="d-links" class="links"></span><input id="d-link-add" class="tag-add link-add" aria-label="Add a link" placeholder="Paste a link or owner/repo#123" /></span></div>
-  <div class="prop"><span class="prop-name">Code folder</span><span class="prop-value folder-edit"><input id="d-code-folder" class="tag-add folder-input" autocomplete="off" spellcheck="false" aria-label="Code folder" placeholder="${esc(codeFolderPlaceholder(null))}" maxlength="400" /></span></div>
+  <div class="prop prop-top"><span class="prop-name">Links</span><span class="prop-value links-edit"><span id="d-links" class="links"></span><input id="d-link-add" class="tag-add link-add" aria-label="Add a link" placeholder="Paste a link or owner/repo#123" /><p id="d-link-error" class="error" role="alert" hidden></p></span></div>
+  <div class="prop"><span class="prop-name">Code folder</span><span class="prop-value folder-edit"><input id="d-code-folder" class="tag-add folder-input" autocomplete="off" spellcheck="false" aria-label="Code folder" placeholder="${esc(codeFolderPlaceholder(null))}" maxlength="400" /><p id="d-code-folder-error" class="error" role="alert" hidden></p></span></div>
   <div class="prop" id="d-file-row" hidden><span class="prop-name">File</span><span class="prop-value file-edit" id="d-file"></span></div>
   <div id="d-dates"></div>
 </div>
@@ -1588,6 +1598,19 @@ export function detailsRepeatHtml(todo: Todo): string {
       return `<button class="chip${on ? '' : ' is-off'}" type="button" role="radio" aria-checked="${on}" tabindex="${on ? 0 : -1}" data-color="${rule === 'none' ? 'gray' : 'blue'}" data-action="set-repeat" data-value="${esc(rule)}">${rule === 'none' ? 'None' : esc(repeatText(rule))}</button>`
     })
     .join('')
+}
+
+/** Under Repeat: picking a rule changes nothing else until the to-do is done, so this says what happens then. */
+export function repeatNote(todo: Pick<Todo, 'repeat' | 'due'>, now: number): string {
+  return todo.repeat ? `If done today, a new copy is due ${dueText(nextDue(todo.due, todo.repeat, now), now)}.` : ''
+}
+
+/** Under Waiting on: where the to-do is listed now and what ends the wait. A typed name stays until cleared; the rest lets go by itself. */
+export function waitNote(todo: Pick<Todo, 'wait'>): string {
+  const wait = todo.wait
+  if (!wait) return ''
+  const end = wait.for ? 'you clear it' : wait.by && wait.until ? 'that to-do is done and the time has passed' : wait.by ? 'that to-do is done' : 'that time'
+  return `Listed under Waiting until ${end}.`
 }
 
 /** `promote`: each checklist item gets a button that turns it into a sub-issue. */
@@ -1693,7 +1716,10 @@ export function pageNavHtml(mode: 'panel' | 'board', from: 'Settings' | 'Project
 /** Where sub-issues show in the list: their own status group, or under their parent. */
 export type SubsMode = 'status' | 'parent'
 /** `notify`: desktop notifications, on unless false; `reports`: agent reports, on unless false; `tick`: on unless false; `resume`, `gate`, `review`: off unless true. */
-export type SettingsView = { notes: boolean; notify?: boolean; reports?: boolean; resume?: boolean; tick?: boolean; gate?: boolean; review?: boolean; data?: DataState; cli?: boolean; cliCommand?: string | null; projects: number; subs?: SubsMode; appearance?: 'light' | 'auto'; folder?: string | null; agents?: readonly Agent[]; agentsOpen?: boolean }
+/** A typed folder that was refused, and why. */
+export type FolderError = { typed: string; why: string }
+
+export type SettingsView = { folderError?: FolderError; notes: boolean; notify?: boolean; reports?: boolean; resume?: boolean; tick?: boolean; gate?: boolean; review?: boolean; data?: DataState; cli?: boolean; cliCommand?: string | null; projects: number; subs?: SubsMode; appearance?: 'light' | 'auto'; folder?: string | null; agents?: readonly Agent[]; agentsOpen?: boolean }
 
 /** A switch that depends on others: `needs` says which is off, and it cannot be turned then. */
 const dependentRow = (id: string, name: string, hint: string, on: boolean, needs: string | null): string =>
@@ -1784,8 +1810,9 @@ export function settingsHtml(s: SettingsView, nav: string): string {
   </div>
   <div class="setting">
     <span class="setting-text"><span class="setting-name" id="s-folder-name">Default folder</span><span class="setting-hint">Repos with this folder are offered to connect.</span></span>
-    <input id="s-folder" class="setting-input" value="${esc(s.folder ?? '')}" placeholder="agent/todos" maxlength="200" autocomplete="off" spellcheck="false" aria-labelledby="s-folder-name" />
-  </div>
+    <input id="s-folder" class="setting-input" value="${esc(s.folderError?.typed ?? s.folder ?? '')}" placeholder="agent/todos" maxlength="200" autocomplete="off" spellcheck="false" aria-labelledby="s-folder-name" />
+  </div>${s.folderError ? `
+  <p class="error" role="alert">${esc(s.folderError.why)}</p>` : ''}
   <button class="setting setting-link" type="button" data-action="open-projects">
     <span class="setting-text"><span class="setting-name">Projects</span><span class="setting-hint">Names, colours, repos and folders.</span></span>
     <span class="setting-value">${s.projects}${NEXT_ICON}</span>
@@ -2287,6 +2314,8 @@ export type PrefixView = { prefix: string; next: number }
 
 /** `menu`: the open row menu with its items; `renaming`, `prefixing`, `palette`, `confirming`, `problems`: lower-case project names. */
 export type ProjectsView = {
+  /** By project name: a code folder typed there that cannot be used. */
+  folderErrors?: Record<string, FolderError>
   projects: readonly ProjectInfo[]
   menu: { name: string; active: number; items: readonly MenuItem[]; current: string; empty?: string } | null
   renaming: string | null
@@ -2341,7 +2370,7 @@ export function projectRowsHtml(v: ProjectsView): string {
       const palette = v.palette === key ? paletteHtml(p.name, p.color, 'project-color') : ''
       const status = projectStatusHtml(p, v.problems === key ? (v.convert ?? null) : null, v.importing?.name === key ? v.importing.view : null)
       const hint = p.repo ? `Code folder: uses ${repoLabel(p.repo)}’s folder` : 'Code folder, such as C:\\Code\\web'
-      const code = `<div class="proj-code"><input class="proj-path" data-tag="${esc(p.name)}" value="${esc(p.codeFolder ?? '')}" placeholder="${esc(hint)}" aria-label="${esc(p.name)}: code folder" autocomplete="off" spellcheck="false" maxlength="400" /></div>${
+      const code = `<div class="proj-code"><input class="proj-path" data-tag="${esc(p.name)}" value="${esc(v.folderErrors?.[p.name]?.typed ?? p.codeFolder ?? '')}" placeholder="${esc(hint)}" aria-label="${esc(p.name)}: code folder" autocomplete="off" spellcheck="false" maxlength="400" /></div>${v.folderErrors?.[p.name] ? `<p class="error proj-code-error" role="alert">${esc(v.folderErrors[p.name].why)}</p>` : ''}${
         p.codeFolder && p.codeFolderFound === false ? '<p class="proj-warn">This folder is not on this computer. Check the path.</p>' : ''
       }<div class="proj-code"><label class="proj-check-row"><span class="proj-check-label">Check</span><input class="proj-path proj-check" data-tag="${esc(p.name)}" value="${esc(p.check ?? '')}" placeholder="Before done, such as npm test" aria-label="${esc(p.name)}: check command" autocomplete="off" spellcheck="false" maxlength="500" /></label></div>`
       const info = v.prefixes?.[key]
@@ -2367,9 +2396,16 @@ export function exactTime(at: number): string {
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${time}`
 }
 
+/** `ago`, but from a month on it counts months and years: the date stands beside it already. */
+function since(at: number, now: number): string {
+  const days = Math.floor((now - at) / 86_400_000)
+  if (days < 30) return ago(at, now)
+  return days < 365 ? `${Math.floor(days / 30)}mo ago` : `${Math.floor(days / 365)}y ago`
+}
+
 /** `by`: who did it, after the time; absent says no one (a tick in Dandori records no one). */
 const dateProp = (name: string, at: number, now: number, by?: string): string =>
-  `<div class="prop"><span class="prop-name">${name}</span><span class="prop-value muted"><time datetime="${new Date(at).toISOString()}" title="${exactTime(at)}">${ago(at, now)}</time>${by ? ` <span class="done-by">by ${esc(agentName(by))}</span>` : ''}</span></div>`
+  `<div class="prop"><span class="prop-name">${name}</span><span class="prop-value muted"><time datetime="${new Date(at).toISOString()}">${exactTime(at)} · ${since(at, now)}</time>${by ? ` <span class="done-by">by ${esc(agentName(by))}</span>` : ''}</span></div>`
 
 /** Updated shows only when it is a minute or more from both created and completed; Completed names who, when the tick said. */
 export function detailsDatesHtml(todo: Todo, now: number): string {
@@ -2390,6 +2426,8 @@ export type SendNote = { text: string; error: boolean; leaving: boolean }
 
 /** What the Agent section shows besides the to-do; null lists are still loading. */
 export type AgentPanel = {
+  /** The `sessionKey` of the session whose Stop is asking to be confirmed. */
+  stopAsked?: string | null
   workspaces: readonly WorkspaceOption[] | null
   workspaceId: string | null
   agent: Agent
@@ -2592,6 +2630,9 @@ export function latestReportHtml(todo: Todo): string {
   return `<div class="agent-report is-${r.kind}" role="note" aria-label="Newest agent report"><span class="agent-report-head">${esc(head)}</span><span class="agent-report-text">${esc(r.text)}</span></div>`
 }
 
+/** A turn under way, in a terminal to close, on a to-do that is not done. */
+export const canStop = (todo: Todo, s: Todo['sessions'][number]): boolean => !isDone(todo) && !!s.terminalId && agentRunning(s)
+
 /** What already ran: the newest report, the linked sessions and Retry. The reply box sits between this and `detailsStartHtml`. */
 export function detailsSessionsHtml(todo: Todo, p: AgentPanel, now: number): string {
   const id = esc(todo.id)
@@ -2600,13 +2641,17 @@ export function detailsSessionsHtml(todo: Todo, p: AgentPanel, now: number): str
         .map((s) => {
           const key = esc(sessionKey(s))
           const agent = esc(agentName(s.agent))
-          return `<li class="session">${agentDot(s)}<span class="session-text"><span class="session-head"><span class="session-agent">${agent}</span><span class="session-state">${esc(sessionStateName(s, now))}</span></span><span class="session-sub"><span>${esc(s.workspace)}</span>${s.branch && s.branch !== s.workspace ? `<span> · ${esc(s.branch)}</span>` : ''}<span class="session-ago"> · ${ago(s.at, now)}</span></span></span><button class="text-btn session-open" type="button" data-action="session-open" data-id="${id}" data-key="${key}">Open</button><button class="label-x" type="button" data-action="session-unlink" data-id="${id}" data-key="${key}" aria-label="Unlink the ${agent} session" title="Unlink">${X_ICON}</button></li>`
+          return `<li class="session">${agentDot(s)}<span class="session-text"><span class="session-head"><span class="session-agent">${agent}</span><span class="session-state">${esc(sessionStateName(s, now))}</span></span><span class="session-sub"><span>${esc(s.workspace)}</span>${s.branch && s.branch !== s.workspace ? `<span> · ${esc(s.branch)}</span>` : ''}<span class="session-ago"> · ${ago(s.at, now)}</span></span></span><button class="text-btn session-open" type="button" data-action="session-open" data-id="${id}" data-key="${key}">Open</button>${canStop(todo, s) ? `<button class="text-btn session-open" type="button" data-action="stop-ask" data-id="${id}" data-key="${key}" title="Closes its terminal">Stop</button>` : ''}<button class="label-x" type="button" data-action="session-unlink" data-id="${id}" data-key="${key}" aria-label="Unlink the ${agent} session" title="Unlink">${X_ICON}</button></li>`
         })
         .join('')}</ul><button class="text-btn session-checks" type="button" data-action="session-checks" data-id="${id}" data-key="${esc(sessionKey(todo.sessions[0]))}" title="Shows ${esc(whereOf(todo.sessions[0]))}, then toggles Orca’s Checks panel: an open one closes">Show or hide checks</button>`
-    : todo.doneBy
+    : todo.doneBy || isDone(todo)
       ? ''
       : `<p class="agent-empty">No agent on this yet.${p.intro ? ' Start opens a new agent session with this to-do as its prompt; nothing runs until you press it. Copy for agent, under Actions, puts the to-do on your clipboard instead.' : ''}</p>`
-  return `${latestReportHtml(todo)}${sessions}${retryHtml(id, p.retry, p.menu?.name === 'retry-agent', p.menu?.name === 'retry-agent' ? p.menu.active : -1, p.agents)}`
+  const asked = todo.sessions.find((s) => sessionKey(s) === p.stopAsked && canStop(todo, s))
+  const stopAsk = asked
+    ? `<div class="agent-run is-confirm" role="group" aria-labelledby="stop-warn"><span class="confirm-text" id="stop-warn">${esc(`Stop ${agentName(asked.agent)}? Its terminal closes. Files it changed stay as they are.`)}</span><span class="confirm-actions"><button class="text-btn" type="button" data-action="stop-cancel" data-id="${id}">Cancel</button><button class="text-btn" type="button" data-action="stop-confirm" data-id="${id}" data-key="${esc(sessionKey(asked))}">${esc(`Stop ${agentName(asked.agent)}`)}</button></span></div>`
+    : ''
+  return `${latestReportHtml(todo)}${sessions}${stopAsk}${retryHtml(id, p.retry, p.menu?.name === 'retry-agent', p.menu?.name === 'retry-agent' ? p.menu.active : -1, p.agents)}`
 }
 
 /** Start (agent, workspace) and what else an agent can do; then Send to running agent, Copy for agent and Link a past session. */
@@ -2677,6 +2722,8 @@ export function detailsStartHtml(todo: Todo, p: AgentPanel, now: number): string
   const afterBox = a
     ? `<button class="text-btn agent-worktree" type="button" role="checkbox" aria-checked="${a.on}" data-action="queue-after" data-id="${id}"${a.on ? ' data-value="off"' : ''} title="${esc(!a.reports ? 'Turn on Agent reports in Settings' : `Ticked by you or an agent’s report, ${a.ref} queues this for an agent in a new worktree`)}"${a.on || a.reports ? '' : ' disabled'}>${a.on ? CHECK_BOX_ON : CHECK_BOX_OFF}Start when ${esc(a.ref)} is done</button>`
     : ''
+  // A done to-do is finished: nothing here starts an agent on it.
+  if (isDone(todo)) return `<div class="agent-actions">${more}</div>${handoff}${note}`
   return `${start}${afterBox ? `<div class="agent-worktree-row">${afterBox}</div>` : ''}<div class="agent-actions">${startButton}${more}</div>${nowhereWhy}${freshWhy}${reviewer}${suggested}${runLines}${where}${missing}${handoff}${note}`
 }
 
@@ -2698,6 +2745,8 @@ export function agentActionItems(todo: Todo, p: AgentPanel): MenuItem[] {
     { value: 'copy-markdown', label: 'Copy as Markdown', mark: COPY },
     { value: 'link-session', label: 'Link a past session…', mark: LINK_ICON }
   ]
+  // Done: only what copies it or records what was done.
+  if (isDone(todo)) return items.filter((i) => ['copy-handoff', 'copy-markdown', 'link-session'].includes(i.value)).map((i) => ({ ...i, divider: false }))
   // With reports off, the actions that need them are absent: say where to turn them on.
   if ([p.split, p.flesh, p.triage, p.queue].some((q) => q && !q.reports)) items.push({ value: 'settings', label: 'Turn on Agent reports…', mark: MARK.power, divider: true })
   return items
