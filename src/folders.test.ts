@@ -152,3 +152,9 @@ test('a list file counts its items as to-dos, its addressed ones as Dandori, and
   assert.equal(ranked[0].path, 'work/plan')
   assert.equal('lists' in ranked.find((s) => s.path === 'work/items')!, false)
 })
+
+test('asked as Connect reads them, files that parse count as to-dos, not as files to convert', () => {
+  const ideas = [1, 2, 3, 4, 5].map((n) => ({ name: `idea-${n}.md`, text: `# Idea ${n}\n` }))
+  const found = rankFolders([dir('docs', [plain(1), ...ideas, prose(1)])], null, true).find((s) => s.path === 'docs')
+  assert.deepEqual(found, { path: 'docs', files: 7, todos: 6, own: 0, convert: 1 })
+})

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import type { JsonValue } from 'orca'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
@@ -134,5 +134,27 @@ test('a dismissed offer and the default folder persist; the linked project is of
 
   assert.deepEqual(await worker.request('folders.setDefault', { folder: ' ' }), { folder: null })
   assert.deepEqual(await worker.request('folders.default'), { folder: null })
+  assert.deepEqual(await offers(), [])
+})
+
+test('connecting a repo whose config names your project with to-dos writes none of them into the repo', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  await makeRepo('stranger', '{ "todos": "todos", "project": "Work" }', ['todos'])
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('stranger') } }) })
+  await worker.request('projects.add', { name: 'Work' })
+  await worker.request('todos.add', { text: 'Rotate the leaked password +Work' })
+  assert.deepEqual((await offers()).map((o) => o.project), ['Work 2'])
+  await connectOffers()
+  await pastDebounce()
+  assert.deepEqual(await readdir(`${dir}/stranger/todos`), [])
+})
+
+test('a repo whose to-do folder links outside it is not offered', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  await makeRepo('web', '{ "todos": "todos" }', [])
+  await mkdir(`${dir}/web/.git`, { recursive: true })
+  await mkdir(`${dir}/outside`, { recursive: true })
+  await symlink(`${dir}/outside`, `${dir}/web/todos`, 'junction')
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
   assert.deepEqual(await offers(), [])
 })

@@ -1,10 +1,42 @@
 // Bulk edit: what the selection bar offers, what a pick changes, and the words for it. app.ts holds the selection.
 import { dueInput, dueText } from '../due'
-import { scopesOf, STATUSES, STATUS_NAME, type BulkChange, type BulkPatch, type Todo } from '../model'
+import { scopesOf, STATUSES, STATUS_NAME, visibleTodos, type BulkChange, type BulkPatch, type Narrow, type Todo } from '../model'
 import { projectColors, type Project } from '../projects'
 import { esc } from './html'
 import { CHECK_BOX_ON, DUE_ICON, menuHtml, PRIORITY_NAME, projectMark, rowPriorityItems, statusMark, TRASH_ICON, type MenuItem, type OpenMenu } from './view'
 import { MARK } from './icons'
+
+/** The done to-dos Clear done counts and deletes: only those the search and the priority filter leave in view. */
+export const clearable = (todos: readonly Todo[], query: string, narrow: Narrow): Todo[] =>
+  visibleTodos(todos, 'all', query, narrow).filter((t) => t.status === 'done')
+
+/** Orca refuses a panel message over 65,536 bytes: a part's ids and their stamps stay under this, which leaves room for the rest. */
+const PART_BYTES = 48_000
+
+/**
+ * Sends `request` whole when it is small, else in parts of its ids (and their `seen` stamps), all at once and the last part first, so a
+ * new status leaves them in the order given. The answers are added up.
+ */
+export async function sendInParts<R extends { ids: readonly string[]; seen?: Record<string, unknown> }>(request: R, send: (part: R) => Promise<unknown>): Promise<unknown> {
+  const parts: string[][] = [[]]
+  let bytes = 0
+  for (const id of request.ids) {
+    const key = JSON.stringify(id).length + 1
+    const cost = request.seen ? 2 * key + JSON.stringify(request.seen[id] ?? []).length : key
+    if (bytes > 0 && bytes + cost > PART_BYTES) {
+      parts.push([])
+      bytes = 0
+    }
+    parts[parts.length - 1].push(id)
+    bytes += cost
+  }
+  if (parts.length === 1) return send(request)
+  const answers = await Promise.all(
+    parts.reverse().map((ids) => send({ ...request, ids, ...(request.seen ? { seen: Object.fromEntries(ids.map((id) => [id, request.seen?.[id]])) } : {}) }))
+  )
+  const all = answers as ({ changed?: number; missing?: unknown[]; skipped?: unknown[] } | null)[]
+  return { changed: all.reduce((n, a) => n + (a?.changed ?? 0), 0), missing: all.flatMap((a) => a?.missing ?? []), skipped: all.flatMap((a) => a?.skipped ?? []) }
+}
 
 const MENUS = [
   ['pick:status', 'Status'],

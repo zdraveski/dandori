@@ -285,3 +285,30 @@ test('fitsItem: one value takes 262142 bytes of an item, no more', () => {
   assert.ok(fitsItem(item('a'.repeat(262_142 - empty))))
   assert.ok(!fitsItem(item('a'.repeat(262_143 - empty))))
 })
+
+test('a list at Orca’s storage cap can still be changed and deleted from; growing it says storage is full', async () => {
+  const { storage, data } = plain()
+  const sizeOf = (value: JsonValue): number => new TextEncoder().encode(JSON.stringify(value, null, 2)).length
+  let cap = Infinity
+  const set = storage.set
+  storage.set = async (key, value) => {
+    const others = [...data].reduce((sum, [k, v]) => sum + (k === key ? 0 : sizeOf(v)), 0)
+    if (others + sizeOf(value) > cap) throw new Error('storage exceeds 5242880 bytes')
+    return set(key, value)
+  }
+  const list = Array.from({ length: 3000 }, (_, i) => ({ id: `t${i}`, text: 'x'.repeat(300), status: 'ready' }))
+  await writeChunked(storage, 'todos', list)
+  cap = [...data.values()].reduce((sum: number, v) => sum + sizeOf(v), 0) + 1000
+
+  const removed = list.filter((t) => t.id !== 't5')
+  await writeChunked(storage, 'todos', removed)
+  assert.deepEqual(await readChunked(storage, 'todos'), removed)
+  const done = removed.map((t) => (t.id === 't2900' ? { ...t, status: 'done' } : t))
+  await writeChunked(storage, 'todos', done)
+  assert.deepEqual(await readChunked(storage, 'todos'), done)
+
+  const grown = [...done, ...Array.from({ length: 20 }, (_, i) => ({ id: `n${i}`, text: 'x'.repeat(300), status: 'ready' }))]
+  await assert.rejects(writeChunked(storage, 'todos', grown), /storage is full/)
+  assert.deepEqual(await readChunked(storage, 'todos'), done, 'nothing changed')
+  assert.ok((await storage.keys()).length === data.size && data.size < 12, 'no parts left behind')
+})

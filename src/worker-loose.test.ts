@@ -164,3 +164,11 @@ test('a row whose session a to-do has is passed over, as the panel does', async 
   const made = (await worker.request('agents.toTodo', { terminalId: 'term_1' })) as Made
   assert.deepEqual([made.created, made.todo.title], [true, 'Loose work'])
 })
+
+test('a to-do made from an agent while its project is renamed gets the new name', async () => {
+  const projects = [{ name: 'web', color: 'blue', repo: 'web', folder: null, createdAt: 1 }]
+  worker = await mountWorker(workerModule, { host: mockHost({ storage: { projects }, results: { 'workspace.list': WORKSPACES, 'agents.list': () => ({ agents: [row()] }) } }) })
+  await Promise.all([worker.request('agents.toTodo', { terminalId: 'term_1' }), worker.request('projects.update', { name: 'web', rename: 'site' })])
+  assert.deepEqual((await todos()).map((t) => t.project), ['site'])
+  assert.deepEqual((worker.host.data().storage.projects as { name: string }[]).map((p) => p.name), ['site'])
+})

@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
-import { handoffText, parseQuickAdd, STATUSES, type Todo } from '../model'
+import { AUTO_REVIEW_MAX } from '../auto-review'
+import { handoffText,parseQuickAdd, STATUSES, type Todo } from '../model'
 import { isListFile, parseList } from '../listfile'
 import { QUEUE_STARTS_MAX } from '../queue-state'
 import { isSkippedFile, parseTodoFile, serializeTodo } from '../todofile'
@@ -256,6 +257,33 @@ test('with Agent CLI on, the instructions give its command; without it they do n
   assert.ok(!AGENT_BRIEF.includes('dandori.mjs'))
   assert.ok(guideHtml('', null, command).includes('/p/bin/dandori.mjs'))
   assert.ok(!guideHtml('', null).includes('dandori.mjs'))
+})
+
+test('docs/guide.md names palette commands by their titles', async () => {
+  const manifest = JSON.parse(await readFile('orca-plugin.json', 'utf8')) as { contributes: { commands: { title: string }[] } }
+  const titles = manifest.contributes.commands.map((c) => c.title)
+  const named = [...(await readFile('docs/guide.md', 'utf8')).matchAll(/\*\*(Dandori: [^*]+)\*\*/g)].map((m) => m[1])
+  assert.ok(named.length > 0)
+  assert.deepEqual(named.filter((n) => !titles.includes(n)), [])
+})
+
+test('docs/guide.md lists rename and the checklist tick among the CLI requests', async () => {
+  const line = (await readFile('docs/guide.md', 'utf8')).split('\n').find((l) => l.includes('Only the requests the CLI makes are taken')) ?? ''
+  assert.match(line, /update \(title, status,/)
+  assert.match(line, /tick a checklist item/)
+})
+
+test('README says which finished to-dos another agent reviews', async () => {
+  assert.equal(AUTO_REVIEW_MAX, 2)
+  const line = (await readFile('README.md', 'utf8')).split('\n').find((l) => l.startsWith('- **Review by another agent**')) ?? ''
+  assert.match(line, /`done` report/)
+  assert.match(line, /at most two in ten minutes/)
+})
+
+test('SECURITY.md names the long note file and every way a report reaches the queue', async () => {
+  const doc = await readFile('SECURITY.md', 'utf8')
+  assert.match(doc, /`~\/\.dandori\/<id>\/note-<note id>\.md`[^\n]*deleting the note leaves it/)
+  assert.match(doc, /no CLI command can add to it or start it, except [^.]*\*\*Start when … is done\*\*[^.]*\*\*Resume after a usage limit\*\*/)
 })
 
 test('no long unbroken words: nothing pushes the narrow panel sideways', () => {

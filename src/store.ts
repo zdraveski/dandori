@@ -64,6 +64,55 @@ const newGen = (after?: string): string => {
   return `${last.toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 }
 
+/** Orca's answer when a plugin's whole store would pass its cap. */
+const isFull = (error: unknown): boolean => /storage exceeds/i.test(error instanceof Error ? error.message : String(error))
+const FULL = 'Dandori’s storage is full, so this was not saved. Delete or shorten to-dos or notes and try again.'
+
+/** What an item keeps from save to save: a list item's `id`, a map entry's key. */
+const idOf = (item: JsonValue): unknown => (Array.isArray(item) ? item[0] : (item as { id?: unknown } | null)?.id)
+
+/**
+ * The save for a full store, where a second copy of `key` does not fit: each part of the stored generation is written
+ * over with its own items as they are now. No item changes part, so a save cut short still holds each one once, old or
+ * new. False, with nothing written, when that cannot be done: an item was added, or moved to another part.
+ */
+async function rewrite(storage: Storage, key: string, { gen, parts }: Index, items: JsonValue[]): Promise<boolean> {
+  const old: JsonValue[][] = []
+  for (let i = 0; i < parts; i++) {
+    const part = await storage.get(`${key}.${gen}.${i}`)
+    if (!Array.isArray(part)) return false
+    old.push(part)
+  }
+  const partOf = new Map(old.flatMap((part, i) => part.map((item) => [idOf(item), i] as const)))
+  const next: JsonValue[][] = old.map(() => [])
+  let at = 0
+  for (const item of items) {
+    const id = idOf(item)
+    const i = partOf.get(id)
+    if (typeof id !== 'string' || i === undefined || i < at) return false
+    at = i
+    next[at].push(item)
+  }
+  if (next.some((part) => bytesOf(part) > VALUE_BYTES)) return false
+  // The parts that shrink go first: they make the room the others take.
+  const changed = next
+    .map((part, i) => ({ i, part, grows: bytesOf(part) - bytesOf(old[i]) }))
+    .filter(({ i, part }) => JSON.stringify(part) !== JSON.stringify(old[i]))
+    .sort((a, b) => a.grows - b.grows)
+  const written: number[] = []
+  try {
+    for (const { i, part } of changed) {
+      await storage.set(`${key}.${gen}.${i}`, part)
+      written.push(i)
+    }
+  } catch (error) {
+    // Put back, last first, so a save that fails changes nothing.
+    for (const i of written.reverse()) await storage.set(`${key}.${gen}.${i}`, old[i]).catch(() => undefined)
+    throw error
+  }
+  return true
+}
+
 /** By key: the save in progress. One at a time, so a save never sweeps another's parts. */
 const saving = new Map<string, Promise<unknown>>()
 function inTurn(key: string, save: () => Promise<void>): Promise<void> {
@@ -79,11 +128,26 @@ function inTurn(key: string, save: () => Promise<void>): Promise<void> {
 async function write(storage: Storage, key: string, value: JsonValue, list: () => JsonValue[]): Promise<void> {
   const stored = await storage.get(key)
   const current = isIndex(stored) ? stored.gen : undefined
+  /** After a save that failed: on a full store, the stored parts are written over; any other error goes on. */
+  const whenFull = async (error: unknown): Promise<void> => {
+    if (!isFull(error)) throw error
+    const done =
+      isIndex(stored) &&
+      (await rewrite(storage, key, stored, list()).catch((other: unknown) => {
+        if (!isFull(other)) throw other
+        return false
+      }))
+    if (!done) throw new Error(`${FULL} (${error instanceof Error ? error.message : String(error)})`)
+  }
   const replaced = async (): Promise<void> => {
     if (current) await sweep(storage, key, (gen) => timeOf(gen) <= timeOf(current))
   }
   if (bytesOf(value) <= VALUE_BYTES) {
-    await storage.set(key, value)
+    try {
+      await storage.set(key, value)
+    } catch (error) {
+      return whenFull(error)
+    }
     return replaced()
   }
   const parts = split(key, list())
@@ -96,7 +160,7 @@ async function write(storage: Storage, key: string, value: JsonValue, list: () =
     await storage.set(key, { chunked: 1, gen, parts: parts.length })
   } catch (error) {
     await sweep(storage, key, (other) => other === gen).catch(() => undefined)
-    throw error
+    return whenFull(error)
   }
   await replaced()
 }

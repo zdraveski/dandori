@@ -10,6 +10,7 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| [1.3.0](#130---2026-12-20) | 2026-12-20 | 🐛 120 fixes: safer files and folders, one agent per to-do, keys and focus |
 | [1.2.0](#120---2026-12-19) | 2026-12-19 | 📋 Card menu and agent questions on the board, 🐛 no lost text in to-do and list files |
 | [1.1.0](#110---2026-12-19) | 2026-12-19 | ⌨️ Agent CLI lists one project, renames and ticks checklist items, 📖 fuller Guide, 💅 calmer motion |
 | [1.0.0](#100---2026-12-19) | 2026-12-19 | 🎉 Right-click menu on every to-do, 📬 Needs you tab, 🤖 agent reports up top, 📝 notes to agents |
@@ -37,6 +38,85 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 | [0.1.0](#010---2026-12-03) | 2026-12-03 | 🎉 First version |
 
 ## [Unreleased]
+
+## [1.3.0] - 2026-12-20
+
+One large bug hunt, fixed with a test for each fix.
+
+### 💅 Improved
+
+- 📝 A note saved in one panel while another panel is editing it is no longer overwritten: you get **Save as new note**.
+- 📁 A file that is too large or unreadable is listed in the folder’s problems, and the rest of the folder is still read.
+- 📖 The Guide and README state what agents can change (title, notes, checklist ticks), which command names exist, and the limits of **Review by another agent** and of a done report.
+- 📖 The Send of a long note says that it writes a file in `~/.dandori` and keeps it.
+
+### 🐛 Fixed
+
+**📁 Files, lists and connected folders**
+
+- A list file that is not UTF-8 is left byte for byte when you connect its folder.
+- Git conflict markers in a list file no longer delete sub-issue to-dos and their sessions.
+- Editing an indented sub-issue no longer takes the next one with it, and reopening or moving a parent writes no `@done` into sub-issue titles.
+- A `# comment` inside a code block stays in the description instead of becoming the title, and one after a link is not read as part of the address.
+- Keys and lines Dandori does not know stay in the file, also after a to-do moves to a list file, another project or **No project** and back.
+- Links written as objects keep their address, an unclosed `labels: [a, bug` keeps its last label, a waiting text of `~`, `none` or `null` stays, and `status: constructor` is refused.
+- An item added or moved into an empty section no longer takes the text under the heading.
+- A to-do gets its file when another file name differs only in case, a very long file name is written, and `.dandoriignore` matches accented names from a Mac.
+- A status change on a list line that shares its address with another line stays on its own to-do.
+- A symlinked file stays a link when you edit it, a to-do folder linked outside its repository is refused, and a file linked to an endless device is not read.
+- Reconnecting a folder, or closing Orca during its first read, no longer makes every hand-written to-do twice.
+- Renaming a connected project no longer deletes its to-do files if Orca stops half way.
+- A move to another project stays when another computer changed the to-do, a pulled sub-issue no longer attaches to an unrelated to-do, and switching branches or `git stash -u` keeps code folders, agent sessions, parents and blockers.
+- An edit made while the folder was away is written when it returns, and a removed or switched folder no longer shows as synced.
+- **Connect** keeps `.dandori/todos` over a docs folder, its hint counts plain notes as to-dos, and another repository’s config no longer takes over your own project.
+- At Orca’s storage limit you can still edit and delete to-dos.
+- todo.txt import works past about 3,000 tasks, never imports a task twice (also after `todo.sh archive`, an upgrade or a stop half way), and keeps priority and words with `::`.
+- Done and created dates are the day where you are, not the UTC day. A list line whose date changes with this is rewritten once.
+
+**🤖 Agents and the queue**
+
+- One to-do no longer gets two agents from the queue, **Start**, **Run steps** or **Send to a running agent**.
+- A resumed agent keeps its place in the queue, and a storage error no longer disables the queue, leaves a to-do “starting” or reports the wrong result.
+- **Run steps** that cannot start says so instead of staying “already running”.
+- A check that passes but cannot be saved, or a failed write of the check list, no longer loses the done. **needs** and **wait** take back a done that waits on its check.
+- A late **needs** does not reopen a done to-do, empty text is refused, and a first note that starts with “Blocked by:” is not read as a command.
+- A repeating step is not handed out again for tomorrow.
+- **Start** waits for the to-do folder, and then runs in the right place.
+- Start-later no longer stays stuck after a restart, and a rename no longer brings back the old project name.
+- Every launch prompt fits Orca’s size limit, control characters from to-do files are removed, and a failed send no longer leaves the terminal in paste mode.
+- Agent reports keep emoji and Persian joiners, drop invisible characters, and drop the quotes around a quoted report. Long text is no longer cut through an emoji.
+- A checklist item over 300 characters can be ticked.
+
+**⌨️ Agent CLI**
+
+- `add --help` shows help instead of making a to-do, and `add` accepts an old address as `^parent`, as other commands do.
+- Titles from repository files cannot put control characters in your terminal.
+- On Linux the CLI no longer runs the screen reader in place of Orca.
+- Check output keeps accented characters.
+
+**📝 Notes and descriptions**
+
+- Notes over 64 KB save, and a description over 20,000 characters is no longer dropped.
+- Changing only a title no longer writes an old description over a newer one.
+- Suggested note to-dos and checklist lines keep their text as written, an all-digit tag can be accepted, and two lines turned into sub-issues one after another both leave the list.
+- Very long lines and runs of spaces no longer freeze the panel.
+
+**🔎 Search, filters and lists**
+
+- Search, labels and project addresses handle accents and scripts such as Hindi and Thai.
+- The **Agent · Label** counts match what you then see.
+- **Clear done** keeps the done to-dos that your search or filters hide.
+- A change or delete of thousands of selected to-dos goes through.
+- A saved view of a repository that is gone says it is not found.
+- **Needs you** and the status bar leave out agents whose terminal is closed, due chips and countdowns move on the board and in details, and **Copy brief** matches **Send to agent**.
+
+**⌨️ Keys, focus and screen readers**
+
+- Text typed in **Project**, **Code folder** or a title is saved to the to-do it was typed for, also with mouse **Back**. A renamed project is not re-created from the other view, and **Restore** updates the **Default folder**.
+- **Escape** reverts the Code folder field, closes only the label palette or the confirmation, and does not close the editor while you compose Japanese or Chinese.
+- Focus stays where you are after closing an editor, a picker, a menu or a note, ticking a checkbox, opening a note or going back.
+- Menus: **Space** chooses the highlighted option, **Tab** to another menu applies that menu, and a right-click on a board card opens it at the pointer.
+- **Start** on a second to-do is off while one is starting, **Copy address** and **Copy for agent** say what they did, and colour swatches say which is selected.
 
 ## [1.2.0] - 2026-12-19
 

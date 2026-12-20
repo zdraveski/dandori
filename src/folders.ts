@@ -42,8 +42,11 @@ function hasTaskKey(text: string): boolean {
   return false
 }
 
-/** Counts a read file as a to-do if its front matter has a task key and parses, or, in a folder named like to-dos, if it parses leniently; a list file counts its items. */
-function count(dir: DirSample): FolderSuggestion & { fronted: number; strict: number; read: number; named: boolean } {
+/**
+ * Counts a read file as a to-do if its front matter has a task key and parses, or, in a folder named like to-dos, if it parses leniently; a list file counts its items.
+ * `connected`: what Connect would take, which every file that parses is, apart from what ranks the folder.
+ */
+function count(dir: DirSample): FolderSuggestion & { fronted: number; strict: number; read: number; named: boolean; taken: number; unreadable: number } {
   const md = dir.md.filter((name) => !isSkippedFile(name))
   const samples = dir.samples.filter((s) => !isSkippedFile(s.name))
   const named = TODO_NAME.test(dir.path.slice(dir.path.lastIndexOf('/') + 1))
@@ -54,6 +57,8 @@ function count(dir: DirSample): FolderSuggestion & { fronted: number; strict: nu
   let lists = 0
   /** Files read that hold to-dos. */
   let held = 0
+  /** Files left out above that Connect takes all the same. */
+  let extra = 0
   for (const s of samples) {
     const front = FRONT.test(s.text)
     if (front) fronted++
@@ -66,7 +71,10 @@ function count(dir: DirSample): FolderSuggestion & { fronted: number; strict: nu
       own += items.filter((i) => i.ref).length
       continue
     }
-    if (!named && !(front && hasTaskKey(s.text))) continue
+    if (!named && !(front && hasTaskKey(s.text))) {
+      if (typeof parseTodoFile(s.text, s.name) !== 'string') extra++
+      continue
+    }
     const parsed = parseTodoFile(s.text, s.name)
     if (typeof parsed === 'string') continue
     todos++
@@ -75,7 +83,7 @@ function count(dir: DirSample): FolderSuggestion & { fronted: number; strict: nu
     if (parsed.id && parsed.ref) own++
   }
   const read = samples.length
-  const base = { path: dir.path, files: md.length, todos, own, convert: read - held, ...(lists ? { lists } : {}), fronted, strict, read, named }
+  const base = { path: dir.path, files: md.length, todos, own, convert: read - held, ...(lists ? { lists } : {}), fronted, strict, read, named, taken: todos + extra, unreadable: read - held - extra }
   return read < md.length ? { ...base, sampled: read } : base
 }
 
@@ -91,10 +99,15 @@ const strip = ({ path, files, todos, own, convert, lists, sampled }: FolderSugge
 })
 
 /** Folders worth offering (holding to-dos, named like to-dos, or `.dandori/todos`), best first: Dandori files, then mostly to-dos (front matter first), then `.dandori/todos`, then the rest; the current folder always stays. */
-export function rankFolders(dirs: readonly DirSample[], current: string | null): FolderSuggestion[] {
+export function rankFolders(dirs: readonly DirSample[], current: string | null, connected = false): FolderSuggestion[] {
   const counted = dirs.map(count)
   const candidates = counted.filter((d) => d.todos > 0 || (d.named && d.files > 0) || d.path === TODO_DIR)
-  return order(counted, candidates, current)
+  const ranked = order(counted, candidates, current)
+  if (!connected) return ranked
+  return ranked.map((s) => {
+    const of = counted.find((d) => d.path === s.path)
+    return of ? { ...s, todos: of.taken, convert: of.unreadable } : s
+  })
 }
 
 function order(

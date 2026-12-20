@@ -1,4 +1,5 @@
 // Pure HTML builders for the panel and the board; app.ts wires the events.
+import { foldText } from '../fold'
 import {
   agentNeedsYou,
   checklistItems,
@@ -524,8 +525,8 @@ ${summaryHtml(todos)}`
 }
 
 /** Counts ignore the priority filter. One tab is in the tab order (the chosen one); the arrow keys move along the rest (app.ts). */
-export function tabsHtml(todos: readonly Todo[], current: Filter): string {
-  const n = counts(todos)
+export function tabsHtml(todos: readonly Todo[], current: Filter, stale: ReadonlySet<string> = new Set()): string {
+  const n = counts(withoutStale(todos, stale))
   // Needs you shows only while something needs you (or it is the chosen tab), so the row stays short.
   const tabs: Filter[] = n.needs > 0 || current === 'needs' ? ['active', 'needs', 'waiting', 'backlog', 'done', 'all'] : ['active', 'waiting', 'backlog', 'done', 'all']
   return tabs
@@ -692,6 +693,12 @@ export function staleTerminals(todos: readonly Todo[], live: LiveAgents): Set<st
     }
   }
   return stale
+}
+
+/** `todos` without the needs-you sessions on a stale terminal: an agent that died while it waited needs no one. */
+export function withoutStale(todos: readonly Todo[], stale: ReadonlySet<string>): Todo[] {
+  const gone = (s: Session): boolean => agentNeedsYou(s) && s.terminalId !== null && stale.has(s.terminalId)
+  return todos.map((t) => (t.sessions.some(gone) ? { ...t, sessions: t.sessions.filter((s) => !gone(s)) } : t))
 }
 
 /** `stale` minus terminals with a session changed after the reconcile (`since`): an agent relaunched there. Unchanged: the same set. */
@@ -880,11 +887,14 @@ export function termItems(todos: readonly Todo[], current: Filter, query = ''): 
   const bump = (map: Map<string, number>, key: string): void => {
     if (key) map.set(key, (map.get(key) ?? 0) + 1)
   }
+  // By label of the tab, the labels it holds: picking one shows every to-do with a label holding it, as search does.
+  const all = [...new Set(inTab.flatMap((t) => t.tags))].map((tag) => [tag, foldText(tag)] as const)
+  const holds = new Map(all.map(([tag, folded]) => [tag, all.filter(([, part]) => folded.includes(part)).map(([held]) => held)]))
   for (const t of inTab) {
     const who = new Set([...t.sessions.map((s) => s.agent ?? ''), t.doneBy ?? ''].map((a) => a.trim().toLowerCase().split(/\s+/)[0] ?? '').filter(Boolean))
     for (const a of who) bump(agents, a)
     // `#2fa` would search for issue 2 in the text, so a label that starts with a digit is not offered.
-    for (const tag of new Set(t.tags)) if (!/^\d/.test(tag)) bump(labels, tag)
+    for (const tag of new Set(t.tags.flatMap((own) => holds.get(own) ?? []))) if (!/^\d/.test(tag)) bump(labels, tag)
   }
   const on = new Set(query.toLowerCase().split(/\s+/).filter(Boolean))
   const sorted = (map: Map<string, number>): [string, number][] => [...map].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
@@ -1101,6 +1111,7 @@ export function listHtml(
   picked: ReadonlySet<string> | null = null,
   live?: LiveChips
 ): string {
+  if (current === 'needs' && live) todos = withoutStale(todos, live.stale)
   const shown = visibleTodos(placed(todos, leaving), current, query, priority)
   if (shown.length === 0) {
     const q = query.trim()
@@ -1653,7 +1664,7 @@ export function detailsLabelsHtml(todo: Todo, colors: Colors, paletteFor: string
 export function paletteHtml(tag: string, current: TagColor, action = 'tag-color'): string {
   const swatches = TAG_COLORS.map(
     (c) =>
-      `<button class="swatch${c === current ? ' is-on' : ''}" type="button" data-color="${c}" data-action="${action}" data-tag="${esc(tag)}" data-value="${c}" aria-label="${c}" title="${c}"></button>`
+      `<button class="swatch${c === current ? ' is-on' : ''}" type="button" data-color="${c}" data-action="${action}" data-tag="${esc(tag)}" data-value="${c}" aria-label="${c}" title="${c}" aria-pressed="${c === current}"></button>`
   ).join('')
   // Only a label's colour can be cleared; a project always has one.
   const clear = action === 'tag-color' ? `<button class="text-btn palette-clear" type="button" data-action="${action}" data-tag="${esc(tag)}" data-value="">Clear colour</button>` : ''
@@ -1986,11 +1997,12 @@ export function connectProjectPick(projects: readonly Project[], repo: string | 
 /** The name a new project for the repo gets. */
 export const connectNewName = (repo: string): string => repoLabel(repo)
 
-/** The project's own folder in that repo, else the best suggestion with to-dos, else the default; null while scanning. */
+/** The project's own folder in that repo, else the best suggestion that is Dandori's or mostly to-dos, else the default; null while scanning. */
 export function connectFolderFor(p: Project | null, repo: string | null, suggestions: readonly FolderSuggestion[] | null): string | null {
   if (p?.folder && repo && p.repo?.toLowerCase() === repo.toLowerCase()) return p.folder
   if (suggestions === null) return null
-  return suggestions.find((s) => s.todos > 0)?.path ?? TODO_DIR
+  // A few tagged pages among docs would turn every page into a to-do: that folder is yours to pick.
+  return suggestions.find((s) => s.todos > 0 && (s.own > 0 || s.todos * 2 >= (s.sampled ?? s.files)))?.path ?? TODO_DIR
 }
 
 export const connectProjectItems = (projects: readonly Project[]): MenuItem[] => [

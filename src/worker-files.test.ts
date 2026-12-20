@@ -799,3 +799,97 @@ test('a renamed file is written, or removed with its to-do, under its new name',
   const read = (await host.request('todos.refresh')) as RefreshSummary
   assert.deepEqual([read.added, read.updated, read.removed, read.kept], [0, 0, 0, undefined])
 })
+
+/** A worker with the project `web` connected to `folder`, holding one to-do written as WEB-1.md, and a quick poller. */
+async function oneWritten(): Promise<{ folder: string; id: string }> {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const folder = `${dir}/web/.dandori/todos`
+  await mkdir(folder, { recursive: true })
+  workerModule.folderPoll.ms = 100
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing(`${dir}/web`) } }) })
+  await worker.request('projects.add', { name: 'web' })
+  await worker.request('projects.connect', { name: 'web' })
+  const { id } = (await worker.request('todos.add', { text: 'Fix login +web' })) as Todo
+  await settledFiles(folder, ['WEB-1.md'])
+  return { folder, id }
+}
+const folderState = (): string | undefined => (worker!.host.data().storage['folders.status'] as { web?: { state: string } } | undefined)?.web?.state
+
+test('a folder that goes away is said to be missing with no other change', async () => {
+  const { folder } = await oneWritten()
+  await wait(700)
+  await rename(folder, `${dir}/away`)
+  try {
+    await until(() => folderState() === 'no-folder', 'the status says the folder is missing')
+  } finally {
+    workerModule.folderPoll.ms = 2000
+  }
+})
+
+test('an edit made while the folder was away is written when it is back', async () => {
+  const { folder, id } = await oneWritten()
+  try {
+    await wait(700)
+    await rename(folder, `${dir}/away`)
+    await worker!.request('todos.update', { id, status: 'done' })
+    await until(() => folderState() === 'no-folder', 'the status says the folder is missing')
+    await wait(400)
+    await rename(`${dir}/away`, folder)
+    await until(async () => /status: done/.test(await readFile(`${folder}/WEB-1.md`, 'utf8')), 'the file takes the edit')
+  } finally {
+    workerModule.folderPoll.ms = 2000
+  }
+})
+
+/** A worker with one agent in term_1 that takes each paste `accepts` says yes to. */
+async function agentTaking(accepts: (nth: number) => boolean): Promise<TestWorker> {
+  let n = 0
+  return mountWorker(workerModule, {
+    host: mockHost({
+      results: {
+        'workspace.list': listing('/src/web'),
+        'agents.list': () => ({ agents: [{ terminalId: 'term_1', title: 'Claude', agent: 'claude', state: 'done', stateStartedAt: 1, sessionId: 's1' }] }),
+        'workspace.readContext': () => ({ workspaceId: 'wt1', branch: 'main', displayName: 'web', terminals: [{ id: 'term_1' }] }),
+        'terminal.sendText': () => ({ accepted: accepts(++n) })
+      }
+    })
+  })
+}
+
+test('a paste that fails part way closes the bracketed paste, unsubmitted', async () => {
+  worker = await agentTaking((nth) => nth !== 2)
+  const { id } = (await worker.request('todos.add', { text: 'Fix login' })) as Todo
+  await worker.request('todos.update', { id, description: 'x'.repeat(9000) })
+  await assert.rejects(worker.request('todos.send', { id, terminalId: 'term_1' }))
+  assert.deepEqual(worker.host.callsOf('terminal.sendText').at(-1), { terminalId: 'term_1', text: '\x1b[201~', enter: false })
+})
+
+test('a to-do sent to a running agent leaves the queue', async () => {
+  worker = await agentTaking(() => true)
+  const { id } = (await worker.request('todos.add', { text: 'Fix login' })) as Todo
+  await worker.request('queue.add', { id, agent: 'claude' })
+  await worker.request('todos.send', { id, terminalId: 'term_1' })
+  assert.deepEqual((worker.host.data().storage.queue as { items: unknown[] }).items, [])
+})
+
+test('an .md file too big to store is reported and skipped; the rest of its folder is read', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const todos = `${dir}/.dandori/todos`
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing(dir) } }) })
+  await worker.request('todos.add', { text: 'Seed +web' })
+  await worker.request('projects.connect', { name: 'web' })
+  await writeFile(`${todos}/big.md`, `---\ntitle: Big\n---\n${'x'.repeat(300_000)}\n`)
+  await writeFile(`${todos}/small.md`, '---\ntitle: Small\n---\n')
+  const read = (await worker.request('todos.refresh')) as RefreshSummary
+  assert.deepEqual([read.added, read.removed], [1, 0])
+  assert.match(read.errors.map((e) => `${e.file}: ${e.error}`).join('\n'), /big\.md: too big/)
+  assert.deepEqual(((await worker.request('todos.list')) as Todo[]).map((t) => t.title).sort(), ['Seed', 'Small'])
+  const projects = (await worker.request('projects.list')) as ProjectInfo[]
+  assert.deepEqual(projects[0].sync?.problems.map((p) => p.file), ['big.md'])
+
+  // One that was read and then grew keeps its to-do.
+  await writeFile(`${todos}/small.md`, `---\ntitle: Small\n---\n${'x'.repeat(300_000)}\n`)
+  const again = (await worker.request('todos.refresh')) as RefreshSummary
+  assert.deepEqual([again.added, again.removed], [0, 0])
+  assert.equal(((await worker.request('todos.list')) as Todo[]).length, 2)
+})

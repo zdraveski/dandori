@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import { makeNote, setPinned } from '../notes'
-import { escClearsSearch, focusMarkOf, heldPins, holdsEditor, overlayPins, pinStatus, PRESSABLE, refocusPlan, searchHidden, searchOutdated, toastHiddenFromReaders, type FocusMark, type Present } from './notes-pane'
+import { escClearsSearch, focusMarkOf, heldPins, heldSelector, holdsEditor, pageFocus, overlayPins, pinStatus, PRESSABLE, refocusPlan, searchHidden, searchOutdated, toastHiddenFromReaders, type FocusMark, type Present } from './notes-pane'
 
 test('a press on empty space in the pane keeps the note editor, and an empty note with it', async () => {
   assert.equal(holdsEditor({ closest: () => null }), true, 'nothing to press there: focus stays in the text')
@@ -144,4 +144,31 @@ test('notes.ts wires them: focus is noted before a repaint and put back after, a
   assert.match(between(code, 'function clearSearch(', 'function announceFound'), /clearTimeout\(searchTimer\)[\s\S]*searchIndex\.clear\(\)/, 'a cleared box drops the count and the cache')
   assert.match(between(code, 'function announceFound', 'function applySearch'), /if \(!searchRow\.hidden\) announcer\.say/, 'the count is said only while the box shows')
   assert.ok(!/announcer\.say\(.*Pinned/.test(code), 'no other place says it')
+})
+
+test('a repaint finds a focused checklist box or Send button again', () => {
+  const plain = (value: string): string => value
+  assert.equal(heldSelector({ action: 'check-item', index: '1' }, plain), '[data-action="check-item"][data-index="1"]')
+  assert.equal(heldSelector({ noteAction: 'send-running', terminal: 't1' }, plain), '[data-note-action="send-running"][data-terminal="t1"]')
+})
+
+test('a page change from inside the pane takes focus along: to Back in an opened note, to the row of the note just left', () => {
+  const plain = (value: string): string => value
+  assert.equal(pageFocus('b', null, plain), '[data-note-action="back"]')
+  assert.equal(pageFocus(null, 'a', plain), '[data-note-action="open"][data-id="a"]')
+  assert.equal(pageFocus(null, null, plain), null)
+})
+
+test('the pane uses them; Esc that cancels an input-method composition keeps the editor; a title alone is saved as such', async () => {
+  const source = (await readFile('src/ui/notes.ts', 'utf8')).replace(/\r/g, '')
+  assert.match(source, /closest<HTMLElement>\('\.note-send-toggle, \.note-send-item, \[data-action="check-item"\]'\)/)
+  assert.match(source, /pageFocus\(id, from, CSS\.escape\)/)
+  const escapes = source.match(/event\.key === 'Escape'[^)\n]*/g) ?? []
+  assert.deepEqual(escapes, Array(3).fill("event.key === 'Escape' && !event.isComposing"))
+  assert.match(source, /send\(id, text, true, unchanged\)/)
+})
+
+test('Turn into sub-issue keeps the checklist line as written', async () => {
+  const app = (await readFile('src/ui/app.ts', 'utf8')).replace(/\r/g, '')
+  assert.match(app, /\.request\('todos\.add', \{ text, parent: id, literal: true \}\)/)
 })

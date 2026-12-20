@@ -1,14 +1,17 @@
 // What a failed note save does, and what the size limit shows. No DOM here: the pane calls these and paints the result.
-import { acceptEdit, NOTE_BYTES, noteBytes, titleOf, updateNote, type Note } from '../notes'
+import { acceptEdit, NOTE_BYTES, noteBytes, textMark, titleOf, updateNote, type Note } from '../notes'
 import { esc } from './html'
 
-/** A note's text that could not be saved: kept in memory (closing or reloading the panel loses it) until a save works or it is discarded. */
-export type Draft = { id: string; text: string; error: string; gone: boolean; title?: string }
+/**
+ * A note's text that could not be saved: kept in memory (closing or reloading the panel loses it) until a save works or it is discarded.
+ * `conflict`: the stored text was written elsewhere since, so this one can only become a new note.
+ */
+export type Draft = { id: string; text: string; error: string; gone: boolean; title?: string; conflict?: true }
 
 /** A save refused: the draft to keep. `gone` when the note no longer exists (removed elsewhere), so only a new note can hold the text. */
 export function failedSave(id: string, text: string, error: unknown): Draft {
   const message = error instanceof Error && error.message ? error.message : 'The note could not be saved.'
-  return { id, text, error: message, gone: /no note with id/i.test(message) }
+  return { id, text, error: message, gone: /no note with id/i.test(message), ...(/changed elsewhere/i.test(message) && { conflict: true as const }) }
 }
 
 /** The text of a note that was deleted while it was open (a reload dropped it): kept for Save as new note. */
@@ -94,7 +97,8 @@ export function createDrafts(): Drafts {
       if (newest.get(id) !== attempt) return null
       const draft = failedSave(id, text, error)
       // A note already gone stays gone: its Retry is a new note, whatever the new error says.
-      const stored = { ...titled(draft), gone: draft.gone || kept.get(id)?.gone === true }
+      // A conflict stays one too, so a later failure never turns its Retry into an overwrite.
+      const stored: Draft = { ...titled(draft), gone: draft.gone || kept.get(id)?.gone === true, ...(kept.get(id)?.conflict && { conflict: true }) }
       kept.set(id, stored)
       return stored
     },
@@ -173,7 +177,7 @@ export function retryRequest(
 ): { method: 'notes.update' | 'notes.add'; input: Record<string, string | null>; text: string } {
   const text = live && live.id === draft.id ? live.text : draft.text
   const title: Record<string, string> = draft.title === undefined ? {} : { title: draft.title }
-  return draft.gone
+  return draft.gone || draft.conflict
     ? { method: 'notes.add', input: { body: text, source: null, ...title }, text }
     : { method: 'notes.update', input: { id: draft.id, body: text, ...title }, text }
 }
@@ -252,9 +256,10 @@ export const retryFailedStatus = (before: string, after: string): string | null 
 /** The persistent banner (the pane's `role="alert"` region holds it): the error, what is kept, Retry and Discard. */
 export function alertHtml({ draft, here, others }: Banner): string {
   const which = here ? '' : ` of “${draft.title?.trim() || titleOf(draft.text)}”`
-  const kept = `Your text${which} is kept${here ? ' here' : ''}.${draft.gone ? ' Save it as a new note?' : ''}`
+  const asNew = draft.gone || draft.conflict === true
+  const kept = `Your text${which} is kept${here ? ' here' : ''}.${asNew ? ' Save it as a new note?' : ''}`
   const more = others ? ` ${others === 1 ? '1 other note also has' : `${others} other notes also have`} unsaved text.` : ''
-  const retry = draft.gone ? 'Save as new note' : 'Retry'
+  const retry = asNew ? 'Save as new note' : 'Retry'
   return `<span class="notes-undo-text">${esc(`${draft.error} ${kept}${more}`)}</span><button type="button" data-note-action="retry">${retry}</button><button type="button" data-note-action="discard">Discard</button>`
 }
 
@@ -311,6 +316,76 @@ export function inputStep(prev: string, value: string, composing: boolean): Inpu
   const accepted = acceptEdit(prev, value)
   if (!accepted.cut) return { patch: null, caret: null, prev: value, save: true, cut: false }
   return { patch: patchBetween(value, accepted.text), caret: accepted.caret, prev: accepted.text, save: true, cut: true }
+}
+
+/** Orca refuses a panel message over 65,536 bytes. A request up to this goes whole; a bigger one sends its body first, in parts of at most `PART_BYTES`. */
+const MESSAGE_BYTES = 60_000
+const PART_BYTES = 48_000
+/** The most texts a save names as the ones its own was typed from. */
+const MARKS_MAX = 50
+
+const utf8 = new TextEncoder()
+const sizeOf = (text: string): number => utf8.encode(text).length
+
+/** `text` cut into parts of at most `PART_BYTES` each, never between the halves of a surrogate pair. */
+function partsOf(text: string): string[] {
+  const parts: string[] = []
+  for (let at = 0; at < text.length; ) {
+    let end = Math.min(text.length, at + PART_BYTES)
+    for (let size = sizeOf(text.slice(at, end)); size > PART_BYTES; size = sizeOf(text.slice(at, end))) end = at + Math.floor(((end - at) * PART_BYTES) / size)
+    if (end < text.length && /[\ud800-\udbff]/.test(text[end - 1])) end--
+    parts.push(text.slice(at, end))
+    at = end
+  }
+  return parts
+}
+
+export type NoteSender = {
+  /** A text is about to be typed from `body`, the note's text as the pane shows it: an editor opens on it, or a box is ticked. */
+  saw(id: string, body: string): void
+  /** `notes.add` or `notes.update`, however big its body. */
+  send(method: 'notes.add' | 'notes.update', input: Record<string, unknown>): Promise<unknown>
+}
+
+/**
+ * The panel's writes of note text. An update names the texts this panel's own was typed from (what it showed and what it
+ * sent since the last answer), so the worker can refuse to write over one saved elsewhere. Requests are sent at once, in
+ * the order asked, parts included.
+ */
+export function createNoteSender(request: (method: string, input: Record<string, unknown>) => Promise<unknown>): NoteSender {
+  const seen = new Map<string, string[]>()
+  const saw = (id: string, body: string): void => {
+    const marks = seen.get(id) ?? []
+    const mark = textMark(body)
+    if (marks.at(-1) !== mark) marks.push(mark)
+    // The first is the one known to be stored: a long run of failed saves must not push it out.
+    seen.set(id, marks.length > MARKS_MAX ? [marks[0], ...marks.slice(1 - MARKS_MAX)] : marks)
+  }
+  const whole = (method: string, input: Record<string, unknown>): Promise<unknown> => {
+    const { body, ...rest } = input
+    if (typeof body !== 'string' || sizeOf(JSON.stringify(input)) <= MESSAGE_BYTES) return request(method, input)
+    const upload = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+    const parts = partsOf(body)
+    const sent = parts.map((text, index) => request('notes.part', { upload, index, text }))
+    return Promise.all([...sent, request(method, { ...rest, upload, parts: parts.length })]).then((answers) => answers.at(-1))
+  }
+  return {
+    saw,
+    send(method, input) {
+      const { id, body } = input
+      if (method !== 'notes.update' || typeof id !== 'string' || typeof body !== 'string') return whole(method, input)
+      const bases = seen.get(id)
+      const message = bases ? { ...input, bases: [...bases] } : input
+      saw(id, body)
+      return whole(method, message).then((answer) => {
+        // Stored now: the texts before it are no longer this one's past.
+        const stored = (answer as Note | null | undefined)?.body
+        const marks = seen.get(id) ?? []
+        if (typeof stored === 'string') seen.set(id, marks.slice(Math.max(0, marks.indexOf(textMark(stored)))))
+        return answer
+      })
+    }
+  }
 }
 
 /** A file or paste too big to become a note: the sentence, else null. */

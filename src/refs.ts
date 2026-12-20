@@ -134,6 +134,8 @@ export function parseRef(ref: string): { prefix: string; number: number } | null
 export function prefixCandidates(project: string): string[] {
   const words = project
     .normalize('NFKD')
+    // The accents it splits off would else break a word apart.
+    .replace(/\p{M}/gu, '')
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .toUpperCase()
     .split(/[^A-Z0-9]+/)

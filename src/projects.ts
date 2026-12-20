@@ -1,5 +1,5 @@
 // Projects as records: each to-do names its project; a project also has a colour and may link a repo and connect a folder in it.
-import { isDone, isTagColor, PROJECT_MAX, TAG_COLORS, tagColor, type TagColor, type Todo } from './model'
+import { cutText, isDone, isTagColor, PROJECT_MAX,TAG_COLORS, tagColor, type TagColor, type Todo } from './model'
 import { cleanCheck } from './check-command'
 import { storedCodeFolder } from './codefolder'
 import type { FolderStatus } from './todofile'
@@ -29,7 +29,7 @@ export function parseProjects(value: unknown): Project[] {
   const seen = new Set<string>()
   return value.flatMap((item: unknown): Project[] => {
     const r = typeof item === 'object' && item !== null ? (item as Record<string, unknown>) : {}
-    const name = typeof r.name === 'string' ? cleanProjectName(r.name).slice(0, PROJECT_MAX) : ''
+    const name = typeof r.name === 'string' ? cutText(cleanProjectName(r.name), PROJECT_MAX) : ''
     if (!name || seen.has(name.toLowerCase())) return []
     seen.add(name.toLowerCase())
     const repo = typeof r.repo === 'string' && r.repo.trim() ? r.repo.trim() : null

@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { afterEach, assert, mockHost, mountWorker, test, type MockHostOptions, type TestWorker } from 'orca/testing'
-import { cleanCheck, runCheck, tailOf } from './check'
+import { cleanCheck, createChecks, runCheck, tailOf, type ChecksDeps, type Outcome, type Pending } from './check'
 import type { Todo } from './model'
 import { inboxOf } from './reports'
 import * as workerModule from './worker'
@@ -193,4 +193,74 @@ test('a send the terminal did not take keeps the held done; one it took drops it
   await heldWithAgent(true)
   await worker!.request('todos.send', { id: 'a1', terminalId: 'term_1' })
   assert.ok(!held(), 'the agent was told more to do: the done is dropped')
+})
+
+for (const change of [{ append: 'Needs you: the API key', status: 'review' }, { wait: { for: 'the API key' } }] as Record<string, string | { for: string }>[]) {
+  test(`a CLI ${change.status ? 'needs' : 'wait'} takes back a done still waiting on its check`, async () => {
+    const inbox = await start('node -e "setTimeout(()=>{},1500)"')
+    await writeFile(inbox, 'done K-1\n')
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    await worker!.request('todos.amend', { id: 'a1', ...change })
+    assert.equal(await until(async () => (await one()).status === 'done', 2500), false)
+  })
+}
+
+test('a character the command writes in two pieces is not broken', async () => {
+  const split = 'node -e "process.stdout.write(Buffer.from([0xc3]));setTimeout(()=>{process.stdout.write(Buffer.from([0xa9,32,120]));process.exitCode=1},400)"'
+  assert.deepEqual(await runCheck(split, tmpdir(), 30_000), { ok: false, why: 'exit 1: é x' })
+})
+
+/** Checks on fake deps whose target is already known, so nothing is spawned. */
+function fakeChecks(over: Partial<ChecksDeps> = {}) {
+  const env = { stored: [] as Pending[], settled: [] as Outcome[] }
+  const checks = createChecks({
+    serial: (step) => step(),
+    read: async () => env.stored,
+    write: async (pending) => void (env.stored = pending),
+    target: async () => ({ why: 'no folder' }),
+    settle: async (_pending, outcome) => void env.settled.push(outcome),
+    log: () => undefined,
+    timing: { ms: 1000 },
+    ...over
+  })
+  return { env, checks }
+}
+const PENDING: Pending = { id: 'a1', cli: false, by: null, text: '', status: 'doing', project: 'web' }
+
+test('a result that could not be saved is saved again', async () => {
+  const outcomes: Outcome[] = []
+  const { env, checks } = fakeChecks({
+    settle: async (_pending, outcome) => {
+      if (outcomes.push(outcome) === 1) throw new Error('storage full')
+    }
+  })
+  await checks.add([PENDING])
+  assert.ok(await until(async () => outcomes.length === 2 && !env.stored.length, 2000))
+  assert.deepEqual(outcomes[1], { ok: false, why: 'no folder' })
+})
+
+test('a result that still cannot be saved tells the to-do to mark it done again', async () => {
+  const outcomes: Outcome[] = []
+  const { checks } = fakeChecks({
+    settle: async (_pending, outcome) => {
+      if (outcomes.push(outcome) < 3) throw new Error('storage full')
+    }
+  })
+  await checks.add([PENDING])
+  assert.ok(await until(async () => outcomes.length === 3 && !checks.has('a1'), 2000))
+  const last = outcomes[2]
+  assert.ok(!last.ok && /mark it done again/.test(last.why), JSON.stringify(last))
+})
+
+test('a done whose pending list could not be stored is not left waiting: the next one is checked', async () => {
+  let writes = 0
+  const { env, checks } = fakeChecks({
+    write: async () => {
+      if (++writes === 1) throw new Error('storage full')
+    }
+  })
+  await assert.rejects(checks.add([PENDING]), /storage full/)
+  assert.equal(checks.has('a1'), false)
+  await checks.add([PENDING])
+  assert.ok(await until(async () => env.settled.length === 1, 2000))
 })

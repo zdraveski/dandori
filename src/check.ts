@@ -18,6 +18,7 @@ export type Pending = { id: string; cli: boolean; by: string | null; text: strin
 export const overtaken = (pending: Pending, todo: { status: string; project: string | null }): boolean =>
   (todo.project ?? '') !== pending.project || (todo.status !== pending.status && (todo.status === 'backlog' || todo.status === 'ready'))
 export type Outcome = { ok: true } | { ok: false; why: string }
+const UNSAVED: Outcome = { ok: false, why: 'its result could not be saved; mark it done again' }
 /** Where a to-do's check runs, or why it cannot; null when there is nothing left to check. */
 export type Target = { command: string; cwd: string } | { why: string } | null
 
@@ -72,6 +73,9 @@ export function runCheck(command: string, cwd: string, timeoutMs: number, starte
       const keep = (chunk: unknown): void => {
         output = (output + String(chunk)).slice(-OUTPUT_KEPT)
       }
+      // Each pipe decodes as it reads, so a character split across two chunks stays whole.
+      child.stdout?.setEncoding('utf8')
+      child.stderr?.setEncoding('utf8')
       child.stdout?.on('data', keep)
       child.stderr?.on('data', keep)
       const stop = (): void => {
@@ -134,12 +138,16 @@ export function createChecks(deps: ChecksDeps) {
     await deps.serial(async () => {
       // A `stuck` since, or the worker stopping: this result counts for nothing.
       if (stopped || waiting.get(pending.id) !== pending) return
-      try {
-        if (outcome) await deps.settle(pending, outcome)
-      } finally {
-        waiting.delete(pending.id)
-        await persist()
-      }
+      // A host that cannot save the result: once more, and then the to-do is told that instead.
+      for (const result of outcome ? [outcome, outcome, UNSAVED] : [])
+        try {
+          await deps.settle(pending, result)
+          break
+        } catch (error) {
+          deps.log(`Could not save the result of a check: ${String(error)}`)
+        }
+      waiting.delete(pending.id)
+      await persist()
     })
   }
 
@@ -149,7 +157,13 @@ export function createChecks(deps: ChecksDeps) {
     add: async (entries: readonly Pending[]): Promise<void> => {
       const fresh = entries.filter((p) => !waiting.has(p.id) && !!waiting.set(p.id, p))
       if (!fresh.length) return
-      await persist()
+      try {
+        await persist()
+      } catch (error) {
+        // Not stored, so not queued either: left waiting, every later `done` of it would be swallowed.
+        for (const pending of fresh) waiting.delete(pending.id)
+        throw error
+      }
       for (const pending of fresh) chain = chain.then(() => one(pending)).catch((error: unknown) => deps.log(`A check failed to finish: ${String(error)}`))
     },
     /** Call it inside `serial`. */

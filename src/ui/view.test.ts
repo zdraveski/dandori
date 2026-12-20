@@ -1,4 +1,5 @@
 import { assert, test } from 'orca/testing'
+import { rankFolders } from '../folders'
 import type { Scope } from '../model'
 import { TAG_COLORS, parseQuickAdd, tagColor, type Session, type Status, type Todo } from '../model'
 import type { FileTodo } from '../todofile'
@@ -1912,4 +1913,37 @@ test('menus: every item carries a small icon', () => {
     agentActionItems(t, panel({ split: q, review: q, flesh: q, triage: q, queue: { reports: true, queued: false }, worktree: false, workspaceId: 'w', workspaces: [{ id: 'w' }] } as unknown as Partial<AgentPanel>))
   ]
   for (const items of lists) assert.deepEqual(items.filter((i) => !i.mark).map((i) => i.value), [])
+})
+
+test('connect page: a docs folder that is mostly prose is not preselected over .dandori/todos', () => {
+  const page = (name: string, text: string) => ({ name, text })
+  const prose = ['api', 'deploy', 'design', 'faq', 'install'].map((n) => page(`${n}.md`, `# ${n}\n`))
+  const samples = [page('intro.md', '---\ntags: [a]\n---\nIntro\n'), ...prose]
+  const found = rankFolders([{ path: 'docs', md: samples.map((s) => s.name), samples }], null)
+  assert.equal(found.find((s) => s.path === 'docs')?.todos, 1, 'the scan still offers it')
+  assert.equal(connectFolderFor(null, '/r', found), '.dandori/todos')
+  // A large to-do folder is read only in part: its share is of the files read.
+  assert.equal(connectFolderFor(null, '/r', [suggestion('.dandori/todos', 0, 0), { ...suggestion('todos', 40, 12), sampled: 12 }]), 'todos')
+  // A folder Dandori wrote to is its own, whatever else lies in it.
+  assert.equal(connectFolderFor(null, '/r', [{ ...suggestion('notes', 9, 2), own: 2 }]), 'notes')
+})
+
+test('needs you: an agent whose terminal is gone is not counted in the tab or listed under it', () => {
+  const stale = new Set(['gone'])
+  const dead = todo({ id: 'a', title: 'Dead wait', status: 'doing', sessions: [session({ state: 'waiting', terminalId: 'gone' })] })
+  assert.ok(tabsHtml([dead], 'active').includes('tab-needs'), 'counted while its terminal is there')
+  assert.ok(!tabsHtml([dead], 'active', stale).includes('tab-needs'))
+  const list = (current: 'needs' | 'active') => listHtml([dead], current, '', 'any', {}, true, new Map(), {}, false, [dead], null, NOW, null, new Map(), null, { working: {} as never, stale })
+  assert.ok(list('needs').includes('Nothing needs you'))
+  assert.ok(list('active').includes('Dead wait'), 'the other tabs still list it')
+  // A live agent on the same to-do still needs you.
+  const both = todo({ ...dead, sessions: [...dead.sessions, session({ state: 'blocked', terminalId: 'here' })] })
+  assert.match(tabsHtml([both], 'active', stale), />Needs you<span class="n">1</)
+})
+
+test('colour swatches say which colour is selected', () => {
+  const html = paletteHtml('auth', 'teal')
+  assert.match(html, /data-value="teal" aria-label="teal" title="teal" aria-pressed="true"/)
+  assert.equal([...html.matchAll(/aria-pressed="true"/g)].length, 1)
+  assert.equal([...html.matchAll(/aria-pressed="false"/g)].length, TAG_COLORS.length - 1)
 })

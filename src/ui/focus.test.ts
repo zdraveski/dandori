@@ -1,8 +1,44 @@
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
-import { FIRST_TODO, FOCUS_FALLBACKS, focusClass, focusSelector, holdFocus, refocus, refocusOr, showView, viewFocus, viewName, type FocusMark, type FocusPage } from './focus'
+import { FIRST_TODO, FOCUS_FALLBACKS, focusClass, focusSelector, holdFocus, inMenu, leaveField, refocus, refocusOr, showView, VIEW_FALLBACKS, viewFocus, viewName, type FocusMark, type FocusPage } from './focus'
 import { guideHtml } from './guide'
 import { projectsPageHtml, settingsHtml } from './view'
+
+const appSource = (): Promise<string> => readFile('src/ui/app.ts', 'utf8')
+/** `app.ts` from `from` to the next `to`. */
+const between = (app: string, from: string, to: string): string => app.slice(app.indexOf(from), app.indexOf(to, app.indexOf(from) + from.length))
+
+test('leaveField: a field typed in, in the view about to change, is left first; nothing else is', () => {
+  const left: string[] = []
+  const el = (name: string, tagName: string) => ({ name, tagName, blur: () => void left.push(name) })
+  const view = { contains: (e: { name: string }) => e.name !== 'note' }
+  for (const f of [el('project', 'INPUT'), el('code', 'INPUT'), el('title', 'TEXTAREA'), el('button', 'BUTTON'), el('note', 'TEXTAREA')]) leaveField(f, view)
+  leaveField(null, view)
+  assert.deepEqual(left, ['project', 'code', 'title'])
+})
+
+test('app: showNext leaves a field of the details view before the history changes', async () => {
+  const show = between(await appSource(), 'function showNext(', 'function ghost(')
+  const leave = show.indexOf('leaveField(document.activeElement')
+  assert.ok(leave > 0 && leave < show.indexOf('history = next'), 'saved while its to-do is still the open one')
+})
+
+test('a control that removed itself in the details view or a page leaves focus in the view', async () => {
+  const held = { selector: 'button[data-action="parent-detach"]', index: 0 }
+  const page = (selector: string): string[] => (selector === '#details-view .page-title' ? ['title'] : selector === '#details-view' ? ['view'] : [])
+  assert.equal(refocusOr(held, page), 'title')
+  assert.equal(refocusOr(held, (s: string) => (s === '#details-view' ? ['view'] : [])), 'view')
+  assert.equal(refocusOr(held, (s: string) => (s === '#d-tag-add' ? ['add label'] : page(s)), ['#d-tag-add']), 'add label', 'the caller’s own comes first')
+  assert.deepEqual(VIEW_FALLBACKS, ['#details-view .page-title', '#details-view'])
+})
+
+test('inMenu: only the open menu’s own trigger or list, not another menu’s trigger', async () => {
+  const target = (menu: string | null) => ({ closest: () => (menu === null ? null : { dataset: { menu } }) })
+  assert.equal(inMenu(target('pick:status'), 'pick:status'), true)
+  assert.equal(inMenu(target('pick:priority'), 'pick:status'), false)
+  assert.equal(inMenu(target(null), 'pick:status'), false)
+  assert.match(between(await appSource(), '// Focus leaving a header menu closes it.', 'function openField('), /if \(event\.target instanceof Element && inMenu\(event\.target, menu\.name\)\) return/)
+})
 
 test('focusSelector: a row title finds its button again, not the wait line with the same id', () => {
   assert.equal(focusSelector({ tag: 'button', action: 'open', dataId: 'c' }), 'button[data-action="open"][data-id="c"]')

@@ -55,15 +55,15 @@ import { REPORTS_SETTING } from '../reports'
 import { GATE_SETTING } from '../done-gate'
 import { AUTO_REVIEW_SETTING } from '../auto-review'
 import { agentContext, sendContext } from './agent-context'
-import { applyFormat, formatBar, formatKey, moveInBar } from './md-format'
+import { applyFormat, formatBar, formatKey, moveInBar, removeItemWithText } from './md-format'
 import { parseRuns, runLimit, RUNS_KEY, type Runs } from '../run-state'
 import { fillTemplate, parseTemplates, TEMPLATES_KEY, TEMPLATES_MAX, type Template } from '../templates'
 import { goneParts, parseViews, TODAY_VIEW, VIEWS_KEY, VIEWS_MAX, withoutGone, type SavedView, type ViewFilters } from '../views'
 import { oneAtATime, updatedFilters, viewInEffect, viewItems, viewNoteHtml, viewsMenuHtml, type ViewNote } from './views-view'
 import { emptyQueue, parseQueue, QUEUE_KEY, QUEUE_RESUME_KEY, QUEUE_RESUME_SETTING, type Queue } from '../queue-state'
 import { CLI_SETTING } from '../cli-setting'
-import { isConfigFile } from '../offers'
-import { convertBrief, setupBrief } from '../convert'
+import { DEFAULT_FOLDER_KEY, isConfigFile } from '../offers'
+import { briefFiles, convertBrief, setupBrief } from '../convert'
 import type { FolderSuggestion } from '../folders'
 import {
   checkProjectName,
@@ -121,6 +121,7 @@ import {
   queueHtml,
   staleTerminals,
   stillStale,
+  withoutStale,
   toolChangeShows,
   headerHtml,
   CONVERT_MENU,
@@ -227,8 +228,8 @@ import {
 } from './view'
 import { back, canBack, canForward, current, currentId, forward, LIST, previous, prune, push, replace, startHistory, type Entry, type History, type Page } from './history'
 import { letterKey, slashSearch } from './keys'
-import { focusClass, focusSelector, holdFocus, refocusOr, showView, viewFocus, type FocusMark } from './focus'
-import { syncEditor, typedEdit } from './editsync'
+import { focusClass, focusSelector, holdFocus, inMenu, leaveField, refocusOr, showView, viewFocus, type FocusMark } from './focus'
+import { holdRefused, openEdit, syncEditor, typedEdit, type EditState } from './editsync'
 import { blockerItems, editWait, localInput, waitByHtml, waitRefusal, type WaitChange } from './wait-edit'
 import { failureHtml } from './failure'
 import { esc } from './markdown'
@@ -240,10 +241,10 @@ import { navPane, type Pane } from './panes'
 import { pendingDelete } from './pending-delete'
 import { createAnnouncer } from './announcer'
 import { commitFolder, escapeField, folderToConnect, openFolderField, typeFolder } from './connect-folder'
-import { bulkItems, bulkPatchOf, bulkText, leftText, pickBarHtml, rangeOf } from './bulk'
-import { viewSettings } from './view-settings'
+import { bulkItems, bulkPatchOf, bulkText, clearable, leftText, pickBarHtml, rangeOf, sendInParts } from './bulk'
+import { renamedScope, viewSettings } from './view-settings'
 import { startSections } from './sections'
-import { CLOCK_MS, startClock } from './clock'
+import { CLOCK_MS, showsTime, startClock } from './clock'
 import { readEach, together } from './startup'
 import { startLiveTools } from './livetools'
 import { controlsOf, needsRead, NO_READING, parseSince, WORKING_LONG_MS, workingFor, type WorkingReading } from './working'
@@ -435,13 +436,17 @@ const isTyping = (el: EventTarget | null): boolean =>
  */
 const NO_SETTLE: ReadonlySet<string> = new Set(['agents.live', 'agents.running', 'agents.tools', 'folders.default', 'folders.offers', 'projects.folders', 'projects.list', 'runs.deleting', 'runs.kept', 'runs.ticking', 'runs.unticked', 'sessions.recent', 'todos.folder', 'todos.get', 'workspaces.list'])
 
+/** The requests that list to-do ids: thousands of them do not fit one message, so they go in parts, answered as one. */
+const PARTED: ReadonlySet<string> = new Set(['todos.bulk', 'runs.deleting', 'runs.kept', 'runs.ticking', 'runs.unticked'])
+
 /** Orca's bridge as the app uses it, running `first` before every request that is not one of `NO_SETTLE`. */
 function sendingAfter(first: () => void): typeof globalThis.orca {
   const host = globalThis.orca
   const send = host.plugin.request.bind(host.plugin) as (...args: unknown[]) => Promise<unknown>
   const request = (...args: unknown[]): Promise<unknown> => {
-    if (!NO_SETTLE.has(String(args[0]))) first()
-    return send(...args)
+    const type = String(args[0])
+    if (!NO_SETTLE.has(type)) first()
+    return PARTED.has(type) ? sendInParts(args[1] as { ids: string[]; seen?: Record<string, unknown> }, (part) => send(type, part)) : send(...args)
   }
   return {
     ...host,
@@ -547,6 +552,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let caretLine: number | null = null
   /** The text the open description or notes editor started from, or was last synced or saved to; only text typed past it is sent (editsync.ts). */
   let editBase = ''
+  /** Description and notes texts the save refused, by to-do and field, until one saves. */
+  const refusedEdits = new Map<string, EditState>()
   /** The same for the title field: what it last matched in storage. */
   let titleBase = ''
   let saveTimer: ReturnType<typeof setTimeout> | undefined
@@ -564,11 +571,14 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** Where Start's agent works, for the to-do as `folderFor` stamps it; null while loading. */
   let folderInfo: FolderInfo | null = null
   let folderFor: string | null = null
+  /** The stamp `folderInfo` answers: until it is the open to-do's, the workspace to start in is not known. */
+  let folderAnswered: string | null = null
   /** Rises with each New worktree click, so a `todos.folder` answer asked before it does not undo it. */
   let worktreeClicks = 0
   /** Lower-case project → whether its code folder is found on this computer. */
   let codeFound: Record<string, boolean> = {}
-  let startingId: string | null = null
+  /** The to-dos whose agent is being started: each holds back its own Start only. */
+  const startingIds = new Set<string>()
 /** The to-dos whose reply, and the checklist lines whose sub-issue, are being sent. */
 const replying = new Set<string>()
 const promotions = new Set<string>()
@@ -933,15 +943,14 @@ let menuAt: { name: string; x: number; y: number } | null = null
   /**
    * One per-minute redraw keeps the countdowns on timed waits true, Agents now's time on task current, and rolls Done today over at
    * local midnight; it runs only while the page is visible and the list shows a countdown or a due date, or a pinned section shows a row.
+   * The board and the open to-do count the same as the list.
    */
   const clock = startClock({
     page: document,
     wanted: () =>
       boardWorking() ||
-      (!!listView &&
-        !listView.hidden &&
-        ((!!list && !list.hidden && list.querySelector('[data-until], [data-due]') !== null) ||
-          (!!sectionsBox && !sectionsBox.hidden && sectionsBox.querySelector('.dn-row, .ag-row') !== null))),
+      showsTime(list, board, detailsView) ||
+      (!!listView && !listView.hidden && !!sectionsBox && !sectionsBox.hidden && sectionsBox.querySelector('.dn-row, .ag-row') !== null),
     // A redraw mid-drag would strip the drag's marks.
     busy: () => dragId !== null,
     tick: () => {
@@ -1032,8 +1041,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
   const limits = new Map<string, number>()
   /** The to-do whose row was drawn when its details opened, so Back still draws it. */
   let backRow: string | null = null
+  /** `list` as the chosen tab holds it: under Needs you, an agent whose terminal is gone needs no one. */
+  const inTab = (list: readonly Todo[] = scoped()): readonly Todo[] => (listFilter() === 'needs' ? withoutStale(list, stale()) : list)
   const groupsNow = (all: readonly Todo[] = scoped()) =>
-    layoutNow() === 'board' ? boardGroups(all, query, narrow(), leaving) : listGroups(all, listFilter(), query, narrow(), leaving, ui.subs === 'parent')
+    layoutNow() === 'board' ? boardGroups(all, query, narrow(), leaving) : listGroups(inTab(all), listFilter(), query, narrow(), leaving, ui.subs === 'parent')
   /** Whether the list or board holds `todo` behind a "Show more" (it may not be loaded yet). */
   const capped = (todo: Todo): boolean => capLimit(groupsNow(findTodo(todo.id) ? scoped() : [...scoped(), todo]), limits, todo.id) !== null
   /** Raises its group's limit so the list or board draws `id`; true when the next render has to. */
@@ -1120,8 +1131,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
     paint(viewNoteBox, said)
     viewNoteBox.hidden = said === ''
     const note = filterNoteHtml(
-      visibleTodos(inScope, filter, query, narrow()).length,
-      visibleTodos(inScope, filter, query, 'any').length,
+      visibleTodos(inTab(inScope), filter, query, narrow()).length,
+      visibleTodos(inTab(inScope), filter, query, 'any').length,
       priority,
       due
     )
@@ -1152,7 +1163,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       tabs.hidden = asBoard
       list.hidden = asBoard
       if (mode === 'panel' && !detailsView.hidden) return
-      paint(tabs, tabsHtml(inScope, ui.filter))
+      paint(tabs, tabsHtml(inScope, ui.filter, stale()))
       list.setAttribute('aria-labelledby', `tab-${ui.filter}`)
       // A focused project not yet connected offers a folder when it has no to-dos.
       const focused = scope.startsWith('project:') ? projects.find((p) => `project:${p.name}`.toLowerCase() === scope.toLowerCase()) : undefined
@@ -1169,7 +1180,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       if (unoffered) arrive(list.querySelector('.offers'))
       if (focusedPick && picked && document.activeElement === document.body) focusPick(focusedPick)
       drawPicks()
-      const footer = asBoard ? '' : footHtml({ done: inScope.filter((t) => t.status === 'done').length, clearing: confirmingClear, none: scope === 'none' ? inScope.length : 0, confirmingNone: confirmingDeleteAll })
+      const footer = asBoard ? '' : footHtml({ done: clearable(inScope, query, narrow()).length, clearing: confirmingClear, none: scope === 'none' ? inScope.length : 0, confirmingNone: confirmingDeleteAll })
       paint(foot, footer)
       foot.hidden = footer === ''
       drawSections(inScope)
@@ -1520,11 +1531,12 @@ let menuAt: { name: string; x: number; y: number } | null = null
     return {
       replying: !!target && (target.state === 'waiting' || target.state === 'blocked' || needsYou(todo)),
       intro,
-      workspaces: workspaceList?.workspaces ?? null,
+      // As while the list loads: Start waits until the to-do's folder says where.
+      workspaces: folderPending() ? null : workspaceList?.workspaces ?? null,
       workspaceId: startWorkspace(),
       agent: ui.agent,
       agents: ui.agents,
-      starting: startingId === todo.id,
+      starting: startingIds.has(todo.id),
       recent,
       menu,
       running,
@@ -1830,11 +1842,14 @@ let menuAt: { name: string; x: number; y: number } | null = null
     }
     editBase = todo[field]
     // Start from the rendered height so the resize animates.
+    // A text the save refused (too long) comes back to be trimmed.
+    const draft = openEdit(refusedEdits, `${todo.id}:${field}`, todo[field])
+    editBase = draft.base
     const height = box.getBoundingClientRect().height
     drawn.delete(box)
     const area = document.createElement('textarea')
     area.className = 'md-editor'
-    area.value = todo[field]
+    area.value = draft.typed
     area.placeholder = field === 'description' ? 'Write a description… Markdown and - [ ] checklists work.' : 'Notes…'
     area.setAttribute('aria-label', field === 'description' ? 'Description' : 'Notes')
     area.style.height = `${height}px`
@@ -1858,8 +1873,14 @@ let menuAt: { name: string; x: number; y: number } | null = null
     area.style.height = target
   }
 
+  /** The open to-do's folder is still being looked up, so where its agent starts is not known. */
+  function folderPending(): boolean {
+    const todo = selected()
+    return !!todo && !!workspaceList && folderAnswered !== folderStamp(todo)
+  }
+
   function startWorkspace(): string | null {
-    if (!workspaceList) return null
+    if (!workspaceList || folderPending()) return null
     const ids = workspaceList.workspaces.map((w) => w.id)
     return [startIn, folderInfo?.workspaceId ?? null, workspaceList.focused].find((id) => id !== null && ids.includes(id)) ?? ids[0] ?? null
   }
@@ -1886,11 +1907,13 @@ let menuAt: { name: string; x: number; y: number } | null = null
           next.worktree = { ...next.worktree, on: mine.on }
         }
         folderInfo = next
+        folderAnswered = stamp
         render()
       },
       () => {
         if (load !== agentLoads || folderFor !== stamp) return
         folderInfo = { folder: null, workspaceId: null, worktree: null }
+        folderAnswered = stamp
         render()
       }
     )
@@ -1904,6 +1927,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     startIn = null
     folderInfo = null
     folderFor = null
+    folderAnswered = null
     orca.plugin.request('workspaces.list').then(
       (result) => {
         if (load !== agentLoads) return
@@ -1928,7 +1952,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
     recent = null
     orca.plugin.request('sessions.recent', workspaceId ? { workspaceId } : {}).then(
       (result) => {
-        if (load !== agentLoads || workspaceId !== startWorkspace()) return
+        // One asked before the folder said where (no workspace) is kept: dropped, the list would say Loading for good.
+        if (load !== agentLoads || (workspaceId !== null && workspaceId !== startWorkspace())) return
         recent = parseRecent(result)
         render()
         revealMenu()
@@ -2491,8 +2516,14 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const p = projects.find((r) => r.name.toLowerCase() === problemsOpen)
     const problems = p ? (statuses[p.name.toLowerCase()]?.problems ?? []) : []
     if (!p || !isConnected(p) || problems.length === 0) return
-    const brief = convertBrief({ repo: p.repo, folder: p.folder, project: p.name, files: problems })
-    void copyText(brief).then((ok) => flashCopied('convert', ok))
+    // Only the files that fail, as Send to agent lists them: a warned file reads already.
+    const files = briefFiles(problems)
+    if (files.length === 0) return showError(`${p.folder} has no files that need converting`)
+    const brief = convertBrief({ repo: p.repo, folder: p.folder, project: p.name, files })
+    void copyText(brief).then((ok) => {
+      flashCopied('convert', ok)
+      announce(ok ? 'Brief copied.' : 'Could not copy the brief.')
+    })
   }
 
   /** Once per Manage projects opening, for the Repository menus. */
@@ -2517,6 +2548,16 @@ let menuAt: { name: string; x: number; y: number } | null = null
     )
   }
 
+  /** Moves the focus on a renamed project: this view's, else the one the other view stored since this one last read the settings. */
+  function followRename(was: string, to: string): void {
+    const old = `project:${was.toLowerCase()}`
+    if (ui.scope.toLowerCase() === old) return saveUi({ scope: `project:${to}` })
+    void settings
+      .read()
+      .then((stored) => (stored?.scope.toLowerCase() === old ? settings.save({ scope: `project:${to}` }) : undefined))
+      .catch(() => undefined)
+  }
+
   /** Optimistic: shows the change (a rename moves its to-dos and the focus on it), then sends it. */
   function changeProject(name: string, patch: { rename?: string; color?: TagColor; repo?: string | null }): void {
     const p = projects.find((r) => r.name === name)
@@ -2530,7 +2571,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     render()
     // A Retry that succeeds follows the rename again: the failure below took the view back to the old name.
     const follow = (): void => {
-      if (patch.rename && ui.scope.toLowerCase() === `project:${p.name.toLowerCase()}`) saveUi({ scope: `project:${patch.rename}` })
+      if (patch.rename) followRename(p.name, patch.rename)
     }
     retriable(() => orca.plugin.request('projects.update', { name, ...patch }), follow, () => {
       // Refused rename: the project keeps its old name, so the focus goes back to it.
@@ -3192,11 +3233,15 @@ let menuAt: { name: string; x: number; y: number } | null = null
     ])
     await prefsIn
     todos = deletion.hide(parseTodos(stored))
+    const before = projects
     projects = parseProjects(records)
     statuses = parseFolderStatuses(status)
     conflicts = parseConflicts(skipped)
     refState = parseRefState(refs)
     todoFile = null
+    // A project renamed in the other view or by the CLI keeps the focus, so an add does not bring its old name back.
+    const renamed = renamedScope(ui.scope, before, projects)
+    if (renamed) saveUi({ scope: renamed })
     render()
   }
 
@@ -3399,8 +3444,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
   /** `navigate` without the focus: takes `next` as the history and draws its view, `from` and `to` its view keys before and after. */
   function showNext(next: History, from: string, to: string, direction?: Direction): void {
     // A title still being typed is saved now, while its to-do is the open one.
-    const typing = document.activeElement
-    if (to !== from && typing instanceof HTMLElement && typing.id === 'd-title') typing.blur()
+    // So is any other field of the view (Project, Code folder): its change would else be read for the to-do shown next.
+    if (to !== from) leaveField(document.activeElement as HTMLElement | null, detailsView)
     // Read while the list still shows.
     if (from === viewKey(LIST) && to !== from) {
       const opened = currentId(next)
@@ -3548,7 +3593,16 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (!field || !todo) return
     const area = element(`#d-${field}`, detailsView).querySelector('textarea')
     const typed = area ? typedEdit({ typed: area.value, base: editBase }) : null
+    const key = `${todo.id}:${field}`
+    if (area) holdRefused(refusedEdits, key, null)
     if (typed === null) return
+    // Refused before it counts as saved: the text is kept for the next editor, not lost with this one.
+    const refused = parsePatch({ [field]: typed })
+    if (typeof refused === 'string') {
+      holdRefused(refusedEdits, key, { typed, base: editBase })
+      showError(`${refused}. Your text is kept: open the editor again to trim it.`)
+      return
+    }
     const base = editBase
     editBase = typed
     update(todo.id, { [field]: typed, [`${field}Base`]: base })
@@ -3559,6 +3613,29 @@ let menuAt: { name: string; x: number; y: number } | null = null
     editing = null
     caretLine = null
     render()
+  }
+
+  /** A label's colour palette closed by a swatch or Esc: focus goes back to its label, not to the page. */
+  function closePalette(): void {
+    const tag = paletteTag
+    paletteTag = null
+    render()
+    if (tag) detailsView.querySelector<HTMLElement>(`#d-labels [data-action="tag-palette"][data-tag="${CSS.escape(tag)}"]`)?.focus()
+  }
+
+  /** Esc or Cancel on the Clear done question: focus goes back to Clear done. */
+  function cancelClear(): void {
+    confirmingClear = false
+    render()
+    document.querySelector<HTMLElement>('[data-action="clear"]')?.focus()
+  }
+
+  /** Closed by keyboard, focus goes to the field's pencil, not to the page. */
+  function closeEditorByKey(): void {
+    const field = editing
+    closeEditor()
+    // An emptied field has its prompt button in the pencil's place.
+    detailsView.querySelector<HTMLElement>(`#d-${field} .md-edit, #d-${field} .md-empty`)?.focus()
   }
 
   function saveTitle(area: HTMLTextAreaElement): void {
@@ -3666,7 +3743,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
 
   /** Repainting the header drops focus, so it goes back to the trigger. */
   function focusTrigger(name: string): void {
-    const trigger = (of: string): HTMLElement | null => document.querySelector<HTMLElement>(`.menu[data-menu="${CSS.escape(of)}"] > .menu-button`)
+    const trigger = (of: string): HTMLElement | null => shownAll(`.menu[data-menu="${CSS.escape(of)}"] > .menu-button`)[0] ?? null
     // The send and link lists are drawn only while open: closed, the focus goes back to the menu that opened them.
     ;(trigger(name) ?? (name === 'send-session' || name === 'link-session' ? trigger('agent-actions') : null))?.focus()
   }
@@ -3693,7 +3770,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
   function placeMenu(): void {
     if (menuAt && menu?.name !== menuAt.name) menuAt = null
     if (!menu) return
-    const host = document.querySelector<HTMLElement>(`.row-actions[data-menu="${CSS.escape(menu.name)}"]`)
+    // The list view stays drawn, hidden, under the board, with a copy of the same row: the menu is in the drawn one.
+    const host = [...document.querySelectorAll<HTMLElement>(`.row-actions[data-menu="${CSS.escape(menu.name)}"]`)].find((h) => h.querySelector(':scope > .menu-list:not(.is-closing)'))
     const list = host?.querySelector<HTMLElement>(':scope > .menu-list:not(.is-closing)')
     if (!host || !list) return
     if (!menuAt) {
@@ -3770,7 +3848,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
       if (field) {
         field.value = value
         saveProject(field)
-        field.blur()
+        // Picked by keyboard, focus stays in the field: leaving it would drop focus to the page.
+        if (!byKey) field.blur()
       }
     } else if (name === 'scope' && (value === FOLLOW_WORKSPACE ? !ui.follow : ui.follow || value !== ui.scope)) {
       confirmingClear = false
@@ -3879,7 +3958,9 @@ let menuAt: { name: string; x: number; y: number } | null = null
     saveUi({ ...pickScope(view.scope), filter: view.filter, sort: view.sort })
     const say = (): void => {
       const count = visibleTodos(scoped(), listFilter(), query, narrow()).length
-      announce(`${missing ? `${missing} ` : ''}View ${saved.name}, ${count} ${count === 1 ? 'to-do' : 'to-dos'}.`)
+      // Needs you leaves out an agent whose terminal is gone, as the list does.
+      const shown = listFilter() === 'needs' ? visibleTodos(inTab(), 'needs', query, narrow()).length : count
+      announce(`${missing ? `${missing} ` : ''}View ${saved.name}, ${shown} ${shown === 1 ? 'to-do' : 'to-dos'}.`)
     }
     // Following, but the open workspace is not listed yet: the count waits for its scope.
     followSay = ui.follow && (focusKey === undefined || followed?.key !== focusKey) ? say : null
@@ -3963,8 +4044,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
    */
   async function startFromRow(id: string): Promise<void> {
     const todo = findTodo(id)
-    if (!todo || startingId) return
-    startingId = id
+    if (!todo || startingIds.has(id)) return
+    startingIds.add(id)
     render()
     try {
       const [list, folder] = await Promise.all([
@@ -3992,7 +4073,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     } catch (error: unknown) {
       showFailure(error, 'Could not start the agent.')
     } finally {
-      startingId = null
+      startingIds.delete(id)
       render()
     }
   }
@@ -4018,7 +4099,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
     else if (event.key === 'ArrowUp') active = active <= 0 ? last : active - 1
     else if (event.key === 'Home' && !inField) active = 0
     else if (event.key === 'End' && !inField) active = last
-    else if (event.key === 'Enter' && items[active]) {
+    // Space as Enter, as on any button; a text field keeps it for typing.
+    else if ((event.key === 'Enter' || (event.key === ' ' && !inField)) && items[active]) {
       event.preventDefault()
       pickMenu(m.name, items[active].value, true)
       return true
@@ -4046,7 +4128,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
   // Focus leaving a header menu closes it.
   document.addEventListener('focusin', (event) => {
     if (!menu || fieldMenu(menu.name)) return
-    if (event.target instanceof Element && event.target.closest('.menu')) return
+    // Another menu's trigger is outside this one: left open, Enter there would pick this one's item.
+    if (event.target instanceof Element && inMenu(event.target, menu.name)) return
     // A right-click's own focus can land on the row after its menu opened: the row keeps its menu.
     if (menu.name.startsWith('row:') && event.target instanceof Element && event.target.closest<HTMLElement>('#list .row[data-drag-id], #board .card[data-drag-id]')?.dataset.dragId === menu.name.slice('row:'.length)) return
     menu = null
@@ -4216,11 +4299,12 @@ let menuAt: { name: string; x: number; y: number } | null = null
         // The line goes only once the sub-issue is there: a refused one loses nothing.
         run(
           orca.plugin
-            .request('todos.add', { text, parent: id })
+            .request('todos.add', { text, parent: id, literal: true })
             .then(() => {
               const now = findTodo(id)
-              const removed = now && removeChecklistItem(now[field], index)
-              if (removed?.text === text) update(id, { [field]: removed.markdown, [`${field}Base`]: now![field] })
+              // By its text: a line promoted just before it has moved it up.
+              const markdown = now && removeItemWithText(now[field], index, text)
+              if (typeof markdown === 'string') update(id, { [field]: markdown, [`${field}Base`]: now![field] })
             })
             .finally(() => {
               promotions.delete(promoting)
@@ -4315,7 +4399,6 @@ let menuAt: { name: string; x: number; y: number } | null = null
         break
       case 'tag-color': {
         const tag = target.dataset.tag
-        paletteTag = null
         if (tag && isTagColor(value)) {
           colors = { ...colors, [tag]: value }
           retriable(() => orca.plugin.request('tags.setColor', { tag, color: value }), undefined, () => void loadColors()) // refused: show the saved colours again
@@ -4324,7 +4407,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
           colors = Object.fromEntries(Object.entries(colors).filter(([name]) => name !== tag))
           retriable(() => orca.plugin.request('tags.setColor', { tag, color: null }), undefined, () => void loadColors())
         }
-        render()
+        closePalette()
         break
       }
       case 'tag-remove': {
@@ -4355,14 +4438,15 @@ let menuAt: { name: string; x: number; y: number } | null = null
         confirmingDeleteAll = false
         confirmingClear = true
         render()
+        // The question takes focus on Cancel: else it falls to the first to-do and Esc does nothing.
+        document.querySelector<HTMLElement>('[data-action="clear-cancel"]')?.focus()
         break
       case 'clear-cancel':
-        confirmingClear = false
-        render()
+        cancelClear()
         break
       case 'clear-confirm': {
         // Only the ones in view.
-        const ids = scoped().filter((t) => t.status === 'done').map((t) => t.id)
+        const ids = clearable(scoped(), query, narrow()).map((t) => t.id)
         confirmingClear = false
         if (ids.length) holdMany(ids, { delete: true }, event.detail === 0)
         else render()
@@ -4481,8 +4565,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
       case 'session-start': {
         const workspaceId = startWorkspace()
         const fresh = startsWorktree(folderInfo?.worktree)
-        if (!todo || (!workspaceId && !fresh) || startingId) break
-        startingId = todo.id
+        if (!todo || (!workspaceId && !fresh) || startingIds.has(todo.id)) break
+        startingIds.add(todo.id)
         render()
         const box = detailsView.querySelector<HTMLTextAreaElement>('#d-prompt-text')
         const prompt: Record<string, string> = box?.dataset.edited && box.value.trim() ? { prompt: box.value } : {}
@@ -4495,7 +4579,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
           })
         run(
           started.finally(() => {
-            startingId = null
+            startingIds.delete(todo.id)
             render()
           })
         )
@@ -4864,7 +4948,11 @@ let menuAt: { name: string; x: number; y: number } | null = null
         break
       }
       case 'copy-ref':
-        if (current?.ref) void copyText(current.ref).then((ok) => flashCopied('ref', ok))
+        if (current?.ref)
+          void copyText(current.ref).then((ok) => {
+            flashCopied('ref', ok)
+            announce(ok ? 'Address copied.' : 'Could not copy the address.')
+          })
         break
       case 'copy-brief':
         void copyText(agentBrief(cliEnabled ? cliCommand : null)).then((ok) => {
@@ -4879,7 +4967,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
         if (current) {
           void fileFor(current)
             .then((file) => copyText(handoffText(current, file?.path ?? null, todos)))
-            .then((ok) => flashCopied('handoff', ok))
+            .then((ok) => {
+              flashCopied('handoff', ok)
+              announce(ok ? 'Copied for agent.' : 'Could not copy for the agent.')
+            })
         }
         break
     }
@@ -5035,6 +5126,13 @@ let menuAt: { name: string; x: number; y: number } | null = null
     }
     const todo = selected()
     if (!todo) return
+    if (field instanceof HTMLInputElement && field.id === 'd-code-folder') {
+      if (event.key === 'Escape') {
+        field.value = todo.codeFolder ?? ''
+        field.blur()
+      }
+      return
+    }
     if (field instanceof HTMLInputElement && field.id === 'd-wait-for') {
       if (event.key === 'Escape' && !event.isComposing) {
         showStored(field, todo.wait?.for ?? '')
@@ -5119,7 +5217,9 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (field instanceof HTMLTextAreaElement && field.id === 'd-title') {
       if (event.key === 'Enter' && !event.isComposing) {
         event.preventDefault()
+        // Leaving saves; focus comes back, as Enter is not a way out of the field.
         field.blur()
+        field.focus()
       }
       if (event.key === 'Escape' && !event.isComposing) {
         event.stopPropagation()
@@ -5133,7 +5233,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
-        closeEditor()
+        closeEditorByKey()
       } else moveInBar(event, barButton)
       return
     }
@@ -5149,7 +5249,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
         event.preventDefault()
         event.stopPropagation()
         // Only a markdown editor has a view to go back to.
-        if (field.classList.contains('md-editor')) closeEditor()
+        if (field.classList.contains('md-editor')) closeEditorByKey()
         else field.blur()
       } else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         const before = field.value.slice(0, field.selectionStart)
@@ -5472,6 +5572,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     // Esc: an open note goes back when the notes have focus; else open to-do details close.
     if (event.key === 'Escape' && !typing && !(keyPane === 'notes' && notes?.close())) {
       if (picked) leavePicking()
+      else if (confirmingClear) cancelClear()
       else if (confirmingDeleteAll) {
         confirmingDeleteAll = false
         render()
@@ -5487,7 +5588,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
         projectPalette = null
         confirmingProject = null
         render()
-      } else if (page()) leavePage()
+      } else if (paletteTag) closePalette()
+      else if (page()) leavePage()
       else if (selectedId) leaveDetails()
     }
     // A board card stays an article (it holds buttons, so it cannot be role=button): Enter, and Space only on the focused card itself
@@ -5815,6 +5917,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (key === TRIAGE_KEY) void loadTriage().catch(() => undefined)
     if (key === QUEUE_KEY || key === QUEUE_RESUME_KEY) void loadQueue()
     if (key === TEMPLATES_KEY) void loadTemplates()
+    // Restore and the other view change the Default folder too.
+    if (key === DEFAULT_FOLDER_KEY) void loadDefaultFolder()
     if (key === VIEWS_KEY) void loadViews()
     if (key === UI_KEY) void followSettings()
   })

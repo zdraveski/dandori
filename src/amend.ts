@@ -62,7 +62,8 @@ export function amendPatch(todo: Todo, input: unknown): Record<string, unknown> 
     const rest = kept.length ? body : body.slice(body.findIndex((line: string) => line.trim()) >>> 0)
     if (kept.length !== head.length) notes = [...kept, ...rest].join('\n')
   }
-  if (typeof append === 'string') notes = notes.trimEnd() ? `${notes.trimEnd()}\n\n${append}` : append
+  // A note that would open the notes with a head line's words is not the to-do's wait or blocker: it is marked as a note.
+  if (typeof append === 'string') notes = notes.trimEnd() ? `${notes.trimEnd()}\n\n${append}` : [WAIT, BLOCK].some((head) => append.trimStart().startsWith(head)) ? `Note: ${append}` : append
   if (notes !== todo.notes) patch.notes = notes
   if (status) patch.status = status
   return patch

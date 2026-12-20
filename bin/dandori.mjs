@@ -12,7 +12,7 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BLOCK, childrenOf, firstFree, isoTime, nextStep, splitHead, stepOf, waitingWhy, WAIT } from './next.mjs'
+import { BLOCK, childrenOf, firstFree, isLater, isoTime, nextStep, splitHead, stepOf, waitingWhy, WAIT } from './next.mjs'
 
 /** The plugin key: Orca names a development plugin `local.<manifest id>`. */
 export const DEFAULT_PLUGIN = 'local.dandori'
@@ -183,6 +183,15 @@ export function withFileFallback(primary, file, { named = false } = {}) {
 
 class UsageError extends Error {}
 
+/** Printed text without the characters a terminal acts on (to-dos can come from a repo's files); line breaks and tabs stay. */
+const printable = (text) => text.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '')
+
+/** A plugin's answer with every title on one line, so none prints as a second to-do. */
+const oneLineTitles = (answer) =>
+  answer === undefined
+    ? answer
+    : JSON.parse(JSON.stringify(answer), (key, value) => (key === 'title' && typeof value === 'string' ? value.replace(/[\r\n\t\u2028\u2029]+/g, ' ') : value))
+
 const ACTIVE = ['ready', 'doing', 'review']
 const NEEDS = 'Needs you: '
 
@@ -219,8 +228,11 @@ function exactly(args, n, what) {
 }
 
 /** Runs one command; returns the exit code. */
-export async function run(argv, { request, env = {}, out, err }) {
+export async function run(argv, { request: send, env = {}, out: print, err: warn }) {
   const [command, ...args] = argv
+  const request = async (name, data) => oneLineTitles(await send(name, data))
+  const out = (text) => print(printable(text))
+  const err = (text) => warn(printable(text))
 
   const resolve = async (ref) => {
     try {
@@ -402,6 +414,13 @@ export async function run(argv, { request, env = {}, out, err }) {
       }
       case 'add': {
         const [text] = exactly(args, 1, 'add "text !prio #tag +Proj ^PARENT" as one quoted string')
+        // A flag is not a to-do's text.
+        const flag = text.trim()
+        if (flag === '--help' || flag === '-h') {
+          out(USAGE)
+          return 0
+        }
+        if (/^--[\w-]*$/.test(flag)) throw new UsageError(`add has no ${flag} option; pass the to-do's text as one quoted string`)
         // Same ^REF rule as parseQuickAdd (src/model.ts); the plugin parses the rest of the text.
         const sub = /(^|\s)\^[A-Za-z0-9]{1,6}-[1-9]\d*(?=\s|$)/.test(text)
         const added = await request('todos.add', sub ? { text, status: 'backlog' } : { text })
@@ -466,7 +485,9 @@ export async function run(argv, { request, env = {}, out, err }) {
       }
       case 'needs': {
         const [ref, why] = exactly(args, 2, 'needs REF "what the user must do"')
+        if (!why.trim()) throw new UsageError('needs needs text')
         const t = await resolve(ref)
+        if (t.status === 'done') throw new UsageError(`${t.ref} is done; claim ${t.ref} --reopen to work on it again`)
         const line = `${NEEDS}${why}`
         await amend(t.id, { append: line, status: 'review' })
         out(`${t.ref} in review. ${line}`)
@@ -524,7 +545,7 @@ export async function run(argv, { request, env = {}, out, err }) {
         const list = await all()
         for (const p of list) {
           const kids = childrenOf(list, p.id)
-          const current = kids.find((t) => t.status === 'review') ?? kids.find((t) => t.status === 'doing') ?? kids.find((t) => t.status === 'ready')
+          const current = kids.find((t) => t.status === 'review') ?? kids.find((t) => t.status === 'doing') ?? kids.find((t) => t.status === 'ready' && !isLater(t))
           if (!current) continue
           // "of n" counts the "Step n" children; the open ones without a number are named at the end.
           const numbered = kids.filter((t) => stepOf(t) !== Infinity)
@@ -539,9 +560,9 @@ export async function run(argv, { request, env = {}, out, err }) {
           }
           const at = kids.indexOf(current)
           // A waiting step is skipped, as `next` skips it.
-          const open = (t) => (t.status === 'ready' || t.status === 'backlog') && !waitingWhy(t, list).length
+          const open = (t) => (t.status === 'ready' || t.status === 'backlog') && !isLater(t) && !waitingWhy(t, list).length
           const stuck = current.status === 'ready' && waitingWhy(current, list).length > 0
-          const anyOpen = kids.some((t) => (t !== current || stuck) && (t.status === 'ready' || t.status === 'backlog'))
+          const anyOpen = kids.some((t) => (t !== current || stuck) && !isLater(t) && (t.status === 'ready' || t.status === 'backlog'))
           const next = current.status === 'ready' ? nextStep(kids, list).free : kids.slice(at + 1).find(open) ?? kids.find((t) => t !== current && open(t))
           const state = p.status === 'doing' ? 'running' : p.status
           const where = k ? `, step ${k} of ${counted.length}` : ` ${current.ref} (no step number), ${counted.length} steps`
@@ -566,9 +587,17 @@ export async function run(argv, { request, env = {}, out, err }) {
   }
 }
 
-/** The orca CLI to run: $DANDORI_ORCA, else Orca's per-user install on Windows, else `orca` on the PATH. */
+/**
+ * The orca CLI to run: $DANDORI_ORCA, else Orca's per-user install on Windows, else `orca` on the PATH. On Linux bare
+ * `orca` is normally the GNOME screen reader, so there it is $ORCA_CLI_COMMAND, else `orca-ide`.
+ */
 export const orcaBinary = (env, platform = process.platform) =>
-  env.DANDORI_ORCA || (platform === 'win32' ? `${env.LOCALAPPDATA ?? ''}/Programs/orca/resources/bin/orca.exe` : 'orca')
+  env.DANDORI_ORCA ||
+  (platform === 'win32'
+    ? `${env.LOCALAPPDATA ?? ''}/Programs/orca/resources/bin/orca.exe`
+    : platform === 'linux'
+      ? env.ORCA_CLI_COMMAND || 'orca-ide'
+      : 'orca')
 
 /** Runs dandori against the live Orca; ~/.claude/bin/dandori.mjs calls this, so the repo file is the one that runs. */
 export async function main(argv = process.argv.slice(2), env = process.env) {

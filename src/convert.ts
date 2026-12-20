@@ -5,6 +5,10 @@ export type ConvertInput = { repo: string; folder: string; project: string; file
 /** Most failing files listed in one brief. */
 export const CONVERT_LIMIT = 100
 
+/** The files a conversion brief lists: those that fail to read, not the warned ones, each with its line at fault. */
+export const briefFiles = (problems: readonly { file: string; error: string; level?: string; line?: number }[]): ConvertInput['files'] =>
+  problems.flatMap((p) => (p.level === 'error' ? [{ file: p.file, error: p.line ? `line ${p.line}: ${p.error}` : p.error }] : []))
+
 // eslint-disable-next-line no-control-regex
 const clean = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim()
 

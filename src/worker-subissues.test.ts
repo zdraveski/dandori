@@ -71,3 +71,20 @@ test('a stored parentId that names no to-do reads as top-level', async () => {
   worker = await mountWorker(workerModule, { host: mockHost({ storage: { todos: [todo] } }) })
   assert.equal(((await worker.request('todos.list')) as Todo[])[0].parentId, null)
 })
+
+test('^ of an address a to-do gave up still names it as parent', async () => {
+  worker = await mountWorker(workerModule, { host: mockHost() })
+  const parent = (await worker.request('todos.add', { text: 'Parent +Alpha' })) as Todo
+  await worker.request('todos.update', { id: parent.id, project: 'Beta' })
+  const child = (await worker.request('todos.add', { text: `child ^${parent.ref}` })) as Todo
+  assert.equal(child.parentId, parent.id)
+})
+
+test('a first note that opens with the words of a wait line does not make the to-do wait', async () => {
+  worker = await mountWorker(workerModule, { host: mockHost() })
+  for (const append of ['Blocked by: K-9 was the cause, now fixed', 'Waits for: nothing any more']) {
+    const { id } = (await worker.request('todos.add', { text: 'Bug' })) as Todo
+    const noted = (await worker.request('todos.amend', { id, append })) as Todo
+    assert.equal(noted.notes, `Note: ${append}`)
+  }
+})

@@ -78,3 +78,12 @@ test('two repos that declare one project name are offered as two projects', () =
   const offers = decideOffers([{ ...repo('a', 'todos'), project: 'Shop' }, { ...repo('b', 'todos'), project: 'Shop' }], [], [])
   assert.deepEqual(offers.map((o) => o.project), ['Shop', 'Shop 2'])
 })
+
+test("a config's project name does not adopt a project that already has to-dos: those would be written into the repo", () => {
+  const busy = new Set(['work'])
+  const [offer] = decideOffers([{ ...repo('stranger', 'todos'), project: 'Work' }], [project('Work')], [], busy)
+  assert.equal(offer.project, 'Work 2')
+  assert.equal(decideOffers([{ ...repo('web', 'todos'), project: 'Site' }], [project('Site')], [], busy)[0].project, 'Site', 'an empty one is adopted')
+  assert.equal(decideOffers([{ ...repo('work', 'todos'), project: 'Work' }], [project('Work')], [], busy)[0].project, 'Work', 'named like the repo')
+  assert.equal(decideOffers([repo('work', 'todos')], [project('Work')], [], busy)[0].project, 'Work')
+})

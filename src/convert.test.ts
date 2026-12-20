@@ -1,7 +1,23 @@
 import { assert, test } from 'orca/testing'
-import { CONVERT_LIMIT, convertBrief, setupBrief } from './convert'
+import { briefFiles, CONVERT_LIMIT, convertBrief, setupBrief } from './convert'
 import { isListFile, parseList } from './listfile'
 import { parseTodoFile } from './todofile'
+import { readFile } from 'node:fs/promises'
+
+test('briefFiles: only the files that fail, each with its line; Copy brief and Send to agent both use it', async () => {
+  assert.deepEqual(
+    briefFiles([
+      { file: 'broken.md', error: 'bad', level: 'error', line: 3 },
+      { file: 'good.md', error: 'parent X not found', level: 'warning' },
+      { file: 'worse.md', error: 'worse', level: 'error' }
+    ]),
+    [{ file: 'broken.md', error: 'line 3: bad' }, { file: 'worse.md', error: 'worse' }]
+  )
+  const app = await readFile('src/ui/app.ts', 'utf8')
+  assert.match(app.slice(app.indexOf('function copyConvert('), app.indexOf('function loadRepos(')), /files = briefFiles\(/)
+  const worker = await readFile('src/worker.ts', 'utf8')
+  assert.match(worker.slice(worker.indexOf("handle('projects.convert'"), worker.indexOf("handle('projects.setup'")), /briefFiles\(/)
+})
 
 const input = {
   repo: '/work/acme',

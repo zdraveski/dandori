@@ -168,3 +168,17 @@ test('handTitle: empty for a derived title, else the title set by hand; clearing
   assert.equal(handTitle(cleared), '')
   assert.equal(updateNote(cleared, { body: '# Other' }, 5).title, 'Other', 'derived again, follows the body')
 })
+
+test('underscores beside a combining mark stay inside their word', () => {
+  for (const word of ['की_बात', 'ที่_นี่', 'cafe\u0301_x']) assert.equal(titleOf(word), word)
+  assert.equal(titleOf('\u26a0\ufe0f_careful_'), '\u26a0\ufe0fcareful', 'a mark on a symbol makes no word')
+})
+
+test('a title stays quick on long runs of brackets and underscores', () => {
+  const started = Date.now()
+  titleOf('['.repeat(100_000))
+  titleOf(`a${'_'.repeat(100_000)}a`)
+  titleOf(`a${'\u0301'.repeat(100_000)}a`)
+  assert.equal(titleOf('a [[b](c) [d](e)'), 'a [b d', 'links read as before')
+  assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`)
+})

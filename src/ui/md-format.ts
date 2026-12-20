@@ -1,5 +1,21 @@
 // What a formatting button or key does to a note's markdown: one replacement and the selection after it.
 // Pure, so the editor only applies it (and its own Ctrl+Z still works).
+import { removeChecklistItem } from '../model'
+
+/**
+ * `markdown` without the checklist line that holds `text`: the one at `index`, else the first that does, as lines above it may have gone
+ * since its number was read. Null when none holds it.
+ */
+export function removeItemWithText(markdown: string, index: number, text: string): string | null {
+  const at = removeChecklistItem(markdown, index)
+  if (at.text === text) return at.markdown
+  for (let i = 0; ; i++) {
+    const item = removeChecklistItem(markdown, i)
+    // Past the last line nothing changes.
+    if (item.markdown === markdown) return null
+    if (item.text === text) return item.markdown
+  }
+}
 
 export type Format = 'bold' | 'italic' | 'strike' | 'code' | 'heading' | 'bullet' | 'number' | 'check' | 'quote' | 'link'
 

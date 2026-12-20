@@ -1,27 +1,109 @@
 // File storage, Node side: reads, atomic writes and deletes under each repo's .dandori/todos.
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { type DirSample, SCAN_LIMITS, skipDir } from './folders'
 import { ignoreList, IGNORE_FILES } from './todofile'
 
 const missing = (error: unknown): boolean => (error as { code?: string } | null)?.code === 'ENOENT'
+/** ENOTDIR too: a path below a file is not there either. */
+const absent = (error: unknown): boolean => missing(error) || (error as { code?: string } | null)?.code === 'ENOTDIR'
 
-/** Null when the file does not exist. */
-export async function readText(path: string): Promise<string | null> {
+/** Larger than any to-do, list or config file: more is not read. */
+const READ_MAX = 10 * 1024 * 1024
+
+/** The `code` of a file that is there and will not be read: not a regular file, too large, or not UTF-8. */
+export const UNREADABLE = 'EUNREADABLE'
+const unreadable = (why: string): Error => Object.assign(new Error(why), { code: UNREADABLE })
+
+/** The file's bytes, null when it does not exist. A device or pipe (a committed link to one, say) is never opened. */
+async function readBytes(path: string): Promise<Uint8Array | null> {
   try {
-    return await readFile(path, 'utf8')
+    const s = await stat(path)
+    if (!s.isFile()) throw unreadable('not a regular file')
+    if (s.size > READ_MAX) throw unreadable('too large to read (over 10 MB)')
+    return await readFile(path)
   } catch (error) {
     if (missing(error)) return null
     throw error
   }
 }
 
-/** Writes a temp file beside `path`, then renames it over, so readers never see half a file. */
+/**
+ * Null when the file does not exist. Refuses text that is not UTF-8, which writing it back would destroy; a byte order
+ * mark stays.
+ */
+export async function readText(path: string): Promise<string | null> {
+  const bytes = await readBytes(path)
+  if (bytes === null) return null
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  } catch {
+    throw unreadable('not UTF-8 text; save it as UTF-8')
+  }
+}
+
+/** As `readText`, for a file Dandori never writes: bytes that are not UTF-8 read as U+FFFD. */
+export async function readLoose(path: string): Promise<string | null> {
+  const bytes = await readBytes(path)
+  return bytes === null ? null : new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes)
+}
+
+/** The folder part of `path`, either separator; '' when it has none. */
+const parentOf = (path: string): string => path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'), 0))
+
+/**
+ * Whether `path`, following links, stays inside `root`; a path not created yet goes by its nearest existing parent.
+ * False for a link that leads nowhere.
+ */
+export async function insideRoot(root: string, path: string): Promise<boolean> {
+  const base = await realpath(root).catch((error: unknown) => {
+    if (missing(error)) return null
+    throw error
+  })
+  // No checkout to stay inside: nothing is there to read or write through either.
+  if (base === null) return true
+  for (let at = path; at; at = parentOf(at)) {
+    try {
+      const real = await realpath(at)
+      const under = (dir: string): string => `${dir.replace(/\\/g, '/').replace(/\/+$/, '')}/`
+      return under(real).startsWith(under(base))
+    } catch (error) {
+      if (!absent(error)) throw error
+      if (await lstat(at).then(() => true, () => false)) return false
+    }
+  }
+  return false
+}
+
+/** The nearest folder above `path` holding `.git`, else null. */
+async function repoAbove(path: string): Promise<string | null> {
+  for (let at = parentOf(path); at; at = parentOf(at)) {
+    if (await lstat(`${at}/.git`).then(() => true, () => false)) return at
+  }
+  return null
+}
+
+/**
+ * Writes a temp file beside the target, then renames it over, so readers never see half a file. A symlinked `path`
+ * stays a link: its target is written, unless that is outside the link's repository. The target keeps its mode.
+ */
 export async function writeAtomic(path: string, text: string): Promise<void> {
-  await mkdir(path.slice(0, path.lastIndexOf('/')), { recursive: true })
-  const temp = `${path}.${Math.random().toString(36).slice(2, 8)}.tmp`
+  await mkdir(parentOf(path), { recursive: true })
+  const found = await lstat(path).catch((error: unknown) => {
+    if (missing(error)) return null
+    throw error
+  })
+  let target = path
+  if (found?.isSymbolicLink()) {
+    target = await realpath(path)
+    const repo = await repoAbove(path)
+    if (repo !== null && !(await insideRoot(repo, target))) throw new Error('it links to a file outside the repository')
+  }
+  // Short, so a file whose own name is near the limit can still be written.
+  const temp = `${target.slice(0, parentOf(target).length + 1)}.${Math.random().toString(36).slice(2, 8)}.tmp`
   await writeFile(temp, text)
   try {
-    await rename(temp, path)
+    if (found) await chmod(temp, (await stat(target)).mode & 0o777)
+    await rename(temp, target)
   } catch (error) {
     await rm(temp, { force: true })
     throw error
@@ -30,14 +112,14 @@ export async function writeAtomic(path: string, text: string): Promise<void> {
 
 /** Creates `path` holding `text` unless it exists; never overwrites. */
 export async function ensureFile(path: string, text: string): Promise<void> {
-  if ((await readText(path)) === null) await writeAtomic(path, text)
+  if ((await readLoose(path)) === null) await writeAtomic(path, text)
 }
 
 /** Saves `text` at `path`, or at `-2`, `-3`, … beside it when a file there holds other text; returns where it is. */
 export async function saveBeside(path: string, text: string): Promise<string> {
   for (let n = 1; ; n++) {
     const candidate = n === 1 ? path : path.replace(/\.md$/, `-${n}.md`)
-    const held = await readText(candidate)
+    const held = await readLoose(candidate)
     if (held === null) await writeAtomic(candidate, text)
     if (held === null || held === text) return candidate
   }
@@ -108,7 +190,7 @@ export async function scanTree(root: string, limits: typeof SCAN_LIMITS = SCAN_L
       if (!rel || md.length === 0) continue
       const ignoreFiles = IGNORE_FILES.filter((file) => seen.some((item) => item.name === file))
       if (ignoreFiles.length > 0) {
-        const ignored = ignoreList((await Promise.all(ignoreFiles.map((file) => readText(`${base}/${rel}/${file}`)))).join('\n'))
+        const ignored = ignoreList((await Promise.all(ignoreFiles.map((file) => readLoose(`${base}/${rel}/${file}`)))).join('\n'))
         md.splice(0, md.length, ...md.filter((n) => !ignored(n)))
         if (md.length === 0) continue
       }
@@ -121,7 +203,7 @@ export async function scanTree(root: string, limits: typeof SCAN_LIMITS = SCAN_L
         const file = `${base}/${rel}/${name}`
         if (((await stat(file).catch(() => null))?.size ?? Infinity) > limits.maxBytes) continue
         reads++
-        const text = await readText(file)
+        const text = await readLoose(file).catch(() => null)
         if (text !== null) samples.push({ name, text })
       }
       dirs.push({ path: rel, md, samples })

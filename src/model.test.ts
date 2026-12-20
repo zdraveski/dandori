@@ -2,6 +2,7 @@ import { assert, test } from 'orca/testing'
 import {
   addTodo,
   agentPrompt,
+  cleanTag,
   asPaste,
   applyAgentEvent,
   checklist,
@@ -767,4 +768,28 @@ test('sorting keeps the manual order for ties and leaves it unchanged without a 
   assert.equal(by('newest'), 'dcba')
   assert.equal(by('oldest'), 'abcd')
   assert.equal(visibleTodos(list, 'all', '').map((t) => t.id).join(''), 'abcd')
+})
+
+test('a tag keeps its combining marks, typed in quick add or edited', () => {
+  for (const tag of ['हिन्दी', 'ที่', 'cafe\u0301', 'i\u0307stanbul']) {
+    assert.equal(cleanTag(tag), tag)
+    const added = parseQuickAdd(`x #${tag} +${tag}`)
+    assert.deepEqual([added.title, added.tags, added.project], ['x', [tag], tag])
+  }
+})
+
+test('search ignores case, accents and how an accent is encoded, as notes search does', () => {
+  const titles = ['Cafe\u0301 menu', 'Café menu', 'İstanbul trip']
+  const all = titles.map((title, order) => todo({ id: String(order), title, order, tags: order ? [] : ['cafe\u0301'] }))
+  const found = (query: string): string[] => visibleTodos(all, 'all', query).map((t) => t.id)
+  for (const query of ['café', 'cafe\u0301', 'cafe', 'CAFÉ']) assert.deepEqual(found(query), ['0', '1'], query)
+  assert.deepEqual(found('istanbul'), ['2'])
+  assert.deepEqual(found('#café'), ['0'])
+})
+
+test('the prompt an agent is started with holds no control characters from a to-do', () => {
+  const t = todo({ ref: 'WEB-1', title: 'a\u001b]52;c;x\u0007', description: 'b\u001b[201~\tc', notes: 'd\u009b' })
+  const prompt = agentPrompt(t, '/src/web', 'footer')
+  assert.ok(!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(prompt))
+  assert.ok(prompt.includes('b[201~\tc'), 'tabs and text stay')
 })

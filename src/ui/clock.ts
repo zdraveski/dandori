@@ -3,6 +3,13 @@
 /** One tick a minute, on the minute. */
 export const CLOCK_MS = 60_000
 
+/** A part of the page that may show a due chip or a wait countdown. */
+type Region = { closest(selector: string): unknown; querySelector(selector: string): unknown }
+
+/** Whether a shown one of `regions` has a time that moves with the clock. */
+export const showsTime = (...regions: (Region | null)[]): boolean =>
+  regions.some((r) => r !== null && r.closest('[hidden]') === null && r.querySelector('[data-until], [data-due]') !== null)
+
 export type ClockTimers = {
   setTimeout: (fn: () => void, ms: number) => unknown
   setInterval: (fn: () => void, ms: number) => unknown

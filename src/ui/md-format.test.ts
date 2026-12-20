@@ -1,6 +1,20 @@
+import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
-import { formatEdit, formatKey, type Format } from './md-format'
+import { formatEdit, formatKey, removeItemWithText, type Format } from './md-format'
 import { renderMarkdown } from './markdown'
+
+test('removeItemWithText: the line is found by its text when lines above it have gone', () => {
+  assert.equal(removeItemWithText('- [ ] alpha\n- [ ] beta', 1, 'beta'), '- [ ] alpha')
+  assert.equal(removeItemWithText('- [ ] beta', 1, 'beta'), '', 'alpha’s line is gone already')
+  assert.equal(removeItemWithText('- [ ] gamma\n- [ ] beta', 0, 'beta'), '- [ ] gamma')
+  assert.equal(removeItemWithText('- [ ] gamma', 0, 'beta'), null)
+})
+
+test('app: a line made a sub-issue is removed by its text', async () => {
+  const app = await readFile('src/ui/app.ts', 'utf8')
+  const promote = app.slice(app.indexOf("case 'promote-item':"), app.indexOf("case 'agents-fold':"))
+  assert.match(promote, /removeItemWithText\(now\[field\], index, text\)/)
+})
 
 /** `|` marks the selection (one for a caret), before and after. */
 function run(marked: string, format: Format): string {

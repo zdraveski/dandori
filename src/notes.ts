@@ -53,6 +53,26 @@ export const noteBytes = (text: string): number => encoder.encode(JSON.stringify
 /** Whether a note's text is within `NOTE_BYTES`. */
 export const fitsNote = (text: string): boolean => noteBytes(text) <= NOTE_BYTES
 
+/** A short mark of a text (its length and a 53-bit hash), so a save can name the texts it was typed from without sending them. */
+export function textMark(text: string): string {
+  let a = 0xdeadbeef
+  let b = 0x41c6ce57
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i)
+    a = Math.imul(a ^ unit, 2654435761)
+    b = Math.imul(b ^ unit, 1597334677)
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909)
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909)
+  return `${text.length}:${(4294967296 * (2097151 & b) + (a >>> 0)).toString(36)}`
+}
+
+/**
+ * The underscores that mark emphasis, not those inside a word (`snake_case`, also after a vowel sign or an accent, which
+ * are marks). Each run is looked at from its start only, so a long one stays quick.
+ */
+export const EMPHASIS_UNDERSCORES = /_(?<![\p{L}\p{N}_]\p{M}*_)_*|(?<!_)_+(?![\p{L}\p{N}_])/gu
+
 const isHigh = (unit: string | undefined): boolean => unit !== undefined && unit >= '\ud800' && unit <= '\udbff'
 const isLow = (unit: string | undefined): boolean => unit !== undefined && unit >= '\udc00' && unit <= '\udfff'
 
@@ -104,14 +124,15 @@ function titleLine(body: string): string {
     .replace(/^>\s*/, '')
     .replace(/^[-*+]\s+(\[[ xX]\]\s+)?/, '')
     .replace(/^\d+[.)]\s+/, '')
-    .replace(/\[([^\]]+)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
+    // No `[` in the label, so each `[` scans at most to the next one: many `[` without `]` stay quick.
+    .replace(/\[([^\][]+)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
 }
 
 /** The first heading, else the first non-empty line, without its markdown marks. */
 export function titleOf(body: string): string {
   const plain = titleLine(body)
     .replace(/[*`~]+/g, '')
-    .replace(/(^|[^\p{L}\p{N}_])_+|_+(?=[^\p{L}\p{N}_]|$)/gu, '$1') // emphasis underscores only; `snake_case` keeps its own
+    .replace(EMPHASIS_UNDERSCORES, '') // emphasis underscores only; `snake_case` keeps its own
     .trim()
   return cut(plain || 'Untitled', TITLE_MAX)
 }

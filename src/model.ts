@@ -1,4 +1,5 @@
 // Pure to-do rules, shared by the worker and the UI.
+import { foldText } from './fold'
 import { cleanCodeFolder, folderLine, storedCodeFolder } from './codefolder'
 import { dueInput, isDate, localDay } from './due'
 import { isRepeat, nextDue, nextId, repeatInput } from './repeat'
@@ -117,7 +118,7 @@ export const narrowed = (n: Narrow): { priority: PriorityFilter; due: DueFilter;
 
 /** `tag` as quick add and a list file read one: letters, digits, `_` and `-`, not all digits; else ''. */
 export const cleanTag = (tag: string): string => {
-  const clean = tag.split(/[^\p{L}\p{N}_-]+/u).filter(Boolean).join('-').toLowerCase()
+  const clean = tag.split(/[^\p{L}\p{M}\p{N}_-]+/u).filter(Boolean).join('-').toLowerCase()
   return /^\d+$/.test(clean) ? '' : clean
 }
 
@@ -305,13 +306,13 @@ export function parseQuickAdd(
       if (!links.includes(link) && links.length < LINKS_MAX) links.push(link)
       continue
     }
-    const tag = /^#([\p{L}\p{N}_-]+)$/u.exec(word)?.[1]
+    const tag = /^#([\p{L}\p{M}\p{N}_-]+)$/u.exec(word)?.[1]
     if (tag && !/^\d+$/.test(tag)) {
       const lower = tag.toLowerCase()
       if (!tags.includes(lower)) tags.push(lower)
       continue
     }
-    const named = /^\+([\p{L}\p{N}_.-]+)$/u.exec(word)?.[1]
+    const named = /^\+([\p{L}\p{M}\p{N}_.-]+)$/u.exec(word)?.[1]
     if (named && named.length <= PROJECT_MAX && !/^\d+$/.test(named)) {
       project = named
       continue
@@ -372,9 +373,13 @@ export function addTodo(
   id: string,
   project: string | null = null,
   status: Status = 'ready',
-  parent: Todo | null = null
+  parent: Todo | null = null,
+  literal = false
 ): Todo | null {
-  const quick = parseQuickAdd(text, now)
+  // `literal`: the text is the title as written (a checklist line turned into a sub-issue), and no word of it is read.
+  const quick = literal
+    ? { title: text.trim().split(/\s+/).join(' '), priority: null, tags: [], links: [], project: null, parent: null, due: undefined, repeat: undefined }
+    : parseQuickAdd(text, now)
   if (!quick.title) return null
   const name = quick.project ?? parent?.project ?? project
   return {
@@ -885,7 +890,9 @@ const todoLine = (todo: Todo): string => `Dandori to-do ${todo.ref || todo.id}: 
 /** What a new agent is told: with `folder`, first to work there; then the address and title, description, notes and links; last the report `footer` (reports.ts), when given. */
 /** `typed`: your own words in place of the to-do's lines. */
 export function agentPrompt(todo: Todo, folder?: string | null, footer?: string | null, typed?: string): string {
-  return [folder ? folderLine(folder) : '', ...(typed === undefined ? [todoLine(todo), ...promptDetails(todo)] : [typed]), footer ?? ''].filter(Boolean).join('\n\n')
+  // A to-do can come from a repo's file: none of its control characters reach the agent's terminal.
+  const lines = typed === undefined ? [todoLine(todo), ...promptDetails(todo)].map(noControls) : [typed]
+  return [folder ? folderLine(folder) : '', ...lines, footer ?? ''].filter(Boolean).join('\n\n')
 }
 
 /** What an agent asked to split a to-do is told: not to do it, the to-do as Start gives it, then `footer` (reports.ts splitFooter). */
@@ -949,7 +956,7 @@ const PRIORITY_LABEL: Record<Priority, string> = { high: 'High', med: 'Medium', 
 // terminal.sendText types text as-is (a newline would submit early): one bracketed paste with CR line breaks and no control bytes, as Orca pastes its own prompts.
 /** `text` as a single paste for an agent's prompt. */
 /** `text` without the control characters a terminal would act on; line breaks and tabs stay. */
-export const noControls = (text: string): string => text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '')
+export const noControls = (text: string): string => text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '')
 
 export const asPaste = (text: string): string =>
   `\x1b[200~${text.replace(/\r\n?|\n/g, '\r').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '')}\x1b[201~`
@@ -988,25 +995,29 @@ export function matchesStatus(todo: Todo, filter: Filter): boolean {
   return todo.status === filter
 }
 
-/** One lower-case search word: `#label`, `!priority`, `+project` and `@agent` (a name's start) read that field alone; any other word, the text. */
+/** Whether a label of `t` holds `part`, as search compares them: `part` is folded (fold.ts). */
+export const hasTag = (t: Pick<Todo, 'tags'>, part: string): boolean => t.tags.some((tag) => foldText(tag).includes(part))
+
+/** One folded search word: `#label`, `!priority`, `+project` and `@agent` (a name's start) read that field alone; any other word, the text. */
 function matchesTerm(t: Todo, term: string): boolean {
   // A number after # is an issue number in a title or link.
-  if (/^#\D/.test(term)) return t.tags.some((tag) => tag.includes(term.slice(1)))
+  if (/^#\D/.test(term)) return hasTag(t, term.slice(1))
   if (term === '!high' || term === '!med' || term === '!low') return t.priority === term.slice(1)
-  if (term.startsWith('+')) return !!t.project?.toLowerCase().startsWith(term.slice(1))
+  if (term.startsWith('+')) return !!t.project && foldText(t.project).startsWith(term.slice(1))
   // `@claude`: a to-do with a session of that agent (a name's start), or one an agent reported done.
   if (/^@\S/.test(term)) {
     const who = term.slice(1)
-    return t.sessions.some((s) => !!s.agent?.toLowerCase().startsWith(who)) || !!t.doneBy?.toLowerCase().startsWith(who)
+    return t.sessions.some((s) => !!s.agent && foldText(s.agent).startsWith(who)) || foldText(t.doneBy ?? '').startsWith(who)
   }
+  const holds = (text: string): boolean => foldText(text).includes(term)
   return (
-    t.ref.toLowerCase().includes(term) ||
-    t.title.toLowerCase().includes(term) ||
-    t.tags.some((tag) => tag.includes(term)) ||
-    t.description.toLowerCase().includes(term) ||
-    t.notes.toLowerCase().includes(term) ||
-    t.links.some((url) => url.toLowerCase().includes(term)) ||
-    t.sessions.some((s) => s.workspace.toLowerCase().includes(term) || !!s.agent?.toLowerCase().includes(term))
+    holds(t.ref) ||
+    holds(t.title) ||
+    hasTag(t, term) ||
+    holds(t.description) ||
+    holds(t.notes) ||
+    t.links.some(holds) ||
+    t.sessions.some((s) => holds(s.workspace) || (!!s.agent && holds(s.agent)))
   )
 }
 
@@ -1018,7 +1029,7 @@ export function visibleTodos(
 ): Todo[] {
   const { priority, due, sort = 'manual' } = narrowed(narrow)
   const now = Date.now()
-  const terms = query.toLowerCase().split(/\s+/).filter((w) => w && w !== '#' && w !== '+' && w !== '@')
+  const terms = foldText(query).split(/\s+/).filter((w) => w && w !== '#' && w !== '+' && w !== '@')
   return todos
     .filter((t) => {
       if (!matchesStatus(t, filter) || !matchesPriority(t, priority) || !matchesDue(t, due, now)) return false
@@ -1176,6 +1187,9 @@ export function canonicalProject(todos: readonly Todo[], name: string): string {
 
 export const PROJECT_MAX = 60
 
+/** The first `max` characters of `text`, one fewer where the cut would leave half an emoji. */
+export const cutText = (text: string, max: number): string => (text.length > max ? text.slice(0, max).replace(/[\ud800-\udbff]$/, '') : text)
+
 /** The project a to-do made in a workspace of `repo` gets: the Dandori project linked to it, else the repo's name. */
 export function agentProject(
   repo: string | null,
@@ -1185,7 +1199,7 @@ export function agentProject(
   if (!repo) return null
   const scope = followScope({ project: repo }, projects, todos)
   if (scope.startsWith('project:')) return scope.slice('project:'.length)
-  return canonicalProject(todos, repo.replace(/\s+/g, ' ').trim().slice(0, PROJECT_MAX).trim()) || null
+  return canonicalProject(todos, cutText(repo.replace(/\s+/g, ' ').trim(), PROJECT_MAX).trim()) || null
 }
 
 /** Whether the focus picker's `scope` shows an agent of a workspace of `repo`, which is on no to-do yet. */
@@ -1279,7 +1293,7 @@ export function withoutGoneAgents(todos: readonly Todo[], live: LiveTerminals): 
 
 export const STATUS_TEXT_MAX = 64
 export const STATUS_TOOLTIP_MAX = 256
-const clipTo = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
+const clipTo = (text: string, max: number): string => (text.length > max ? `${cutText(text, max - 1)}…` : text)
 
 /** The status bar item: what needs you first, then waiting, in progress and open; `warning` while anything needs you. */
 export function statusBarText(todos: readonly Todo[], now: number = Date.now()): { text: string; tooltip: string; tone: 'neutral' | 'warning' } {
@@ -1313,7 +1327,8 @@ export function statusBarText(todos: readonly Todo[], now: number = Date.now()):
 export const CHECK_LINE = /^(\s*[-*+]\s+)\[( |x|X)\](?=\s|$)/
 
 /** A code fence opens on this line (group 1: indent; group 2: the backtick run; group 3: language) and closes on `closesFence`; the markdown renderer and `fencedLines` share both. As in CommonMark, the info string after the opener has no backtick, and a closing fence has no info string. */
-export const FENCE_OPEN = /^([ \t]*)(`{3,})[ \t]*([\w+#.-]*)[^`]*$/
+// Each lookahead stops a part from handing characters on to the next one: without them a long line that fails backtracks quadratically.
+export const FENCE_OPEN = /^([ \t]*)(`{3,})[ \t]*(?![ \t])([\w+#.-]*)(?![\w+#.-])[^`]*$/
 /** A closing fence candidate (group 1: the backtick run). */
 export const FENCE_CLOSE = /^\s*(`{3,})\s*$/
 
@@ -1550,7 +1565,7 @@ function parseTodoRecords(value: unknown[]): Todo[] {
             })
           : [],
         sessions: parseSessions(r.sessions),
-        project: typeof r.project === 'string' && r.project.trim() ? r.project.trim().slice(0, PROJECT_MAX) : null,
+        project: typeof r.project === 'string' && r.project.trim() ? cutText(r.project.trim(), PROJECT_MAX) : null,
         parentId: typeof r.parentId === 'string' && r.parentId ? r.parentId : null,
         order: typeof r.order === 'number' && Number.isFinite(r.order) ? r.order : index,
         createdAt,

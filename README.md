@@ -144,7 +144,7 @@ All off until you set them up:
 
 - **Check command**: a command per project, such as `npm test`, must pass before an agent's report ticks a to-do.
 - **Hold unfinished checklists**: a report on a to-do with open checklist items goes to review instead of Done.
-- **Review by another agent**: a different agent reviews each to-do an agent finishes. This starts an agent without you.
+- **Review by another agent**: a different agent reviews a to-do an agent finishes with a `done` report (not `dandori done`), at most two in ten minutes. This starts an agent without you.
 - **Resume after a usage limit**: the queue starts again by itself. This starts agents without you.
 
 More: [Settings →](docs/guide.md#settings) · [Agents and the CLI →](docs/guide.md#cli)

@@ -24,7 +24,7 @@ export type QueueDeps = {
   agents: (workspaceId: string) => Promise<RunAgent[] | null>
   /** Whether the to-do's `done` waits on its project's check. */
   checking: (todoId: string) => boolean
-  /** A delete of it waits out its Undo: it is not started. */
+  /** A delete of it waits out its Undo: it is not started. Nor is it while your own Start of it is under way. */
   held: (todoId: string) => boolean
   notify: (body: string) => Promise<void>
   log: (line: string) => void
@@ -65,10 +65,27 @@ export function createQueue(deps: QueueDeps) {
   const tell = (body: string): void => {
     void deps.notify(body).catch((error: unknown) => deps.log(`Could not show a notification (${said(error)})`))
   }
+  /**
+   * A restart leaves it paused; agents still at work keep their slots. Applied by the first read that works, so a queue
+   * stored as on starts nothing even when the read at the worker's start failed.
+   */
+  const restarted = (stored: Queue): Queue => {
+    const active = stored.active.filter((a) => a.terminalId !== null)
+    // Cut off while its agent was starting: it may exist by now, so no second one is started.
+    for (const a of stored.active) if (a.terminalId === null) tell('A to-do was starting when Orca restarted: check for its worktree, then add it to the queue again')
+    return { ...stored, active, ...(stored.on ? { on: false, why: 'Dandori or Orca restarted' } : {}) }
+  }
   /** In the write queue, on the state as it is then. Writes nothing: `change` does. */
   const locked = <T>(fn: () => Promise<T> | T): Promise<T> =>
     deps.serial(async () => {
-      await (loaded ??= deps.read().then((value) => void (queue = parseQueue(value))))
+      await (loaded ??= deps.read().then(
+        (value) => void (queue = restarted(parseQueue(value))),
+        (error: unknown) => {
+          // Not remembered: the next call reads again.
+          loaded = null
+          throw error
+        }
+      ))
       return fn()
     })
   /** Every change goes through the write queue, on the state as it is then. */
@@ -164,55 +181,80 @@ export function createQueue(deps: QueueDeps) {
     })
   }
 
+  /** Takes the next one to start into `active`, or null. */
+  const pick = async () => {
+    if (!queue.on || stopped || queue.active.length >= queue.limit) return null
+    const why = await deps.refusal()
+    if (why) {
+      pause(why)
+      return null
+    }
+    const todos = await deps.load()
+    for (;;) {
+      const item = queue.items.find((i) => !deps.held(i.id))
+      if (!item) return null
+      if (queue.started >= QUEUE_STARTS_MAX) {
+        pause(`${QUEUE_STARTS_MAX} agents started; press Start to go on`)
+        return null
+      }
+      queue = { ...queue, items: queue.items.filter((i) => i !== item) }
+      const todo = todos.find((t) => t.id === item.id)
+      if (!todo || isDone(todo)) continue
+      if (isWaiting(todo)) {
+        tell(`${nameOf(todo)} is waiting and left the queue`)
+        continue
+      }
+      queue = { ...queue, started: queue.started + 1, active: [...queue.active, { ...item, workspaceId: '', terminalId: null, since: Date.now(), worked: false, quiet: null }] }
+      return { item, todo }
+    }
+  }
+
   /** Starts the next one, while there is room. */
   const startNext = async (): Promise<void> => {
     for (;;) {
-      const next = await change(async () => {
-        if (!queue.on || stopped || queue.active.length >= queue.limit) return null
-        const why = await deps.refusal()
-        if (why) {
-          pause(why)
-          return null
-        }
-        const todos = await deps.load()
-        for (;;) {
-          const item = queue.items.find((i) => !deps.held(i.id))
-          if (!item) return null
-          if (queue.started >= QUEUE_STARTS_MAX) {
-            pause(`${QUEUE_STARTS_MAX} agents started; press Start to go on`)
-            return null
+      const next = await locked(async () => {
+        const picked = await pick()
+        try {
+          await persist()
+        } catch (error) {
+          // Not stored, so not launched: it goes back, else it would hold its slot as starting for ever.
+          if (picked) {
+            free(picked.item.id)
+            queue = { ...queue, items: [picked.item, ...queue.items], started: queue.started - 1 }
           }
-          queue = { ...queue, items: queue.items.filter((i) => i !== item) }
-          const todo = todos.find((t) => t.id === item.id)
-          if (!todo || isDone(todo)) continue
-          if (isWaiting(todo)) {
-            tell(`${nameOf(todo)} is waiting and left the queue`)
-            continue
-          }
-          queue = { ...queue, started: queue.started + 1, active: [...queue.active, { ...item, workspaceId: '', terminalId: null, since: Date.now(), worked: false, quiet: null }] }
-          return { item, todo }
+          throw error
         }
+        return picked
       })
       if (!next) return
+      // Only the launch is caught: a write that fails after it must not read as "no agent started".
+      let agent: Awaited<ReturnType<QueueDeps['launch']>>
       try {
-        const agent = await deps.launch(next.todo, next.item.agent, next.item.base)
-        await change(() => {
-          const at = queue.active.find((a) => a.id === next.item.id)
-          if (!at) return
-          // With no terminal there is nothing to watch.
-          if (!agent.terminalId) return free(at.id)
-          Object.assign(at, agent, { since: Date.now() })
-        })
+        agent = await deps.launch(next.todo, next.item.agent, next.item.base)
       } catch (error) {
-        await change(() => {
+        await change(async () => {
           // Taken out of the queue while its agent was starting: it stays out.
           const kept = queue.active.some((a) => a.id === next.item.id)
           free(next.item.id)
+          // Deleted while it started: nothing to try again, and the others go on. Its worktree may be there all the same.
+          // It never started, so it is not counted.
+          queue = { ...queue, started: queue.started - 1 }
+          if (!(await deps.load()).some((t) => t.id === next.item.id)) return tell(`${nameOf(next.todo)} was deleted while its agent was starting: check for its worktree`)
           // Back at the front: Start tries it again.
-          queue = { ...queue, items: kept ? [next.item, ...queue.items] : queue.items, started: queue.started - 1 }
+          queue = { ...queue, items: kept ? [next.item, ...queue.items] : queue.items }
+          // Your Start of it got in first: it waits there, and the queue goes on.
+          if (deps.held(next.item.id)) return
           pause(`no agent started on ${nameOf(next.todo)}: ${said(error)}`)
         })
+        continue
       }
+      await change(() => {
+        const at = queue.active.find((a) => a.id === next.item.id)
+        if (!at) return
+        // With no terminal there is nothing to watch.
+        if (!agent.terminalId) return free(at.id)
+        Object.assign(at, agent, { since: Date.now() })
+      })
     }
   }
 
@@ -247,6 +289,15 @@ export function createQueue(deps: QueueDeps) {
         if (queue.items.some((i) => i.id === id) || queue.active.some((a) => a.id === id)) return queue
         if (queue.items.length >= QUEUE_ITEMS_MAX) throw invalid(`the queue holds at most ${QUEUE_ITEMS_MAX} to-dos`)
         return (queue = { ...queue, items: [...queue.items, { id, agent }] })
+      }),
+    /** `id`'s session was resumed, its terminal `from` now `to`: the slot follows it. */
+    resumed: (id: string, from: string, to: string): Promise<void> =>
+      locked(async () => {
+        const at = queue.active.find((a) => a.id === id && a.terminalId === from)
+        if (!at) return
+        // As a new start: the resumed agent gets the same time to get going.
+        Object.assign(at, { terminalId: to, since: Date.now(), worked: false, quiet: null })
+        await persist()
       }),
     /** Out of the queue, waiting or at work; an agent already started is not stopped. */
     remove: (id: string): Promise<Queue> =>
@@ -333,10 +384,15 @@ export function createQueue(deps: QueueDeps) {
       await change(async () => {
         // A resume planned before is not kept: nothing starts unasked after a restart.
         if ((await deps.readResume()) != null) await deps.writeResume(null)
-        const active = queue.active.filter((a) => a.terminalId !== null)
-        // Cut off while its agent was starting: it may exist by now, so no second one is started.
-        for (const a of queue.active) if (a.terminalId === null) tell('A to-do was starting when Orca restarted: check for its worktree, then add it to the queue again')
-        queue = { ...queue, active, ...(queue.on ? { on: false, why: 'Dandori or Orca restarted' } : {}) }
+        // Cut off after its blocker's tick was stored, before this heard of it: you are told, and nothing starts.
+        const todos = queue.after.length ? await deps.load() : []
+        for (const item of queue.after) {
+          const todo = todos.find((t) => t.id === item.id)
+          const blocker = todos.find((t) => t.id === item.by)
+          if (!todo || isDone(todo) || isWaiting(todo) || !blocker || !isDone(blocker)) continue
+          queue = { ...queue, after: queue.after.filter((i) => i.id !== item.id) }
+          tell(`${nameOf(todo)} no longer waits and can be started`)
+        }
       })
       arm()
     },

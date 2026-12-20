@@ -5,7 +5,7 @@
 // The footer, the report line, the safe read (move the inbox aside, read that, a leftover is read first) and
 // the mixed UTF-8 / UTF-16LE decoding follow csavur/simple-todo (MIT): src/worker/chores.ts (reportFooter,
 // readReports, applyReports) and src/worker/encoding.ts (decodeText). Pure: the panel reads REPORTS_SETTING; the file side is inbox.ts.
-import { ANSWERED_LINE, CHECK_LINE, checklist, DONE_BY_MAX, edgeOrder, isDone, NEEDS_YOU_LINE, TEXT_MAX, updateTodo, type Todo, fencedLines, toggleChecklistItem } from './model'
+import { ANSWERED_LINE, CHECK_LINE, checklist, cutText, DONE_BY_MAX, edgeOrder, isDone, NEEDS_YOU_LINE, TEXT_MAX, updateTodo, type Todo, fencedLines, toggleChecklistItem } from './model'
 import { BAD_BOX } from './listfile'
 import { findByRef } from './refs'
 import { doneGate } from './done-gate'
@@ -26,7 +26,7 @@ export const REPORTS_INSTANCE_KEY = 'reports.instance'
 export const REPORTS_TODOS_KEY = 'reports.todos'
 /** The most to-do ids each list of handed to-dos keeps; the oldest go first. */
 export const REPORTS_TODOS_MAX = 500
-/** A report's text is cut to this many characters. */
+/** A report's text is cut to this many characters. A `tick`'s is cut to TEXT_MAX: it has to match a whole checklist item. */
 export const REPORT_TEXT_MAX = 300
 /** `step` reports add no more once a to-do has this many sub-issues. */
 export const STEPS_MAX = 20
@@ -125,7 +125,18 @@ export type Report = { kind: 'done' | 'stuck' | 'step' | 'note' | 'desc' | 'item
  */
 const REPORT_LINE = /^\s*(?:[-*+]\s+)?(['"]?)(done|stuck|step|note|desc|item|tick|suggest|todo|summary)\s+([^\s:'"]+):?(?:\s+(.*?))?(?:\1)?\s*$/i
 /** Control characters (C0, DEL, C1) and the invisible ones that hide or reorder text: zero-width, bidi marks and overrides, byte-order mark. */
-const UNSAFE = /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g
+const UNSAFE = /[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu
+/** The same for a report's text, which keeps the joiners (U+200C, U+200D): emoji and Persian words are spelled with them. */
+const UNSAFE_TEXT = new RegExp(UNSAFE.source.replace('\\u200b-\\u200f', '\\u200b\\u200e\\u200f'), 'gu')
+
+/** `text` without quotes around the whole of it; two quoted parts (`'a' and 'b'`) keep theirs. */
+function unquoted(text: string): string {
+  const quote = text[0]
+  if (text.length < 2 || (quote !== "'" && quote !== '"') || !text.endsWith(quote)) return text
+  const inner = text.slice(1, -1)
+  // A quote inside that closes, then one that opens: the outer two belong to those, not to each other.
+  return new RegExp(`${quote}(?![\\p{L}\\p{N}]).*(?<![\\p{L}\\p{N}])${quote}`, 'u').test(inner) ? text : inner
+}
 
 /** The report lines in `text`, in order; every other line is ignored. */
 export function parseReports(text: string): Report[] {
@@ -135,12 +146,9 @@ export function parseReports(text: string): Report[] {
     if (!match) continue
     const ref = match[3].replace(UNSAFE, '')
     if (!ref) continue
-    const said = (match[4] ?? '')
-      .replace(/^(['"])((?:(?!\1).)*)\1$/, '$2')
-      .replace(UNSAFE, '')
-      .trim()
-      .slice(0, REPORT_TEXT_MAX)
-    reports.push({ kind: match[2].toLowerCase() as Report['kind'], ref, text: said })
+    const kind = match[2].toLowerCase() as Report['kind']
+    const said = cutText(unquoted(match[4] ?? '').replace(UNSAFE_TEXT, '').trim(), kind === 'tick' ? TEXT_MAX : REPORT_TEXT_MAX)
+    reports.push({ kind, ref, text: said })
   }
   return reports
 }

@@ -1,12 +1,13 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { LEGACY_CONFIG_FILE, LEGACY_DIR, LEGACY_IGNORE_FILE, LEGACY_TODO_DIR } from './legacy'
+import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import type { JsonValue } from 'orca'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import type { FolderSuggestion } from './folders'
 import type { Todo } from './model'
 import type { ProjectInfo } from './projects'
-import type { FolderStatuses, RefreshSummary } from './todofile'
+import { textHash, type FolderStatuses, type RefreshSummary } from './todofile'
 import * as workerModule from './worker'
 import { importTaskKey } from './worker'
 
@@ -810,4 +811,275 @@ test('a config that cannot be read is named among the folder’s problems, and r
   await assert.rejects(worker.request('projects.connect', { name: 'web' }), invalid)
   const connected = (await worker.request('projects.connect', { name: 'web', folder: '.dandori/todos' })) as Connected
   assert.deepEqual(connected.project.sync?.problems.map((p) => [p.file, p.error]), [['.dandori/config.json', 'cannot be read']])
+})
+
+/** Runs `before` ahead of each `storage.set` of `host`, which fails when it throws; `after` once it is stored. */
+function onStore(host: ReturnType<typeof mockHost>, before: (key: string, value: unknown) => void, after: (key: string) => void = () => undefined): void {
+  const bridge = (host as unknown as { worker: { call: (method: string, params: { key: string; value?: unknown }) => Promise<unknown> } }).worker
+  const call = bridge.call.bind(bridge)
+  bridge.call = async (method, params) => {
+    if (method === 'storage.set') before(params.key, params.value)
+    const result = await call(method, params)
+    if (method === 'storage.set') after(params.key)
+    return result
+  }
+}
+
+/** The repo `web` with its to-do folder, `files` in it, and a connected project `Web` on `host`. */
+async function webWith(files: Record<string, string>, host: ReturnType<typeof mockHost>): Promise<string> {
+  const folder = `${dir}/web/.dandori/todos`
+  await mkdir(folder, { recursive: true })
+  for (const [name, text] of Object.entries(files)) await writeFile(`${folder}/${name}`, text)
+  worker = await mountWorker(workerModule, { host })
+  await worker.request('projects.add', { name: 'Web' })
+  await worker.request('projects.connect', { name: 'Web' })
+  return folder
+}
+
+test('one file that cannot be read is listed as a problem, and the others are read', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  await mkdir(`${dir}/web/.dandori/todos/AAA.md`, { recursive: true })
+  await webWith({ 'fix.md': FIX_LOGIN }, mockHost({ results: { 'workspace.list': listing('web') } }))
+  assert.equal((await todos()).length, 1)
+  assert.match(JSON.stringify(statusOf(worker!).web.problems), /AAA\.md[^}]*cannot be read/)
+})
+
+for (const stored of ['todos', 'files']) {
+  test(`a worker killed just after it first stored ${stored} of hand-written files makes no second to-dos`, async () => {
+    dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+    const files = { 'one.md': '---\ntitle: One\n---\n', 'two.md': '---\ntitle: Two\n---\n' }
+    const host = mockHost({ results: { 'workspace.list': listing('web') } })
+    let killed: Record<string, JsonValue> | undefined
+    onStore(host, () => undefined, (key) => {
+      const value = host.data().storage[key]
+      if (key === stored && value && Object.keys(value).length) killed ??= structuredClone(host.data().storage) as Record<string, JsonValue>
+    })
+    const folder = await webWith(files, host)
+    await worker!.deactivate()
+    // As a kill would leave them: the files untouched.
+    await rm(folder, { recursive: true, force: true })
+    await mkdir(folder, { recursive: true })
+    for (const [name, text] of Object.entries(files)) await writeFile(`${folder}/${name}`, text)
+    worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') }, storage: killed! }) })
+    const read = (await worker.request('todos.refresh', { project: 'Web' })) as RefreshSummary
+    await pastDebounce()
+    assert.deepEqual((await todos()).map((t) => t.title).sort(), ['One', 'Two'])
+    assert.deepEqual((await readdir(folder)).sort(), ['one.md', 'two.md'])
+    assert.equal(read.kept, undefined, 'nothing is said to have been deleted')
+  })
+}
+
+test('a rename cut off part way is finished at the next start, and no file is lost', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const host = mockHost({ results: { 'workspace.list': listing('web') } })
+  let dead = false
+  let cut = false
+  let killed: Record<string, JsonValue> | undefined
+  onStore(host, (key) => {
+    if (cut && key === 'todos') {
+      killed = structuredClone(host.data().storage) as Record<string, JsonValue>
+      dead = true
+    }
+    if (dead) throw new Error('killed')
+  })
+  const folder = await webWith({ 'fix.md': FIX_LOGIN }, host)
+  await pastDebounce()
+  cut = true
+  await assert.rejects(worker!.request('projects.update', { name: 'Web', rename: 'Site' }))
+  await worker!.deactivate()
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') }, storage: killed! }) })
+  await worker.request('todos.refresh', { project: 'Site' })
+  await pastDebounce()
+  assert.deepEqual((await todos()).map((t) => [t.title, t.project]), [['Fix login', 'Site']])
+  assert.deepEqual(await readdir(folder), ['fix.md'])
+  assert.deepEqual((worker.host.data().storage.projects as { name: string }[]).map((p) => p.name), ['Site'])
+})
+
+test('a done line todo.sh archives to done.txt is not offered again', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  await mkdir(`${dir}/web`, { recursive: true })
+  await writeFile(`${dir}/web/todo.txt`, 'Buy ink\nCall bank\n')
+  await webWith({}, mockHost({ results: { 'workspace.list': listing('web') } }))
+  await worker!.request('projects.importTodoTxt', { name: 'Web', file: 'todo.txt' })
+  await writeFile(`${dir}/web/todo.txt`, 'Call bank\n')
+  await writeFile(`${dir}/web/done.txt`, 'x 2026-12-12 Buy ink\n')
+  await worker!.request('todos.refresh', { project: 'Web' })
+  assert.equal(statusOf(worker!).web.imports, undefined)
+  await writeFile(`${dir}/web/done.txt`, 'x 2026-12-12 Buy ink\nx 2026-12-12 Old thing\n')
+  await worker!.request('todos.refresh', { project: 'Web' })
+  assert.deepEqual(statusOf(worker!).web.imports, [{ file: 'done.txt', tasks: 1 }])
+})
+
+test('an import cut off between a file and its record does not import that task twice', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  await mkdir(`${dir}/web`, { recursive: true })
+  await writeFile(`${dir}/web/todo.txt`, 'Fix login\nAdd search\n')
+  const host = mockHost({ results: { 'workspace.list': listing('web') } })
+  let cut = false
+  onStore(host, (key) => {
+    if (cut && key.startsWith('folders.imported') && existsSync(`${dir}/web/.dandori/todos/add-search.md`)) throw new Error('killed')
+  })
+  const folder = await webWith({}, host)
+  cut = true
+  await assert.rejects(worker!.request('projects.importTodoTxt', { name: 'Web', file: 'todo.txt' }))
+  cut = false
+  await worker!.request('todos.refresh', { project: 'Web' })
+  assert.equal(statusOf(worker!).web.imports, undefined)
+  assert.deepEqual((await readdir(folder)).sort(), ['add-search.md', 'fix-login.md'])
+})
+
+test('a long record of imported todo.txt tasks is stored in parts, so an import past one value works', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  await mkdir(`${dir}/web`, { recursive: true })
+  await writeFile(`${dir}/web/todo.txt`, Array.from({ length: 20 }, (_, i) => `New task ${i}\n`).join(''))
+  const seeded: Record<string, string> = {}
+  for (let i = 0, size = 2; size < 261_900; i++) {
+    const key = importTaskKey(`${dir}/web/todo.txt`, `Old task ${i}`, 1)
+    seeded[key] = '1'
+    size += JSON.stringify(key).length + 5
+  }
+  const host = mockHost({ results: { 'workspace.list': listing('web') }, storage: { 'folders.imported': seeded } })
+  // What Orca refuses: a stored value over 256 KiB.
+  onStore(host, (key, value) => {
+    if (JSON.stringify(value).length > 262_144) throw new Error(`${key} is too large to store`)
+  })
+  const folder = await webWith({}, host)
+  await worker!.request('projects.importTodoTxt', { name: 'Web', file: 'todo.txt' })
+  assert.equal((await readdir(folder)).length, 20)
+})
+
+test('unknown keys of a file and words of a list line survive a move to a project with no folder and back', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const folder = `${dir}/web/todos`
+  await mkdir(folder, { recursive: true })
+  await writeFile(`${folder}/x.md`, '---\ntitle: Alpha\nassignee: sam\nmilestone: v2\n---\n')
+  await writeFile(`${folder}/todo-list.md`, '---\ndandori: list\n---\n\n## Ready\n\n- [ ] Beta mood:calm\n')
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
+  await worker.request('projects.add', { name: 'Web' })
+  await worker.request('projects.add', { name: 'plain' })
+  await worker.request('projects.connect', { name: 'Web', folder: 'todos' })
+  const ids = (await todos()).map((t) => t.id)
+  assert.equal(ids.length, 2)
+  for (const id of ids) await worker.request('todos.update', { id, project: 'plain' })
+  await settledText(`${folder}/todo-list.md`, /## Ready\n(?![^]*Beta)/)
+  await pastDebounce()
+  assert.ok(!(await readdir(folder)).includes('x.md'), 'the file of a moved to-do is removed')
+  for (const id of ids) await worker.request('todos.update', { id, project: 'Web' })
+  await pastDebounce()
+  await worker.request('todos.refresh')
+  const texts = (await Promise.all((await readdir(folder)).map((name) => readFile(`${folder}/${name}`, 'utf8')))).join('\n')
+  assert.match(texts, /assignee:\s*sam/)
+  assert.match(texts, /milestone:\s*v2/)
+  assert.match(texts, /mood:\s*calm/)
+})
+
+test('connecting a folder leaves a list file that is not UTF-8 byte for byte and reports it', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const folder = `${dir}/web/agent/todos`
+  await mkdir(folder, { recursive: true })
+  // Windows-1252: the é is one byte.
+  const bytes = new Uint8Array([...'---\ndandori: list\n---\n- [ ] Caf'].map((c) => c.charCodeAt(0)).concat(0xe9, 10))
+  await writeFile(`${folder}/todo-list.md`, bytes)
+  await writeFile(`${folder}/ok.md`, '---\ntitle: Fine\n---\n')
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
+  await worker.request('projects.add', { name: 'Web' })
+  const { read } = (await worker.request('projects.connect', { name: 'Web', folder: 'agent/todos' })) as Connected
+  await pastDebounce()
+  assert.deepEqual([...(await readFile(`${folder}/todo-list.md`))], [...bytes])
+  assert.deepEqual((await todos()).map((t) => t.title), ['Fine'])
+  assert.match(read.errors[0].error, /not UTF-8/)
+  assert.deepEqual(statusOf(worker).web.problems.map((p) => [p.file, p.level]), [['todo-list.md', 'error']])
+})
+
+test('a to-do folder that links outside its repository is not connected, read, written or deleted from', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  await mkdir(`${dir}/web/.git`, { recursive: true })
+  await mkdir(`${dir}/outside`, { recursive: true })
+  await writeFile(`${dir}/outside/diary.md`, '---\ntitle: Diary\n---\n')
+  await symlink(`${dir}/outside`, `${dir}/web/agent`, 'junction')
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
+  await worker.request('projects.add', { name: 'Web' })
+  await assert.rejects(worker.request('projects.connect', { name: 'Web', folder: 'agent' }), /outside/)
+  assert.deepEqual(await todos(), [])
+
+  // Swapped for a link once connected.
+  await mkdir(`${dir}/web/todos`, { recursive: true })
+  await worker.request('projects.connect', { name: 'Web', folder: 'todos' })
+  await rm(`${dir}/web/todos`, { recursive: true, force: true })
+  await symlink(`${dir}/outside`, `${dir}/web/todos`, 'junction')
+  await worker.request('todos.refresh')
+  await worker.request('todos.add', { text: 'Mine +web' })
+  await pastDebounce()
+  assert.deepEqual((await todos()).map((t) => t.title), ['Mine'])
+  assert.deepEqual(await readdir(`${dir}/outside`), ['diary.md'])
+  assert.match(statusOf(worker).web.problems[0].error, /outside/)
+})
+
+test('a done task imported before 1.2.0, keyed with its pri:X, is not imported again', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  await mkdir(`${dir}/web/.dandori/todos`, { recursive: true })
+  const path = `${dir}/web/TODO.txt`
+  await writeFile(path, 'x 2026-01-05 2026-01-01 Pay the rent pri:A\nWater plants\n')
+  // As 1.1.0 recorded it: the key hashed the text with `pri:A` in it.
+  const old = `${path}#${textHash('Pay the rent pri:A')}#1`
+  worker = await mountWorker(workerModule, { host: mockHost({ storage: { 'folders.imported': { [old]: '1', [path]: 'stale' } }, results: { 'workspace.list': listing('web') } }) })
+  await worker.request('projects.add', { name: 'Web' })
+  await worker.request('projects.connect', { name: 'Web' })
+  assert.deepEqual(statusOf(worker).web.imports, [{ file: 'TODO.txt', tasks: 1 }])
+  await worker.request('projects.importTodoTxt', { name: 'Web', file: 'TODO.txt' })
+  assert.deepEqual((await todos()).map((t) => t.title), ['Water plants'])
+})
+
+test('a rename that fails is taken back, and no later start replays it', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const host = mockHost({ results: { 'workspace.list': listing('web') } })
+  let full = false
+  onStore(host, (key) => {
+    if (full && key === 'projects') throw new Error('storage is full')
+  })
+  await webWith({ 'fix.md': FIX_LOGIN }, host)
+  await pastDebounce()
+  full = true
+  await assert.rejects(worker!.request('projects.update', { name: 'Web', rename: 'Site' }))
+  full = false
+  const stored = worker!.host.data().storage
+  assert.equal(stored['projects.renaming'] ?? null, null)
+  assert.ok(Object.values(stored.files as Record<string, { project: string }>).every((r) => r.project === 'web'), 'the file records keep the old name')
+  await worker!.request('projects.update', { name: 'Web', color: 'red' })
+  await worker!.deactivate()
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') }, storage: structuredClone(worker!.host.data().storage) as Record<string, JsonValue> }) })
+  await worker.request('todos.refresh')
+  assert.deepEqual((worker.host.data().storage.projects as { name: string; color: string }[]).map((p) => [p.name, p.color]), [['Web', 'red']])
+})
+
+test('a done line with pri:A that an import before 1.2.0 recorded is not offered again from done.txt', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  await mkdir(`${dir}/web`, { recursive: true })
+  await writeFile(`${dir}/web/todo.txt`, 'Call bank\n')
+  await writeFile(`${dir}/web/done.txt`, 'x 2026-12-12 Buy ink pri:A\n')
+  const seeded = { [importTaskKey(`${dir}/web/todo.txt`, 'Buy ink pri:A', 1)]: '1', [importTaskKey(`${dir}/web/todo.txt`, 'Call bank', 1)]: '1' }
+  await webWith({}, mockHost({ results: { 'workspace.list': listing('web') }, storage: { 'folders.imported': seeded } }))
+  await worker!.request('todos.refresh', { project: 'Web' })
+  assert.equal(statusOf(worker!).web.imports, undefined)
+})
+
+test('a rename whose read of the addresses fails leaves no note of itself', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const host = mockHost({ results: { 'workspace.list': listing('web') } })
+  let noted = false
+  onStore(host, (name, value) => {
+    if (name === 'projects.renaming' && value) noted = true
+  })
+  type Call = (method: string, params: { key: string }) => Promise<unknown>
+  const bridge = (host as unknown as { worker: { call: Call } }).worker
+  const call: Call = bridge.call.bind(bridge)
+  bridge.call = async (method, asked) => {
+    if (noted && method === 'storage.get' && asked['key'] === 'refs') throw new Error('storage cannot be read')
+    return call(method, asked)
+  }
+  await webWith({ 'fix.md': FIX_LOGIN }, host)
+  await pastDebounce()
+  await assert.rejects(worker!.request('projects.update', { name: 'Web', rename: 'Site' }))
+  noted = false
+  assert.equal(worker!.host.data().storage['projects.renaming'] ?? null, null)
 })

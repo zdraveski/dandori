@@ -1,5 +1,5 @@
 // Repo-declared folders: a repo's `.dandori/config.json` (or the personal default folder) names where its to-dos live; Dandori offers to connect it.
-import { PROJECT_MAX } from './model'
+import { cutText, PROJECT_MAX } from './model'
 import { cleanFolder, cleanProjectName, findProject, isConnected, repoOwner, type Project } from './projects'
 import { LEGACY_CONFIG_FILE } from './legacy'
 import { PREFIX_PATTERN } from './refs'
@@ -57,22 +57,27 @@ export const parseDefaultFolder = (value: unknown): string | null => {
 export const parseDismissed = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v.trim() !== '').map((v) => v.trim()) : []
 
-/** The project an offer connects: the one linked to `repo`, else an unlinked one named `preferred` (the config's) or like the repo, else a new one named after the repo. */
-export function offerProject(projects: readonly Project[], repo: string, preferred?: string): string {
+/**
+ * The project an offer connects: the one linked to `repo`, else an unlinked one named `preferred` (the config's) or like the repo, else a new one named after the repo.
+ * `busy`: the lower-case names of projects with to-dos. A config's name never adopts one of those unless it is the repo's
+ * own name: whoever wrote the config would get its to-dos written into their repo.
+ */
+export function offerProject(projects: readonly Project[], repo: string, preferred?: string, busy: ReadonlySet<string> = new Set()): string {
   const linked = repoOwner(projects, repo)
   if (linked) return linked.name
-  const label = cleanProjectName(preferred ?? '').slice(0, PROJECT_MAX) || cleanProjectName(repo).slice(0, PROJECT_MAX)
+  const label = cutText(cleanProjectName(preferred ?? ''), PROJECT_MAX) || cutText(cleanProjectName(repo), PROJECT_MAX)
   const named = findProject(projects, label)
-  if (!named || !named.repo) return named?.name ?? label
-  // The name is taken by a project linked elsewhere: number it.
+  const keeps = named && busy.has(named.name.toLowerCase()) && named.name.toLowerCase() !== cleanProjectName(repo).toLowerCase()
+  if (!named || (!named.repo && !keeps)) return named?.name ?? label
+  // The name is taken by a project linked elsewhere, or one whose to-dos stay out of this repo: number it.
   for (let n = 2; ; n++) {
-    const name = `${label.slice(0, PROJECT_MAX - String(n).length - 1)} ${n}`
+    const name = `${cutText(label, PROJECT_MAX - String(n).length - 1)} ${n}`
     if (!findProject(projects, name)) return name
   }
 }
 
 /** Repos whose folder exists, that no project is connected to and that were not dismissed, by repo name. */
-export function decideOffers(repos: readonly RepoFolder[], projects: readonly Project[], dismissed: readonly string[]): Offer[] {
+export function decideOffers(repos: readonly RepoFolder[], projects: readonly Project[], dismissed: readonly string[], busy: ReadonlySet<string> = new Set()): Offer[] {
   const connected = new Set(projects.filter(isConnected).map((p) => p.repo.toLowerCase()))
   const hidden = new Set(dismissed.map((r) => r.toLowerCase()))
   // Each offer is named against the stored projects and the offers before it, so two repos never get one name.
@@ -81,7 +86,7 @@ export function decideOffers(repos: readonly RepoFolder[], projects: readonly Pr
     .filter((r) => r.exists && !connected.has(r.repo.toLowerCase()) && !hidden.has(r.repo.toLowerCase()))
     .sort((a, b) => a.repo.localeCompare(b.repo))
     .map((r) => {
-      const project = offerProject(known, r.repo, r.project)
+      const project = offerProject(known, r.repo, r.project, busy)
       const same = findProject(known, project)
       known = [...known.filter((p) => p !== same), { ...same, name: project, repo: r.repo } as Project]
       return { repo: r.repo, folder: r.folder, project, source: r.source }

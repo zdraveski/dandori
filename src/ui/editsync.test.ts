@@ -1,6 +1,24 @@
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
-import { syncEditor, typedEdit } from './editsync'
+import { holdRefused, openEdit, syncEditor, typedEdit, type EditState } from './editsync'
+
+test('a text the save refused is what the next editor of that field opens with, until one is saved', () => {
+  const held = new Map<string, EditState>()
+  holdRefused(held, 'a:description', { typed: 'x'.repeat(20_800), base: 'old' })
+  assert.deepEqual(openEdit(held, 'a:description', 'old'), { typed: 'x'.repeat(20_800), base: 'old' })
+  assert.deepEqual(openEdit(held, 'b:description', 'b’s own'), { typed: 'b’s own', base: 'b’s own' })
+  holdRefused(held, 'a:description', null)
+  assert.deepEqual(openEdit(held, 'a:description', 'old'), { typed: 'old', base: 'old' })
+})
+
+test('app: an over-long description is not counted as saved, and its text opens again', async () => {
+  const app = await readFile('src/ui/app.ts', 'utf8')
+  const save = app.slice(app.indexOf('function saveEditor('), app.indexOf('function closeEditor('))
+  assert.ok(save.indexOf('parsePatch(') > 0 && save.indexOf('parsePatch(') < save.indexOf('editBase = typed'), 'checked before the text counts as saved')
+  assert.match(save, /holdRefused\(refusedEdits, key, \{ typed, base: editBase \}\)/)
+  const field = app.slice(app.indexOf('function renderField('), app.indexOf('function autosize('))
+  assert.match(field, /openEdit\(refusedEdits, `\$\{todo\.id\}:\$\{field\}`, todo\[field\]\)/)
+})
 
 test('an editor opened and left alone sends nothing, even when the stored text changed meanwhile', () => {
   const opened = { typed: '', base: '' }

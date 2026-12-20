@@ -1,7 +1,10 @@
 // Notes rows: the plain-text snippet of a note, the search over its title and text, and the highlights. Pure: no DOM, the
 // pane (notes.ts) wires the search box. User text and the query are escaped before any <mark> is added.
-import { titleOf, type Note } from '../notes'
+import { foldChar, foldText } from '../fold'
+import { EMPHASIS_UNDERSCORES, titleOf, type Note } from '../notes'
 import { esc } from './html'
+
+export { foldText }
 
 /** What a snippet shows, in characters as a reader sees them (an emoji is one). Two lines of the narrow pane. */
 export const SNIPPET_MAX = 140
@@ -21,46 +24,6 @@ export const SNIPPET_WINDOW = 20_000
 const RANGES_MAX = 100
 
 type Folded = { text: string; /** Where each folded unit starts and ends in the original text. */ from: number[]; to: number[] }
-
-/** One character as the search sees it: lower case, accents (and any combining mark) gone. ASCII takes a short way. */
-function foldChar(ch: string): string {
-  if (ch.length === 1 && ch < '\x80') return ch.toLowerCase()
-  return ch.normalize('NFD').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
-}
-
-const NON_ASCII = /[^\x00-\x7f]+/gu
-/** Short runs of other characters (an accented letter, a few ideographs) come back often: their folding is kept, to a limit. */
-const RUN_SHORT = 8
-const RUNS_KEPT = 5000
-const foldedRuns = new Map<string, string>()
-
-/** A run of characters outside ASCII, folded as a whole, which is the same as one by one except around a Greek capital sigma (its lower case depends on its neighbours): a run with one goes character by character. */
-function foldRun(run: string): string {
-  const kept = run.length <= RUN_SHORT ? foldedRuns.get(run) : undefined
-  if (kept !== undefined) return kept
-  let folded = ''
-  if (run.includes('Σ')) for (const ch of run) folded += foldChar(ch)
-  else folded = run.normalize('NFD').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
-  if (run.length <= RUN_SHORT) {
-    if (foldedRuns.size >= RUNS_KEPT) foldedRuns.clear()
-    foldedRuns.set(run, folded)
-  }
-  return folded
-}
-
-/**
- * The text the search compares, without the map back to the original: what folding it one character at a time gives. ASCII
- * is lowered in one go and the runs of other characters are folded whole (see `foldRun`).
- */
-export function foldText(text: string): string {
-  let out = ''
-  let at = 0
-  for (const run of text.matchAll(NON_ASCII)) {
-    out += text.slice(at, run.index).toLowerCase() + foldRun(run[0])
-    at = run.index + run[0].length
-  }
-  return out + text.slice(at).toLowerCase()
-}
 
 /** The folded text, and for each folded unit the range of the original character it came from. */
 function fold(text: string): Folded {
@@ -181,10 +144,11 @@ function plainLine(line: string): string {
     .replace(/^\s*#{1,6}\s+/, '')
     .replace(/^\s*[-*+]\s+(?:\[[ xX]\]\s+)?/, '')
     .replace(/^\s*\d+[.)]\s+/, '')
-    .replace(/!\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
+    // Neither label runs past the next opener, so many openers without a close stay quick.
+    .replace(/!\[((?:[^\]!]|!(?!\[))*)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
+    .replace(/\[([^\][]+)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
     .replace(/[`*~]+/g, '')
-    .replace(/(^|[^\p{L}\p{N}_])_+|_+(?=[^\p{L}\p{N}_]|$)/gu, '$1')
+    .replace(EMPHASIS_UNDERSCORES, '')
     .replace(/\|/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()

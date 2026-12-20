@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import type { BulkChange, Todo } from '../model'
-import { bulkItems, bulkPatchOf, bulkText, leftText, pickBarHtml, rangeOf } from './bulk'
+import { bulkItems, bulkPatchOf, bulkText, clearable, leftText, pickBarHtml, rangeOf, sendInParts } from './bulk'
 import { letterKey } from './keys'
 import { pendingDelete, UNDO_MS } from './pending-delete'
 import { listHtml } from './view'
@@ -12,6 +12,49 @@ const todo = (id: string, more: Partial<Todo> = {}): Todo =>
 
 const list = (todos: Todo[], picked: ReadonlySet<string> | null): string =>
   listHtml(todos, 'active', '', 'any', {}, true, new Map(), {}, false, todos, null, Date.now(), null, new Map(), picked)
+
+test('sendInParts: thousands of ids go in messages under Orca’s 65,536 bytes, and the answers add up', async () => {
+  const ids = Array.from({ length: 5000 }, (_, i) => `mbz1k2x${i % 10}-${String(i).padStart(6, '0')}`)
+  const seen = Object.fromEntries(ids.map((id) => [id, [1_800_000_000_000, 1_800_000_000_001]]))
+  const sent: { ids: string[]; seen: Record<string, unknown>; delete: boolean }[] = []
+  const answer = await sendInParts({ ids, seen, delete: true }, async (part) => {
+    sent.push(part)
+    return { changed: part.ids.length - 1, missing: [part.ids[0]] }
+  })
+  assert.ok(sent.length > 1)
+  for (const part of sent) {
+    assert.ok(JSON.stringify(part).length < 60_000, `${JSON.stringify(part).length} bytes`)
+    assert.deepEqual(Object.keys(part.seen), part.ids)
+    assert.equal(part.delete, true)
+  }
+  // The last part first: a new status puts each at the top of its column, so they end up in the order given.
+  assert.deepEqual([...sent].reverse().flatMap((p) => p.ids), ids)
+  const { changed, missing, skipped } = answer as { changed: number; missing: string[]; skipped: string[] }
+  assert.deepEqual([changed, missing.length, skipped], [5000 - sent.length, sent.length, []])
+})
+
+test('sendInParts: a short list is one message, sent and answered as it is', async () => {
+  const request = { ids: ['a', 'b'] }
+  const sent: unknown[] = []
+  assert.equal(await sendInParts(request, async (part) => (sent.push(part), null)), null)
+  assert.ok(sent.length === 1 && sent[0] === request)
+})
+
+test('clearable: Clear done takes only the done to-dos the search and priority filter show', () => {
+  const todos = [todo('a', { status: 'done', title: 'alpha', priority: 'high' }), todo('b', { status: 'done', title: 'beta' }), todo('c', { title: 'alpha' })]
+  assert.deepEqual(clearable(todos, '', 'any').map((t) => t.id), ['a', 'b'])
+  assert.deepEqual(clearable(todos, 'alpha', 'any').map((t) => t.id), ['a'])
+  assert.deepEqual(clearable(todos, '', { priority: 'high', due: 'any' }).map((t) => t.id), ['a'])
+})
+
+test('app: bulk sends and the runner messages go in parts; Clear done counts and deletes what is shown', async () => {
+  const app = await readFile('src/ui/app.ts', 'utf8')
+  const bridge = app.slice(app.indexOf('const PARTED'), app.indexOf('const SWIPE_IDLE_MS'))
+  for (const type of ['todos.bulk', 'runs.deleting', 'runs.kept', 'runs.ticking', 'runs.unticked']) assert.ok(bridge.includes(`'${type}'`), type)
+  assert.match(bridge, /PARTED\.has\(type\) \? sendInParts\(args\[1\][^\n]*\(part\) => send\(type, part\)\) : send\(\.\.\.args\)/)
+  assert.match(app, /footHtml\(\{ done: clearable\(inScope, query, narrow\(\)\)\.length/)
+  assert.match(app.slice(app.indexOf("case 'clear-confirm':"), app.indexOf("case 'delete-none':")), /clearable\(scoped\(\), query, narrow\(\)\)/)
+})
 
 test('select rows: each is one named checkbox with no other control, ticked when picked', () => {
   const todos = [todo('a', { title: 'Fix <login>', priority: 'high', project: 'Web', tags: ['ui'] }), todo('b')]

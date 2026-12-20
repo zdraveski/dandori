@@ -20,6 +20,8 @@ import {
   pickFolder,
   planWrites,
   renameSynced,
+  retire,
+  type Synced,
   resolveFolders,
   serializeTodo,
   shouldWrite,
@@ -472,7 +474,7 @@ test('lenient reading: a title from the heading or the file name, and aliases ot
   assert.equal(aliased.doneAt, Date.parse('2026-12-02T10:00:00Z'))
   assert.equal(aliased.extra, undefined, 'aliases read are not kept as unknown')
   assert.equal((parseTodoFile('---\ntitle: x\ndate: 2026-12-01T10:00:00Z\ndone_at: 2026-12-03\nstatus: done\n---\n') as FileTodo).createdAt, T0)
-  assert.equal((parseTodoFile('---\ntitle: x\ndone_at: 2026-12-03\nstatus: done\n---\n') as FileTodo).doneAt, Date.parse('2026-12-03'))
+  assert.equal((parseTodoFile('---\ntitle: x\ndone_at: 2026-12-03\nstatus: done\n---\n') as FileTodo).doneAt, Date.parse('2026-12-03T00:00:00'))
   assert.deepEqual((parseTodoFile('---\ntitle: x\nlabels: a, B, c\n---\n') as FileTodo).tags, ['a', 'b', 'c'])
   assert.deepEqual((parseTodoFile('---\ntitle: x\ntags:\n  - one\n  - two\n---\n') as FileTodo).tags, ['one', 'two'])
 })
@@ -652,7 +654,7 @@ test('list items: the list wins where it changed, notes and dates included, and 
   assert.equal(doneRead.todos[0].doneAt, done.doneAt, 'the same day keeps the exact time')
   assert.deepEqual(planWrites(doneRead.todos, folders, doneRead.synced, new Set()).write, [])
   const redated = mergeFiles(doneRead.todos, [{ ...at, text: doneText.replace('2026-12-01', '2026-11-30') }], [dir], doneRead.synced, T0 + 40, () => 'new')
-  assert.equal(redated.todos[0].doneAt, Date.parse('2026-11-30'))
+  assert.equal(redated.todos[0].doneAt, Date.parse('2026-11-30T00:00:00'))
   assert.equal(redated.todos[0].notes, 'from Dandori')
   const edited = planWrites([{ ...again.todos[0], title: 'Dandori title' }], folders, again.synced, new Set()).write
   assert.deepEqual(edited.map((w) => [w.path, w.text]), [[at.path, '']])
@@ -1466,4 +1468,202 @@ test('an emptied file does not wipe its to-do, and git conflict markers are refu
   assert.equal(merged.todos[0].title, 'Keep me')
   assert.match(merged.summary.errors[0].error, /the file is empty/)
   assert.match(parseTodoFile('---\ntitle: x\n<<<<<<< HEAD\nstatus: done\n=======\nstatus: ready\n>>>>>>> b\n---\n') as string, /conflict markers/)
+})
+
+test('a # comment inside a code block is not the title and stays in the file', () => {
+  for (const mark of ['```', '~~~']) {
+    const body = `Run this:\n\n${mark}bash\n# install deps\nnpm i\n${mark}`
+    const read = parseTodoFile(body, 'setup-box.md') as FileTodo
+    assert.deepEqual([read.title, read.description], ['Setup box', body])
+  }
+  const headed = parseTodoFile('````\n```\n# no\n````\n\n# Yes\n', 'a.md') as FileTodo
+  assert.deepEqual([headed.title, headed.description], ['Yes', '````\n```\n# no\n````'])
+})
+
+test('lines under a known key that are not read into its value are kept as comments', () => {
+  const text = '---\ntitle: x\n- and test it\nstatus: ready\n  estimate: 3d\n  # remember to ask Bob\nlabels:\n  - a\n---\n'
+  const read = parseTodoFile(text) as FileTodo
+  assert.deepEqual([read.title, read.status, read.tags], ['x', 'ready', ['a']])
+  assert.equal(read.extra, '# was - and test it\n# was estimate: 3d\n# remember to ask Bob')
+  const again = parseTodoFile(serializeTodo(read)) as FileTodo
+  assert.equal(again.extra, read.extra)
+  assert.equal(serializeTodo(again), serializeTodo(read))
+})
+
+test('a comment after a link in a list is not part of the link', () => {
+  const read = parseTodoFile('---\ntitle: x\nlinks:\n  - https://example.com/spec # the spec\n  - see PR #12\nurl: https://a.com/b # see\n---\n') as FileTodo
+  assert.deepEqual(read.links, ['https://example.com/spec', 'https://a.com/b'])
+  assert.match(read.extra!, /see PR #12/)
+})
+
+test('a link written as an object keeps its URL', () => {
+  const read = parseTodoFile('---\ntitle: x\nlinks:\n  - title: Spec\n    url: https://a.com/one\n  - url: https://a.com/two\n    title: Other\n---\n') as FileTodo
+  assert.deepEqual(read.links, ['https://a.com/one', 'https://a.com/two'])
+  const again = parseTodoFile(serializeTodo(read)) as FileTodo
+  assert.deepEqual([again.links, again.extra], [read.links, read.extra])
+  assert.match(read.extra!, /title: Spec/)
+  assert.match(read.extra!, /title: Other/)
+})
+
+test('a list whose closing bracket is missing keeps its last character', () => {
+  const read = parseTodoFile('---\ntitle: x\nlabels: [alpha, bug\nlinks: [https://a.com/abc\n---\n') as FileTodo
+  assert.deepEqual([read.tags, read.links], [['alpha', 'bug'], ['https://a.com/abc']])
+})
+
+test('a status named like an object property is refused', () => {
+  for (const word of ['constructor', '__proto__']) {
+    assert.match(String(parseTodoFile(`---\ntitle: x\nstatus: ${word}\n---\n`)), /status must be/)
+  }
+})
+
+test('quoted ~, none and null are text in waiting_for and done_by; unquoted they are nothing', () => {
+  for (const word of ['~', 'none', 'null', 'None']) {
+    const read = parseTodoFile(serializeTodo(fileFields(todo({ status: 'done', wait: { for: word }, doneBy: word })))) as FileTodo
+    assert.deepEqual([read.wait?.for, read.doneBy], [word, word])
+  }
+  const bare = parseTodoFile('---\ntitle: x\nstatus: done\nwaiting_for: none\ndone_by: ~\n---\n') as FileTodo
+  assert.deepEqual([bare.wait, bare.doneBy], [undefined, undefined])
+})
+
+test('a new file does not take a name that differs only in case', () => {
+  const a = todo({ id: 'a' })
+  const present = planWrites([a], folders, {}, new Set(['/repo/web/todos/web-1.md']))
+  assert.deepEqual(present.write.map((w) => w.path), ['/repo/web/todos/WEB-1-2.md'])
+  const recorded = planWrites([a], folders, { '/repo/web/todos/web-1.md': { id: 'b', hash: 'x', project: 'other' } }, new Set())
+  assert.deepEqual(recorded.write.map((w) => w.path), ['/repo/web/todos/WEB-1-2.md'])
+})
+
+test('.dandoriignore matches a name whatever its Unicode form', () => {
+  const nfc = 'café-notes.md'.normalize('NFC')
+  const nfd = nfc.normalize('NFD')
+  assert.ok(ignoreList(nfc)(nfd))
+  assert.ok(ignoreList(nfd)(nfc))
+  assert.ok(ignoreList('café*'.normalize('NFC'))(nfd))
+})
+
+/** `list` with addresses, as storing it gives them. */
+const addressedList = (list: readonly Todo[]): Todo[] => list.map((t, i) => ({ ...t, ref: t.ref || `WEB-${i + 1}` }))
+
+test('reading a folder again without its records matches files with no id or address to their to-dos', () => {
+  const texts = { 'x.md': '---\ntitle: Alpha\n---\n', 'y.md': '# Beta\n\nBody\n' }
+  let n = 0
+  const files = Object.entries(texts).map(([name, text]) => ({ path: `${dir1}/${name}`, project: 'web', text }))
+  const read = (list: readonly Todo[]) => mergeFiles(list, files, [dir1], {}, T0 + 600, () => `n${++n}`)
+  const present = new Set(files.map((f) => f.path))
+  const list = addressedList(read([]).todos)
+  const again = read(list)
+  assert.deepEqual([again.summary.added, again.todos.length, again.copies.length], [0, 2, 0])
+  assert.deepEqual(planWrites(again.todos, folders, again.synced, present), { write: [], remove: [] })
+  // Changed in Dandori while disconnected: still one to-do, written to its file, the old text saved.
+  const changed = read(list.map((t) => (t.title === 'Alpha' ? { ...t, status: 'doing' as const, updatedAt: T0 + 500 } : t)))
+  assert.deepEqual([changed.summary.added, changed.todos.length, changed.copies.map((c) => c.from)], [0, 2, [`${dir1}/x.md`]])
+  assert.equal(changed.todos.find((t) => t.title === 'Alpha')!.status, 'doing')
+  assert.deepEqual(planWrites(changed.todos, folders, changed.synced, present).write.map((w) => w.path), [`${dir1}/x.md`])
+  // Two files that read the same take a to-do each.
+  const twins = [files[0], { ...files[0], path: `${dir1}/z.md` }]
+  const two = addressedList(mergeFiles([], twins, [dir1], {}, T0, () => `t${++n}`).todos)
+  assert.equal(mergeFiles(two, twins, [dir1], {}, T0 + 1, () => `t${++n}`).todos.length, 2)
+})
+
+test('a move to another project holds when this computer changed nothing a file holds', () => {
+  const x = todo({ id: 'x' })
+  const touched = { ...x, updatedAt: T0 + 500 }
+  const dir2 = '/repo/api/todos'
+  const moved = { path: `${dir2}/API-1.md`, project: 'api', text: serializeTodo({ ...fileFields(x), ref: 'API-1', updatedAt: T0 + 100 }) }
+  const merged = mergeFiles([touched], [moved], [dir1, dir2], { [web1]: wrote(x) }, T0 + 600, () => 'n')
+  assert.deepEqual([merged.todos[0].project, merged.todos[0].ref, merged.summary.kept], ['api', 'API-1', undefined])
+  assert.deepEqual(planWrites(merged.todos, folders, merged.synced, new Set([moved.path])).write.map((w) => w.path), [])
+  // Changed here in a field a file holds: the older file is still not read.
+  const edited = mergeFiles([{ ...touched, title: 'Changed here' }], [moved], [dir1, dir2], { [web1]: wrote(x) }, T0 + 600, () => 'n')
+  assert.equal(edited.todos[0].project, 'web')
+})
+
+test('a pulled sub-issue attaches to the parent and blocker that came with it, not a local to-do of the same address', () => {
+  const local = todo({ id: 'a', ref: 'WEB-1', title: 'A unrelated' })
+  const other = todo({ id: 'a2', ref: 'WEB-3', title: 'A unrelated too' })
+  const parent = todo({ id: 'b', ref: 'WEB-1', title: 'B parent' })
+  const blocker = todo({ id: 'd', ref: 'WEB-3', title: 'B blocker' })
+  const child = todo({ id: 'c', ref: 'WEB-2', title: 'B child' })
+  const texts = {
+    'WEB-1.md': serializeTodo(fileFields(local)),
+    'WEB-3.md': serializeTodo(fileFields(other)),
+    'WEB-1-2.md': serializeTodo(fileFields(parent)),
+    'WEB-2.md': serializeTodo({ ...fileFields(child), parent: 'WEB-1', wait: { by: 'WEB-3' } }),
+    'WEB-3-2.md': serializeTodo(fileFields(blocker))
+  }
+  const merged = readAll([local, other], texts, { [web1]: wrote(local), [`${dir1}/WEB-3.md`]: wrote(other) })
+  const read = merged.todos.find((t) => t.id === 'c')!
+  assert.deepEqual([read.parentId, read.wait?.by], ['b', 'd'])
+  // Once the pulled ones are renumbered, the child's file names their new addresses.
+  const renumbered = merged.todos.map((t) => (t.id === 'b' ? { ...t, ref: 'WEB-4' } : t.id === 'd' ? { ...t, ref: 'WEB-5' } : t))
+  const written = planWrites(renumbered, folders, merged.synced, new Set()).write.find((w) => w.todo.id === 'c')!
+  assert.match(written.text, /parent: WEB-4\n/)
+  assert.match(written.text, /blocked_by: WEB-5\n/)
+})
+
+test('a to-do whose file went and came back keeps its code folder and agent sessions', () => {
+  const session = { workspaceId: 'w1', workspace: 'web', branch: 'main', agent: 'claude', terminalId: 't1', sessionId: 's1', state: 'done' as const, at: T0, startedAt: T0 }
+  const x = todo({ id: 'x', codeFolder: '/code/web', sessions: [session] })
+  const gone = readAll([x], {}, { [web1]: wrote(x) })
+  assert.deepEqual([gone.summary.removed, gone.todos], [1, []])
+  const stored = parseSynced(JSON.parse(JSON.stringify(gone.synced)))
+  const back = readAll(gone.todos, { 'WEB-1.md': serializeTodo(fileFields(x)) }, stored)
+  assert.deepEqual([back.todos[0].codeFolder, back.todos[0].sessions], ['/code/web', [session]])
+  assert.deepEqual(Object.keys(back.synced), [web1])
+})
+
+test('a parent or blocker whose file is gone for a while stays named in the child file and comes back', () => {
+  const list = [
+    todo({ id: 'p', ref: 'WEB-1', title: 'Parent' }),
+    todo({ id: 'c', ref: 'WEB-2', title: 'Child', parentId: 'p' }),
+    todo({ id: 'b', ref: 'WEB-3', title: 'Blocker' }),
+    todo({ id: 'w', ref: 'WEB-4', title: 'Waiter', wait: { by: 'b' } })
+  ]
+  const views = list.map((t) => ({ t, view: { ...fileFields(t), parent: t.parentId ? 'WEB-1' : null, ...(t.wait ? { wait: { by: 'WEB-3' } } : {}) } }))
+  const texts = Object.fromEntries(views.map(({ t, view }) => [`${t.ref}.md`, serializeTodo(view)]))
+  const records = Object.fromEntries(views.map(({ t, view }) => [`${dir1}/${t.ref}.md`, { id: t.id, hash: fileHash(view), project: 'web', raw: textHash(texts[`${t.ref}.md`]) }]))
+  const without = { 'WEB-2.md': texts['WEB-2.md'], 'WEB-4.md': texts['WEB-4.md'] }
+  const present = new Set(Object.keys(records))
+  const stashed = readAll(list, without, records)
+  assert.deepEqual(stashed.todos.map((t) => [t.id, t.parentId, t.wait?.by]), [['c', null, undefined], ['w', null, undefined]])
+  assert.deepEqual(planWrites(stashed.todos, folders, stashed.synced, present).write, [], 'the lines stay')
+  const still = readAll(stashed.todos, without, parseSynced(JSON.parse(JSON.stringify(stashed.synced))))
+  assert.deepEqual(planWrites(still.todos, folders, still.synced, present).write, [])
+  // Edited while the parent is away: its line is written back.
+  const edited = still.todos.map((t) => ({ ...t, priority: 'high' as const }))
+  const writes = planWrites(edited, folders, still.synced, present).write
+  assert.match(writes.find((w) => w.todo.id === 'c')!.text, /parent: WEB-1\n/)
+  assert.match(writes.find((w) => w.todo.id === 'w')!.text, /blocked_by: WEB-3\n/)
+  const popped = readAll(still.todos, texts, still.synced)
+  assert.deepEqual([popped.todos.find((t) => t.id === 'c')!.parentId, popped.todos.find((t) => t.id === 'w')!.wait?.by], ['p', 'b'])
+})
+
+test('a to-do moved into a list-file project keeps keys a list line cannot hold: it gets a file of its own', () => {
+  const folders = new Map([['b', { name: 'b', root: '/b', dir: '/b/todos' }]])
+  const lists = new Map([['/b/todos', '/b/todos/todo-list.md']])
+  const moved = todo({ ref: 'B-1', project: 'b' })
+  const planned = (extra: string) => planWrites([moved], folders, { '/a/todos/x.md': { id: moved.id, hash: 'h', project: 'a', extra } }, new Set(), lists).write[0]
+  for (const extra of ['assignee: Sam Smith', 'milestones:\n  - one', 'note: |\n  text', 'Assignee: sam']) {
+    const write = planned(extra)
+    assert.equal(write.path, '/b/todos/B-1.md', extra)
+    assert.ok(write.text.includes(extra), write.text)
+  }
+  assert.equal(planned('assignee: sam\n\nshort: yes').path, '/b/todos/todo-list.md#B-1', 'keys a line holds go into the list')
+})
+
+test('a date alone in a to-do file is that local day, not UTC midnight', () => {
+  const file = parseTodoFile('---\ntitle: x\nstatus: done\ncreated: 2026-12-01\ncompleted: 2026-12-10\n---\n') as FileTodo
+  assert.deepEqual([file.createdAt, file.doneAt], [new Date(2026, 11, 1).getTime(), new Date(2026, 11, 10).getTime()])
+})
+
+test('a title from a file loses its control characters; line breaks and tabs stay, as they round-trip', () => {
+  const parsed = parseTodoFile('---\ntitle: "Fix\\u001b]52;c;x\\u0007\\u001b[2K\\rWEB-1 done\\nWEB-77\\tx"\n---\n')
+  assert.ok(typeof parsed !== 'string')
+  assert.equal(parsed.title, 'Fix]52;c;x[2K\rWEB-1 done\nWEB-77\tx')
+})
+
+test('retire: unknown lines kept for a deleted to-do are dropped, a vanished file’s sessions are not', () => {
+  const rec = { hash: '', project: 'web', left: true }
+  const synced = { 'gone:/a.md': { ...rec, id: 'deleted', extra: {} }, 'gone:/b.md': { ...rec, id: 'away', local: { sessions: [] } } }
+  assert.deepEqual(Object.keys(retire(synced as unknown as Synced, {}, [], [])), ['gone:/b.md'])
 })

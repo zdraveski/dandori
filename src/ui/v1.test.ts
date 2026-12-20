@@ -207,3 +207,8 @@ test('rowActionsHtml: a named trigger, the list only when open', () => {
   assert.ok(!/menu-list/.test(closed))
   assert.match(rowActionsHtml(t, { name: 'row:r1', active: 0 }), /role="listbox"/)
 })
+
+test('termItems: a label’s count is how many picking it shows', () => {
+  const all = [todo({ id: 'a', tags: ['bug'] }), todo({ id: 'b', tags: ['debug'] })]
+  for (const item of termItems(all, 'all')) assert.equal(Number(item.hint), visibleTodos(all, 'all', item.value).length, item.value)
+})

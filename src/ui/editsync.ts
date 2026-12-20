@@ -12,7 +12,18 @@ export function syncEditor(state: EditState, stored: string): EditState {
   return state.typed === state.base ? { typed: stored, base: stored } : state
 }
 
-/** What to send when the editor saves: the typed text if the user changed it since `base`, else null (nothing: the stored text may be newer). */
+/** Holds under `key` an edit the save refused (a description over the limit), or drops what was held there (null). */
+export function holdRefused(held: Map<string, EditState>, key: string, edit: EditState | null): void {
+  if (edit) held.set(key, edit)
+  else held.delete(key)
+}
+
+/** What a new editor starts from: the refused edit held under `key`, so its text can be trimmed, else the stored text. */
+export function openEdit(held: ReadonlyMap<string, EditState>, key: string, stored: string): EditState {
+  return held.get(key) ?? { typed: stored, base: stored }
+}
+
+/** What to send when the editor saves:the typed text if the user changed it since `base`, else null (nothing: the stored text may be newer). */
 export function typedEdit(state: EditState): string | null {
   return state.typed === state.base ? null : state.typed
 }

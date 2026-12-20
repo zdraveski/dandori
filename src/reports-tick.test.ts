@@ -13,6 +13,11 @@ test('a tick line checks the unchecked item of that text, and only checks', () =
   assert.equal(apply('- [ ] a\r\n- [ ] b', 'tick K-1 a'), '- [x] a\r\n- [ ] b')
 })
 
+test('a tick of an item longer than a report’s cap still checks it', () => {
+  const item = 'word '.repeat(75) + 'end'
+  assert.equal(apply(`- [ ] ${item}`, `tick K-1 ${item}`), `- [x] ${item}`)
+})
+
 test('the footer names the tick line only when asked', () => {
   assert.ok(!reportFooter('K-1', '/i').includes('tick'))
   assert.ok(reportFooter('K-1', '/i', true).includes("echo 'tick K-1 "))

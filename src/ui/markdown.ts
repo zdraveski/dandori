@@ -37,7 +37,8 @@ export function inline(text: string): string {
       })
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
       .replace(/(^|[^*\w])\*([^*\s][^*]*)\*(?!\w)/g, '$1<em>$2</em>')
-      .replace(/(^|[^_\p{L}\p{N}])_([^_\s][^_]*)_(?![\p{L}\p{N}_])/gu, '$1<em>$2</em>')
+      // A vowel sign or an accent (a mark) before the `_` is part of its word.
+      .replace(/_(?<![\p{L}\p{N}_]\p{M}*_)([^_\s][^_]*)_(?![\p{L}\p{M}\p{N}_])/gu, '<em>$1</em>')
       .replace(/~~([^~]+)~~/g, '<del>$1</del>')
   )
 }
@@ -47,7 +48,8 @@ const depth = (indent: string): number => Math.min(3, Math.floor(indent.replace(
 const COPY_ICON =
   '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h.5"/></svg>'
 
-const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
+// Each optional `|` takes the spaces after it, so no two `\s*` sit side by side: a long run of spaces stays linear.
+const TABLE_RULE = /^\s*(?:\|\s*)?:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*(?:\|\s*)?$/
 
 const cells = (line: string): string[] =>
   line
@@ -216,7 +218,7 @@ export function renderMarkdown(markdown: string, field: TextField | 'note'): str
     const heading = /^(#{1,6})\s+(.*)$/.exec(line)
     if (heading) {
       closeParagraph()
-      out.push(`<p class="md-h md-h${Math.min(3, heading[1].length)}" data-line="${i}">${inline(heading[2].replace(/\s+#+\s*$/, ''))}</p>`)
+      out.push(`<p class="md-h md-h${Math.min(3, heading[1].length)}" data-line="${i}">${inline(heading[2].replace(/(?<!\s)\s+#+\s*$/, ''))}</p>`)
       return
     }
     if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {

@@ -38,6 +38,7 @@ import {
   parseTagColors,
   parseTodos,
   PROJECT_MAX,
+  cutText,
   releaseWaits,
   answeredNotes,
   WAIT_TIMER_MAX_MS,
@@ -72,7 +73,7 @@ import {
 } from './model'
 import { ToolTracker } from './tools'
 import { clip, DUE_TOLD_KEY, NOTIFICATIONS_SETTING, NOTIFIED_KEY, notesFullNotice, notesTrimmedNotice, parseNotified, planDue, planNotices, resetNotice, sameNotified, type Notice } from './notify'
-import { fitsNote, handTitle, makeNote, NEW_NOTE_KEY, newNoteWaits, NOTE_BYTES, noteBytes, NOTES_KEY, NOTES_SETTING, readNotes, setPinned, updateNote, type Note } from './notes'
+import { fitsNote, handTitle, makeNote, NEW_NOTE_KEY, newNoteWaits, NOTE_BYTES, noteBytes, NOTES_KEY, NOTES_SETTING, readNotes, setPinned, textMark, updateNote, type Note } from './notes'
 import { CONFIG_FILE, CONFIG_FILES, decideOffers, declaredFolder, DEFAULT_FOLDER_KEY, DISMISSED_KEY, parseConfig, parseDefaultFolder, parseDismissed, type RepoFolder } from './offers'
 import { nextStep } from '../bin/next.mjs'
 import { amendPatch, asksBlocker, mergeWait } from './amend'
@@ -159,15 +160,18 @@ import {
   type OrcaProject,
   type WorktreeTarget
 } from './worktree'
-import { ensureFile, fileStamp, isMainCheckout, listMarkdown, readText, removeFile, saveBeside, scanTree, writeAtomic } from './filesync'
+import { ensureFile, fileStamp, isMainCheckout, listMarkdown, insideRoot, readLoose, readText, removeFile, saveBeside, scanTree, UNREADABLE, writeAtomic } from './filesync'
 import { rankFolders } from './folders'
 import { LEGACY_TODO_DIR } from './legacy'
 import { isListFile, itemHash, listItemFile, listPath, parseList, patchList, splitListPath, unclosed, type ListChange, type ListItem, type ListTodo } from './listfile'
-import { convertBrief, setupBrief } from './convert'
+import { briefFiles, convertBrief, setupBrief } from './convert'
 import {
   applyMine,
+  dayOf,
   CONFLICTS_KEY,
   dropSynced,
+  isGone,
+  retire,
   followRenames,
   FILES_KEY,
   fileHash,
@@ -222,6 +226,10 @@ const PROMPT_CHARS = 4096
 const NOTE_LEAD = 'Here is a note from Dandori: '
 /** Storage key of each imported todo.txt's content hash, by absolute path. */
 const IMPORTED_KEY = 'folders.imported'
+/** An import's record of a task while its file is being written: this, then the file's name. */
+const PENDING_IMPORT = 'pending:'
+/** Storage key of a project rename under way (`{ from, project }`, the old name and the new record), else null. */
+const RENAME_KEY = 'projects.renaming'
 
 /**
  * IMPORTED_KEY's record of one imported task: the file, the hash of the task's text (its line without a leading `x `, dates and
@@ -230,16 +238,21 @@ const IMPORTED_KEY = 'folders.imported'
  */
 export const importTaskKey = (path: string, line: string, nth: number): string => `${path}#${textHash(taskText(line))}#${nth}`
 
-/** The tasks of todo.txt `text` with their record key, in order. */
-function keyedTasks(path: string, text: string): { key: string; task: TodoTxtTask }[] {
+/** The tasks of todo.txt `text` with their record keys, in order: today's, and the one imports before 1.2.0 wrote, with a done line's `pri:A` in the text. */
+function keyedTasks(path: string, text: string): { keys: string[]; task: TodoTxtTask }[] {
   const seen = new Map<string, number>()
+  const seenBefore = new Map<string, number>()
+  const count = (map: Map<string, number>, same: string): number => {
+    const nth = (map.get(same) ?? 0) + 1
+    map.set(same, nth)
+    return nth
+  }
   return text.split(/\r?\n/).flatMap((line) => {
     const task = line.trim() ? parseTodoTxt(line)[0] : undefined
     if (!task) return []
-    const same = taskText(line)
-    const nth = (seen.get(same) ?? 0) + 1
-    seen.set(same, nth)
-    return [{ key: importTaskKey(path, line, nth), task }]
+    const before = taskText(line, true)
+    const old = `${path}#${textHash(before)}#${count(seenBefore, before)}`
+    return [{ keys: [importTaskKey(path, line, count(seen, taskText(line))), old], task }]
   })
 }
 
@@ -431,6 +444,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     queue = run.catch(() => undefined)
     return run
   }
+  // First in the write queue: a rename a killed worker left half done is finished before anything reads the list or the files.
+  serial(() => finishRename()).catch((error: unknown) => orca.log(`Could not finish renaming a project: ${message(error)}`))
 
   let waitTimer: number | undefined
   let stopped = false
@@ -530,10 +545,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   /** Runs `fn` on the stored list, queued behind other writes, and stores the result; a to-do result comes back with its ref. */
-  const change = <T>(fn: (todos: Todo[]) => { todos: Todo[]; result: T }, now?: number): Promise<T> =>
+  const change = <T>(fn: (todos: Todo[]) => { todos: Todo[]; result: T } | Promise<{ todos: Todo[]; result: T }>, now?: number): Promise<T> =>
     serial(async () => {
       const before = await load()
-      const { todos, result } = fn(before)
+      const { todos, result } = await fn(before)
       const saving = save(todos, undefined, now)
       noteEdits(before, todos, saving)
       const saved = await saving
@@ -542,10 +557,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
 
   /** `change` of one to-do, whose answer also says the `updatedAt` it was applied to (ui/pending-delete.ts `wrote`). */
-  const changeOne = async (fn: (todos: Todo[]) => { todos: Todo[]; result: Todo }): Promise<Todo & { was?: number }> => {
+  const changeOne = async (fn: (todos: Todo[]) => { todos: Todo[]; result: Todo } | Promise<{ todos: Todo[]; result: Todo }>): Promise<Todo & { was?: number }> => {
     let was: number | undefined
-    const todo = await change((before) => {
-      const done = fn(before)
+    const todo = await change(async (before) => {
+      const done = await fn(before)
       was = before.find((t) => t.id === done.result.id)?.updatedAt
       return done
     })
@@ -683,13 +698,20 @@ export default function activate(orca: OrcaWorkerApi): void {
     return place
   }
 
-  /** The `.md` names in the folder `project` would connect, null when it does not exist yet; refuses a taken repo or folder. */
+  const OUTSIDE = 'links outside the repository, so it is not read or written'
+
+  /** Whether `folder`, following links, leaves its checkout: nothing in it is then read, written or deleted. */
+  const outsideRepo = async (folder: { root: string; dir: string }): Promise<boolean> => !(await insideRoot(folder.root.replace(/[\\/]+$/, ''), folder.dir))
+
+  /** The `.md` names in the folder `project` would connect, null when it does not exist yet; refuses a taken repo or folder, and one that links outside. */
   const checkTarget = async (projects: readonly Project[], project: Project, repo: string, folder: string, list: readonly Checkout[]): Promise<string[] | null> => {
     const owner = repoOwner(projects, repo, project)
     if (owner) throw invalid(`${repo} is already linked to ${owner.name}`)
     const other = folderOwner(projects, repo, folder, project)
     if (other) throw invalid(`${repo}/${folder} is already connected to ${other.name}`)
-    const { dir } = placeIn(project, repo, folder, list)
+    const place = placeIn(project, repo, folder, list)
+    const { dir } = place
+    if (await outsideRepo(place)) throw invalid(`${folder} ${OUTSIDE}`)
     return listFolder(dir).catch((error: unknown) => {
       if ((error as { code?: string } | null)?.code === 'ENOTDIR') throw invalid(`${folder} is a file, not a folder`)
       throw error
@@ -812,19 +834,59 @@ export default function activate(orca: OrcaWorkerApi): void {
         await flush()
         await forget(project.name.toLowerCase())
       }
-      if (moved) await renameRecords(project.name.toLowerCase(), checked.name.toLowerCase())
       if (!renamed) await orca.storage.set(PROJECTS_KEY, next)
       else {
-        if (moved) await orca.storage.set(REFS_KEY, renamePrefix(await loadRefs(), project.name, checked.name))
-        await save(renameTodos(await load(), project.name, checked.name), next)
-        // Saved views focused on it follow; already inside `serial`, so not through `changeViews`.
-        const views = renameViewProject(parseViews(await orca.storage.get(VIEWS_KEY)), project.name, checked.name)
-        if (views) await orca.storage.set(VIEWS_KEY, views)
+        // Read before the note below, so a read that fails leaves none.
+        const refs = await loadRefs()
+        // Before the first write of it: a worker killed part way leaves this for the next one to finish (`finishRename`).
+        await orca.storage.set(RENAME_KEY, { from: project.name, project: updated })
+        try {
+          await renameTo(project.name, updated, next)
+        } catch (error) {
+          await undoRename(project.name, updated.name, refs).catch((failed: unknown) => orca.log(`Could not take back a failed rename: ${message(failed)}`))
+          throw error
+        }
       }
       if (relink && repo) await readFolders(resolveFolders(next, list), checked.name.toLowerCase())
       return (await infos([updated], await load()))[0]
     }).then(withFound)
   })
+
+  /** Everything that follows a project from the name `from` to its new record `updated`; `next` is the projects with it. Safe to run again. */
+  const renameTo = async (from: string, updated: Project, next: Project[]): Promise<void> => {
+    const moved = updated.name.toLowerCase() !== from.toLowerCase()
+    if (moved) {
+      await renameRecords(from.toLowerCase(), updated.name.toLowerCase())
+      await orca.storage.set(REFS_KEY, renamePrefix(await loadRefs(), from, updated.name))
+    }
+    await save(renameTodos(await load(), from, updated.name), next)
+    // Saved views focused on it follow; already inside `serial`, so not through `changeViews`.
+    const views = renameViewProject(parseViews(await orca.storage.get(VIEWS_KEY)), from, updated.name)
+    if (views) await orca.storage.set(VIEWS_KEY, views)
+    await orca.storage.set(RENAME_KEY, null)
+  }
+  /**
+   * A rename that failed before the project took its new name is taken back, so no later start replays it over what was
+   * changed since. One whose new name is stored stays noted, and the next start finishes it.
+   */
+  const undoRename = async (from: string, to: string, refs: Awaited<ReturnType<typeof loadRefs>>): Promise<void> => {
+    if (!(await loadProjects()).some((p) => p.name === from)) return
+    if (to.toLowerCase() !== from.toLowerCase()) {
+      await renameRecords(to.toLowerCase(), from.toLowerCase())
+      await orca.storage.set(REFS_KEY, refs)
+    }
+    await orca.storage.set(RENAME_KEY, null)
+  }
+  const finishRename = async (): Promise<void> => {
+    const pending = (await orca.storage.get(RENAME_KEY)) as { from?: unknown; project?: unknown } | null | undefined
+    const [updated] = pending?.project ? parseProjects([pending.project]) : []
+    if (!updated || typeof pending?.from !== 'string') return
+    const projects = await loadProjects()
+    const old = projects.find((p) => p.name === pending.from)
+    // Already stored under its new name: its record stays as it is now.
+    if (!old && !findProject(projects, updated.name)) return
+    await renameTo(pending.from, updated, old ? projects.map((p) => (p === old ? updated : p)) : projects)
+  }
 
   // Its to-dos move to No project, connected or not, and no file is deleted. Its prefix is not given again.
   orca.panels.handle('projects.remove', (input) =>
@@ -853,7 +915,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     const { root } = placeIn(place, repo, place.folder ?? TODO_DIR, await checkouts())
     const { dirs, truncated } = await scanTree(root)
     const current = project?.repo?.toLowerCase() === repo.toLowerCase() ? project.folder : null
-    return { repo, root, suggestions: rankFolders(dirs, current), truncated }
+    // Counted as Connect reads them: it takes every file that parses as a to-do.
+    return { repo, root, suggestions: rankFolders(dirs, current, true), truncated }
   })
 
   // Syncs the project with `folder` (default: its own folder, else .dandori/todos, or the old one when only it exists) in its repo: reads it, then writes its to-dos there; the same folder again reads it.
@@ -915,15 +978,18 @@ export default function activate(orca: OrcaWorkerApi): void {
       if ('error' in declared) continue
       const folder = declared.todos ?? fallback
       if (!folder) continue
-      const exists = await listMarkdown(`${root}/${folder}`).then(
-        (names) => names !== null,
-        () => false
-      )
+      // One that links outside the repo is not offered: connecting it is refused.
+      const exists = await insideRoot(root, `${root}/${folder}`)
+        .then(async (inside) => inside && (await listMarkdown(`${root}/${folder}`)) !== null)
+        .catch(() => false)
       found.push({ repo, folder, source: declared.todos ? 'config' : 'default', exists, ...('project' in declared && declared.project ? { project: declared.project } : {}) })
     }
     return found
   }
-  const offers = async () => decideOffers(await repoFolders(), await loadProjects(), await loadDismissed())
+  const offers = async () => {
+    const busy = new Set((await load()).flatMap((t) => (t.project ? [t.project.toLowerCase()] : [])))
+    return decideOffers(await repoFolders(), await loadProjects(), await loadDismissed(), busy)
+  }
 
   orca.panels.handle('folders.offers', async () => ({ offers: await offers() }))
 
@@ -998,9 +1064,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     return todo.id
   }
 
-  /** The parent `key` names for `childId`, or invalid_params saying why it cannot be. */
-  const parentFor = (todos: readonly Todo[], childId: string, key: string): Todo => {
-    const parent = byIdOrRef(todos, key)
+  /** The parent `key` names for `childId`, or invalid_params saying why it cannot be; `moved`: old addresses still name their to-do. */
+  const parentFor = (todos: readonly Todo[], childId: string, key: string, moved?: RefState['moved']): Todo => {
+    const parent = byIdOrRef(todos, key, moved)
     if (!parent) throw invalid(`parent: no to-do with id or address ${key}`)
     const problem = parentProblem(todos, childId, parent.id)
     if (problem) throw invalid(`parent: ${problem}`)
@@ -1008,7 +1074,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   shared('todos.add', (input) => {
-    const { text, project, status, parent, due, repeat } = fields(input)
+    const { text, project, status, parent, due, repeat, literal } = fields(input)
     const dated = parsePatch({ ...(due === undefined ? {} : { due }), ...(repeat === undefined ? {} : { repeat }) })
     if (typeof dated === 'string') throw invalid(dated)
     if (typeof text !== 'string') throw invalid('text must be a string, such as "Fix login #auth !high +nova"')
@@ -1017,11 +1083,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (parent !== undefined && parent !== null && (typeof parent !== 'string' || !parent.trim())) {
       throw invalid('parent must be a to-do id or address, such as "WEB-12"')
     }
-    return change((todos) => {
+    return change(async (todos) => {
       const id = newId()
-      const key = (typeof parent === 'string' ? parent.trim() : null) ?? parseQuickAdd(text).parent
-      const parentTodo = key ? parentFor(todos, id, key) : null
-      const todo = addTodo(todos, text, Date.now(), id, typeof project === 'string' ? cleanProjectName(project).slice(0, PROJECT_MAX).trim() || null : null, status, parentTodo)
+      const key = (typeof parent === 'string' ? parent.trim() : null) ?? (literal === true ? null : parseQuickAdd(text).parent)
+      const parentTodo = key ? parentFor(todos, id, key, (await loadRefs()).moved) : null
+      const todo = addTodo(todos, text, Date.now(), id, typeof project === 'string' ? cutText(cleanProjectName(project), PROJECT_MAX).trim() || null : null, status, parentTodo, literal === true)
       if (!todo) throw invalid('text needs a title besides #tags, !priority, +project, ^parent, due: and links')
       if (dated.due) todo.due = dated.due
       if (dated.repeat) todo.repeat = dated.repeat
@@ -1066,7 +1132,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (!(await reportsOn())) throw invalid('Agents check off items needs Agent reports: turn it on in Settings')
       if (!(await ticksOn())) throw invalid('Agents check off items is off in Settings')
     }
-    return changeOne((todos) => {
+    const saved = changeOne((todos) => {
       const id = idIn(todos, key)
       const current = todos.find((t) => t.id === id)!
       const asked = amendPatch(current, input)
@@ -1077,6 +1143,18 @@ export default function activate(orca: OrcaWorkerApi): void {
       const updated = updateTodo(todos, id, patch, Date.now(), { answer: true })
       if (!updated) throw invalid(`no to-do with id ${key}`)
       return { todos: updated.todos, result: updated.todo }
+    })
+    const { status, wait } = fields(input)
+    const needs = status === 'review'
+    if (!needs && !Object.values(wait ?? {}).some((v) => v !== null)) return saved
+    // What the agent now needs or waits on takes back a `done` still held for the check, as its `stuck` line does.
+    // Queued right behind the change, so no passing check can tick the to-do between the two.
+    const dropped = serial(() => saved.then((todo) => checks.drop(todo.id), () => undefined))
+    return saved.then(async (todo) => {
+      await dropped
+      // Its agent has it: the queue is not to start a second one on it.
+      if (needs) await agentQueue.forget(new Set([todo.id]))
+      return todo
     })
   })
 
@@ -1090,7 +1168,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if ('parent' in fieldsIn && parent !== null && (typeof parent !== 'string' || !parent.trim())) {
       throw invalid('parent must be a to-do id or address, such as "WEB-12", or null')
     }
-    return changeOne((todos) => {
+    return changeOne(async (todos) => {
       seen?.(todos)
       const id = idIn(todos, key)
       const now = Date.now()
@@ -1112,7 +1190,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const updated = updateTodo(todos, id, patch, now, { answer: true })
       if (!updated) throw invalid(`no to-do with id ${key}`)
       if (!('parent' in fieldsIn)) return { todos: updated.todos, result: updated.todo }
-      const parentId = typeof parent === 'string' ? parentFor(todos, id, parent.trim()).id : null
+      const parentId = typeof parent === 'string' ? parentFor(todos, id, parent.trim(), (await loadRefs()).moved).id : null
       if (parentId === updated.todo.parentId) return { todos: updated.todos, result: updated.todo }
       const todo: Todo = { ...updated.todo, parentId, updatedAt: now }
       return { todos: updated.todos.map((t) => (t.id === id ? todo : t)), result: todo }
@@ -1381,6 +1459,22 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   /**
+   * `prompt`, or when it is over the PROMPT_CHARS a launch takes, `lead` and the name of a file `name` holding `content`.
+   * The file is on this computer, so an agent elsewhere (`here` false) is refused.
+   */
+  const fitPrompt = async (prompt: string, here: boolean, name: string, lead: string, what = 'to-do', content = prompt): Promise<string> => {
+    if (prompt.length <= PROMPT_CHARS) return prompt
+    if (!here) throw invalid(`This ${what} is too long to start an agent on another computer with (over ${PROMPT_CHARS} characters): send it to a running agent instead`)
+    const inbox = inboxFor(await serial(instanceId), 'notes')
+    const path = `${inbox.slice(0, inbox.lastIndexOf('/'))}/${name.replace(/[^\w-]/g, '_')}.md`
+    await writeAtomic(path, `${content}\n`)
+    return `${lead} It is too long for this message: read the whole ${what === 'note' ? 'note' : 'message'} in "${path}"${what === 'note' ? '' : ' and do what it says'}.`
+  }
+  /** `fitPrompt` for a prompt about `todo`; `kind` keeps one kind of ask from writing over another's file. */
+  const fitTodo = (prompt: string, here: boolean, todo: Todo, kind: string): Promise<string> =>
+    fitPrompt(prompt, here, `${kind}-${todo.ref || todo.id}`, `Dandori to-do ${todo.ref || todo.id}: ${todo.title.slice(0, 200)}.`)
+
+  /**
    * Creates a new branch and worktree of the to-do's Git project and starts `agent` there on Start's prompt; a taken
    * name is tried once more as `name-2`, unless a workspace of that name appeared meanwhile. The code folder's line
    * becomes its path inside the worktree when it is below the holding workspace's folder, else it is left out.
@@ -1395,7 +1489,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const here = (project.hostId === null || project.hostId === 'local') && !WSL_PATH.test(project.path)
     const holder = place.rows.find((w) => w.id === place.workspaceId)
     const sub = place.folder && holder ? subfolderOf(holder.path, place.folder.path) : null
-    const prompt = [sub ? subfolderLine(sub) : '', agentPrompt(todo, null, await footerHere(todo, here, typed), typed)].filter(Boolean).join('\n\n')
+    const prompt = await fitTodo([sub ? subfolderLine(sub) : '', agentPrompt(todo, null, await footerHere(todo, here, typed), typed)].filter(Boolean).join('\n\n'), here, todo, 'start')
     const create = (name: string): Promise<HostResult<'workspace.create'>> =>
       orca.host.call('workspace.create', { projectId: project.id, ...(project.hostId ? { hostId: project.hostId } : {}), name, agent, prompt, ...(baseBranch ? { baseBranch } : {}) })
     const listNow = (): Promise<WorkspaceRow[]> => orca.host.call('workspace.list').then((r) => r.workspaces, () => [])
@@ -1469,13 +1563,15 @@ export default function activate(orca: OrcaWorkerApi): void {
     const { folder, localIds, rows } = await codeFolderOf(todo)
     const footer = await footerFor(todo, workspace.id, rows, typed)
     if (wanted && !footer) throw new Error(`An agent in ${workspace.name} could not report back`)
+    // Before `wanted`: nothing is awaited between that and the launch.
+    const prompt = await fitTodo(agentPrompt(todo, localIds.has(workspace.id) ? folder?.path : null, footer, typed), onThisComputer(rows, workspace.id), todo, 'start')
     if (wanted && !(await wanted())) return null
     const { terminalId } = await host(
       `start ${agent} in ${workspace.name}`,
       orca.host.call('agent.launch', {
         workspaceId: workspace.id,
         agent,
-        prompt: agentPrompt(todo, localIds.has(workspace.id) ? folder?.path : null, footer, typed)
+        prompt
       })
     )
     return terminalId
@@ -1596,12 +1692,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (titles.length >= STEPS_MAX) throw invalid(`this to-do already has ${titles.length} sub-issues; a split adds none past ${STEPS_MAX}`)
     const inbox = await handOut(todo, 'split')
     if (!inbox) throw invalid('Could not make the agent report folder, so the steps would be lost')
+    const prompt = await fitTodo(splitPrompt(todo, localIds.has(workspaceId) ? folder?.path : null, splitFooter(todo.ref || todo.id, inbox, titles)), true, todo, 'split')
     await host(
       `start ${agent} in ${workspace.name}`,
       orca.host.call('agent.launch', {
         workspaceId,
         agent,
-        prompt: splitPrompt(todo, localIds.has(workspaceId) ? folder?.path : null, splitFooter(todo.ref || todo.id, inbox, titles))
+        prompt
       })
     )
     return { id: todo.id }
@@ -1621,12 +1718,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     const inbox = await handOut(todo, 'review')
     if (!inbox) throw invalid('Could not make the agent report folder, so the findings would be lost')
     const branches = [...new Set(todo.sessions.flatMap((s) => (s.branch ? [s.branch] : [])))]
+    const prompt = await fitTodo(reviewPrompt(todo, localIds.has(workspaceId) ? folder?.path : null, reviewFooter(todo.ref || todo.id, inbox, branches)), true, todo, 'review')
     await host(
       `start ${agent} in ${workspace.name}`,
       orca.host.call('agent.launch', {
         workspaceId,
         agent,
-        prompt: reviewPrompt(todo, localIds.has(workspaceId) ? folder?.path : null, reviewFooter(todo.ref || todo.id, inbox, branches))
+        prompt
       })
     )
     return { id: todo.id }
@@ -1683,12 +1781,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!onThisComputer(rows, workspaceId)) throw invalid(`An agent in ${workspace.name} cannot report back: pick a workspace on this computer`)
     const inbox = await handOut(todo, 'flesh')
     if (!inbox) throw invalid('Could not make the agent report folder, so the text would be lost')
+    const prompt = await fitTodo(fleshPrompt(todo, localIds.has(workspaceId) ? folder?.path : null, fleshFooter(todo.ref || todo.id, inbox)), true, todo, 'flesh')
     await host(
       `start ${agent} in ${workspace.name}`,
       orca.host.call('agent.launch', {
         workspaceId,
         agent,
-        prompt: fleshPrompt(todo, localIds.has(workspaceId) ? folder?.path : null, fleshFooter(todo.ref || todo.id, inbox))
+        prompt
       })
     )
     return { id: todo.id }
@@ -1713,12 +1812,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       projects: (await loadProjects()).map((p) => p.name),
       tags: [...new Set((await load()).flatMap((t) => t.tags))].sort().slice(0, 30)
     }
+    const prompt = await fitTodo(triagePrompt(todo, localIds.has(workspaceId) ? folder?.path : null, triageFooter(todo.ref || todo.id, inbox, known)), true, todo, 'triage')
     await host(
       `start ${agent} in ${workspace.name}`,
       orca.host.call('agent.launch', {
         workspaceId,
         agent,
-        prompt: triagePrompt(todo, localIds.has(workspaceId) ? folder?.path : null, triageFooter(todo.ref || todo.id, inbox, known))
+        prompt
       })
     )
     return { id: todo.id }
@@ -1743,7 +1843,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!onThisComputer(rows, workspaceId)) throw invalid(`An agent in ${workspace.project ?? workspace.name} cannot report back: pick a workspace on this computer`)
     const inbox = await handOut(note, 'notes')
     if (!inbox) throw invalid('Could not make the agent report folder, so the results would be lost')
-    await host(`start ${agent} in ${workspace.project ?? workspace.name}`, orca.host.call('agent.launch', { workspaceId, agent, prompt: notePrompt(action, note, noteFooter(action, note.id, inbox)) }))
+    const prompt = await fitPrompt(notePrompt(action, note, noteFooter(action, note.id, inbox)), true, `note-${action}-${note.id}`, 'A Dandori note to work on.', 'request')
+    await host(`start ${agent} in ${workspace.project ?? workspace.name}`, orca.host.call('agent.launch', { workspaceId, agent, prompt }))
     return { id: note.id }
   })
 
@@ -1794,7 +1895,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       workspace = hit?.w
       running = hit?.a
     }
-    return link(id, {
+    const claimed = await link(id, {
       workspaceId: workspace?.id ?? workspaceId,
       workspace: workspace?.name ?? workspaceId,
       branch: workspace?.branch ?? null,
@@ -1803,6 +1904,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       sessionId: running?.sessionId ?? null,
       state: running?.state ?? 'working'
     })
+    // Its agent has it: the queue is not to start a second one on it.
+    await agentQueue.forget(new Set([id]))
+    return claimed
   })
 
   orca.panels.handle('todos.linkSession', async (input) => {
@@ -1861,6 +1965,8 @@ export default function activate(orca: OrcaWorkerApi): void {
         const linked = linkSession(todos, id, { ...session, terminalId: resumed.terminalId }, Date.now())
         return linked ? { todos: linked.todos, result: null } : { todos, result: null }
       })
+      // The queue watches the terminal: the slot moves to the new one.
+      if (session.terminalId) await agentQueue.resumed(id, session.terminalId, resumed.terminalId)
       await orca.host.call('terminal.focus', { terminalId: resumed.terminalId }).catch(() => undefined)
       return { how: 'resumed' }
     }
@@ -2005,7 +2111,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   const loadStatus = async (): Promise<FolderStatuses> => parseFolderStatuses(await orca.storage.get(FOLDER_STATUS_KEY))
 
   const loadImported = async (): Promise<Record<string, string>> => {
-    const value = await orca.storage.get(IMPORTED_KEY)
+    const value = await readMap(orca.storage, IMPORTED_KEY)
     return typeof value === 'object' && value !== null && !Array.isArray(value)
       ? Object.fromEntries(Object.entries(value).filter((e): e is [string, string] => typeof e[1] === 'string'))
       : {}
@@ -2015,7 +2121,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   const listFolder = async (dir: string): Promise<string[] | null> => {
     const names = await listMarkdown(dir)
     if (names === null) return null
-    const ignored = ignoreList((await Promise.all(IGNORE_FILES.map((file) => readText(`${dir}/${file}`)))).join('\n'))
+    const ignored = ignoreList((await Promise.all(IGNORE_FILES.map((file) => readLoose(`${dir}/${file}`)))).join('\n'))
     return names.filter((name) => !ignored(name))
   }
 
@@ -2046,20 +2152,47 @@ export default function activate(orca: OrcaWorkerApi): void {
   ): Promise<{ file: string; tasks: number }[]> => {
     const root = folder.root.replace(/[\\/]+$/, '')
     const list: { file: string; tasks: number }[] = []
-    for (const path of await todoTxtFiles(folder)) {
-      const text = await readText(path)
+    const paths = await todoTxtFiles(folder)
+    for (const path of paths) {
+      // Never written, so bytes that are not UTF-8 are read as they come.
+      const text = await readLoose(path)
       if (text === null) continue
       const tasks = keyedTasks(path, text)
+      // A task whose import was cut off: imported when its file landed, else offered again.
+      const cut = Object.entries(imported).filter(([key, value]) => key.startsWith(`${path}#`) && value.startsWith(PENDING_IMPORT))
+      for (const [key, value] of cut) {
+        if (await fileStamp(`${folder.dir}/${value.slice(PENDING_IMPORT.length)}`)) imported[key] = '1'
+        else delete imported[key]
+      }
+      // `todo.sh archive` moves done lines from todo.txt to done.txt: those imported from there are not offered again.
+      const from = /(^|\/)done\.txt$/i.test(path) ? paths.find((p) => p.toLowerCase() === `${path.slice(0, path.lastIndexOf('/'))}/todo.txt`.toLowerCase()) : undefined
+      let moved = 0
+      if (from) {
+        const still = new Set(keyedTasks(from, (await readLoose(from)) ?? '').flatMap((k) => k.keys))
+        /** Records under `file` of the task the `suffixes` name (`#hash#`), less those `keep` leaves out. */
+        const count = (file: string, suffixes: string[], keep: (key: string) => boolean): number =>
+          Object.keys(imported).filter((key) => suffixes.some((suffix) => key.startsWith(`${file}${suffix}`)) && keep(key)).length
+        for (const { keys } of tasks) {
+          if (keys.some((id) => id in imported)) continue
+          // Today's and the one an import before 1.2.0 wrote.
+          const suffixes = keys.map((id) => id.slice(path.length, id.lastIndexOf('#') + 1))
+          if (count(from, suffixes, (k) => !still.has(k)) > count(path, suffixes, () => true)) {
+            imported[keys[0]] = '1'
+            moved++
+          }
+        }
+      }
+      if (cut.length || moved) await writeMap(orca.storage, IMPORTED_KEY, imported)
       if (path in imported && !Object.keys(imported).some((k) => k.startsWith(`${path}#`))) {
         const unchanged = imported[path] === textHash(text)
         const known = tasks.filter((k) => unchanged || titles.has(k.task.title.trim().toLowerCase()))
         if (known.length) {
-          for (const k of known) imported[k.key] = '1'
-          await orca.storage.set(IMPORTED_KEY, imported)
+          for (const k of known) imported[k.keys[0]] = '1'
+          await writeMap(orca.storage, IMPORTED_KEY, imported)
         }
       }
       if (imported[path] === textHash(text)) continue
-      const fresh = tasks.filter((k) => !(k.key in imported)).length
+      const fresh = tasks.filter((k) => !k.keys.some((id) => id in imported)).length
       if (fresh) list.push({ file: path.slice(root.length + 1), tasks: fresh })
     }
     return list
@@ -2131,11 +2264,15 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   /** Each file's stamp as Dandori last read or wrote it, by absolute path: another stamp is an outside change. */
   const known = new Map<string, string>()
+  /** Connected folders the poller last found missing. */
+  const away = new Set<string>()
   /** Outside changes the poller saw, by path: their stamp (`gone` when the file vanished) and when it first saw it. */
   const settling = new Map<string, { sig: string; at: number }>()
   /** To-dos whose next write goes over a change outside: the person chose their own edit. */
   const forced = new Set<string>()
 
+  /** How a folder's status begins the problem of a file whose write failed. */
+  const NOT_WRITTEN = 'could not be written'
   /** Files whose write failed, with the error's code: logged once while they stay so. */
   const blocked = new Map<string, string>()
   /** Lists an address could not be written into: only reading them again writes it. */
@@ -2191,7 +2328,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     extra: extra ?? '',
     description: todo.description,
     notes: todo.notes,
-    done: todo.status === 'done' && todo.doneAt ? new Date(todo.doneAt).toISOString().slice(0, 10) : null,
+    done: todo.status === 'done' && todo.doneAt ? new Date(dayOf(todo.doneAt)).toISOString().slice(0, 10) : null,
     created: undefined,
     parent: todo.parent
   })
@@ -2364,6 +2501,13 @@ export default function activate(orca: OrcaWorkerApi): void {
    */
   const saveRead = async (before: readonly Todo[], read: Todo[], records: Synced): Promise<Todo[]> => {
     const was = new Map(before.map((t) => [t.id, t]))
+    // New to-dos' records go first, so a worker killed before their files get the ids finds these again instead of
+    // making a second of each. `ignored`: until then no write deletes a file whose to-do did not get stored.
+    // A `gone:` record is of no file, and its to-do may be deleted: it waits for the write of the whole read.
+    const fresh = Object.entries(records).filter(([path, rec]) => !isGone(path) && !was.has(rec.id))
+    if (fresh.length) {
+      await writeMap(orca.storage, FILES_KEY, { ...(await loadSynced()), ...Object.fromEntries(fresh.map(([path, rec]) => [path, { ...rec, ignored: true, unstored: true }])) })
+    }
     // With addresses, as they will be stored: a parent is compared by its address.
     const named = withRefs(read, await loadRefs()).todos
     const changed = named.filter((t) => {
@@ -2416,10 +2560,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     const live = new Set<string>()
     const taken = new Set<string>()
     const gone = new Set<string>()
+    /** Projects whose folder links outside its repo. */
+    const linkedOut = new Set<string>()
     const listed = new Map<string, string[]>()
     for (const [key, folder] of map) {
       if (only !== undefined && key !== only) continue
       try {
+        if (await outsideRepo(folder)) {
+          linkedOut.add(key)
+          continue
+        }
         // Every name, `.dandoriignore`d ones too: a new file must not take one's place.
         const names = await listMarkdown(folder.dir)
         // A folder that held synced files and is gone pauses writes; a new one is created on its first write.
@@ -2488,7 +2638,7 @@ export default function activate(orca: OrcaWorkerApi): void {
           // A file left behind waits for Refresh to read its edit; a freed one (its text saved) is written over.
           if (rec.left || rec.hash === '' || unchangedFile(w.path, text, rec)) continue
           const parsed = parseTodoFile(text, baseName(w.path))
-          if (typeof parsed === 'string' || (parsed.id && parsed.id !== w.todo.id)) continue
+          if (typeof parsed === 'string' || (parsed.id && parsed.id !== w.todo.id) || !fitsItem(parsed as unknown as JsonValue)) continue
           const hash = fileHash(parsed)
           if (hash === fileHash(w.todo) || hash === rec.hash) {
             // Only its formatting or the lines Dandori does not know changed: those are kept.
@@ -2636,6 +2786,7 @@ export default function activate(orca: OrcaWorkerApi): void {
           continue
         }
         await removeFile(path)
+        blocked.delete(path)
         known.delete(path)
         delete next[path]
       } catch (error) {
@@ -2659,6 +2810,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       blocked.clear()
     }
     writeFailures = false
+    next = retire(next, base, plan.remove, current)
     await writeMap(orca.storage, FILES_KEY, next)
     for (const id of Object.keys(conflicts)) if (!current.some((t) => t.id === id)) delete conflicts[id]
     if (JSON.stringify(conflicts) !== JSON.stringify(storedConflicts)) await orca.storage.set(CONFLICTS_KEY, conflicts)
@@ -2688,11 +2840,17 @@ export default function activate(orca: OrcaWorkerApi): void {
         continue
       }
       const folder = map.get(key)
-      let problems = [...(read.get(key) ?? prev?.problems ?? [])]
+      const outside = linkedOut.has(key)
+      // Problems of failed writes and of the link are said again below, while they hold.
+      let problems = (read.get(key) ?? prev?.problems ?? []).filter((q) => !q.error.startsWith(NOT_WRITTEN) && q.error !== OUTSIDE)
       for (const r of refused.get(key) ?? []) if (!problems.some((q) => q.file === r.file)) problems.push(r)
       for (const [file, text] of wrote) if (folder && inDir(file, folder.dir)) problems = withListProblems(problems, file, text, current)
       problems.push(...(notes.get(key) ?? []))
-      const imports = folder ? await importsOf(folder, imported, await titlesIn(p.name)).catch(() => []) : []
+      for (const [path, code] of blocked) {
+        if (folder && inDir(path, folder.dir)) problems.push({ file: baseName(path), error: `${NOT_WRITTEN} (${code}); trying again`, level: 'error' })
+      }
+      if (outside) problems = [{ file: p.folder, error: OUTSIDE, level: 'error' }]
+      const imports = folder && !outside ? await importsOf(folder, imported, await titlesIn(p.name)).catch(() => []) : []
       status[key] = {
         state: !folder ? 'no-repo' : gone.has(key) ? 'no-folder' : 'ok',
         files: folder ? Object.entries(next).filter(([path, rec]) => rec.project === key && inDir(path, folder.dir)).length : (prev?.files ?? 0),
@@ -2785,6 +2943,8 @@ export default function activate(orca: OrcaWorkerApi): void {
         }
       }
       try {
+        // Its status says so (`writeFiles`); not being in `dirs`, its to-dos stay.
+        if (await outsideRepo(folder)) continue
         const names = await listFolder(folder.dir)
         // A missing folder is skipped, never read as every file deleted.
         if (names === null) continue
@@ -2793,9 +2953,27 @@ export default function activate(orca: OrcaWorkerApi): void {
         for (const name of names) {
           if (isSkippedFile(name)) continue
           const path = `${folder.dir}/${name}`
-          // Stamped before reading: a change during the read shows as another stamp.
-          const stamp = await fileStamp(path)
-          const text = await readText(path)
+          let stamp: Awaited<ReturnType<typeof fileStamp>> | undefined
+          let text: string | null
+          try {
+            // Stamped before reading: a change during the read shows as another stamp.
+            stamp = await fileStamp(path)
+            text = await readText(path)
+          } catch (error) {
+            if ((error as { code?: string } | null)?.code === UNREADABLE) {
+              // Nothing of it is written or deleted, and its to-dos stay, as an ignored file's do.
+              read.add(path)
+              if (stamp) known.set(path, stamp.sig)
+              ignored.add(path)
+              problems.push({ file: path, error: `cannot be read (${message(error)})`, level: 'error' })
+            } else {
+              // One file locked or denied: the others are read, and its to-dos stay.
+              protect.add(path)
+              held.add(path)
+              problems.push({ file: path, error: `cannot be read (${message(error)})`, level: 'error' })
+            }
+            continue
+          }
           if (text === null) continue
           read.add(path)
           if (stamp) known.set(path, stamp.sig)
@@ -2824,10 +3002,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     if (refsChanged) await orca.storage.set(REFS_KEY, refs)
-    const files = (): { path: string; project: string; text: string }[] => [
-      ...plain,
-      ...[...lists].flatMap(([file, list]) => list.items.map((item) => ({ path: listPath(file, item.key), project: list.project, text: listItemFile(item) })))
-    ]
+    /** Files and list items whose to-do is too big to store: not read, so one does not fail the save of all; their to-dos stay. */
+    const tooBig = new Set<string>()
+    const files = (): { path: string; project: string; text: string }[] =>
+      [
+        ...plain,
+        ...[...lists].flatMap(([file, list]) => list.items.map((item) => ({ path: listPath(file, item.key), project: list.project, text: listItemFile(item) })))
+      ].filter((f) => !tooBig.has(f.path))
     const now = Date.now()
     const loaded = await load()
     // A file changed outside while its to-do has an edit not yet written merges as before a write: the file first, then
@@ -2841,7 +3022,18 @@ export default function activate(orca: OrcaWorkerApi): void {
         return typeof parsed === 'string' || (parsed.id && parsed.id !== rec.id) ? [] : [f.path]
       })
     )
-    const merged = mergeFiles(loaded, files(), dirs, before, now, newId, created, held, protect, pending, ignored)
+    let merged = mergeFiles(loaded, files(), dirs, before, now, newId, created, held, protect, pending, ignored)
+    const big = new Set(merged.todos.filter((t) => !fitsItem(t as unknown as JsonValue)).map((t) => t.id))
+    if (big.size) {
+      const read = new Set(files().map((f) => f.path))
+      for (const [path, rec] of Object.entries(merged.synced)) {
+        if (!big.has(rec.id) || !read.has(path)) continue
+        tooBig.add(path)
+        protect.add(path)
+        pending.delete(path)
+      }
+      merged = mergeFiles(loaded, files(), dirs, before, now, newId, created, held, protect, pending, ignored)
+    }
     for (const path of pending) {
       const local = merged.todos.find((t) => t.id === before[path].id)
       const prev = loaded.find((t) => t.id === before[path].id)
@@ -2882,13 +3074,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       found = again.summary.errors
     }
     // Not read: the folders', list lines', and files that are no longer lists (the only problems so far).
-    const notRead: RefreshSummary['errors'] = [...errors, ...problems.map((p) => ({ file: p.file, error: `line ${p.line}: ${p.error}` }))]
+    const notRead: RefreshSummary['errors'] = [...errors, ...problems.map((p) => ({ file: p.file, error: p.line === undefined ? p.error : `line ${p.line}: ${p.error}` }))]
     for (const [file, list] of lists) {
       for (const item of list.items) {
         const path = listPath(file, item.key)
         const lines = itemHash(list.text, item.key)
         // As before a write: a line that did not read keeps its old hash.
-        if (synced[path] && lines !== null && typeof parseTodoFile(listItemFile(item), baseName(path)) !== 'string') synced[path] = { ...synced[path], lines }
+        if (synced[path] && !tooBig.has(path) && lines !== null && typeof parseTodoFile(listItemFile(item), baseName(path)) !== 'string') synced[path] = { ...synced[path], lines }
       }
       // From the text as it is now: with the addresses Dandori just wrote in.
       problems.push(...listProblems(file, list.text, todos))
@@ -2897,6 +3089,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     for (const e of found) {
       if (!lists.has(e.file)) problems.push({ file: e.file, error: e.error, level: 'error', ...(e.tasks ? { tasks: e.tasks } : {}) })
       if (!lists.has(e.file) || !/^\S+: parent \S+: no to-do has that address$/.test(e.error)) notRead.push(e)
+    }
+    for (const path of tooBig) {
+      const file = splitListPath(path)?.file ?? path
+      const error = 'too big to store (at most 256 KB a to-do), so it was not read; shorten it'
+      notRead.push({ file, error })
+      problems.push({ file, error, level: 'error' })
     }
     const byProject = new Map<string, Problems>()
     for (const [key, folder] of map) {
@@ -2914,6 +3112,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   let pollError = ''
+  /** Folders the poller found linking outside their repo. */
+  const flagged = new Set<string>()
   /** Reads each connected folder with files changed outside once they have been still for STABLE_MS; the delay to the next look, null when nothing is connected. Runs inside `serial`. */
   const poll = async (): Promise<number | null> => {
     const projects = await loadProjects()
@@ -2926,21 +3126,46 @@ export default function activate(orca: OrcaWorkerApi): void {
     let waiting = false
     for (const [key, folder] of map) {
       try {
+        if (await outsideRepo(folder)) {
+          // Read once, which says so in its status.
+          if (!flagged.has(folder.dir)) {
+            flagged.add(folder.dir)
+            await readFolders(map, key)
+          }
+          continue
+        }
+        flagged.delete(folder.dir)
         const names = await listFolder(folder.dir)
-        if (names === null) continue
+        if (names === null) {
+          // Gone since the last look (deleted, or another branch): the status says so, instead of still 'synced'.
+          if (!away.has(folder.dir)) {
+            // Forgotten, so every file is looked at again when it is back.
+            for (const path of [...known.keys()]) if (inDir(path, folder.dir)) known.delete(path)
+            await writePass()
+            away.add(folder.dir)
+          }
+          continue
+        }
+        // Back: what changed in Dandori while it was away is written now, after what changed in the files is read.
+        const back = away.delete(folder.dir)
         const changes: { path: string; sig: string; mtime: number }[] = []
         const present = new Set<string>()
         for (const name of names) {
           if (isSkippedFile(name)) continue
           const path = `${folder.dir}/${name}`
-          const stamp = await fileStamp(path)
+          // One that cannot be looked at is still there.
+          const stamp = await fileStamp(path).catch(() => undefined)
+          if (stamp === undefined) present.add(path)
           if (!stamp) continue
           present.add(path)
           if (known.get(path) !== stamp.sig) changes.push({ path, ...stamp })
           else settling.delete(path)
         }
         for (const path of known.keys()) if (inDir(path, folder.dir) && !present.has(path)) changes.push({ path, sig: 'gone', mtime: now })
-        if (!changes.length) continue
+        if (!changes.length) {
+          if (back) await writePass()
+          continue
+        }
         // Still since its mtime, or since the poller first saw it as it is: a file being written is not read half done.
         let wait = 0
         for (const c of changes) {
@@ -3102,18 +3327,19 @@ export default function activate(orca: OrcaWorkerApi): void {
       const map = resolveFolders(projects, await checkouts())
       const folder = map.get(key)
       if (!folder) throw invalid(`${project.repo} is not open on this computer in Orca`)
+      if (await outsideRepo(folder)) throw invalid(`${project.folder} ${OUTSIDE}`)
       const imported = await loadImported()
       if (!(await importsOf(folder, imported, await titlesIn(project.name))).some((i) => i.file === file.trim())) throw invalid(`${file.trim()} is not a todo.txt to import; see projects.list`)
       await flush()
       const path = `${folder.root.replace(/[\\/]+$/, '')}/${file.trim()}`
-      const text = (await readText(path)) ?? ''
+      const text = (await readLoose(path)) ?? ''
       const allDone = /(^|\/)done\.txt$/i.test(path)
       const taken = new Set((await readdir(folder.dir).catch(() => [])).map((n) => n.toLowerCase()))
       const now = Date.now()
       const created = new Set<string>()
       const recorded = { ...imported }
-      for (const { key: taskKey, task } of keyedTasks(path, text)) {
-        if (taskKey in recorded) continue
+      for (const { keys, task } of keyedTasks(path, text)) {
+        if (keys.some((id) => id in recorded)) continue
         const base = kebabName(task.title)
         let name = `${base}.md`
         for (let n = 2; taken.has(name); n++) name = `${base}-${n}.md`
@@ -3130,13 +3356,16 @@ export default function activate(orca: OrcaWorkerApi): void {
           updatedAt: now,
           doneAt: done ? (task.doneAt ?? now) : null
         }
+        const taskKey = keys[0]
+        // Noted before the file is written: a worker killed between the two does not import the task twice.
+        recorded[taskKey] = `${PENDING_IMPORT}${name}`
+        await writeMap(orca.storage, IMPORTED_KEY, recorded)
         await ensureFile(`${folder.dir}/${name}`, serializeTodo(todo))
         created.add(`${folder.dir}/${name}`)
         // Recorded as each file lands, so a failure later in the file leaves this task imported.
         recorded[taskKey] = '1'
-        await orca.storage.set(IMPORTED_KEY, recorded)
       }
-      await orca.storage.set(IMPORTED_KEY, { ...recorded, [path]: textHash(text) })
+      await writeMap(orca.storage, IMPORTED_KEY, { ...recorded, [path]: textHash(text) })
       const { summary, written } = await readFolders(map, key, created)
       return { project: (await infos([project], await load()))[0], read: summary, written }
     }).then(projectFound)
@@ -3151,10 +3380,12 @@ export default function activate(orca: OrcaWorkerApi): void {
       const todo = todos.find((t) => t.id === id)
       if (!todo) throw invalid(`no to-do with id ${id}`)
       const synced = await loadSynced()
-      const path = Object.keys(synced).find((p) => synced[p].id === id && splitListPath(p) !== null)
+      const path = Object.keys(synced).find((p) => synced[p].id === id && !isGone(p) && splitListPath(p) !== null)
       const at = path === undefined ? null : splitListPath(path)
       if (path === undefined || !at) throw invalid(`${todo.ref} is not in a list file`)
       const rec = synced[path]
+      const owner = [...resolveFolders(await loadProjects(), await checkouts()).values()].find((folder) => inDir(at.file, folder.dir))
+      if (owner && (await outsideRepo(owner))) throw invalid(`${baseName(at.file)} ${OUTSIDE}`)
       const text = await readText(at.file)
       const lines = text === null ? null : itemHash(text, at.key)
       if (text === null || lines === null || (rec.lines !== undefined && lines !== rec.lines)) {
@@ -3205,6 +3436,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const map = resolveFolders(projects, await checkouts())
       const folder = map.get(key)
       if (!folder) throw invalid(`${project.repo} is not open on this computer in Orca`)
+      if (await outsideRepo(folder)) throw invalid(`${project.folder} ${OUTSIDE}`)
       await flush()
       const path = `${folder.dir}/${name}`
       const text = await readText(path)
@@ -3303,9 +3535,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   // A to-do for an agent already at work, linked to it: nothing is launched or typed. One already linked is answered instead.
   orca.panels.handle('agents.toTodo', async (input) => {
     const rows = await rowsIn(input)
-    const projects = await loadProjects()
     let created = false
-    const todo = await changeOne((todos) => {
+    const todo = await changeOne(async (todos) => {
+      // In the write queue: a rename asked for meanwhile is already applied, so the old name is not brought back.
+      const projects = await loadProjects()
       const held = linkedSessions(todos)
       // As the panel: a row whose session a to-do has is passed over.
       const agent = rows.find((a) => a.sessionId === null || !held.some((s) => s.sessionId === a.sessionId)) ?? rows[0]
@@ -3347,11 +3580,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     for (let start = 0; start < text.length; ) {
       let end = Math.min(start + PASTE_CHUNK, text.length)
       if (end < text.length && /[\ud800-\udbff]/.test(text[end - 1])) end--
-      const { accepted } = await host(
-        `send ${what} to ${agent.agent ?? 'the agent'} in ${agent.workspace}`,
-        orca.host.call('terminal.sendText', { terminalId: agent.terminalId, text: text.slice(start, end), enter: end === text.length })
-      )
-      if (!accepted) throw Object.assign(new Error(`The terminal in ${agent.workspace} did not take the text`), { code: 'action_failed' })
+      try {
+        const { accepted } = await host(
+          `send ${what} to ${agent.agent ?? 'the agent'} in ${agent.workspace}`,
+          orca.host.call('terminal.sendText', { terminalId: agent.terminalId, text: text.slice(start, end), enter: end === text.length })
+        )
+        if (!accepted) throw Object.assign(new Error(`The terminal in ${agent.workspace} did not take the text`), { code: 'action_failed' })
+      } catch (error) {
+        // Part of the paste is in: close it, or the terminal takes all typed after as part of it. Not submitted.
+        if (start > 0) await orca.host.call('terminal.sendText', { terminalId: agent.terminalId, text: '\x1b[201~', enter: false }).catch(() => undefined)
+        throw error
+      }
       start = end
     }
   }
@@ -3380,7 +3619,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const agent = await agentIn(terminalId)
     await pasteInto(agent, SEND_LEAD + asPaste(handoffText(todo, await fileOf(todo), await load(), await footerFor(todo, agent.workspaceId))), 'the to-do')
     await dropCheck(todo)
-    return link(id, {
+    const sent = await link(id, {
       workspaceId: agent.workspaceId,
       workspace: agent.workspace,
       branch: agent.branch,
@@ -3389,6 +3628,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       sessionId: agent.sessionId,
       state: 'working'
     })
+    // As with Start: an agent has it, so the queue is not to start a second one.
+    await agentQueue.forget(new Set([id]))
+    return sent
   })
 
   // A note's text for an agent: pasted whole into one that runs (`terminalId`), else the prompt of a new session
@@ -3412,14 +3654,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const rows = await orca.host.call('workspace.list').then((r) => r.workspaces, () => [])
     const workspace = rows.find((w) => w.id === workspaceId)
     if (!workspace) throw invalid(`no workspace with id ${workspaceId}; pick one from workspaces.list`)
-    let prompt = `${NOTE_LEAD.trimEnd()}\n\n${text}`
-    if (prompt.length > PROMPT_CHARS) {
-      if (!onThisComputer(rows, workspaceId)) throw invalid(`This note is too long to start an agent on another computer with (over ${PROMPT_CHARS} characters): send it to a running agent instead`)
-      const inbox = inboxFor(await serial(instanceId), 'notes')
-      const path = `${inbox.slice(0, inbox.lastIndexOf('/'))}/note-${id.replace(/[^\w-]/g, '_')}.md`
-      await writeAtomic(path, `${text}\n`)
-      prompt = `${NOTE_LEAD.trimEnd()} It is too long for this message: read the whole note in "${path}".`
-    }
+    const prompt = await fitPrompt(`${NOTE_LEAD.trimEnd()}\n\n${text}`, onThisComputer(rows, workspaceId), `note-${id}`, NOTE_LEAD.trimEnd(), 'note', text)
     await host(`start ${agent} in ${workspace.project ?? workspace.name}`, orca.host.call('agent.launch', { workspaceId, agent, prompt }))
     return { id }
   })
@@ -3478,9 +3713,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!isConnected(project)) throw invalid(`${project.name} is not connected to a folder`)
     const statuses = await loadStatus()
     const key = project.name.toLowerCase()
-    const files = ((Object.hasOwn(statuses, key) ? statuses[key].problems : undefined) ?? []).flatMap((p) =>
-      p.level === 'error' ? [{ file: p.file, error: p.line ? `line ${p.line}: ${p.error}` : p.error }] : []
-    )
+    const files = briefFiles((Object.hasOwn(statuses, key) ? statuses[key].problems : undefined) ?? [])
     if (!files.length) throw invalid(`${project.folder} has no files that need converting`)
     const agent = await agentIn(terminalId)
     const brief = convertBrief({ repo: project.repo, folder: project.folder, project: project.name, files })
@@ -3630,10 +3863,38 @@ export default function activate(orca: OrcaWorkerApi): void {
     return value
   }
 
+  // A body too big for one panel message comes first in parts (`notes.part`), then `upload` and `parts` stand for `body`.
+  // Held in memory only, a few at a time: the panel sends the parts and their request together.
+  const uploads = new Map<string, string[]>()
+  orca.panels.handle('notes.part', (input) => {
+    const { upload, index, text } = fields(input)
+    if (typeof upload !== 'string' || !upload || typeof text !== 'string') throw invalid('upload and text must be strings')
+    const parts = index === 0 ? [] : uploads.get(upload)
+    // No note that fits one stored value is longer than this.
+    if (!parts || parts.length !== index || parts.reduce((sum, p) => sum + p.length, text.length) > 300_000) {
+      uploads.delete(upload)
+      throw invalid('The note did not arrive whole. Try again.')
+    }
+    parts.push(text)
+    uploads.set(upload, parts)
+    if (uploads.size > 8) uploads.delete(uploads.keys().next().value!)
+    return { received: parts.length }
+  })
+  /** `input` with its `body` put together from the parts, when it was sent that way. */
+  const whole = (input: unknown): unknown => {
+    const { upload, parts, ...rest } = fields(input)
+    if (upload === undefined) return input
+    const got = uploads.get(String(upload))
+    uploads.delete(String(upload))
+    if (!got || got.length !== parts) throw invalid('The note did not arrive whole. Try again.')
+    return { ...rest, body: got.join('') }
+  }
+
   // Newest first.
   orca.panels.handle('notes.list', () => loadNotes())
 
-  orca.panels.handle('notes.add', (input) => {
+  orca.panels.handle('notes.add', (sent) => {
+    const input = whole(sent)
     const body = noteText(input, 'body', true) ?? ''
     const title = noteText(input, 'title', false)
     const { source } = fields(input)
@@ -3645,12 +3906,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  orca.panels.handle('notes.update', (input) => {
+  orca.panels.handle('notes.update', (sent) => {
+    const input = whole(sent)
     const id = noteId(input)
     const title = noteText(input, 'title', false)
     // Over the cap is judged below against the stored note: one stored over the cap before the limit existed may still shrink.
     const body = noteText(input, 'body', false, false)
-    const { pinned } = fields(input)
+    const { pinned, bases, unchanged } = fields(input)
     if (pinned !== undefined && typeof pinned !== 'boolean') throw invalid('pinned must be true or false')
     return changeNotes((notes) => {
       const current = notes.find((n) => n.id === id)
@@ -3661,12 +3923,19 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (pinned && !fitsItem(note)) throw invalid('The note would be too big for one stored value to be pinned. Shorten it and try again.')
         return { notes: notes.map((n) => (n.id === id ? note : n)), result: note }
       }
-      if (body !== undefined && !fitsNote(body) && noteBytes(body) > noteBytes(current.body)) {
+      // `bases` marks the texts the sender's own was typed from (textMark). Another stored text was written elsewhere since:
+      // it is never replaced. A body the sender did not change (`unchanged`: a title alone) is left out instead.
+      let typed = body
+      if (body !== undefined && body !== current.body && Array.isArray(bases) && !bases.includes(textMark(current.body))) {
+        if (unchanged !== true) throw invalid('The note was changed elsewhere since you opened it, so your text did not replace it.')
+        typed = undefined
+      }
+      if (typed !== undefined && !fitsNote(typed) && noteBytes(typed) > noteBytes(current.body)) {
         throw invalid(
-          `The body is ${noteBytes(body)} bytes; a note holds at most ${NOTE_BYTES} bytes (about ${Math.round(NOTE_BYTES / 1000)} KB), and this one is already over it, so it can only get shorter (it is ${noteBytes(current.body)} bytes now). Shorten it and try again.`
+          `The body is ${noteBytes(typed)} bytes; a note holds at most ${NOTE_BYTES} bytes (about ${Math.round(NOTE_BYTES / 1000)} KB), and this one is already over it, so it can only get shorter (it is ${noteBytes(current.body)} bytes now). Shorten it and try again.`
         )
       }
-      const edited = updateNote(current, { title, body }, Date.now())
+      const edited = updateNote(current, { title, body: typed }, Date.now())
       const note = pinned === undefined ? edited : setPinned(edited, pinned)
       if (!fitsItem(note)) throw invalid('The note would be too big for one stored value. Shorten it and try again.')
       return { notes: notes.map((n) => (n.id === id ? note : n)), result: note }
@@ -4114,6 +4383,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     write: (runs) => orca.storage.set(RUNS_KEY, runs),
     reportsOn,
     checking: (id) => checks.has(id),
+    starting: (id) => launching.has(id),
     freshRead: () => freshReports(),
     workspace: async (workspaceId) => {
       const { workspaces: rows } = await host('list workspaces', orca.host.call('workspace.list'))
@@ -4130,7 +4400,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     launch: async (step, workspaceId, agent, wanted) => {
       const workspace = (await workspaces()).find((w) => w.id === workspaceId)
       if (!workspace) throw new Error('its workspace is not open in Orca')
-      return launchOn(step, workspace, agent, wanted)
+      const terminalId = await launchOn(step, workspace, agent, wanted)
+      // As with Start: an agent has it, so it leaves the queue.
+      if (terminalId !== null) await agentQueue.forget(new Set([step.id]))
+      return terminalId
     },
     // A file deleted or a list line taken out, before the poll read it: the list still has the to-do.
     inFile: async (todo) => {
@@ -4169,22 +4442,24 @@ export default function activate(orca: OrcaWorkerApi): void {
       return (await reportsOn()) ? null : 'turn on Agent reports in Settings'
     },
     // Each in a worktree of its own, so two never write into one folder.
-    launch: async (todo, agent, base) => {
-      const target = await worktreeFor(todo, await codeFolderOf(todo))
-      if (target && !('reason' in target) && !((target.project.hostId === null || target.project.hostId === 'local') && !WSL_PATH.test(target.project.path)))
-        throw new Error(`an agent in ${target.project.name} cannot report back: it is not on this computer`)
-      await runner.interrupt(todo.id, (ref) => `another agent was started on ${ref}`)
-      const after = await startInWorktree(todo, agent, base)
-      const session = after.sessions.reduce((latest, s) => (s.startedAt >= latest.startedAt ? s : latest))
-      return { workspaceId: session.workspaceId, terminalId: session.terminalId }
-    },
+    // As your Start, so neither starts a second agent while the other's is on its way.
+    launch: (todo, agent, base) =>
+      launchesAlone(todo.id, 'start', async () => {
+        const target = await worktreeFor(todo, await codeFolderOf(todo))
+        if (target && !('reason' in target) && !((target.project.hostId === null || target.project.hostId === 'local') && !WSL_PATH.test(target.project.path)))
+          throw new Error(`an agent in ${target.project.name} cannot report back: it is not on this computer`)
+        await runner.interrupt(todo.id, (ref) => `another agent was started on ${ref}`)
+        const after = await startInWorktree(todo, agent, base)
+        const session = after.sessions.reduce((latest, s) => (s.startedAt >= latest.startedAt ? s : latest))
+        return { workspaceId: session.workspaceId, terminalId: session.terminalId }
+      }),
     agents: (workspaceId) =>
       orca.host.call('agents.list', { workspaceId }).then(
         (r) => r.agents,
         () => null
       ),
     checking: (id) => checks.has(id),
-    held: (id) => runner.isHeld(id),
+    held: (id) => runner.isHeld(id) || launching.has(id),
     notify: (body) => showNotice({ title: 'To-do queue', body }),
     log: (line) => orca.log(line),
     timing: runTiming

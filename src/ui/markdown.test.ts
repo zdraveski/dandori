@@ -213,3 +213,24 @@ test("app: a click on a checklist line's words ticks it after the double-click t
   assert.match(click, /if \(event\.detail < 2\) waitWordTick\(box\)/, 'a first click waits')
   assert.ok(!/clearTimeout\(wordTick\)/.test(app), 'no click cancels a tick of another line')
 })
+
+test('an underscore after a vowel sign opens no emphasis; long runs of spaces stay quick', () => {
+  assert.equal(inline('की_बात_ x'), 'की_बात_ x')
+  assert.equal(inline('_की_ x'), '<em>की</em> x')
+  const spaces = ' '.repeat(100_000)
+  const started = Date.now()
+  renderMarkdown(`a | b\n${spaces}x`, 'note')
+  renderMarkdown(`## a${spaces}x`, 'note')
+  assert.match(renderMarkdown('## a  ##  ', 'note'), />a<\/p>/)
+  assert.match(renderMarkdown('a | b\n | :--- | ---: | \n1 | 2', 'note'), /<th>a<\/th><th class="right">b<\/th>/)
+  assert.match(renderMarkdown('a | b\n--- ---\n', 'note'), /^<p/, 'two rules with no bar between are no table')
+  assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`)
+})
+
+test('a code-fence line that does not open one stays quick', () => {
+  const started = Date.now()
+  assert.equal(checklist(`\`\`\`${'a'.repeat(100_000)}\``).total, 0)
+  assert.equal(checklist(`\`\`\`${' '.repeat(100_000)}\``).total, 0)
+  assert.deepEqual(fencedLines(['``` c++ title', '- [ ] in code', '```', 'out']), [true, true, true, false])
+  assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`)
+})

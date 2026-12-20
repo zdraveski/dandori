@@ -1,5 +1,18 @@
 import { assert, test } from 'orca/testing'
-import { CLOCK_MS, startClock, type ClockTimers } from './clock'
+import { CLOCK_MS, showsTime, startClock, type ClockTimers } from './clock'
+import { readFile } from 'node:fs/promises'
+
+test('showsTime: a due chip or countdown in a shown board or open to-do keeps the clock running', () => {
+  const region = (hidden: boolean, timed: boolean) => ({ closest: () => (hidden ? {} : null), querySelector: () => (timed ? {} : null) })
+  assert.equal(showsTime(region(true, true), region(false, true)), true)
+  assert.equal(showsTime(region(true, true), region(false, false), null), false)
+})
+
+test('app: the clock asks the list, the board and the details', async () => {
+  const app = await readFile('src/ui/app.ts', 'utf8')
+  const clock = app.slice(app.indexOf('const clock = startClock('), app.indexOf('busy:', app.indexOf('const clock = startClock(')))
+  assert.match(clock, /showsTime\(list, board, detailsView\)/)
+})
 
 /** Fake timers: `advance` runs what falls due, in time order; `live` counts the timers set and not cleared. */
 function fakeTimers(start: number) {

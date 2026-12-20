@@ -484,3 +484,17 @@ test('Use mine after a restart keeps a title edited again since the conflict', a
   assert.equal((await get(id)).title, 'Newest')
   assert.match(await readFile(file, 'utf8'), /WEB-1 Newest/)
 })
+
+test('a write that fails is shown as a problem of the folder until it lands', async () => {
+  workerModule.writeRetry.ms = 100
+  const { folder, file, id } = await connected('file', 50)
+  const problems = (): string[] => ((worker!.host.data().storage['folders.status'] ?? {}) as Record<string, { problems: { file: string; error: string }[] }>).web.problems.map((p) => `${p.file}: ${p.error}`)
+  await lock(folder, file)
+  await update(id, { priority: 'low' })
+  await writePass()
+  await wait(600)
+  assert.equal(problems().length, 1, problems().join('\n'))
+  assert.match(problems()[0], /^WEB-1\.md: could not be written/)
+  await unlock()
+  await until(async () => PRIORITY.file.test(await readFile(file, 'utf8')) && !problems().length, 'written, and the problem gone')
+})

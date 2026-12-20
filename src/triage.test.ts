@@ -62,3 +62,8 @@ test('each suggestion is a row with Accept and Dismiss that name it, and nothing
   assert.ok(html.includes('web&lt;') && !html.includes('web<'), 'escaped')
   assert.equal(html.match(/<li /g)?.length, 3)
 })
+
+test('a suggested label is one that accepting it can save, combining marks and all', () => {
+  assert.equal(parseSuggestion('tag=2026', []), null)
+  for (const value of ['हिन्दी', 'cafe\u0301']) assert.deepEqual(parseSuggestion(`tag=${value}`, []), { field: 'tag', value })
+})

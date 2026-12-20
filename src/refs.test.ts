@@ -236,3 +236,8 @@ test('a project whose name starts with a digit gets a usable prefix', () => {
   assert.deepEqual(made.todos.map((t) => t.ref), ['P3-1', 'P4-1'])
   assert.deepEqual(parseRefState(made.state).prefixes, made.state.prefixes)
 })
+
+test('an accented name takes its letters, not the pieces around its accents', () => {
+  assert.equal(prefixCandidates('Écran')[0], 'ECR')
+  assert.equal(prefixCandidates('Müller')[0], 'MUL')
+})

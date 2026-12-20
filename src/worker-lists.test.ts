@@ -251,3 +251,40 @@ test('a title edit with field words stays a title in a list file, from the panel
     assert.deepEqual([after.title, after.tags, after.priority, after.status], [title, [], null, 'ready'])
   }
 })
+
+test('done: is your day on the clock, not the UTC day', async () => {
+  const { folder } = await connected({ 'todo-list.md': LIST })
+  const real = Date.now
+  // Just after and just before local midnight: one of the two is on another UTC day anywhere but at UTC.
+  for (const [ref, at] of [['GEN-9', new Date(2026, 4, 5, 0, 30)], ['GEN-10', new Date(2026, 4, 5, 23, 30)]] as const) {
+    const { id } = await byRef(ref)
+    Date.now = () => at.getTime()
+    try {
+      await worker!.request('todos.update', { id, status: 'done' })
+    } finally {
+      Date.now = real
+    }
+  }
+  const text = await settledText(`${folder}/todo-list.md`, (t) => (t.match(/GEN-(9|10) .*done:/g)?.length ?? 0) === 2)
+  assert.match(text, /GEN-9 .*done:2026-05-05/)
+  assert.match(text, /GEN-10 .*done:2026-05-05/)
+})
+
+test('a done line keeps its day when Dandori writes it, in any time zone', async () => {
+  const zone = process.env.TZ
+  // A zone whose calendar day differs from UTC's right now.
+  process.env.TZ = new Date().getUTCHours() >= 12 ? 'Pacific/Kiritimati' : 'Pacific/Pago_Pago'
+  try {
+    const { folder } = await connected({ 'todo-list.md': '---\ndandori: list\n---\n- [ ] GEN-1 Pay the rent\n' })
+    const id = (await byRef('GEN-1')).id
+    await worker!.request('todos.update', { id, status: 'done' })
+    const now = new Date()
+    const two = (n: number): string => String(n).padStart(2, '0')
+    const today = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`
+    const text = await settledText(`${folder}/todo-list.md`, (t) => t.includes('done:'))
+    assert.ok(text.includes(`done:${today}`), text)
+  } finally {
+    if (zone === undefined) delete process.env.TZ
+    else process.env.TZ = zone
+  }
+})

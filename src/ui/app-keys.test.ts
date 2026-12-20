@@ -65,6 +65,15 @@ test('app: the arrow keys walk each toolbar menu’s own items', async () => {
   for (const [name, items] of [['priority', 'priorityItems'], ['due-filter', 'dueItems'], ['sort', 'sortItems']]) assert.ok(of.includes(`name === '${name}') return { items: ${items}(`), name)
 })
 
+test('app: the tabs, the list and its counts leave out agents whose terminal is gone', async () => {
+  const app = await readFile('src/ui/app.ts', 'utf8')
+  assert.match(app, /tabsHtml\(inScope, ui\.filter, stale\(\)\)/)
+  assert.match(app, /const inTab = [^\n]*listFilter\(\) === 'needs' \? withoutStale\(list, stale\(\)\) : list/)
+  assert.match(app, /visibleTodos\(inTab\(inScope\), filter, query, narrow\(\)\)/)
+  assert.match(app, /listGroups\(inTab\(all\), listFilter\(\)/)
+  assert.match(app, /visibleTodos\(inTab\(\), 'needs', query, narrow\(\)\)/)
+})
+
 test('notes: the Edit button of an open note is not skipped as just another button', async () => {
   const notes = await readFile('src/ui/notes.ts', 'utf8')
   assert.match(notes, /const button = target\.closest\('button\[data-note-action="edit"\]'\)\s+if \(!note \|\| \(!button &&/)

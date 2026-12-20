@@ -1,6 +1,25 @@
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
-import { viewSettings } from './view-settings'
+import { renamedScope, viewSettings } from './view-settings'
+
+test('renamedScope: a focus on a project renamed elsewhere goes to its new name', () => {
+  const web = { name: 'Web', createdAt: 1 }
+  const api = { name: 'Api', createdAt: 2 }
+  assert.equal(renamedScope('project:web', [web, api], [{ name: 'Website', createdAt: 1 }, api]), 'project:Website')
+  assert.equal(renamedScope('project:Web', [web, api], [api]), null, 'removed, not renamed')
+  assert.equal(renamedScope('project:Web', [web], [web]), null)
+  assert.equal(renamedScope('project:Api', [web, api], [{ name: 'Website', createdAt: 1 }, api]), null)
+  assert.equal(renamedScope('all', [web], [{ name: 'Website', createdAt: 1 }]), null)
+  assert.equal(renamedScope('project:Web', [web], [{ name: 'X', createdAt: 1 }, { name: 'Y', createdAt: 1 }]), null, 'no telling which')
+})
+
+test('app: a reload follows a rename, and a rename here moves the stored focus too', async () => {
+  const app = await readFile('src/ui/app.ts', 'utf8')
+  assert.match(app.slice(app.indexOf('async function readTodos('), app.indexOf('const reloadTodos')), /renamedScope\(ui\.scope, before, projects\)/)
+  const change = app.slice(app.indexOf('function followRename('), app.indexOf('function commitRename('))
+  assert.match(change, /settings\s*\.read\(\)[\s\S]*?settings\.save\(\{ scope: `project:\$\{to\}` \}\)/)
+  assert.match(change, /followRename\(p\.name, patch\.rename\)/)
+})
 
 interface Ui {
   appearance: string

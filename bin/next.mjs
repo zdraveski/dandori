@@ -70,10 +70,22 @@ function blockedWhy(t, list) {
   return by?.status === 'done' ? null : `${BLOCK}${ref} (${by ? by.status : 'not found'})`
 }
 
+/**
+ * Whether `t` is the next occurrence of a recurring to-do (its id starts `r-`, src/repeat.ts `nextId`) with its date
+ * still ahead: it is for that date, so it is not handed out as a step.
+ */
+export function isLater(t, now = Date.now()) {
+  if (!t.repeat || !t.due || !t.id.startsWith('r-')) return false
+  const d = new Date(now)
+  const two = (n) => String(n).padStart(2, '0')
+  return t.due > `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`
+}
+
 /** The first of `candidates` not waiting, and one "Skipped" line for each waiting one before it. */
 export function firstFree(candidates, list) {
   const skipped = []
   for (const t of candidates) {
+    if (isLater(t)) continue
     const why = waitingWhy(t, list)
     if (!why.length) return { free: t, skipped }
     skipped.push(`Skipped ${t.ref}: ${why.join('; ')}`)

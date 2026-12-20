@@ -126,6 +126,22 @@ export function refocus<E>(held: Held, shown: (selector: string) => readonly E[]
   return all[Math.min(held.index, all.length - 1)] ?? null
 }
 
+/** Tried before the list's when the details view or a page is shown, as it covers the list and its boxes: the page's title, else the view. */
+export const VIEW_FALLBACKS: readonly string[] = ['#details-view .page-title', '#details-view']
+
+/**
+ * Leaves the focused field of `view` before it is redrawn for another to-do or page, so its change and blur events save what was typed to
+ * what it was typed for.
+ */
+export function leaveField(active: { tagName: string; blur(): void } | null, view: { contains(el: never): boolean }): void {
+  if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') && view.contains(active as never)) active.blur()
+}
+
+/** Whether `target` is the trigger or in the list of the open menu `name`; another menu's trigger is outside it. */
+export function inMenu(target: { closest(selector: string): unknown }, name: string): boolean {
+  return (target.closest('.menu') as { dataset: { menu?: string } } | null)?.dataset.menu === name
+}
+
 /** Where focus goes when a redraw removed the held control and none of its kind is left: the first to-do, else the search box, else the add box. */
 export const FOCUS_FALLBACKS: readonly string[] = [FIRST_TODO, '#search', '#add']
 
@@ -136,7 +152,7 @@ export const FOCUS_FALLBACKS: readonly string[] = [FIRST_TODO, '#search', '#add'
 export function refocusOr<E>(held: Held, shown: (selector: string) => readonly E[], fallbacks: readonly string[] = []): E | null {
   const same = refocus(held, shown)
   if (same) return same
-  for (const selector of [...fallbacks, ...FOCUS_FALLBACKS]) {
+  for (const selector of [...fallbacks, ...VIEW_FALLBACKS, ...FOCUS_FALLBACKS]) {
     const first = shown(selector)[0]
     if (first) return first
   }

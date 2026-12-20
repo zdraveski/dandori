@@ -182,3 +182,10 @@ test('a project name cut at the 60-character limit keeps no trailing space', asy
   assert.equal(stored.project, added.project)
   assert.deepEqual((await list()).map((p) => p.name), [added.project])
 })
+
+test('a project name cut at the limit keeps no half of an emoji', async () => {
+  worker = await mountWorker(workerModule, { host: mockHost() })
+  const added = (await worker.request('todos.add', { text: 'Cut', project: `a${'😀'.repeat(40)}` })) as Todo
+  assert.equal(added.project, `a${'😀'.repeat(29)}`)
+  assert.deepEqual((await list()).map((p) => p.name), [added.project])
+})

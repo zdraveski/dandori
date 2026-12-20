@@ -538,3 +538,13 @@ test('title: typed while Save as new note runs, it follows on the new note', asy
   answers[0].resolve(note('new', 'mine'))
   assert.deepEqual(await running, { kind: 'added', note: note('new', 'mine'), follow: null, followTitle: 'Named' })
 })
+
+test('a save refused for a text written elsewhere keeps both: the banner offers a new note, and keeps offering it', () => {
+  const drafts = createDrafts()
+  const first = drafts.failed('a', drafts.begin('a'), 'mine', fail('The note was changed elsewhere since you opened it.'))!
+  assert.equal(retryRequest(first, { id: 'a', text: 'mine more' }).method, 'notes.add')
+  assert.match(alertHtml({ draft: first, here: true, others: 0 }), /Save it as a new note\?.*>Save as new note</)
+  const later = drafts.failed('a', drafts.begin('a'), 'mine more', fail())!
+  assert.equal(retryRequest(later, null).method, 'notes.add', 'a later failure does not turn it back into an overwrite')
+  assert.equal(drafts.apply([note('a', 'theirs')])[0].body, 'mine more', 'the kept text still shows on its note')
+})

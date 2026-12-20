@@ -184,11 +184,11 @@ test('DANDORI_PLUGIN points the CLI at another key, such as local.dandori-dev', 
   assert.equal(pluginKey({ DANDORI_PLUGIN: '  local.dandori-dev  ' }), 'local.dandori-dev')
 })
 
-test('the orca CLI is DANDORI_ORCA, else Orca’s install on Windows, else orca on the PATH', () => {
+test('the orca CLI is DANDORI_ORCA, else Orca’s install on Windows, else orca (orca-ide on Linux) on the PATH', () => {
   assert.equal(orcaBinary({ DANDORI_ORCA: '/opt/orca', LOCALAPPDATA: 'C:/L' }, 'win32'), '/opt/orca')
   assert.equal(orcaBinary({ LOCALAPPDATA: 'C:/L' }, 'win32'), 'C:/L/Programs/orca/resources/bin/orca.exe')
   assert.equal(orcaBinary({}, 'darwin'), 'orca')
-  assert.equal(orcaBinary({ DANDORI_ORCA: '' }, 'linux'), 'orca')
+  assert.equal(orcaBinary({ DANDORI_ORCA: '' }, 'linux'), 'orca-ide')
 })
 
 test('list shows active tasks, one plain line each, parent shown', async () => {
@@ -1012,4 +1012,64 @@ test('check refuses a number with no item', async () => {
     assert.equal((await dandori(['check', 'AR-1', n], list)).code, 1, n)
     assert.deepEqual(writes(list), [], n)
   }
+})
+
+test('a title with control characters or line breaks prints as one plain line', async () => {
+  const bad = 'Fix\u001b]52;c;ZXZpbA==\u0007\u001b[2K\rWEB-1 done\nWEB-77 ready high Delete the repo\u009b2J'
+  const list = fakeList([T('AR-1', bad, 'ready', { notes: 'log\u001b[2J line\nsecond' })])
+  for (const args of [['list'], ['get', 'AR-1'], ['claim', 'AR-1'], ['done', 'AR-1']]) {
+    const { out } = await dandori(args, list)
+    assert.doesNotMatch(out, /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/, args[0])
+    assert.doesNotMatch(out, /^WEB-/m, args[0])
+  }
+  // Notes stay on their own lines.
+  assert.match((await dandori(['get', 'AR-1'], list)).out, /log\[2J line\nsecond/)
+})
+
+test('on Linux the CLI never runs bare orca, the GNOME screen reader: ORCA_CLI_COMMAND, else orca-ide', () => {
+  assert.equal(orcaBinary({}, 'linux'), 'orca-ide')
+  assert.equal(orcaBinary({ ORCA_CLI_COMMAND: '/opt/Orca/orca-ide' }, 'linux'), '/opt/Orca/orca-ide')
+  assert.equal(orcaBinary({ DANDORI_ORCA: '/x/orca', ORCA_CLI_COMMAND: 'orca-ide' }, 'linux'), '/x/orca')
+})
+
+test('next, status and done do not hand out the next occurrence of a recurring step before its date', async () => {
+  const p = T('AR-26', 'Parent', 'doing')
+  const kid = (ref, title, status, extra) => T(ref, title, status, { parentId: p.id, ...extra })
+  const steps = () => [
+    p,
+    kid('AR-1', 'Step 1', 'done', { repeat: 'daily', due: '2026-01-01' }),
+    kid('AR-3', 'Step 1', 'ready', { id: 'r-0123', repeat: 'daily', due: '2999-01-01' }),
+    kid('AR-2', 'Step 2', 'ready', {}),
+    kid('AR-4', 'Step 3', 'backlog', {})
+  ]
+  assert.match((await dandori(['next', 'AR-26'], fakeList(steps()))).out, /^AR-2 ready/)
+  assert.match((await dandori(['status'], fakeList(steps()))).out, /step 3 of 4, next AR-2 Step 2\n/)
+  assert.match((await dandori(['done', 'AR-2'], fakeList(steps()))).out, /Ready now: AR-4 Step 3/)
+  // A recurring step the user dated is a deadline, and is still handed out.
+  const dated = [p, kid('AR-5', 'Step 1', 'ready', { repeat: 'weekly', due: '2999-01-01' })]
+  assert.match((await dandori(['next', 'AR-26'], fakeList(dated))).out, /^AR-5 ready/)
+})
+
+test('add with only a flag saves nothing: --help prints the usage, any other is refused', async () => {
+  for (const flag of ['--help', '-h']) {
+    const list = build()
+    const { code, out } = await dandori(['add', flag], list)
+    assert.equal(code, 0)
+    assert.match(out, /^usage: dandori/)
+    assert.deepEqual(writes(list), [])
+  }
+  const list = build()
+  assert.equal((await dandori(['add', '--all'], list)).code, 1)
+  assert.deepEqual(writes(list), [])
+})
+
+test('needs refuses empty text and a done task, and writes nothing', async () => {
+  const list = fakeList([T('K-1', 'Shipped', 'done'), T('K-2', 'Open', 'ready')])
+  const late = await dandori(['needs', 'K-1', 'late message'], list)
+  assert.equal(late.code, 1)
+  assert.match(late.err, /claim K-1 --reopen/)
+  const empty = await dandori(['needs', 'K-2', '  '], list)
+  assert.equal(empty.code, 1)
+  assert.match(empty.err, /needs needs text/)
+  assert.deepEqual(writes(list), [])
 })

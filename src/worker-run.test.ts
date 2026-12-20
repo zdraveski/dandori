@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { afterEach, assert, hostError, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import type { Todo } from './model'
 import { inboxOf, reportFooter } from './reports'
-import { RUNS_KEY, type Runs } from './run'
+import { createRunner, RUNS_KEY, type RunDeps, type Runs } from './run'
 import * as workerModule from './worker'
 
 // Every test points the home folder at a temp folder: never the real ~/.dandori.
@@ -709,4 +709,98 @@ test('fleshing the parent or the step of a run leaves the run on, and it goes on
   assert.equal(view()!.state, 'on')
   await say('done K-2 done')
   await until(() => view()?.started === 2, 'the next step')
+})
+
+test('a step whose text is over what a launch takes starts on a file holding it', async () => {
+  const long = 'x'.repeat(5000)
+  await mount([stored({}), step(1, { description: long })])
+  await run()
+  assert.equal(launches().length, 1)
+  const prompt = launches()[0].prompt
+  assert.ok(prompt.length <= 4096, `${prompt.length}`)
+  const path = /"([^"]+start-K-2\.md)"/.exec(prompt)?.[1]
+  assert.ok(path, prompt)
+  assert.ok((await readFile(path, 'utf8')).includes(long))
+})
+
+test('a step Run steps starts leaves the queue', async () => {
+  await mount()
+  await worker!.request('queue.add', { id: 's1', agent: 'codex' })
+  await run()
+  await until(() => launches().length === 1 && view()?.started === 1, 'launch')
+  assert.deepEqual((worker!.host.data().storage.queue as { items: unknown[] }).items, [])
+})
+
+/** Holds every `agent.launch` until the returned function is called; a test that fails first lets go by itself. */
+function holdLaunches(): () => void {
+  let release = (): void => undefined
+  world.hold = new Promise((resolve) => (release = () => resolve()))
+  const late = setTimeout(() => release(), 5000)
+  return () => {
+    world.hold = null
+    clearTimeout(late)
+    release()
+  }
+}
+
+test('Run steps is refused while your Start of its step is still launching', async () => {
+  await mount()
+  const release = holdLaunches()
+  const manual = worker!.request('todos.start', { id: 's1', workspaceId: 'wt2', agent: 'claude' })
+  await until(() => launches().length === 1, 'your Start')
+  await assert.rejects(run(), /an agent for K-2 is already starting/)
+  release()
+  await manual
+  await onlyLaunched(1)
+})
+
+test('a run ends rather than start a second agent on a next step whose Start is launching', async () => {
+  await mount()
+  await run()
+  await launched(1)
+  const release = holdLaunches()
+  const manual = worker!.request('todos.start', { id: 's2', workspaceId: 'wt2', agent: 'claude' })
+  await until(() => launches().length === 2, 'your Start')
+  await say('done K-2 done')
+  await ended(/an agent for K-3 is already starting/)
+  release()
+  await manual
+  await onlyLaunched(2)
+})
+
+test('a run whose first state write fails is not left running', async () => {
+  let writes = 0
+  let chain: Promise<unknown> = Promise.resolve()
+  const deps: RunDeps = {
+    load: async () => THREE,
+    serial: (fn) => {
+      const next = chain.then(fn)
+      chain = next.catch(() => undefined)
+      return next
+    },
+    read: async () => ({}),
+    write: async () => {
+      if (++writes === 1) throw new Error('storage full (runs)')
+    },
+    reportsOn: async () => true,
+    checking: () => false,
+    starting: () => false,
+    freshRead: async () => undefined,
+    workspace: async () => ({ name: 'wt1' }),
+    agents: async () => null,
+    launch: async () => null,
+    inFile: async () => true,
+    link: async () => undefined,
+    notify: async () => undefined,
+    log: () => undefined,
+    timing: { ms: 10_000, graceMs: 300_000, quietMs: 30_000, tickHoldMs: 600_000 }
+  }
+  const runner = createRunner(deps)
+  try {
+    await assert.rejects(runner.start('p', 'wt1', 'claude', 8), /storage full/)
+    assert.equal(runner.running(), false)
+    assert.equal((await runner.start('p', 'wt1', 'claude', 8)).state, 'on')
+  } finally {
+    runner.deactivate()
+  }
 })

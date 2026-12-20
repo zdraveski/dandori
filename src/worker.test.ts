@@ -2,6 +2,7 @@ import type { JsonValue } from 'orca'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import type { Todo } from './model'
 import { NOTE_BYTES, type Note } from './notes'
+import { createNoteSender } from './ui/notes-save'
 import * as workerModule from './worker'
 
 let worker: TestWorker | undefined
@@ -509,4 +510,71 @@ test('notes.update pinned: saves in flight at once all land; the pin and the tex
   const [one, two] = [list.find((n) => n.id === a.id), list.find((n) => n.id === b.id)]
   assert.deepEqual([one?.body, one?.pinned], ['one edited', true], 'the text edit after the pin kept it')
   assert.deepEqual([two?.body, two && 'pinned' in two], ['two edited', false], 'the last of pin and unpin won')
+})
+
+// Orca refuses a panel message over 65,536 bytes (its PluginPanelController); this panel does the same.
+const notePanel = (fail: () => boolean = () => false) =>
+  createNoteSender((method, input) => {
+    if (new TextEncoder().encode(JSON.stringify(input)).length > 65_536) return Promise.reject(new Error('panel message exceeds the size limit'))
+    if (fail()) return Promise.reject(new Error('storage is full'))
+    return worker!.request(method, input as JsonValue)
+  })
+const storedNotes = async (): Promise<Note[]> => (await worker!.request('notes.list')) as Note[]
+
+test('notes: a body too big for one panel message goes in parts and arrives whole', async () => {
+  worker = await mountWorker(workerModule, { host: mockHost() })
+  const panel = notePanel()
+  const long = 'line\n'.repeat(30_000)
+  const added = (await panel.send('notes.add', { body: long, source: 'big.md' })) as Note
+  assert.equal(added.body === long, true, 'add: every part, in order')
+  // An odd length first, so a cut falls inside a surrogate pair.
+  const wide = `a${'\u{1F600}'.repeat(20_000)}${'\u6f22'.repeat(40_000)}`
+  await panel.send('notes.update', { id: added.id, body: wide })
+  assert.equal((await storedNotes())[0].body === wide, true, 'update: three-byte characters and emoji too')
+  await assert.rejects(worker.request('notes.update', { id: added.id, upload: 'never-sent', parts: 2 }), /did not arrive whole/)
+  assert.equal((await storedNotes())[0].body === wide, true)
+})
+
+test('notes: a panel does not write over a text saved elsewhere since it opened the note; a title alone keeps the newer text', async () => {
+  worker = await mountWorker(workerModule, { host: mockHost() })
+  const a = notePanel()
+  const b = notePanel()
+  const { id } = (await a.send('notes.add', { body: 'line one', source: null })) as Note
+  a.saw(id, 'line one')
+  b.saw(id, 'line one')
+  await b.send('notes.update', { id, body: 'line one\n\nfrom B' })
+  await assert.rejects(a.send('notes.update', { id, body: 'line one x' }), /changed elsewhere/)
+  assert.equal((await storedNotes())[0].body, 'line one\n\nfrom B')
+  await a.send('notes.update', { id, body: 'line one', title: 'Plan', unchanged: true })
+  assert.deepEqual([(await storedNotes())[0].body, (await storedNotes())[0].title], ['line one\n\nfrom B', 'Plan'])
+})
+
+test('notes: a panel’s own saves never count as written elsewhere: two in flight, or one that failed', async () => {
+  worker = await mountWorker(workerModule, { host: mockHost() })
+  let failing = false
+  const panel = notePanel(() => failing)
+  const { id } = (await panel.send('notes.add', { body: 'one', source: null })) as Note
+  panel.saw(id, 'one')
+  await Promise.all([panel.send('notes.update', { id, body: 'two' }), panel.send('notes.update', { id, body: 'three' })])
+  failing = true
+  await assert.rejects(panel.send('notes.update', { id, body: 'four' }), /storage is full/)
+  failing = false
+  await panel.send('notes.update', { id, body: 'five' })
+  assert.equal((await storedNotes())[0].body, 'five')
+  // A long run of failures (a full storage while typing) must not push the stored text out of what is named.
+  failing = true
+  for (let i = 0; i < 80; i++) await assert.rejects(panel.send('notes.update', { id, body: `five ${i}` }), /storage is full/)
+  failing = false
+  await panel.send('notes.update', { id, body: 'six' })
+  assert.equal((await storedNotes())[0].body, 'six')
+  await panel.send('notes.update', { id, body: 'five', title: 'Named', unchanged: true })
+  assert.equal((await storedNotes())[0].title, 'Named')
+})
+
+test('todos.add with literal takes the text as the title: no quick-add words are read', async () => {
+  worker = await mountWorker(workerModule, { host: mockHost() })
+  const parent = (await worker.request('todos.add', { text: 'Parent' })) as Todo
+  const text = 'Document the +verbose flag, due:tomorrow, ^K-1 #x !high'
+  const child = (await worker.request('todos.add', { text, parent: parent.id, literal: true })) as Todo
+  assert.deepEqual([child.title, child.project, child.due, child.priority, child.tags, child.parentId], [text, null, undefined, null, [], parent.id])
 })

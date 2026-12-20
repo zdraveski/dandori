@@ -72,7 +72,7 @@ function setup(ids: string[], kept: unknown = null) {
   }
   const queue = createQueue(deps)
   stops.push(queue.stop)
-  return { env, queue }
+  return { env, queue, deps }
 }
 
 /** The agent on `id` fails at the usage limit; `resetsIn` null: no time could be read. */
@@ -278,4 +278,110 @@ test('Settings has the switch, off unless turned on', () => {
   const at = (resume?: boolean): string => settingsHtml({ notes: true, projects: 0, resume } as Parameters<typeof settingsHtml>[0], '')
   assert.match(at(), /aria-checked="false" aria-labelledby="s-resume" data-action="set-resume"/)
   assert.match(at(true), /aria-checked="true" aria-labelledby="s-resume"/)
+})
+
+test('a storage read that fails once is tried again', async () => {
+  const { env, queue, deps } = setup(['a'])
+  let reads = 0
+  deps.read = async () => {
+    if (++reads === 1) throw new Error('storage read failed')
+    return env.queue
+  }
+  await assert.rejects(queue.add('a', 'claude'), /storage read failed/)
+  await queue.add('a', 'claude')
+  assert.equal(env.queue.items.length, 1)
+})
+
+test('a restart whose first read failed still leaves the queue paused', async () => {
+  const { env, queue, deps } = setup(['a'])
+  env.queue = { ...emptyQueue(), on: true, items: [{ id: 'a', agent: 'claude' }] }
+  let reads = 0
+  deps.read = async () => {
+    if (++reads === 1) throw new Error('storage read failed')
+    return env.queue
+  }
+  await assert.rejects(queue.restore(), /storage read failed/)
+  await queue.add('a', 'claude')
+  assert.equal(env.queue.on, false)
+  assert.equal(env.queue.why, 'Dandori or Orca restarted')
+})
+
+test('a write that fails before a launch puts the to-do back, so it still starts', async () => {
+  const { env, queue, deps } = setup(['a', 'b'])
+  const write = deps.write
+  let failed = false
+  deps.write = async (q) => {
+    if (!failed && q.active.length) {
+      failed = true
+      throw new Error('storage full')
+    }
+    await write(q)
+  }
+  for (const id of ['a', 'b']) await queue.add(id, 'claude')
+  await queue.start(1)
+  await until(() => env.launched.length === 1, 'the launch after the failed write')
+  assert.deepEqual(env.launched, ['a'])
+  assert.deepEqual(env.queue.items.map((i) => i.id), ['b'])
+  assert.equal(env.queue.started, 1)
+})
+
+test('a write that fails after a launch keeps the agent tracked: no second one', async () => {
+  const { env, queue, deps } = setup(['a'])
+  const { write, launch } = deps
+  let fail = false
+  deps.launch = async (...args) => {
+    const made = await launch(...args)
+    fail = true
+    return made
+  }
+  deps.write = async (q) => {
+    if (fail) {
+      fail = false
+      throw new Error('storage full')
+    }
+    await write(q)
+  }
+  await queue.add('a', 'claude')
+  await queue.start(1)
+  await until(() => env.queue.active[0]?.terminalId === 'term_1', 'the agent stored')
+  await queue.start(1)
+  await sleep(50)
+  assert.deepEqual(env.launched, ['a'])
+  assert.ok(!env.notices.some((n) => n.includes('no agent started')), env.notices.join(' | '))
+})
+
+test('a launch refused because your own Start got in first leaves the queue on', async () => {
+  const { env, queue, deps } = setup(['a', 'b'])
+  const launch = deps.launch
+  let yours = false
+  deps.held = (id) => yours && id === 'a'
+  deps.launch = async (t, agent) => {
+    if (t.id !== 'a') return launch(t, agent)
+    yours = true
+    throw new Error('an agent for this to-do is already starting')
+  }
+  for (const id of ['a', 'b']) await queue.add(id, 'claude')
+  await queue.start(1)
+  await until(() => env.launched.includes('b'), 'the next to-do')
+  assert.equal(env.queue.on, true)
+  assert.deepEqual(env.queue.items.map((i) => i.id), ['a'])
+  assert.equal(env.queue.started, 1)
+})
+
+test('a to-do deleted while its agent starts is not put back, and the queue goes on', async () => {
+  const { env, queue, deps } = setup(['a', 'b'])
+  const launch = deps.launch
+  deps.launch = async (t, agent) => {
+    if (t.id !== 'a') return launch(t, agent)
+    env.todos = env.todos.filter((x) => x.id !== 'a')
+    throw new Error('no to-do with id a')
+  }
+  for (const id of ['a', 'b']) await queue.add(id, 'claude')
+  await queue.start(1)
+  await until(() => env.launched.includes('b'), 'the next to-do')
+  assert.equal(env.queue.on, true)
+  assert.deepEqual(env.queue.items, [])
+  assert.deepEqual(env.queue.active.map((a) => a.id), ['b'])
+  assert.equal(env.queue.started, 1, 'the one that never started is not counted')
+  assert.ok(env.notices.some((n) => /A was deleted while its agent was starting.*worktree/.test(n)), env.notices.join(' | '))
 })

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { afterEach, assert, hostError, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import type { Todo } from './model'
 import { parseQueue, QUEUE_KEY, type Queue } from './queue-state'
+import { sessionKey } from './model'
 import { inboxOf } from './reports'
 import { queueHtml } from './ui/view'
 import * as workerModule from './worker'
@@ -32,10 +33,12 @@ const WORKSPACES = {
 const PROJECTS = { projects: [{ id: 'p1', name: 'web', kind: 'git', hostId: 'local', path: CODE }], truncated: false }
 
 let refuse = false
+/** Set: each `workspace.create` and `agent.launch` waits for it. */
+let held: Promise<void> | null = null
 /** `terminalId` to state, for `agents.list`. */
 let agents: Record<string, string> = {}
 
-async function mount(storage: Record<string, unknown> = {}, reports = true, settings: Record<string, boolean> = {}): Promise<TestWorker> {
+async function mount(storage: Record<string, unknown> = {}, reports = true, settings: Record<string, boolean> = {}, results: Record<string, unknown> = {}): Promise<TestWorker> {
   if (!dir) {
     dir = await mkdtemp(`${tmpdir()}/dandori-queue-`)
     await mkdir(`${dir}/.dandori/${ID}`, { recursive: true })
@@ -58,13 +61,19 @@ async function mount(storage: Record<string, unknown> = {}, reports = true, sett
           return { lines: [`You've hit your session limit · resets ${hour % 12 || 12}${hour < 12 ? 'am' : 'pm'}`], truncated: false }
         },
         'agents.list': () => ({ agents: Object.entries(agents).map(([terminalId, state]) => ({ terminalId, state, title: 'Claude', agent: 'claude', stateStartedAt: 1 })) }),
-        'workspace.create': () => {
+        'workspace.create': async () => {
+          await held
           if (refuse) throw hostError('action_failed', 'no such agent')
           const n = ++made
           agents[`term_${n}`] = 'working'
           return { workspaceId: `wt_${n}`, terminalId: `term_${n}` }
-        }
-      }
+        },
+        'agent.launch': async () => {
+          await held
+          return { terminalId: 'manual_1' }
+        },
+        ...results
+      } as never
     })
   })
   return worker
@@ -413,4 +422,86 @@ test('a usage limit pauses the queue and, switched on, stores when it resumes', 
   await until(() => typeof worker!.host.data().storage['queue.resume'] === 'number', 'the planned resume')
   await worker!.request('queue.pause', {})
   assert.equal(worker!.host.data().storage['queue.resume'], null)
+})
+
+test('a to-do an agent claims, or needs you on, leaves the queue', async () => {
+  refuse = false
+  agents = {}
+  await mount()
+  const [a, b] = await addTodos('One', 'Two')
+  for (const todo of [a, b]) await worker!.request('queue.add', { id: todo.id, agent: 'claude' })
+  await worker!.request('todos.claim', { id: a.id, workspace: 'wt1', terminal: 'term_me' })
+  assert.deepEqual(queue().items.map((i) => i.id), [b.id])
+  await worker!.request('todos.amend', { id: b.id, append: 'Needs you: the key', status: 'review' })
+  assert.deepEqual(queue().items, [])
+})
+
+test('a restart after the blocker was ticked, before the queue heard of it, says the to-do can start', async () => {
+  const row = (id: string, ref: string, status: string) => ({ id, ref, title: id, status, priority: null, tags: [], description: '', notes: '', links: [], sessions: [], project: null, order: 0, createdAt: 1, updatedAt: 1, doneAt: null, parentId: null })
+  const saved = { on: false, why: null, limit: 2, started: 0, items: [], active: [], after: [{ id: 'later', agent: 'claude', by: 'blocker' }] }
+  await mount({ todos: [row('blocker', 'K-1', 'done'), row('later', 'K-2', 'ready')], [QUEUE_KEY]: saved })
+  await until(() => worker!.host.callsOf('notifications.show').length === 1, 'the notice')
+  assert.match((worker!.host.callsOf('notifications.show')[0] as { body: string }).body, /no longer waits and can be started/)
+  assert.deepEqual(queue().after, [])
+  assert.equal(creates(), 0)
+})
+
+/** Holds every launch until the returned function is called; a test that fails first lets go by itself. */
+function hold(): () => void {
+  let release = (): void => undefined
+  held = new Promise((resolve) => (release = () => resolve()))
+  const late = setTimeout(() => release(), 5000)
+  return () => {
+    held = null
+    clearTimeout(late)
+    release()
+  }
+}
+
+test('a Start while the queue launches the same to-do is refused: one agent', async () => {
+  refuse = false
+  agents = {}
+  await mount()
+  const [a] = await addTodos('One')
+  await worker!.request('queue.add', { id: a.id, agent: 'claude' })
+  const release = hold()
+  await worker!.request('queue.start', {})
+  await until(() => creates() === 1, 'the queue’s launch')
+  const manual = worker!.request('todos.start', { id: a.id, agent: 'claude', workspaceId: 'wt1' })
+  await assert.rejects(manual, /already starting/)
+  release()
+  assert.equal(worker!.host.callsOf('agent.launch').length, 0)
+})
+
+test('the queue starts nothing on a to-do whose Start is in flight', async () => {
+  refuse = false
+  agents = {}
+  await mount()
+  const [a] = await addTodos('One')
+  await worker!.request('queue.add', { id: a.id, agent: 'claude' })
+  const release = hold()
+  const manual = worker!.request('todos.start', { id: a.id, agent: 'claude', workspaceId: 'wt1' })
+  await until(() => worker!.host.callsOf('agent.launch').length === 1, 'your Start')
+  await worker!.request('queue.start', {})
+  await pause()
+  assert.equal(creates(), 0)
+  release()
+  await manual
+  await pause()
+  assert.equal(creates(), 0)
+  assert.equal(queue().items.length, 0)
+})
+
+test('an agent resumed in a new terminal keeps its slot in the queue', async () => {
+  refuse = false
+  agents = {}
+  const session = { workspaceId: 'wt1', workspace: 'web', branch: 'main', agent: 'claude', terminalId: 'term_9', sessionId: 's9', state: 'working', at: Date.now(), startedAt: Date.now() }
+  const todo = { id: 'a1', ref: 'K-1', title: 'One', status: 'doing', priority: null, tags: [], description: '', notes: '', links: [], sessions: [session], project: 'web', order: 0, createdAt: 1, updatedAt: 1, doneAt: null, parentId: null }
+  const active = { id: 'a1', agent: 'claude', workspaceId: 'wt1', terminalId: 'term_9', since: Date.now(), worked: true, quiet: null }
+  await mount({ todos: [todo], [QUEUE_KEY]: { on: false, why: null, limit: 2, started: 1, items: [], active: [active], after: [] } }, true, {}, {
+    'terminal.focus': (p: { terminalId: string }) => ({ focused: p.terminalId !== 'term_9' }),
+    'agent.resume': () => ({ terminalId: 'resumed_1', started: true })
+  })
+  assert.deepEqual(await worker!.request('sessions.open', { id: 'a1', key: sessionKey(session as never) }), { how: 'resumed' })
+  assert.deepEqual(queue().active.map((a) => a.terminalId), ['resumed_1'])
 })

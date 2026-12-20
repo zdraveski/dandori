@@ -1,6 +1,7 @@
 // Saved views: a name plus the list's filters, under their own storage key. The panel reads them; only the worker
 // writes them, one at a time, so two panels do not lose each other's.
-import { FILTERS, parseScope, repoKey, SORTS, type DueFilter, type Filter, type PriorityFilter, type Scope, type Sort, type Todo } from './model'
+import { foldText } from './fold'
+import { FILTERS, hasTag, matchesScope, parseScope, repoKey, SORTS, type DueFilter, type Filter, type PriorityFilter, type Scope, type Sort, type Todo } from './model'
 
 export const VIEWS_KEY = 'views'
 export const VIEWS_MAX = 20
@@ -72,11 +73,11 @@ export function goneParts(view: ViewFilters, todos: readonly Todo[], projects: r
   } else if (kind === 'repo') {
     const key = repoKey(name)
     const linked = projects.some((p) => p.repo && repoKey(p.repo) === key)
-    if (!linked && !todos.some((t) => t.links.some((l) => l.toLowerCase().includes(name.toLowerCase())))) gone.push(`repo ${name}`)
+    if (!linked && !todos.some((t) => matchesScope(t, view.scope as Scope))) gone.push(`repo ${name}`)
   } else if (kind === 'workspace' && !todos.some((t) => t.sessions.some((s) => s.workspaceId === name))) gone.push('that workspace')
   // `#12` is an issue number, not a label (see the search).
   for (const term of words(view.query).split(' ').filter((w) => /^#\D/.test(w)))
-    if (!todos.some((t) => t.tags.some((tag) => tag.includes(term.slice(1))))) gone.push(`label ${term}`)
+    if (!todos.some((t) => hasTag(t, foldText(term.slice(1))))) gone.push(`label ${term}`)
   return gone
 }
 

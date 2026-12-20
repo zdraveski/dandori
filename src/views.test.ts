@@ -90,3 +90,10 @@ test('a gone project or repo widens the view to all projects; a gone label stays
   assert.equal(withoutGone(view, ['project Web']).query, '#auth')
   assert.equal(withoutGone(view, ['label #auth']).scope, 'project:Web')
 })
+
+test('a repo no to-do or project links is gone, though another repo holds its name; a label is found as search finds it', () => {
+  const todos = [todo({ links: ['https://github.com/acme/web-app/issues/1'], tags: ['cafe\u0301'] })]
+  assert.deepEqual(goneParts({ ...view, scope: 'repo:acme/web', query: '' }, todos, []), ['repo acme/web'])
+  assert.deepEqual(goneParts({ ...view, scope: 'repo:Acme/Web-App', query: '' }, todos, []), [])
+  assert.deepEqual(goneParts({ ...view, scope: 'all', query: '#café' }, todos, []), [])
+})

@@ -5,7 +5,7 @@
 // The record, the 12-hour grace and the shared notification follow the due reminders of orca-todos
 // by uttam-gelot (MIT), src/worker/reminders.ts.
 import { localDay } from './due'
-import { agentNeedsYou, isDone, isWaiting, NEEDS_YOU_LINE, sessionKey, type Todo } from './model'
+import { agentNeedsYou, cutText, isDone,isWaiting, NEEDS_YOU_LINE, sessionKey, type Todo } from './model'
 
 export const NOTIFIED_KEY = 'notified'
 export const NOTIFICATIONS_SETTING = 'notifications.enabled'
@@ -56,7 +56,7 @@ export function parseNotified(value: unknown): Notified | null {
 }
 
 /** A notification's body as Dandori sends it: Orca refuses a very long one, and titles and notes are not bounded. */
-export const clip = (text: string): string => (text.length > BODY_MAX ? `${text.slice(0, BODY_MAX - 1)}…` : text)
+export const clip = (text: string): string => (text.length > BODY_MAX ? `${cutText(text, BODY_MAX - 1)}…` : text)
 
 function events(todos: readonly Todo[]): Event[] {
   const out: Event[] = []

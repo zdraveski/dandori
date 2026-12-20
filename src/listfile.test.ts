@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { isListFile, itemHash, listItemFile, listPath, parseList, patchList, splitListPath, type ListItem, type ListTodo } from './listfile'
+import { isListFile, itemHash, listItemFile, listPath, parseList, patchList, splitListPath, unclosed, type ListItem, type ListTodo } from './listfile'
 import { LEGACY_LIST_KEY } from './legacy'
 import { parseTodoFile } from './todofile'
 
@@ -320,12 +320,12 @@ test('created: is kept only on a line that has it', () => {
 test('an item as a single file carries its notes and the dates its line has', () => {
   const gen2 = parseTodoFile(listItemFile(item(NOTED, 'GEN-2')))
   assert.ok(typeof gen2 !== 'string', String(gen2))
-  assert.deepEqual([gen2.notes, gen2.createdAt, gen2.doneAt], [item(NOTED, 'GEN-2').notes, Date.parse('2026-11-02'), null])
+  assert.deepEqual([gen2.notes, gen2.createdAt, gen2.doneAt], [item(NOTED, 'GEN-2').notes, Date.parse('2026-11-02T00:00:00'), null])
   const plain = listItemFile(item(NOTED, 'GEN-9'))
   assert.ok(!/^(created|completed):/m.test(plain), plain)
   const done = parseTodoFile(listItemFile(todo({ ref: 'GEN-9', title: 'Rotate', status: 'done', done: '2026-12-08' })))
   assert.ok(typeof done !== 'string', String(done))
-  assert.deepEqual([done.status, done.doneAt], ['done', Date.parse('2026-12-08')])
+  assert.deepEqual([done.status, done.doneAt], ['done', Date.parse('2026-12-08T00:00:00')])
 })
 
 test('an item as a single file reads back the same', () => {
@@ -551,4 +551,57 @@ test('a tag a list line cannot hold is written as one it can, not left to become
   const [read] = parseList(out).items
   assert.equal(read.title, 'N')
   assert.deepEqual(read.tags, ['don-t', 'urgent'])
+})
+
+const LIST_HEAD = '---\ndandori: list\n---\n'
+const setIn = (list: string, key: string, over: Partial<ListTodo>): string => patchList(list, [{ kind: 'set', key, todo: { ...item(list, key), ...over } }])
+
+test('a list holding unresolved git conflict markers is not read: no item goes missing and none is written', () => {
+  const list = `${LIST_HEAD}- [ ] GEN-1 Release\n<<<<<<< HEAD\n  - [ ] GEN-2 Mine\n=======\n  - [ ] GEN-2 Theirs\n>>>>>>> origin/main\n  - [ ] GEN-3 Third\n`
+  const { items, errors } = parseList(list)
+  assert.deepEqual(items, [])
+  assert.deepEqual([errors.length, errors[0].level, errors[0].line, errors[0].ref], [1, 'error', 5, undefined])
+  assert.match(errors[0].error, /conflict markers/)
+  assert.ok(unclosed(list), 'the worker writes nothing into it')
+})
+
+test('editing a sub-issue indented by 4 spaces, 3 or a tab leaves its siblings and its own text as they were', () => {
+  for (const pad of ['    ', '   ', '\t']) {
+    const body = `${pad}  - [ ] a box in the text\n${pad}  Notes:\n${pad}  a note`
+    const list = `${LIST_HEAD}- [ ] GEN-1 Parent\n${pad}- [ ] GEN-2 first\n${pad.length < 4 && pad !== '\t' ? '    just text' : body}\n${pad}- [ ] GEN-3 second\n${pad}- [ ] GEN-4 third\n`
+    const before = item(list, 'GEN-2')
+    const out = setIn(list, 'GEN-2', { priority: 'high' })
+    const after = item(out, 'GEN-2')
+    assert.deepEqual(parseList(out).items.map((i) => [i.key, i.depth]), [['GEN-1', 0], ['GEN-2', 1], ['GEN-3', 1], ['GEN-4', 1]], JSON.stringify(out))
+    assert.deepEqual([after.priority, after.description, after.notes], ['high', before.description, before.notes], JSON.stringify(out))
+    assert.ok(out.includes(`\n${pad}- [ ] GEN-2 first !high\n`), JSON.stringify(out))
+  }
+})
+
+test('moving a parent out of Done keeps its sub-issues done, with no @done in their titles', () => {
+  const list = `${LIST_HEAD}## Done\n- [x] GEN-1 Release\n  - [ ] GEN-2 Write notes\n`
+  const out = setIn(list, 'GEN-1', { status: 'ready' })
+  assert.ok(out.includes('  - [x] GEN-2 Write notes\n'), out)
+  assert.deepEqual([item(out, 'GEN-2').title, item(out, 'GEN-2').status], ['Write notes', 'done'])
+})
+
+test('a to-do whose address is on a second line too stays where it is when its status changes', () => {
+  const list = `${LIST_HEAD}## Ready\n- [ ] GEN-1 Original task\n  Its text.\n- [ ] GEN-1 Copied line\n`
+  const out = setIn(list, 'GEN-1', { status: 'doing' })
+  const after = item(out, 'GEN-1')
+  assert.deepEqual([after.title, after.status, after.description], ['Original task', 'doing', 'Its text.'], out)
+})
+
+test('an item added to an empty section does not take the indented text under its heading', () => {
+  const list = `${LIST_HEAD}## Doing\n\n    gamma\n`
+  const out = patchList(list, [{ kind: 'add', todo: todo({ ref: 'GEN-2', title: 'new one', status: 'doing' }) }])
+  assert.deepEqual([item(out, 'GEN-2').description, item(out, 'GEN-2').status], ['', 'doing'], out)
+  assert.ok(out.includes('## Doing\n\n    gamma\n'), out)
+})
+
+test('a date on a list line is that local day, not UTC midnight', () => {
+  const list = `${LIST_HEAD}- [x] GEN-1 Paid created:2026-12-01 done:2026-12-10\n`
+  const file = parseTodoFile(listItemFile(item(list, 'GEN-1')))
+  assert.ok(typeof file !== 'string')
+  assert.deepEqual([file.createdAt, file.doneAt], [new Date(2026, 11, 1).getTime(), new Date(2026, 11, 10).getTime()])
 })

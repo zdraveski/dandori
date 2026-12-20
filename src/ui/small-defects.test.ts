@@ -12,6 +12,70 @@ const branch = (source: string, name: string): string => {
   const from = source.indexOf(`case '${name}':`)
   return source.slice(from, source.indexOf('break', from))
 }
+/** `app.ts` from `from` to the next `to`. */
+const between = (source: string, from: string, to: string): string => source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from) + from.length))
+
+test('app: a right-click menu goes to the drawn copy of its row, and focus to a shown trigger', async () => {
+  const source = await app()
+  assert.match(between(source, 'function placeMenu(', 'function revealMenu('), /querySelectorAll<HTMLElement>\(`\.row-actions[\s\S]*?\.find\(\(h\) => h\.querySelector\(':scope > \.menu-list:not\(\.is-closing\)'\)\)/)
+  assert.match(between(source, 'function focusTrigger(', 'function toggleMenu('), /shownAll\(`\.menu\[data-menu=/)
+})
+
+test('app: Space picks the highlighted option as Enter does, except in a text field', async () => {
+  assert.match(between(await app(), 'function menuKey(', "// Pressing an item must not"), /\(event\.key === 'Enter' \|\| \(event\.key === ' ' && !inField\)\) && items\[active\]/)
+})
+
+test('app: closing an editor by keyboard, Enter in the title and a project picked by keyboard keep focus in place', async () => {
+  const source = await app()
+  assert.match(between(source, 'function closeEditorByKey(', 'function saveTitle('), /closeEditor\(\)\s+(\/\/[^\n]*\s+)?detailsView\.querySelector<HTMLElement>\(`#d-\$\{field\} \.md-edit, #d-\$\{field\} \.md-empty`\)\?\.focus\(\)/)
+  assert.equal(between(source, "detailsView.addEventListener('keydown'", "detailsView.addEventListener('paste'").match(/closeEditorByKey\(\)/g)?.length, 2)
+  assert.match(between(source, "field.id === 'd-title') {\n      if (event.key === 'Enter'", "event.key === 'Escape'"), /field\.blur\(\)\s+field\.focus\(\)/)
+  assert.match(between(source, "if (name === 'project') {", "} else if (name === 'scope'"), /if \(!byKey\) field\.blur\(\)/)
+})
+
+test('app: Escape in the label palette closes the palette alone, back to its label', async () => {
+  const source = await app()
+  assert.match(between(source, 'function closePalette(', '\n  }'), /data-action="tag-palette"\]\[data-tag=[\s\S]*?\.focus\(\)/)
+  const chain = between(source, "if (event.key === 'Escape' && !typing", 'A board card stays an article')
+  assert.ok(chain.indexOf('closePalette()') > 0 && chain.indexOf('closePalette()') < chain.indexOf('leaveDetails()'))
+})
+
+test('app: the Clear done question takes focus, and Esc and Cancel give it back to Clear done', async () => {
+  const source = await app()
+  assert.match(between(source, "case 'clear':", "case 'clear-cancel':"), /\[data-action="clear-cancel"\]'\)\?\.focus\(\)/)
+  assert.match(between(source, "case 'clear-cancel':", "case 'clear-confirm':"), /cancelClear\(\)/)
+  assert.match(between(source, 'function cancelClear(', '\n  }'), /confirmingClear = false\s+render\(\)\s+document\.querySelector<HTMLElement>\('\[data-action="clear"\]'\)\?\.focus\(\)/)
+  assert.match(source, /else if \(confirmingClear\) cancelClear\(\)/)
+})
+
+test('app: Esc in a to-do’s Code folder puts the saved folder back before leaving it', async () => {
+  assert.match(between(await app(), "detailsView.addEventListener('keydown'", "detailsView.addEventListener('paste'"), /field\.id === 'd-code-folder'\) \{\s+if \(event\.key === 'Escape'\) \{\s+field\.value = todo\.codeFolder \?\? ''\s+field\.blur\(\)/)
+})
+
+test('app: nothing starts in the focused workspace while the to-do’s folder is still being looked up', async () => {
+  const source = await app()
+  assert.match(between(source, 'function startWorkspace(', 'const folderStamp'), /if \(!workspaceList \|\| folderPending\(\)\) return null/)
+  assert.match(between(source, 'function agentPanelOf(', 'agent: ui.agent,'), /workspaces: folderPending\(\) \? null : /)
+  assert.equal(between(source, 'function loadFolder(', 'function loadWorkspaces(').match(/folderAnswered = stamp/g)?.length, 2, 'found or failed, Start comes back')
+  assert.match(between(source, 'function loadRecent(', 'parseRecent(result)'), /workspaceId !== null && workspaceId !== startWorkspace\(\)/, 'past sessions asked meanwhile still arrive')
+})
+
+test('app: a start still pending does not hold back another to-do’s Start', async () => {
+  const source = await app()
+  assert.ok(!source.includes('startingId '))
+  assert.match(between(source, "case 'session-start':", "case 'session-split':"), /startingIds\.has\(todo\.id\)/)
+})
+
+test('app: copying the address, the brief for an agent and the conversion brief is announced, failures too', async () => {
+  const source = await app()
+  assert.match(between(source, "case 'copy-ref':", "case 'copy-brief':"), /announce\(ok \? 'Address copied\.' : 'Could not copy the address\.'\)/)
+  assert.match(between(source, "case 'copy-handoff':", '\n  })'), /announce\(ok \? 'Copied for agent\.' : 'Could not copy for the agent\.'\)/)
+  assert.match(between(source, 'function copyConvert(', 'function loadRepos('), /announce\(ok \? 'Brief copied\.' : 'Could not copy the brief\.'\)/)
+})
+
+test('app: a Default folder changed by Restore or the other view is read again', async () => {
+  assert.match(await app(), /if \(key === DEFAULT_FOLDER_KEY\) void loadDefaultFolder\(\)/)
+})
 
 test('a refused prefix and the problems bar show their whole text, on as many lines as it takes', async () => {
   const sheet = await css()

@@ -1,6 +1,6 @@
 // Triage with agent: an agent suggests a priority, labels and a project for a to-do; nothing is applied until you accept
 // each suggestion. Pure: the worker keeps the suggestions in storage, the panel shows them with Accept and Dismiss.
-import { agentPrompt, type Priority, type Todo } from './model'
+import { agentPrompt, cleanTag, type Priority, type Todo } from './model'
 
 export const TRIAGE_KEY = 'triage.suggestions'
 /** At most this many to-dos hold suggestions, and this many labels are suggested for one. */
@@ -11,7 +11,7 @@ export type Suggestion = { field: 'priority'; value: Priority } | { field: 'tag'
 export type Suggestions = Record<string, Suggestion[]>
 
 const PRIORITIES: readonly Priority[] = ['high', 'med', 'low']
-const TAG = /^[\p{L}\p{N}][\p{L}\p{N}_-]{0,29}$/u
+const TAG = /^[\p{L}\p{N}][\p{L}\p{M}\p{N}_-]{0,29}$/u
 
 /**
  * The suggestion in a `suggest` line's text (`priority=high`, `tag=bug`, `project=web`), or null: a priority is one of high, med
@@ -31,7 +31,8 @@ export function parseSuggestion(text: string, projects: readonly string[]): Sugg
     return name ? { field: 'project', value: name } : null
   }
   const tag = value.toLowerCase().replace(/\s+/g, '-')
-  return TAG.test(tag) ? { field: 'tag', value: tag } : null
+  // Only a label that accepting it can save: an update drops or rewrites one `cleanTag` changes.
+  return TAG.test(tag) && cleanTag(tag) === tag ? { field: 'tag', value: tag } : null
 }
 
 export const parseTriage = (value: unknown): Suggestions => {

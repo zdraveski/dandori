@@ -4,7 +4,7 @@
 // again from storage, so a restart of the worker or of Orca ends it.
 import { childrenOf, nextStep } from '../bin/next.mjs'
 import { heldCount } from './done-gate'
-import { isDone, type AgentState, type Todo } from './model'
+import { cutText, isDone, type AgentState, type Todo } from './model'
 import { nextId } from './repeat'
 import type { Notice } from './notify'
 import { findByRef } from './refs'
@@ -29,7 +29,7 @@ export function pickStep(todos: readonly Todo[], parent: Todo, skip: ReadonlySet
 
 export const runNotice = (ref: string, why: string): Notice => {
   const body = `Run steps on ${ref} ended: ${why}`
-  return { title: 'Dandori', body: body.length > 200 ? `${body.slice(0, 199)}…` : body }
+  return { title: 'Dandori', body: body.length > 200 ? `${cutText(body, 199)}…` : body }
 }
 
 /** What a person can change on a to-do; the run ends when one of these differs from what it last saw itself. */
@@ -73,6 +73,8 @@ export type RunDeps = {
   /** Reads the report inbox again, from after this call; never call it inside `serial`. */
   /** Whether the step's `done` waits on its project's check: its agent's turn is over, and the run waits. */
   checking: (todoId: string) => boolean
+  /** Whether your own Start or retry of it (or the queue's launch) is under way: no second agent goes on it. */
+  starting: (todoId: string) => boolean
   freshRead: () => Promise<void>
   /** The workspace's name when an agent there can report back; else why not. */
   workspace: (workspaceId: string) => Promise<{ name: string } | { why: string }>
@@ -200,6 +202,7 @@ export function createRunner(deps: RunDeps) {
     if (run.reported) return `${step.ref} was reported done before its agent started`
     for (const { id, ref } of [{ id: run.parentId, ref: run.ref }, step]) {
       if (held.has(id)) return `${ref} was deleted`
+      if (deps.starting(id)) return `an agent for ${ref} is already starting`
       if (isTicking(id)) return `${ref} is being marked done`
       const todo = todos.find((t) => t.id === id)
       if (todo && !(await deps.inFile(todo))) return `${ref} is no longer in its file`
@@ -386,6 +389,9 @@ export function createRunner(deps: RunDeps) {
         if (other) throw invalid(`A run on ${other.ref} is using this workspace: one run per workspace`)
         const pick = pickStep(todos, parent)
         if ('why' in pick) throw invalid(`Nothing to run on ${parent.ref}: ${pick.why}`)
+        // Refused here, not ended after: an agent of yours is on its way to the parent or the step.
+        const busy = [parent, pick.step].find((t) => deps.starting(t.id))
+        if (busy) throw invalid(`an agent for ${busy.ref} is already starting`)
         const run: Live = {
           parentId: parent.id,
           ref: parent.ref,
@@ -403,9 +409,18 @@ export function createRunner(deps: RunDeps) {
           skip: new Set(),
           busy: Promise.resolve()
         }
+        const before = shown[parent.id]
         live.set(parent.id, run)
         take(run, pick.step)
-        await persist()
+        try {
+          await persist()
+        } catch (error) {
+          // Nothing of it shows, so there would be nothing to Stop: it is not running.
+          live.delete(parent.id)
+          if (before) shown[parent.id] = before
+          else delete shown[parent.id]
+          throw error
+        }
         return { run, step: pick.step }
       })
       await launch(run, step)

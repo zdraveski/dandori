@@ -1,7 +1,7 @@
 // List files, pure side: many to-dos as one checklist file, read into items and patched line by line.
 import { cleanTag, LINKS_MAX, normalizeLink, parseQuickAdd, REF_PATTERN, STATUSES, type Priority, type Status } from './model'
 import { LEGACY_LIST_KEY } from './legacy'
-import { serializeTodo } from './todofile'
+import { dateMs, serializeTodo } from './todofile'
 
 /** The front-matter line that makes a file a list; the old key still does. */
 const LIST_LINE = new RegExp(`^(dandori|${LEGACY_LIST_KEY})\\s*:\\s*list$`, 'i')
@@ -252,8 +252,9 @@ function read(text: string): Doc {
     const { override, warnings, ...words } = readWords(box.text)
     for (const w of warnings) problem(start, 'warning', w, words.ref)
     // A `Notes:` line at the description's indent starts the notes.
-    const pad = depth ? 4 : 2
     const own = lines.slice(start + 1, end)
+    const least = Math.min(...own.filter((l) => !blank(l)).map((l) => indentOf(l).width))
+    const pad = depth ? Math.min(box.indent + 2, Math.max(4, least)) : 2
     const split = own.findIndex((l) => l.trim() === 'Notes:' && indentOf(l).width === pad)
     const item: ListItem = {
       ...words,
@@ -324,10 +325,15 @@ function read(text: string): Doc {
     doc.parts.push({ top, rest })
     i = end
   }
-  if (opened && close === -1) {
-    // Without its closing line, no line of the file is read.
+  const marker = lines.findIndex((l) => CONFLICT.test(l))
+  if ((opened && close === -1) || marker !== -1) {
+    // Without its closing line, or with a git conflict in it, no line of the file is read.
     for (const node of doc.nodes) node.valid = false
-    doc.problems = [{ line: 1, level: 'error', error: 'the front matter is not closed; add a `---` line after `dandori: list`' }]
+    doc.problems = [
+      marker === -1
+        ? { line: 1, level: 'error', error: 'the front matter is not closed; add a `---` line after `dandori: list`' }
+        : { line: marker + 1, level: 'error', error: 'the file holds git conflict markers; resolve them first' }
+    ]
     return doc
   }
   const seen = new Set<string>()
@@ -367,9 +373,9 @@ export function listItemFile(item: ListTodo): string {
     links: item.links,
     description: item.description,
     notes: item.notes,
-    createdAt: item.created ? Date.parse(item.created) : 0,
+    createdAt: item.created ? dateMs(item.created) : 0,
     updatedAt: 0,
-    doneAt: done ? Date.parse(done) : null,
+    doneAt: done ? dateMs(done) : null,
     ...(item.extra ? { extra: item.extra } : {})
   })
   // serializeTodo always writes id and dates; a list item has no id, and only the dates its line holds.
@@ -389,10 +395,13 @@ function hash(text: string): string {
   return h.toString(16).padStart(8, '0')
 }
 
-/** A list whose front matter is not closed: no line of it is read, so none is written. */
+/** A line git leaves at the start or end of a conflict. */
+const CONFLICT = /^(<{7}|>{7})( |\r?$)/
+
+/** A list whose front matter is not closed, or that holds git conflict markers: no line of it is read, so none is written. */
 export const unclosed = (text: string): boolean => {
   const [first, ...rest] = text.split('\n')
-  return first.trim() === '---' && !rest.some((l) => l.trim() === '---')
+  return (first.trim() === '---' && !rest.some((l) => l.trim() === '---')) || [first, ...rest].some((l) => CONFLICT.test(l))
 }
 
 /** Hash of the item's own lines, null when absent: tells whether it changed outside since last read. */
@@ -412,8 +421,14 @@ const fieldWords = (extra: string): string[] =>
     return /\s/.test(m[2]) && !QUOTED_WORD.test(word) ? [] : [word]
   })
 
-/** The item's lines in a section with status `section`; a sub-issue's section is its parent's. */
-function itemLines(todo: ListTodo, depth: 0 | 1, section: Status, cr: string): string[] {
+/** Whether a list line can hold every line of `extra` as a word; blank lines aside. */
+export const fitsLine = (extra: string | undefined): boolean => {
+  const lines = (extra ?? '').split('\n').filter((l) => !blank(l))
+  return fieldWords(lines.join('\n')).length === lines.length
+}
+
+/** The item's lines in a section with status `section`; a sub-issue's section is its parent's, and `indent` is how far in it is. */
+function itemLines(todo: ListTodo, depth: 0 | 1, section: Status, cr: string, indent = '  '): string[] {
   const done = todo.status === 'done'
   const words = [
     todo.ref,
@@ -427,7 +442,7 @@ function itemLines(todo: ListTodo, depth: 0 | 1, section: Status, cr: string): s
     todo.created ? `created:${todo.created}` : '',
     done && todo.done ? `done:${todo.done}` : ''
   ].filter(Boolean)
-  const pad = depth ? '    ' : '  '
+  const pad = depth ? `${indent}  ` : '  '
   const indented = (text: string): string[] => {
     const lines = trimBlock(text.replace(/\r\n?/g, '\n'))
     // A typed `Notes:` line goes further in too, or it would be read as the heading of the notes.
@@ -436,7 +451,7 @@ function itemLines(todo: ListTodo, depth: 0 | 1, section: Status, cr: string): s
   }
   const notes = indented(todo.notes)
   const body = [...indented(todo.description), ...(notes.length ? [`${pad}Notes:`, ...notes] : [])]
-  return [`${depth ? '  ' : ''}- [${done ? 'x' : ' '}] ${words.join(' ')}`, ...body].map((l) => l + cr)
+  return [`${depth ? indent : ''}- [${done ? 'x' : ' '}] ${words.join(' ')}`, ...body].map((l) => l + cr)
 }
 
 const fields = (t: ListTodo): ListTodo => ({
@@ -488,8 +503,15 @@ function place(doc: Doc, group: Group, status: Status): void {
     const h = heads[own].i
     const last = lastGroup(h + 1, heads[own + 1]?.i ?? parts.length)
     if (last !== -1) return void parts.splice(last + 1, 0, group)
-    parts.splice(h + 1, 0, group)
-    if (h + 2 < parts.length && !isBlankPart(parts[h + 2])) parts.splice(h + 2, 0, cr)
+    // Past indented text under the heading: before it, that text would read as the new item's description.
+    let at = h + 1
+    for (let p = at; p < parts.length; p++) {
+      const part = parts[p]
+      if (typeof part !== 'string' || !(blank(part) || /^[ \t]/.test(part))) break
+      if (!blank(part)) at = p + 1
+    }
+    parts.splice(at, 0, group)
+    if (at + 1 < parts.length && !isBlankPart(parts[at + 1])) parts.splice(at + 1, 0, cr)
     return
   }
   // Items before any section are Ready.
@@ -583,13 +605,16 @@ function apply(doc: Doc, change: ListChange): void {
       return promote(doc, node, todo)
     }
     const section = sectionAt(parts, index)
-    node.lines = itemLines(todo, 1, section, cr)
+    // As far in as it was: moved to 2 spaces, the siblings further in would read as its description.
+    node.lines = itemLines(todo, 1, section, cr, /^[ \t]*/.exec(node.lines[0])![0])
     node.implicit = todo.status !== 'done' && todo.status === section
     node.item = { ...node.item, ...fields(todo) }
     return
   }
   const from = sectionAt(parts, index)
-  if (todo.status === node.item.status) node.lines = itemLines(todo, 0, from, cr)
+  // An address on a second line too: moved past it, that line would become the to-do. It stays, with `@status`.
+  const twice = [group.top, ...group.rest].some((n) => typeof n !== 'string' && n.item.ref && doc.nodes.filter((other) => other.item.ref === n.item.ref).length > 1)
+  if (todo.status === node.item.status || twice) node.lines = itemLines(todo, 0, from, cr)
   else {
     cut(parts, index)
     node.lines = itemLines(todo, 0, todo.status, cr)
@@ -597,7 +622,8 @@ function apply(doc: Doc, change: ListChange): void {
     if (from !== todo.status) {
       for (const sub of group.rest) {
         if (typeof sub === 'string' || !sub.implicit) continue
-        sub.lines[0] = `${sub.lines[0].replace(/\r$/, '')} @${sub.item.status}${cr}`
+        // Done has no `@status` word: its box says it.
+        sub.lines[0] = sub.item.status === 'done' ? sub.lines[0].replace('[ ]', '[x]') : `${sub.lines[0].replace(/\r$/, '')} @${sub.item.status}${cr}`
         sub.implicit = false
       }
     }
