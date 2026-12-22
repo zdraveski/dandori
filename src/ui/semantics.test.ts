@@ -25,7 +25,7 @@ const todo = (over: Partial<Todo>): Todo => ({
   ...over
 })
 
-const two = [todo({ id: 'a', status: 'doing', title: 'Wire it' }), todo({ id: 'b', status: 'ready', title: 'Write docs' }), todo({ id: 'c', status: 'ready', title: 'Ship' })]
+const two = [todo({ id: 'a', status: 'doing', title: 'Wire it', updatedAt: Date.now() }), todo({ id: 'b', status: 'ready', title: 'Write docs' }), todo({ id: 'c', status: 'ready', title: 'Ship' })]
 
 test('the status tabs name the list they show; only the chosen one is in the tab order', () => {
   const html = tabsHtml(two, 'backlog')

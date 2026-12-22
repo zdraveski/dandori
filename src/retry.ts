@@ -1,7 +1,8 @@
 // Retry with another agent (DD-32): a to-do whose newest session stopped (usage limit or error) is started again with an agent that is
 // not the one that stopped, in the same workspace. Pure, so the worker and the panel call the same code. Nothing here is stored.
-import { canonicalAgent, firstOtherAgent } from './agent-choice'
-import { agentNeedsYou, sessionKey, type Session, type Stopped } from './model'
+import { AGENT_NAMES, canonicalAgent, firstOtherAgent } from './agent-choice'
+import { agentNeedsYou, cutText, sessionKey, todoChecklist, type Session, type Stopped, type Todo } from './model'
+import { promptSafe } from './untrusted'
 
 /** The newest session (latest `at`; the first of equal times), when it is stopped; null when it is not, or there is none. */
 export function stoppedSession(sessions: readonly Session[]): Session | null {
@@ -13,10 +14,13 @@ export function stoppedSession(sessions: readonly Session[]): Session | null {
 /**
  * Why a retry of the to-do must wait, when an older session of it is still active in the stopped session's workspace (a session's
  * `at` only changes with its state, so the newest session being stopped does not say an older one is not working); null when none is.
- * Active: working, blocked or waiting, and not stopped. A session in another workspace does not count.
+ * Active: working, blocked or waiting, and not stopped. A session in another workspace does not count, nor one whose terminal is in
+ * `gone` (Orca no longer lists it): nothing will ever change its state.
  */
-export function retryBlocked(sessions: readonly Session[], old: Session): string | null {
-  const active = sessions.some((s) => s !== old && !s.stopped && s.workspaceId === old.workspaceId && (s.state === 'working' || agentNeedsYou(s)))
+export function retryBlocked(sessions: readonly Session[], old: Session, gone: ReadonlySet<string> = new Set()): string | null {
+  const active = sessions.some(
+    (s) => s !== old && !s.stopped && s.workspaceId === old.workspaceId && !(s.terminalId && gone.has(s.terminalId)) && (s.state === 'working' || agentNeedsYou(s))
+  )
   return active ? `another agent is still working on this to-do in ${old.workspace}` : null
 }
 
@@ -25,6 +29,51 @@ export function stopWhy(stopped: Stopped, now: number, clock: (at: number, now: 
   if (!stopped.limit) return 'error'
   if (stopped.resetsAt === undefined) return 'usage limit'
   return stopped.resetsAt <= now ? 'usage limit, since reset' : `usage limit until ${clock(stopped.resetsAt, now)}`
+}
+
+const NAME_MAX = 80
+/** Text from a session's record for a prompt: cleaned, on one line, cut. */
+const oneLine = (text: string): string => cutText(promptSafe(text).replace(/\s+/g, ' ').trim(), NAME_MAX)
+const utc = (at: number): string => new Date(at).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+const known = (at: number): boolean => Number.isFinite(at) && at > 0
+
+/**
+ * What an agent started on a to-do is told about the work an earlier agent did on it (Dandori's own words, outside any data block), or ''
+ * when no session is left to name. `target.workspaceId` is where the new agent works (null when unknown); `target.skip` is a session key to
+ * pass over (the terminal that is about to get the prompt). It never says the earlier agent is dead: only what the record shows.
+ */
+export function continuationText(todo: Todo, target: { workspaceId: string | null; skip?: string }, now: number): string {
+  let s: Session | null = null
+  for (const x of todo.sessions) {
+    if (target.skip !== undefined && sessionKey(x) === target.skip) continue
+    if (!s || (Number.isFinite(x.at) ? x.at : 0) > (Number.isFinite(s.at) ? s.at : 0)) s = x
+  }
+  if (!s) return ''
+  const id = canonicalAgent(s.agent)
+  const name = oneLine((AGENT_NAMES as Record<string, string>)[id] ?? (id || 'An agent'))
+  const workspace = oneLine(s.workspace) || 'its workspace'
+  const branch = s.branch ? oneLine(s.branch) : ''
+  const where = branch && branch !== workspace ? `${workspace} · ${branch}` : workspace
+  const state = s.stopped
+    ? `stopped (${stopWhy(s.stopped, now, utc)})`
+    : s.state === 'done'
+      ? 'finished its turn'
+      : s.state === 'working'
+        ? 'working'
+        : s.state === 'blocked' || s.state === 'waiting'
+          ? 'waiting for the user'
+          : 'state unknown'
+  const seen = known(s.at) ? `last seen ${utc(s.at)}, ${state}` : state
+  const lines = [`Earlier work on this to-do: ${name} worked on it in ${where}${known(s.startedAt) ? ` from ${utc(s.startedAt)}` : ''}; ${seen}.`]
+  lines.push(
+    target.workspaceId !== null && target.workspaceId === s.workspaceId
+      ? 'You start in the same workspace, so its changes may already be here: run git status and git diff first, keep what is done and carry on; do not start over.'
+      : `Its changes, if any, are ${branch ? `on branch ${branch}` : `in ${workspace}`}, not in your workspace.`
+  )
+  const list = todoChecklist(todo)
+  if (list.total > 0) lines.push(`Checklist: ${list.done} of ${list.total} ticked.`)
+  if (todo.notes.trim()) lines.push('What agents reported is in the notes.')
+  return lines.join(' ')
 }
 
 /** Where the agent came from: another agent seen, the user's pick, the picker's agent (no other seen), or nothing known. */
@@ -53,7 +102,8 @@ export type RetryPlan = {
 /**
  * What a retry of a to-do would do. `seen`: the agents seen (`seenAgents`, the most recent first, from every to-do); `workspaceIds`: the
  * workspaces open in Orca; `picked`: the agent the user chose for this to-do, if any; `fallback`: the Start picker's agent, used only
- * when no other agent is seen; `done`: the to-do is Done, which has no retry. Null when the newest session is not stopped.
+ * when no other agent is seen; `done`: the to-do is Done, which has no retry; `gone`: the terminals Orca no longer lists, whose sessions
+ * hold up no retry. Null when the newest session is not stopped.
  */
 export function retryPlan(input: {
   sessions: readonly Session[]
@@ -62,6 +112,7 @@ export function retryPlan(input: {
   picked?: string | null
   fallback?: string | null
   done?: boolean
+  gone?: ReadonlySet<string>
   now: number
   name?: (agent: string) => string
   clock?: (at: number, now: number) => string
@@ -84,7 +135,7 @@ export function retryPlan(input: {
   else if (source === 'other') line = `Retry with ${name(agent)} (${stopped})`
   else if (source === 'picked') line = `Retry with ${name(agent)} (your pick; ${stopped})`
   else line = `Retry with ${name(agent)}: no other agent seen yet (${stopped})`
-  return { session, key: sessionKey(session), agent, source, stoppedAgent, workspaceOpen, canResume, blocked: retryBlocked(input.sessions, session), line }
+  return { session, key: sessionKey(session), agent, source, stoppedAgent, workspaceOpen, canResume, blocked: retryBlocked(input.sessions, session, input.gone), line }
 }
 
 /** What a warning was raised for: the session it was asked about and the agent it would start. */

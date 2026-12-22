@@ -105,3 +105,16 @@ export function nextStep(kids, list) {
   const candidates = [...kids.filter((t) => t.status === 'ready'), ...kids.filter((t) => t.status === 'backlog')]
   return { review, doing, ...firstFree(candidates, list) }
 }
+
+/**
+ * The step that follows `doneId`, just ticked, among `kids` (childrenOf): a ready one that is not waiting is already
+ * next; else the first backlog one after it, in step order, and an earlier one only if none after is left. A step in
+ * progress or In review holds nothing back. `againId` is the ticked one's next occurrence, if it recurs: that is ready
+ * for its date, not as the next step. `dandori done` and the worker, after a check, both use this.
+ */
+export function stepAfter(kids, doneId, list, againId) {
+  const at = kids.findIndex((t) => t.id === doneId)
+  const ready = kids.filter((t) => t.id !== doneId && t.id !== againId && t.status === 'ready')
+  const order = [...kids.slice(at + 1), ...kids.slice(0, Math.max(at, 0))].filter((t) => t.status === 'backlog')
+  return firstFree([...ready, ...order], list)
+}

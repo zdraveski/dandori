@@ -15,6 +15,7 @@ import {
   WAIT_FOR_MAX,
   DONE_BY_MAX,
   waitProblem,
+  cleanTag,
   type Priority,
   type Status,
   type Todo,
@@ -59,15 +60,19 @@ export const fileView = (todos: readonly Todo[], todo: Todo): Todo & { parent: s
  * `fields`: the `LINE_KEYS` whose word on the line has held the to-do's value, so only those words' absence clears it.
  * Its `hash` leaves those fields out: `extra` holds their words as last read or written.
  */
-export type SyncRecord = { id: string; hash: string; project: string; extra?: string; kept?: string; raw?: string; left?: boolean; moved?: boolean; lines?: string; fields?: string[]; ignored?: boolean; unstored?: boolean; orphan?: { parent?: string; by?: string }; local?: Pick<Todo, 'sessions' | 'codeFolder'> }
+export type SyncRecord = { id: string; hash: string; project: string; extra?: string; kept?: string; raw?: string; left?: boolean; moved?: boolean; lines?: string; fields?: string[]; ignored?: boolean; unstored?: boolean; orphan?: { parent?: string; by?: string }; local?: Pick<Todo, 'sessions' | 'codeFolder'>; ref?: string }
 export type Synced = Record<string, SyncRecord>
 
 /**
  * Starts the key of a record kept for a file that is gone, before its path: what of its to-do would be lost with the
- * file (unknown lines; `local`: what no file holds), for the file that next holds it.
+ * file (unknown lines; `local`: what no file holds; `ref`: its address), for the file that next holds it. One without
+ * these is of a hand-written file whose folder was disconnected: it says whose file that is, and by `kept` whether its
+ * to-do was edited since.
  */
 export const GONE = 'gone:'
 export const isGone = (path: string): boolean => path.startsWith(GONE)
+/** To-dos that went with their file, not deleted in Dandori: a file of theirs in another worktree brings them back. */
+const wentWithFile = (synced: Synced): Set<string> => new Set(Object.entries(synced).flatMap(([path, rec]) => (isGone(path) && rec.local ? [rec.id] : [])))
 
 /** Storage key of each connected project's folder status, by lower-case project. */
 export const FOLDER_STATUS_KEY = 'folders.status'
@@ -476,17 +481,28 @@ export function markList(text: string): string {
 export const pickList = (names: readonly string[]): string | null =>
   names.find((n) => n.toLowerCase() === 'todo-list.md') ?? [...names].sort()[0] ?? null
 
-/** Index of the first `# heading` of `body` outside ``` and ~~~ code blocks, or -1. */
-function headingAt(body: readonly string[]): number {
+/** Whether each line of `lines` is part of a ``` or ~~~ code block; `closed`: only of one that closes. */
+function inCode(lines: readonly string[], closed = false): boolean[] {
   let open = ''
-  return body.findIndex((l) => {
+  let from = 0
+  const code = lines.map((l, i) => {
     const mark = /^\s*(`{3,}|~{3,})(.*)$/.exec(l)
     if (open) {
       if (mark && mark[1].startsWith(open) && !mark[2].trim()) open = ''
-    } else if (mark && !(mark[1][0] === '`' && mark[2].includes('`'))) open = mark[1]
-    else return /^#\s+\S/.test(l)
-    return false
+      return true
+    }
+    if (!mark || (mark[1][0] === '`' && mark[2].includes('`'))) return false
+    open = mark[1]
+    from = i
+    return true
   })
+  return open && closed ? code.map((c, i) => c && i < from) : code
+}
+
+/** Index of the first `# heading` of `body` outside ``` and ~~~ code blocks, or -1. */
+function headingAt(body: readonly string[]): number {
+  const code = inCode(body)
+  return body.findIndex((l, i) => !code[i] && /^#\s+\S/.test(l))
 }
 
 /** Keys whose values are links. */
@@ -512,6 +528,9 @@ function readTodoFile(text: string, name: string | undefined, before: boolean): 
   if (end === -1) return 'missing the --- line that closes the frontmatter'
   if (fronted && lines.slice(open + 1, end).some((l) => /^(<{7}|>{7})( |$)/.test(l))) return 'the frontmatter holds git conflict markers; resolve them first'
   if (!fronted) {
+    // Both ends of a conflict: a line of seven `>` alone may be a quote.
+    const code = inCode(lines, true)
+    if ([/^<{7}( |$)/, /^>{7}( |$)/].every((mark) => lines.some((l, i) => !code[i] && mark.test(l)))) return 'the file holds git conflict markers; resolve them first'
     const tasks = listTasks(lines, name)
     if (tasks) return `holds ${tasks} tasks; add "${LIST_MARKER}" to its front matter to read it as a list, or split it into files`
   }
@@ -601,9 +620,14 @@ function readTodoFile(text: string, name: string | undefined, before: boolean): 
     return isNull(v) ? [] : readScalar(LINK_KEY.test(name) ? linkText(v) : v).split(',').map((s) => s.trim()).filter(Boolean)
   }
   const str = (name: string | undefined): string => (name ? readScalar(values[name] ?? '') : '')
+  /** Values cut short or not taken, as comments: a write replaces their lines. */
+  const cut: string[] = []
   /** A free-text value on one line: an unquoted `~`, `none` or `null` is nothing, a quoted one is that text. */
-  const freeText = (name: string, max: number): string =>
-    isNull(noComment(values[name] ?? '')) ? '' : str(name).replace(/\s+/g, ' ').trim().slice(0, max)
+  const freeText = (name: string, max: number): string => {
+    const text = isNull(noComment(values[name] ?? '')) ? '' : str(name).replace(/\s+/g, ' ').trim()
+    if (text.length > max) cut.push(`${KEPT_LINE}${name}: ${text}`)
+    return text.slice(0, max)
+  }
   let body = fronted ? lines.slice(end + 1) : lines
   let title = str('title')
   if (!title) {
@@ -655,11 +679,15 @@ function readTodoFile(text: string, name: string | undefined, before: boolean): 
     ...(isNull(blockedBy) ? {} : { by: blockedBy }),
     ...(until ? { until } : {})
   }
-  const doneBy = freeText('done_by', DONE_BY_MAX)
+  const doneBy = status === 'done' ? freeText('done_by', DONE_BY_MAX) : ''
   const ref = str('ref').toUpperCase()
+  if (!isNull(ref) && !REF_PATTERN.test(ref)) cut.push(`${KEPT_LINE}ref: ${values.ref}`)
   const parent = str('parent').toUpperCase()
+  // Dandori writes its own heading last, whatever block a person left open above it; in a hand-written file one in a
+  // code block is text. Every file and list item Dandori writes names its id or address.
+  const code = 'id' in values || 'ref' in values ? [] : inCode(body, true)
   let split = -1
-  for (let i = body.length - 1; i >= 0 && split === -1; i--) if (NOTES_HEADING.test(body[i])) split = i
+  for (let i = body.length - 1; i >= 0 && split === -1; i--) if (NOTES_HEADING.test(body[i]) && !code[i]) split = i
   const tags = list(pick('labels', 'tags')).map((t) => t.replace(/^#+/, '').trim().toLowerCase())
   const links = [...list('links'), ...list(pick('url')), ...list(pick('html_url'))]
   const createdAt = (created as number | null) ?? 0
@@ -678,6 +706,7 @@ function readTodoFile(text: string, name: string | undefined, before: boolean): 
     })
   const extra = [
     ...blocks.flatMap((b) => (used.has(b.key) ? (under[b.key] ?? unread(b)) : b.lines)),
+    ...cut,
     ...(others.length ? ['links_other:', ...[...new Set([...kept, ...others])].map((l) => `  - ${scalar(l)}`)] : [])
   ].join('\n')
   return {
@@ -694,7 +723,7 @@ function readTodoFile(text: string, name: string | undefined, before: boolean): 
     createdAt,
     updatedAt,
     doneAt: status === 'done' ? ((completed as number | null) ?? updatedAt) : null,
-    ...(status === 'done' && doneBy ? { doneBy } : {}),
+    ...(doneBy ? { doneBy } : {}),
     ...(wait.for || wait.by || wait.until ? { wait } : {}),
     ...(due ? { due } : {}),
     ...(repeat ? { repeat } : {}),
@@ -804,10 +833,12 @@ const isKey = (line: string, key: LineKey): boolean => line.startsWith(`${key}:`
 const linesOf = (extra: string | undefined): string[] => (extra ? extra.split('\n') : [])
 const wordsOf = (extra: string | undefined, key: LineKey): string => linesOf(extra).filter((l) => isKey(l, key)).join('\n')
 
+const readWords = (words: string): FileTodo | string => parseTodoFile(`---\ntitle: x\nstatus: done\n${words}\n---\n`)
+
 /** The value a key's words give a to-do, read as a file reads them; undefined when they give none. */
 function readWord(key: LineKey, words: string): string | undefined {
   if (!words) return undefined
-  const parsed = parseTodoFile(`---\ntitle: x\nstatus: done\n${words}\n---\n`)
+  const parsed = readWords(words)
   const value = typeof parsed === 'string' ? undefined : valueOf(parsed, key)
   // A list line's word never says `~`, `none` or `null`, quoted or not: that value stays in Dandori.
   return value === undefined || isNull(value) ? undefined : value
@@ -918,7 +949,12 @@ export function ownFileWords(extra: string | undefined, held: readonly string[] 
     if (!key) return [l]
     const read = readWord(key, wordsOf(extra, key))
     const value = valueOf(todo, key)
-    if (value !== undefined) return sameWord(key, read, value) ? [] : [`was_${l}`]
+    if (value !== undefined) {
+      if (!sameWord(key, read, value)) return [`was_${l}`]
+      // Longer than its field may be: the whole of it stays, as a file read with it keeps it.
+      const parsed = readWords(l)
+      return typeof parsed !== 'string' && parsed.extra ? [`${KEPT_LINE}${l}`] : []
+    }
     if (read === undefined) return [l]
     return held?.includes(key) ? [] : [`was_${l}`]
   })
@@ -945,6 +981,7 @@ export function parseSynced(value: unknown): Synced {
         const [todo] = parseTodos([{ ...rec.local, id: rec.id, title: 'x' }])
         if (todo) base.local = { sessions: todo.sessions, ...(todo.codeFolder ? { codeFolder: todo.codeFolder } : {}) }
       }
+      if (typeof rec.ref === 'string' && REF_PATTERN.test(rec.ref)) base.ref = rec.ref
       const { parent, by } = (rec.orphan ?? {}) as { parent?: unknown; by?: unknown }
       if (typeof parent === 'string' || typeof by === 'string') base.orphan = { ...(typeof parent === 'string' ? { parent } : {}), ...(typeof by === 'string' ? { by } : {}) }
       return [[path, base]]
@@ -1037,6 +1074,9 @@ export function followRenames(synced: Synced, files: readonly { path: string; te
   return next
 }
 
+/** How many records of vanished files are kept that hold no session or code folder, only who the to-do was. */
+const VANISHED_MAX = 1000
+
 /**
  * `synced` after a write removed the files and items at `removed`, recorded in `before`: a to-do that lives on with no
  * file keeps its unknown lines for its next one, and they are dropped once it has that.
@@ -1044,8 +1084,11 @@ export function followRenames(synced: Synced, files: readonly { path: string; te
 export function retire(synced: Synced, before: Synced, removed: readonly string[], todos: readonly Todo[]): Synced {
   const ids = new Set(todos.map((t) => t.id))
   const filed = new Set(Object.entries(synced).flatMap(([path, rec]) => (isGone(path) ? [] : [rec.id])))
-  // One with `local` is of a to-do whose file vanished, which may come back; else it is kept only while the to-do lives.
-  const next = Object.fromEntries(Object.entries(synced).filter(([path, rec]) => !isGone(path) || rec.local !== undefined || (!filed.has(rec.id) && ids.has(rec.id))))
+  // One with `local` is of a to-do whose file vanished, which may come back: it goes once the to-do lives again (Restore).
+  // Else it is kept only while the to-do lives.
+  const next = Object.fromEntries(Object.entries(synced).filter(([path, rec]) => !isGone(path) || (rec.local !== undefined ? !ids.has(rec.id) : !filed.has(rec.id) && ids.has(rec.id))))
+  const bare = Object.keys(next).filter((path) => isGone(path) && next[path].local && !next[path].local.sessions.length && !next[path].local.codeFolder)
+  for (const path of bare.slice(0, -VANISHED_MAX)) delete next[path]
   for (const path of removed) {
     const rec = before[path]
     if (!rec?.extra || synced[path] || !ids.has(rec.id) || filed.has(rec.id)) continue
@@ -1061,9 +1104,18 @@ export const renameSynced = (synced: Synced, from: string, to: string): Synced =
     Object.entries(synced).map(([path, rec]) => [path, rec.project === from.toLowerCase() ? { ...rec, project: to.toLowerCase() } : rec])
   )
 
-/** A project disconnected or deleted: its records go, its files stay; a kept file's record stays too, to say what it is. */
+/**
+ * A project disconnected or deleted: its records go, its files stay; a kept file's record stays too, to say what it is.
+ * A file Dandori never wrote may hold no id: whose it is stays noted, so it is not a second to-do when it is read again.
+ */
 export const dropSynced = (synced: Synced, project: string): Synced =>
-  Object.fromEntries(Object.entries(synced).filter(([, rec]) => rec.project !== project.toLowerCase() || rec.left))
+  Object.fromEntries(
+    Object.entries(synced).flatMap(([path, rec]): [string, SyncRecord][] => {
+      if (rec.project !== project.toLowerCase() || rec.left) return [[path, rec]]
+      if (rec.kept === undefined || !rec.raw || inList(path)) return []
+      return [[`${GONE}${path}`, { id: rec.id, hash: '', project: rec.project, left: true, raw: rec.raw, kept: rec.kept }]]
+    })
+  )
 
 /** The folder for a project's files: its main checkout, else the worktree on main or master, else the first. */
 export function pickFolder(candidates: readonly { path: string; branch: string | null; primary: boolean }[]): string | null {
@@ -1175,8 +1227,8 @@ export type FileWrite = { path: string; todo: Todo & { parent: string | null }; 
  * project's folder; a new one gets an item in the folder's list file (`lists`, by folder) when it has one,
  * else `<REF>.md`, or `<REF>-2.md` and so on when `taken` (paths present in the folders) or another record
  * holds that name. A kept file is written only once its to-do changed in Dandori. Deleted: files of to-dos
- * gone or moved to another project, only in connected folders; a project not connected for now keeps its
- * files. A list item's `text` is empty: the worker patches it into its list. `listFiles`: the files that are lists now.
+ * gone (but not with their file, in another worktree) or moved to another project, only in connected folders; a
+ * project not connected for now keeps its files. A list item's `text` is empty: the worker patches it into its list. `listFiles`: the files that are lists now.
  */
 export function planWrites(
   todos: readonly Todo[],
@@ -1205,8 +1257,8 @@ export function planWrites(
     let path = recordedPath(t.id, folder.dir)
     const after = followsIn.get(t.id)
     let list = path ? undefined : after !== undefined && dirOf(after) === folder.dir ? after : lists.get(folder.dir)
-    // Keys a list line cannot hold (moved here from a file of its own): it gets a file, so none is lost.
-    if (list && !fitsLine(lineWords(Object.values(synced).find((r) => r.id === t.id && r.extra)?.extra, undefined, t).extra)) list = undefined
+    // Keys or a label a list line cannot hold (moved here from a file of its own): it gets a file, so none is lost.
+    if (list && (t.tags.some((tag) => !cleanTag(tag)) || !fitsLine(lineWords(Object.values(synced).find((r) => r.id === t.id && r.extra)?.extra, undefined, t).extra))) list = undefined
     const item = list && listPath(list, t.ref)
     if (item && !claimed.has(item) && !desired.has(item)) path = item
     if (!path) {
@@ -1246,10 +1298,12 @@ export function planWrites(
     const record = withOrphan(withExtra({ id: todo.id, hash, project, raw: rawHash(text) }, extra), named)
     return [{ path, todo, text, record }]
   })
+  const away = wentWithFile(synced)
   const remove = Object.entries(synced)
     .filter(([path, rec]) => {
       if (rec.ignored || desired.has(path) || folders.get(rec.project)?.dir !== dirOf(path)) return false
       const todo = byId.get(rec.id)
+      if (!todo && away.has(rec.id)) return false
       return !todo || todo.project?.toLowerCase() !== rec.project
     })
     .map(([path]) => path)
@@ -1334,8 +1388,15 @@ export function mergeFiles(
   const seenIds = new Set<string>()
   /** To-dos added from files in this pass. */
   const arrived = new Set<string>()
-  /** To-dos that have a file or list item on record. */
-  const filed = new Set(Object.entries(synced).flatMap(([path, rec]) => (isGone(path) ? [] : [rec.id])))
+  const away = wentWithFile(synced)
+  /** By to-do id: the folder and project of each file or list item on record. */
+  const places = new Map<string, { dir: string; project: string }[]>()
+  for (const [path, rec] of Object.entries(synced)) {
+    if (!isGone(path)) places.set(rec.id, [...(places.get(rec.id) ?? []), { dir: dirOf(path), project: rec.project }])
+  }
+  /** Whether to-do `id` has a file or list item on record other than `file`; one in another worktree of its project does not count. */
+  const filed = (id: string, file: { path: string; project: string }): boolean =>
+    places.get(id)?.some((at) => at.dir === dirOf(file.path) || at.project !== file.project.toLowerCase()) ?? false
   /** Parent addresses to resolve once every file is in. */
   const parents: { id: string; file: string; ref: string | null }[] = []
   /** Blocker addresses (or ids) to resolve once every file is in. */
@@ -1406,6 +1467,9 @@ export function mergeFiles(
       continue
     }
     const rec = synced[file.path]
+    // Deleted in Dandori, and its file, not edited since, not removed yet: its record stays, so the write that follows
+    // removes it. Not one that only went with its file, in another worktree: this file brings it back.
+    if (rec && !away.has(rec.id) && !rec.left && !rec.ignored && !rec.unstored && rec.hash !== '' && (!parsed.id || parsed.id === rec.id) && !next.some((t) => t.id === rec.id) && unchangedFile(file.path, file.text, rec)) continue
     // Read without a record, a file is matched by id (above) or else by address among the to-dos without a project or in this one.
     const addressed =
       !rec && !parsed.id && parsed.ref
@@ -1425,13 +1489,28 @@ export function mergeFiles(
               // Project names match without case.
               t.project?.toLowerCase() === file.project.toLowerCase() &&
               !seenIds.has(t.id) &&
-              !filed.has(t.id) &&
+              !filed(t.id, file) &&
               !owns.has(t.id)
           )
         : []
-    const unchanged = twins.find((t) => keptHash(parsed) === keptHash(fileView(next, t)))
-    const id = parsed.id || rec?.id || addressed?.id || (unchanged ?? twins[0])?.id || newId()
+    // No id in it, but a record of whose file or line this was.
+    const was = !rec && !parsed.id ? synced[`${GONE}${file.path}`] : undefined
+    const free = was && !seenIds.has(was.id) && !filed(was.id, file) && !owns.has(was.id) ? was : undefined
+    const sameText = free?.raw !== undefined && free.raw === rawHash(file.text)
+    const holder = free && next.find((t) => t.id === free.id)
+    /** Its folder was disconnected since, and the to-do is still here: another file now under that name is not its. */
+    const known =
+      free && !free.local && !list && !parsed.ref && holder?.project?.toLowerCase() === file.project.toLowerCase() && (sameText || holder.title === parsed.title) ? holder : undefined
+    /** Its to-do went with it. A line is the one of its address; a file with no address must read as it did. */
+    const returned = free?.local && !holder && (parsed.ref ? parsed.ref === free.ref : !list && sameText) ? free.id : undefined
+    const reads = (t: Todo): boolean => keptHash(parsed) === keptHash(fileView(next, t))
+    const unchanged = known ? (reads(known) ? known : undefined) : twins.find(reads)
+    const id = parsed.id || rec?.id || addressed?.id || (known ?? unchanged ?? twins[0])?.id || returned || newId()
     const local = next.find((t) => t.id === id)
+    /** The record of whose file this was when its folder was disconnected. */
+    const dropped = rec ? undefined : synced[`${GONE}${file.path}`]
+    /** The to-do still reads as this file did then: only the file changed since, whatever its `updated` says. */
+    const unedited = local !== undefined && dropped?.id === id && dropped.kept !== undefined && dropped.kept === keptHash(asHeld(file.path, fileView(next, local)))
     // The file a moved to-do left in its old project: reading it would move the to-do back.
     if (local && rec?.id === id && local.project?.toLowerCase() !== rec.project) {
       // A held file still reads as when it was held: to-do fields and unknown keys, as `rec.raw` is empty.
@@ -1481,20 +1560,25 @@ export function mergeFiles(
     }
     // A file held by an earlier read does not stand in for its to-do's own file, deleted since.
     seenIds.add(id)
+    if (dropped?.id === id && !dropped.local) delete nextSynced[`${GONE}${file.path}`]
     // A to-do matched by address moves into the project, even when the file holds it unchanged.
     if (addressed && local && local.project !== project) next = next.map((t) => (t.id === id ? { ...t, project } : t))
     const parentRef = parsed.parent ?? null
     const waitBy = parsed.wait?.by
     if (!local) {
       // What only Dandori held, kept when its file went.
-      const back = Object.keys(synced).find((path) => isGone(path) && synced[path].id === id && synced[path].local)
-      if (back) delete nextSynced[back]
+      const went = away.has(id) ? Object.keys(synced).filter((path) => isGone(path) && synced[path].id === id && synced[path].local) : []
+      const back = went.at(-1)
+      for (const path of went) delete nextSynced[path]
       arrived.add(id)
       parents.push({ id, file: file.path, ref: parentRef })
       if (waitBy) waits.push({ id, file: file.path, by: waitBy })
       const { parent: _new, extra: _x, ...fresh } = parsed
+      const address = back ? synced[back].ref : undefined
       next.push({
         ...fresh,
+        // An address never changes: a file that names none gives its to-do the one it had, unless another has it now.
+        ref: parsed.ref || (address && !next.some((t) => t.ref === address) ? address : ''),
         id,
         sessions: [],
         project,
@@ -1510,7 +1594,7 @@ export function mergeFiles(
       if (!created.has(file.path)) kept.push(file.path)
       summary.added++
       // A record and no to-do: it was deleted in Dandori, and its file brings it back. Not `unstored`: never a to-do yet.
-      if (rec?.id === id && !rec.unstored) {
+      if (rec?.id === id && !rec.unstored && !back) {
         const what = isHeld(rec) ? 'an older file of it, never read,' : 'its file'
         note(file.path, `${parsed.ref || baseName(file.path)} was deleted in Dandori; ${what} was still there, so it is back. Delete it again to remove both`)
       }
@@ -1530,6 +1614,7 @@ export function mergeFiles(
       differs &&
       (force.has(file.path) ||
         movedAway ||
+        unedited ||
         rec?.left === true ||
         (touched && (list || rec?.hash === localHash || keptSame || parsed.updatedAt >= local.updatedAt)))
     if (list) lined.push({ path: file.path, before: mineRec })
@@ -1611,8 +1696,8 @@ export function mergeFiles(
       mineRec !== undefined &&
       !keptSame &&
       (mineRec.hash !== localHash || (list && unwritten(mineRec, parsed.extra, localFull)))
-    // No record, or a renamed file older than its to-do (it may be an old copy): what Dandori had is saved too.
-    const unsure = !mineRec || ((rec !== stored[file.path] || mineRec.moved === true) && parsed.updatedAt < local.updatedAt)
+    // No record (and not only the file changed), or a renamed file older than its to-do (it may be an old copy): what Dandori had is saved too.
+    const unsure = mineRec ? (rec !== stored[file.path] || mineRec.moved === true) && parsed.updatedAt < local.updatedAt : !unedited
     if (bothChanged || unsure) {
       const mine = fileView(next, local)
       // `notes` as the to-do ends up: a list item without a record keeps Dandori's when its line has none.
@@ -1721,7 +1806,15 @@ export function mergeFiles(
     if (local.ref) vanished.set(local.id, local.ref)
     // The file may come back (another branch): what no file holds is kept for then.
     const { sessions, codeFolder } = local
-    if (sessions.length || codeFolder) nextSynced[`${GONE}${path}`] = { id: rec.id, hash: '', project: rec.project, left: true, local: { sessions, ...(codeFolder ? { codeFolder } : {}) } }
+    nextSynced[`${GONE}${path}`] = {
+      id: rec.id,
+      hash: '',
+      project: rec.project,
+      left: true,
+      ...(local.ref ? { ref: local.ref } : {}),
+      ...(rec.raw && !at ? { raw: rec.raw } : {}),
+      local: { sessions, ...(codeFolder ? { codeFolder } : {}) }
+    }
   }
   // It may also come back in a moment (a stash): the files naming it keep those lines, and link to it again then.
   for (const t of next) {

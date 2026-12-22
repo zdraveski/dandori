@@ -110,7 +110,7 @@ test('scanTree stops at depth 3, never follows a symlink loop, and skips build f
     assert.deepEqual(shallow.dirs.map((d) => d.path).sort(), ['.dandori/todos', 'a/b/c', 'a/b/c/d'])
     assert.equal(shallow.truncated, false)
   } finally {
-    await rm(root, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
 })
 
@@ -124,7 +124,7 @@ test('scanTree leaves out the names a folder\'s .dandoriignore lists', async () 
     const { dirs } = await scanTree(root)
     assert.deepEqual(dirs.map((d) => [d.path, d.md, d.samples.map((s) => s.name)]), [['todos', ['fix-login.md'], ['fix-login.md']]])
   } finally {
-    await rm(root, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
 })
 
@@ -141,7 +141,7 @@ test('scanTree reads the old ignore file name too, and keeps the old hidden fold
     assert.deepEqual(dirs.map((d) => d.path).sort(), [LEGACY_TODO_DIR, 'todos'])
     assert.deepEqual(dirs.find((d) => d.path === 'todos')?.md, ['fix-login.md'])
   } finally {
-    await rm(root, { recursive: true, force: true })
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
 })
 

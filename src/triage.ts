@@ -1,6 +1,7 @@
 // Triage with agent: an agent suggests a priority, labels and a project for a to-do; nothing is applied until you accept
 // each suggestion. Pure: the worker keeps the suggestions in storage, the panel shows them with Accept and Dismiss.
 import { agentPrompt, cleanTag, type Priority, type Todo } from './model'
+import { promptLine } from './untrusted'
 
 export const TRIAGE_KEY = 'triage.suggestions'
 /** At most this many to-dos hold suggestions, and this many labels are suggested for one. */
@@ -79,8 +80,8 @@ export function triageFooter(ref: string, inbox: string, known: { projects: read
   return [
     'Triage this to-do and change no files; read the code or its history only when the title is not enough. Do not report this to-do done or stuck.',
     'Suggest only what is missing: a priority (high, med or low), up to 5 short labels, and a project.',
-    known.projects.length ? `Projects to choose from: ${known.projects.join(', ')}. Suggest no other project.` : 'There is no project to choose from: suggest none.',
-    known.tags.length ? `Labels already in use, which you should prefer: ${known.tags.join(', ')}.` : '',
+    known.projects.length ? `Projects to choose from: ${known.projects.map(promptLine).join(', ')}. Suggest no other project.` : 'There is no project to choose from: suggest none.',
+    known.tags.length ? `Labels already in use, which you should prefer: ${known.tags.map(promptLine).join(', ')}.` : '',
     'Report each suggestion with one command, plain, no single quotes inside:',
     `echo 'suggest ${ref} priority=high' >> "${inbox}"`,
     `echo 'suggest ${ref} tag=bug' >> "${inbox}"`,

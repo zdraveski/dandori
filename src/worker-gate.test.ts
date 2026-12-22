@@ -17,7 +17,7 @@ afterEach(async () => {
   workerModule.reportInbox.home = null
   workerModule.reportInbox.ms = 5000
   workerModule.checkTiming.ms = 600_000
-  if (dir) await rm(dir, { recursive: true, force: true })
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   dir = undefined
 })
 
@@ -95,7 +95,7 @@ test('the gate lets a done through when every item is checked, or there is no ch
   await writeFile(inbox, 'done K-1\n')
   assert.ok(await until(async () => (await one()).status === 'done'))
   await worker!.deactivate()
-  await rm(dir!, { recursive: true, force: true })
+  await rm(dir!, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   inbox = await start({ 'reports.gate': true }, { description: 'Just prose.' })
   await writeFile(inbox, 'done K-1\n')
   assert.ok(await until(async () => (await one()).status === 'done'))
@@ -272,7 +272,7 @@ test('the agent CLI’s done is unchanged with the gate off, or with nothing ope
   await start({})
   assert.equal(((await worker!.request('todos.update', { id: 'a1', status: 'done' }, CLI)) as Todo).status, 'done')
   await worker!.deactivate()
-  await rm(dir!, { recursive: true, force: true })
+  await rm(dir!, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   await start({ 'reports.gate': true }, { description: '- [x] all' })
   assert.equal(((await worker!.request('todos.update', { id: 'a1', status: 'done' }, CLI)) as Todo).status, 'done')
 })
@@ -281,7 +281,7 @@ test('the gate does nothing for the agent CLI’s done while Agent reports or Ag
   await start({ 'reports.gate': true, 'reports.tick': false })
   assert.equal(((await worker!.request('todos.update', { id: 'a1', status: 'done' }, CLI)) as Todo).status, 'done')
   await worker!.deactivate()
-  await rm(dir!, { recursive: true, force: true })
+  await rm(dir!, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   await start({ 'reports.gate': true, 'reports.enabled': false })
   assert.equal(((await worker!.request('todos.update', { id: 'a1', status: 'done' }, CLI)) as Todo).status, 'done')
 })

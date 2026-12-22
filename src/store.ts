@@ -15,7 +15,8 @@ export const PART_BYTES = 200_000
 /** What Orca takes under one key; past it a list is split. Only an item too big for a part comes near it in one. */
 const VALUE_BYTES = 262_144
 
-type Index = { chunked: 1; gen: string; parts: number }
+/** `again`: how often the parts of this generation were written over, so that each such save changes the index. */
+type Index = { chunked: 1; gen: string; parts: number; again?: number }
 
 const isIndex = (value: JsonValue | null): value is Index => {
   const r = typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, JsonValue>) : null
@@ -138,6 +139,8 @@ async function write(storage: Storage, key: string, value: JsonValue, list: () =
         return false
       }))
     if (!done) throw new Error(`${FULL} (${error instanceof Error ? error.message : String(error)})`)
+    // Everyone who shows the list reloads on a change of the index. The list is saved, so a failure here is not one of the save.
+    await storage.set(key, { ...stored, again: (stored.again ?? 0) + 1 }).catch(() => storage.set(key, stored).catch(() => undefined))
   }
   const replaced = async (): Promise<void> => {
     if (current) await sweep(storage, key, (gen) => timeOf(gen) <= timeOf(current))

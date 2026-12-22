@@ -18,7 +18,7 @@ afterEach(async () => {
   workerModule.runTiming.graceMs = 300_000
   workerModule.runTiming.quietMs = 30_000
   workerModule.folderPoll.ms = 2000
-  if (dir) await rm(dir, { recursive: true, force: true })
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   dir = undefined
 })
 
@@ -298,6 +298,23 @@ test('a change to another to-do leaves the run on', async () => {
   assert.equal(view()!.state, 'on')
 })
 
+test('a step dragged in its column, or a column numbered anew, leaves the run on', async () => {
+  const doing = (id: string, order: number): Todo => stored({ id, ref: `X-${id}`, title: id, status: 'doing', order })
+  await mount([...THREE, doing('x', 5), doing('y', 5), doing('z', 9)])
+  await run()
+  const order = async (): Promise<number> => (await todo('s1'))!.order
+  const was = await order()
+  await worker!.request('todos.move', { id: 's1', status: 'doing', beforeId: 'z' })
+  const dragged = await order()
+  assert.notEqual(dragged, was)
+  // No number is left between two equal ones: the whole column gets new ones.
+  await worker!.request('todos.move', { id: 'z', status: 'doing', beforeId: 'y' })
+  assert.notEqual(await order(), dragged)
+  await say('done K-2 first')
+  await launched(2)
+  assert.equal(view()!.state, 'on', view()!.why ?? '')
+})
+
 test('a failed first start throws and ends the run', async () => {
   await mount()
   world.refuse = true
@@ -491,6 +508,53 @@ for (const [what, id] of [['next step', 's2'], ['parent', 'p']]) {
     assert.match(launches()[1].prompt, /^Dandori to-do K-3: Step 2\n/)
   })
 }
+
+test('a run that waits on a held tick looks again with the timer, not all the time', async () => {
+  await mount()
+  await run()
+  workerModule.runTiming.ms = 60_000
+  await pause(50)
+  await ticking('p')
+  await say('done K-2 a')
+  await until(async () => (await todo('s1'))!.status === 'done', 'the step is done')
+  const before = worker!.host.callsOf('workspace.list').length
+  await pause(500)
+  const looks = worker!.host.callsOf('workspace.list').length - before
+  assert.ok(looks <= 2, `${looks} looks`)
+  assert.equal(view()!.state, 'on', view()!.why ?? '')
+})
+
+const BLOCKER = stored({ id: 'b', ref: 'K-9', title: 'Blocker' })
+test('a snooze of the parent that runs out does not end its run', async () => {
+  await mount([stored({ wait: { until: new Date(Date.now() + 400).toISOString() } }), step(1), step(2)])
+  await run()
+  await until(async () => !(await todo('p'))!.wait, 'the end of the snooze')
+  await pause()
+  assert.equal(view()!.state, 'on', view()!.why ?? '')
+  await say('done K-2 a')
+  await launched(2)
+})
+
+test('the parent’s blocker ticked does not end its run; a hand edit of the parent still does', async () => {
+  await mount([stored({ wait: { by: 'b' } }), step(1), step(2, { wait: { by: 's1' } }), BLOCKER])
+  await run()
+  await worker!.request('todos.update', { id: 'b', status: 'done' })
+  await until(async () => !(await todo('p'))!.wait, 'the end of the wait')
+  await pause()
+  assert.equal(view()!.state, 'on', view()!.why ?? '')
+  // The step after waits on this one: its done releases it.
+  await say('done K-2 a')
+  await launched(2)
+  await worker!.request('todos.update', { id: 'p', title: 'Parent, other' })
+  await ended(/K-1 was changed/)
+})
+
+test('a hand edit saved together with the end of a wait ends the run', async () => {
+  await mount([stored({ wait: { by: 'b' } }), step(1), step(2), BLOCKER])
+  await run()
+  await worker!.request('todos.bulk', { ids: ['p', 'b'], priority: 'high' })
+  await ended(/K-1 was changed/)
+})
 
 test('a run that waited on a held tick goes to the step after it once the tick is saved', async () => {
   await mount()
@@ -760,6 +824,33 @@ test('Run steps is refused while your Start of its step is still launching', asy
   await onlyLaunched(1)
 })
 
+test('Run steps is refused while the agent of a run you stopped is still launching on that step', async () => {
+  await mount()
+  const release = holdLaunches()
+  const running = run()
+  await until(() => launches().length === 1, 'the launch')
+  const stopping = worker!.request('runs.stop', { id: 'p' })
+  await until(() => view()?.state === 'ended', 'the stop')
+  await assert.rejects(run(), /an agent for K-2 is already starting/)
+  release()
+  await Promise.all([running, stopping])
+  await onlyLaunched(1)
+})
+
+test('a workspace removed under a run ends it', async () => {
+  await mount()
+  await run()
+  world.agents = [{ terminalId: 'term_1', state: 'working' }]
+  await pause()
+  worker!.host.respond('agents.list', () => {
+    throw hostError('action_failed', 'no such workspace')
+  })
+  await pause()
+  assert.equal(view()!.state, 'on', 'Orca still lists the workspace: it only failed to answer')
+  worker!.host.respond('workspace.list', { workspaces: [row('wt2')], truncated: false })
+  await ended(/without reporting done/)
+})
+
 test('a run ends rather than start a second agent on a next step whose Start is launching', async () => {
   await mount()
   await run()
@@ -772,6 +863,66 @@ test('a run ends rather than start a second agent on a next step whose Start is 
   release()
   await manual
   await onlyLaunched(2)
+})
+
+test('a run ends rather than start a second agent on a next step that is being sent to a running agent', async () => {
+  await mount()
+  await run()
+  await launched(1)
+  world.agents = [...world.agents, { terminalId: 'term_7', state: 'done' }]
+  let release!: () => void
+  const pasting = new Promise<void>((resolve) => (release = resolve))
+  worker!.host.respond('terminal.focus', { focused: true })
+  worker!.host.respond('terminal.sendText', async () => {
+    await pasting
+    return { accepted: true }
+  })
+  const sending = worker!.request('todos.send', { id: 's2', terminalId: 'term_7' })
+  try {
+    await until(() => worker!.host.callsOf('terminal.sendText').length === 1, 'the paste')
+    await say('done K-2 done')
+    await ended(/an agent for K-3 is already starting/)
+  } finally {
+    release()
+  }
+  await sending
+  await onlyLaunched(1)
+})
+
+test('sending the step to another running agent ends the run; sending it to its own agent does not', async () => {
+  await mount()
+  await run()
+  await launched(1)
+  world.agents = [...world.agents, { terminalId: 'term_7', state: 'done' }]
+  worker!.host.respond('terminal.focus', { focused: true })
+  worker!.host.respond('terminal.sendText', { accepted: true })
+  await worker!.request('todos.send', { id: 's1', terminalId: 'term_1' })
+  assert.equal(view()!.state, 'on', view()!.why ?? '')
+  await worker!.request('todos.send', { id: 's1', terminalId: 'term_7' })
+  await ended(/K-2 was sent to another agent/)
+  await onlyLaunched(1)
+})
+
+test('resuming an old session of the step ends the run', async () => {
+  const old = { workspaceId: 'wt1', workspace: 'wt1', branch: 'wt1', agent: 'claude', terminalId: 'old_1', sessionId: 'sid_old', state: 'done' as const, at: 1, startedAt: 1 }
+  await mount([stored({}), step(1, { sessions: [old] }), step(2)])
+  await run()
+  worker!.host.respond('terminal.focus', { focused: false })
+  worker!.host.respond('agent.resume', { terminalId: 'resumed_1', started: true })
+  assert.deepEqual(await worker!.request('sessions.open', { id: 's1', key: 'old_1' }), { how: 'resumed' })
+  await ended(/an agent was resumed on K-2/)
+  await say('done K-2 a')
+  await onlyLaunched(1)
+})
+
+test('resuming the run’s own agent ends it with that reason, not as an unlinked session', async () => {
+  await mount()
+  await run()
+  await worker!.emit('agent.status.changed', { workspaceId: 'wt1', paneKey: 'p', terminalId: 'term_1', sessionId: 'sid', state: 'working', receivedAt: 1, mainAgent: { state: 'working', stateStartedAt: 1 } })
+  worker!.host.respond('terminal.focus', { focused: false })
+  worker!.host.respond('agent.resume', { terminalId: 'resumed_1', started: true })
+  await worker!.request('sessions.open', { id: 's1', key: 'term_1' })
+  await ended(/an agent was resumed on K-2/)
 })
 
 test('a run whose first state write fails is not left running', async () => {

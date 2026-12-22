@@ -14,9 +14,9 @@ import { esc } from './html'
 import { agentContext, sendContext } from './agent-context'
 import { agentName, type RunningAgent } from './view'
 import { NOTE_IDEAS_KEY, parseNoteIdeas, withoutNoteIdea, withSummary, type NoteAction, type NoteIdea, type NoteIdeas } from '../note-agent'
-import { continueList, lineBox, lineEndOffset } from './markdown'
-import { applyFormat, formatBarHtml, formatKey, moveInBar, type Format } from './md-format'
-import { notesFold, notesHeadHtml, notesListHtml, notesToggleTitle, noteViewHtml, splitAria, undoHtml } from './notes-view'
+import { lineBox, lineEndOffset } from './markdown'
+import { applyFormat, enterInList, formatBarHtml, formatKey, moveInBar, type Format } from './md-format'
+import { AGENT_LABELS, notesFold, notesHeadHtml, notesListHtml, notesToggleTitle, noteViewHtml, splitAria, undoHtml } from './notes-view'
 import { COPIED } from './view'
 import { arrive, depart, exitGhost } from './flip'
 import {
@@ -27,6 +27,7 @@ import {
   announcement,
   createDrafts,
   createNoteSender,
+  createSentTexts,
   inputStep,
   limitOf,
   retryDraft,
@@ -37,6 +38,7 @@ import {
   type Level
 } from './notes-save'
 import type { Direction } from './swipe'
+import { patiently } from './startup'
 
 const UNDO_MS = 5000
 const SAVE_MS = 400
@@ -135,6 +137,10 @@ export function startNotes(): NotesNav {
   } | null = null
   /** The text of saves that failed, by note: kept in memory (closing the panel loses it) until a save works or it is discarded, and shown over any older stored text. */
   const drafts = createDrafts()
+  /** The texts and titles sent and not yet answered: a read that lands meanwhile shows them, not the older stored ones. */
+  const sentTexts = createSentTexts()
+  /** The newest save of each note still under way. */
+  const saving = new Map<string, Promise<boolean>>()
   /** The banner as painted: its region is only rewritten when it changes, so a screen reader does not read it again. */
   let shownAlert = ''
   /** A deleted note waiting for its Undo; its draft is held in `drafts` meanwhile. */
@@ -362,14 +368,32 @@ export function startNotes(): NotesNav {
   let sending: string | null = null
   let running: RunningAgent[] | null = null
 
-  /** The Send button, a row of its list or a checklist box that holds focus, as a selector that finds it after a repaint. */
-  function sendFocus(): string | null {
-    const held = document.activeElement?.closest<HTMLElement>('.note-send-toggle, .note-send-item, [data-action="check-item"]')
+  /** A focused button or box: a selector that finds it after a repaint, its place among those that do the same, and the button to go to when none is left. */
+  type Held = { selector: string; alike: string; at: number; near: 'back' | 'send-menu' }
+
+  /** The button (but a pin or a row, which `focusMark` keeps) or checklist box that holds focus. */
+  function heldFocus(): Held | null {
+    const held = document.activeElement?.closest<HTMLElement>('button[data-note-action]:not([data-note-action="pin"], [data-note-action="open"]), [data-action="check-item"]')
     if (!held || !body.contains(held)) return null
-    return heldSelector(held.dataset, CSS.escape)
+    const { noteAction } = held.dataset
+    const alike = noteAction ? `button[data-note-action="${noteAction}"]` : '[data-action="check-item"]'
+    return { selector: heldSelector(held.dataset, CSS.escape), alike, at: [...body.querySelectorAll(alike)].indexOf(held), near: noteAction?.startsWith('send-') ? 'send-menu' : 'back' }
   }
 
-  function render(): void {
+  /** Focus after a repaint goes to the button that held it; gone (a suggestion dismissed), to the next of its kind, else to a spot that is always there. */
+  function restoreHeld({ selector, alike, at, near }: Held): void {
+    const same = [...body.querySelectorAll<HTMLElement>(alike)]
+    // Buttons that say the same (Copy code) are told apart by their place.
+    const found = same[at]?.matches(selector) ? same[at] : body.querySelector<HTMLElement>(selector)
+    ;(found ?? same[Math.min(at, same.length - 1)] ?? restingSpot(near)).focus({ preventScroll: true })
+  }
+
+  /** The button of the open note that does `action`; on the bars, the search box, else the pane. */
+  const restingSpot = (action: 'back' | 'edit' | 'send-menu'): HTMLElement =>
+    body.querySelector<HTMLElement>(`button[data-note-action="${action}"]`) ?? (searchRow.hidden ? body : searchBox)
+
+  /** `leavingPage`: another page comes, and `navigate` says where focus goes. */
+  function render(leavingPage = false): void {
     // The repaint replaces the buttons, and focus on one would drop to the page: where it is now is noted, and put back after.
     const mark = focusMark()
     document.body.classList.toggle('has-notes', enabled)
@@ -384,14 +408,14 @@ export function startNotes(): NotesNav {
     if (searchOutdated({ loaded, count: shown().length, query })) clearSearch()
     const note = current()
     if (sendOpen !== note?.id) sendOpen = null
-    const held = sendFocus()
+    const held = leavingPage ? null : heldFocus()
     const context = sendContext.get()
     const send = note && context ? { open: sendOpen === note.id, busy: sending === note.id, running, agents: context.agents, workspace: context.workspace } : null
     // The Send list closing on the note it was drawn for: a copy leaves from where it stood.
     const sendList = note && !send?.open && sendDrawn === note.id ? body.querySelector<HTMLElement>('.note-send') : null
     const leaving = sendList && { copy: sendList.cloneNode(true) as HTMLElement, box: sendList.getBoundingClientRect() }
     sendDrawn = note && send?.open ? note.id : null
-    if (note) body.innerHTML = noteViewHtml(note, Date.now(), agentContext.get() ? { busy: asking?.id === note.id ? asking.action : null, ideas: ideas[note.id] ?? [] } : null, send)
+    if (note) body.innerHTML = noteViewHtml(note, Date.now(), agentContext.get() ? { busy: asking?.id === note.id ? asking.action : null, waiting: asking !== null, ideas: ideas[note.id] ?? [] } : null, send)
     else {
       const list = visibleNotes()
       listed = list.length
@@ -399,7 +423,7 @@ export function startNotes(): NotesNav {
     }
     if (leaving) depart(leaving.copy, leaving.box)
     restoreFocus(mark)
-    if (held) body.querySelector<HTMLElement>(held)?.focus({ preventScroll: true })
+    if (held) restoreHeld(held)
   }
 
   /** Shows the current page of `next` (deleted notes dropped); `direction` slides the new page in from its side, as the to-dos do. */
@@ -417,7 +441,7 @@ export function startNotes(): NotesNav {
     const id = currentId(history)
     if (from && from !== id) last = from
     if (ui.selected !== id) saveUi({ selected: id })
-    render()
+    render(id !== from)
     if (id === from) return
     if (direction) {
       body.scrollTop = 0
@@ -446,13 +470,13 @@ export function startNotes(): NotesNav {
 
   async function loadNow(): Promise<void> {
     const started = ++loadsStarted
-    const stored = await readNotes(orca.storage)
+    const stored = await patiently(() => readNotes(orca.storage))
     drafts.settle(stored)
     // A pin still being saved shows as asked, so a read that lands meanwhile does not flip it back and forth.
     // It is held until a read that started after its answer lands: an older read may have read before the write.
     const held = heldPins(pendingPins, pinAnswered, started)
     for (const id of [...pendingPins.keys()]) if (!held.has(id)) dropPin(id)
-    notes = drafts.apply(overlayPins(stored, held))
+    notes = drafts.apply(sentTexts.apply(overlayPins(stored, held), started))
     loaded = true
     history = prune(history, exists)
     render()
@@ -483,6 +507,19 @@ export function startNotes(): NotesNav {
       .catch(() => undefined)
   }
 
+  /** Whether the note shows a text whose save failed, which says so: an agent is handed the stored one. */
+  function unsaved(note: Note): boolean {
+    if (!drafts.get(note.id)) return false
+    say('<span class="notes-undo-text">Save the note first: its text is not stored yet.</span>', 6000)
+    return true
+  }
+
+  /** Hands the note over once the saves still under way have answered: the agent reads the stored text. Null (it says why) when one failed. */
+  async function handOver(note: Note, request: () => Promise<unknown>): Promise<unknown> {
+    while (saving.has(note.id)) await saving.get(note.id)
+    return unsaved(note) ? null : request()
+  }
+
   /** Sends an open note: `request` names the note and where to; `to` is said once it went. */
   function sendNote(id: string, request: Promise<unknown>, to: string): void {
     sending = id
@@ -495,6 +532,7 @@ export function startNotes(): NotesNav {
       .finally(() => {
         sending = null
         render()
+        agentButtons()
       })
   }
 
@@ -504,9 +542,12 @@ export function startNotes(): NotesNav {
     const { id, area, title, sentTitle } = editing
     const text = area.value
     if (text === editing.sentText && title.value === sentTitle && !drafts.get(id) && notes.some((n) => n.id === id)) return
-    // A title set by hand goes with every save of the editor, so a new note made of a deleted one keeps it.
-    const asked = title.value !== sentTitle || title.value !== '' ? title.value : undefined
-    const plan = savePlan(notes.find((n) => n.id === id)?.body, text, drafts.get(id)?.text, title.value !== sentTitle)
+    const stored = notes.find((n) => n.id === id)
+    // One set by hand that the text gives as well right now reads as derived: sent along, it does not follow the text.
+    const alike = stored !== undefined && title.value !== '' && stored.title === title.value.trim() && !handTitle(stored)
+    // A title nobody changed here is not sent, so one renamed elsewhere stays; one still waiting to be saved goes along.
+    const asked = title.value !== sentTitle || alike || drafts.title(id) !== undefined ? title.value : undefined
+    const plan = savePlan(stored?.body, text, drafts.get(id)?.text, title.value !== sentTitle)
     if (asked !== undefined && (plan === 'send' || plan === 'gone')) {
       drafts.setTitle(id, asked)
       editing.sentTitle = asked
@@ -514,35 +555,54 @@ export function startNotes(): NotesNav {
     switch (plan) {
       case 'send': {
         // A title alone: the worker keeps a text written elsewhere since. Not while a text of ours has yet to be saved.
-        const unchanged = text === editing.sentText && !drafts.get(id)
+        const unchanged = text === editing.sentText && !drafts.get(id) && !sentTexts.waits(id)
         editing.sentText = text
-        if (unchanged) send(id, text, true, unchanged)
-        else send(id, text, true)
+        if (unchanged) void send(id, text, true, unchanged)
+        else void send(id, text, true)
         break
       }
       case 'gone':
-        // A reload dropped the note (it was deleted elsewhere): the text waits behind the banner for Save as new note.
+        // A reload dropped the note (it was deleted elsewhere): the text waits behind the banner for Save as new note, with its title.
+        if (title.value) drafts.setTitle(id, title.value)
+        sentTexts.drop(id)
         drafts.keepGone(id, text)
         showAlert()
         break
       case 'forget':
+        sentTexts.drop(id)
         drafts.take(id)
         showAlert()
         break
     }
   }
 
-  /** Saves a note's text: on screen at once, and kept as a draft with the banner if the save fails. `fromEditor`: the editor's text (not a checkbox tick). */
-  function send(id: string, text: string, fromEditor: boolean, unchanged = false): void {
+  /** Saves a note's text: on screen at once, and kept as a draft with the banner if the save fails. `fromEditor`: the editor's text (not a checkbox tick). Resolves to whether it was saved. */
+  function send(id: string, text: string, fromEditor: boolean, unchanged = false): Promise<boolean> {
     const attempt = drafts.begin(id)
     const title = drafts.title(id)
-    notes = notes.map((n) => (n.id === id ? updateNote(n, { body: unchanged ? undefined : text, title }, Date.now()) : n))
-    sender.send('notes.update', { id, body: text, ...(title !== undefined && { title }), ...(unchanged && { unchanged }) }).then(
+    // Not sent when it was not changed here, but a save that finds the note gone still needs it, and the editor may be closed by then.
+    const field = fromEditor && editing?.id === id ? editing.title.value : ''
+    const body = unchanged ? undefined : text
+    notes = notes.map((n) => (n.id === id ? updateNote(n, { body, title }, Date.now()) : n))
+    sentTexts.sent(id, { body, title })
+    const answer = sender.send('notes.update', { id, body: text, ...(title !== undefined && { title }), ...(unchanged && { unchanged }) }).then(
       () => {
-        if (drafts.saved(id, attempt)) showAlert()
+        if (drafts.saved(id, attempt)) {
+          sentTexts.answered(id, loadsStarted)
+          showAlert()
+        }
+        return true
       },
-      (error: unknown) => keepDraft(drafts.failed(id, attempt, text, error), fromEditor)
+      (error: unknown) => {
+        keepDraft(drafts.failed(id, attempt, text, error), fromEditor, field)
+        return false
+      }
     )
+    saving.set(id, answer)
+    void answer.finally(() => {
+      if (saving.get(id) === answer) saving.delete(id)
+    })
+    return answer
   }
 
   /** Paints the banner for the open note's draft, else the oldest; nothing is written when it reads the same as before. */
@@ -568,10 +628,12 @@ export function startNotes(): NotesNav {
   }
 
   /** A save failed: the text stays in memory, the banner says why and a reload cannot replace it. A late failure of the editor's save reopens the editor of the note shown, without taking focus from elsewhere. */
-  function keepDraft(draft: Draft | null, fromEditor: boolean): void {
+  function keepDraft(draft: Draft | null, fromEditor: boolean, field = ''): void {
     if (!draft) return
-    // A note that is gone gets a new one: it keeps the title in the field.
-    if ((draft.gone || draft.conflict) && editing?.id === draft.id && editing.title.value) drafts.setTitle(draft.id, editing.title.value)
+    sentTexts.drop(draft.id)
+    // A note that is gone gets a new one: it keeps the title in the field (`field`: as it was when the text was sent).
+    const title = editing?.id === draft.id ? editing.title.value : field
+    if ((draft.gone || draft.conflict) && title) drafts.setTitle(draft.id, title)
     showAlert()
     if (draft.gone) {
       // Nothing stored to show it on: the editor, if open, keeps the text; closed, it waits behind Save as new note.
@@ -622,9 +684,13 @@ export function startNotes(): NotesNav {
         return
       case 'updated':
         notes = notes.map((n) => (n.id === outcome.note.id ? outcome.note : n))
+        // A read under way may have missed it, as after any save.
+        sentTexts.sent(kept.id, outcome.note)
+        sentTexts.answered(kept.id, loadsStarted)
         render()
         return
       case 'added': {
+        sentTexts.drop(kept.id)
         // The editor of the deleted note has done its job: its text is the new note now, and text typed meanwhile follows on it.
         const typing = editing?.id === kept.id && document.activeElement === editing.area
         const titling = editing?.id === kept.id && document.activeElement === editing.title
@@ -636,7 +702,7 @@ export function startNotes(): NotesNav {
         openNote(outcome.note.id)
         if (outcome.follow !== null || outcome.followTitle !== undefined) {
           if (outcome.followTitle !== undefined) drafts.setTitle(outcome.note.id, outcome.followTitle)
-          send(outcome.note.id, outcome.follow ?? outcome.note.body, true)
+          void send(outcome.note.id, outcome.follow ?? outcome.note.body, true)
           render()
         }
         const opened = current()
@@ -651,6 +717,7 @@ export function startNotes(): NotesNav {
 
   /** Discard on the banner: the draft of that note only is dropped, its editor closes without saving, and the stored text shows again. */
   function discard(id: string): void {
+    sentTexts.drop(id)
     drafts.take(id)
     if (editing?.id === id) {
       clearTimeout(editing.timer)
@@ -702,6 +769,7 @@ export function startNotes(): NotesNav {
       const button = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-format]') : null
       if (button) applyFormat(area, button.dataset.format as Format)
     })
+    const { scrollTop } = body
     view.replaceWith(area)
     // The view's count and hand-set heading give way to the editor's own.
     body.querySelectorAll('.note-view > .note-stats, .note-view > .note-title').forEach((el) => el.remove())
@@ -716,6 +784,8 @@ export function startNotes(): NotesNav {
     editing = { id: note.id, area, title, sentTitle: title.value, sentText: area.value, stats, limit, live, level: size.level, prev: area.value }
     paintStats()
     fit(area)
+    // The line that was clicked stays about where it was.
+    body.scrollTop = scrollTop
     if (focus) area.focus({ preventScroll: true })
     const at = line === null ? area.value.length : lineEndOffset(area.value, line)
     area.setSelectionRange(at, at)
@@ -727,9 +797,10 @@ export function startNotes(): NotesNav {
     return target === editing.area || target === editing.title || target.closest('.format-bar') !== null
   }
 
-  /** One Tab stop for the toolbar: the arrows, Home and End move between its buttons. */
   /** The text's own height becomes the editor's least: CSS stretches it over the rest of the pane (app.css). */
   function fit(area: HTMLTextAreaElement): void {
+    // Measuring folds the text for a moment, which would scroll a long note back to its top.
+    const { scrollTop } = body
     area.style.minHeight = ''
     area.style.flex = 'none'
     area.style.height = '0'
@@ -737,6 +808,7 @@ export function startNotes(): NotesNav {
     area.style.flex = ''
     area.style.height = ''
     area.style.minHeight = `${content}px`
+    body.scrollTop = scrollTop
   }
 
   /** The count line and the title field's hint (the title the text gives). Not a live region: it is not read while typing. */
@@ -760,14 +832,25 @@ export function startNotes(): NotesNav {
     const { id, area, title, statsTimer } = editing
     clearTimeout(statsTimer)
     editing = null
-    if (!area.value.trim() && !title.value.trim() && notes.some((n) => n.id === id)) {
+    // A text written elsewhere, once read, shows again; one not read yet is for the worker to see, so it is only asked to remove an empty note.
+    const known = notes.find((n) => n.id === id)
+    if (!area.value.trim() && !title.value.trim() && known && !known.body.trim()) {
+      sentTexts.drop(id)
       drafts.take(id)
       notes = notes.filter((n) => n.id !== id)
       history = prune(history, exists)
       if (last === id) last = null
-      void run(orca.plugin.request('notes.remove', { id }))
+      void run(orca.plugin.request('notes.remove', { id, ifEmpty: true })).then((done) => {
+        if ((done as { removed?: number } | null)?.removed === 0) void load()
+      })
     }
     render()
+  }
+
+  /** Escape: the editor closes, and focus goes to the button that opens it again, else to the bars. */
+  function closeEditorByKey(): void {
+    closeEditor()
+    restingSpot('edit').focus({ preventScroll: true })
   }
 
   function commitRemoval(): void {
@@ -776,6 +859,7 @@ export function startNotes(): NotesNav {
     clearTimeout(timer)
     removing = null
     // Removed for good: its draft goes, and answers still to come are ignored.
+    sentTexts.drop(note.id)
     drafts.take(note.id)
     notes = notes.filter((n) => n.id !== note.id)
     void run(orca.plugin.request('notes.remove', { id: note.id }))
@@ -903,7 +987,7 @@ export function startNotes(): NotesNav {
       (window.getSelection()?.toString() ? null : lineBox(target))
     if (check && note) {
       sender.saw(note.id, note.body)
-      send(note.id, toggleChecklistItem(note.body, Number(check.dataset.index)), false)
+      void send(note.id, toggleChecklistItem(note.body, Number(check.dataset.index)), false)
       render()
       return
     }
@@ -914,17 +998,18 @@ export function startNotes(): NotesNav {
       case 'agent-todos':
       case 'agent-summary': {
         const context = agentContext.get()
-        if (!note || !context || asking || action?.getAttribute('aria-disabled') === 'true') break
+        if (!note || !context || asking || action?.getAttribute('aria-disabled') === 'true' || unsaved(note)) break
         const kind: NoteAction = name === 'agent-todos' ? 'todos' : 'summary'
         asking = { id: note.id, action: kind }
         render()
-        void run(orca.plugin.request('notes.agent', { id: note.id, action: kind, ...context }))
+        void run(handOver(note, () => orca.plugin.request('notes.agent', { id: note.id, action: kind, ...context })))
           .then((started) => {
             if (started) say('<span class="notes-undo-text">An agent is reading the note.</span>', 4000)
           })
           .finally(() => {
             asking = null
             render()
+            agentButtons()
           })
         break
       }
@@ -959,16 +1044,16 @@ export function startNotes(): NotesNav {
       }
       case 'send-running': {
         const terminalId = action?.dataset.terminal
-        if (!note || !terminalId) break
+        if (!note || !terminalId || unsaved(note)) break
         const to = agentName(running?.find((a) => a.terminalId === terminalId)?.agent ?? null)
-        sendNote(note.id, orca.plugin.request('notes.send', { id: note.id, terminalId }), to)
+        sendNote(note.id, handOver(note, () => orca.plugin.request('notes.send', { id: note.id, terminalId })), to)
         break
       }
       case 'send-new': {
         const agent = action?.dataset.agent
         const workspaceId = action?.dataset.workspace
-        if (!note || !agent || !workspaceId) break
-        sendNote(note.id, orca.plugin.request('notes.send', { id: note.id, agent, workspaceId }), `a new ${agentName(agent)} session`)
+        if (!note || !agent || !workspaceId || unsaved(note)) break
+        sendNote(note.id, handOver(note, () => orca.plugin.request('notes.send', { id: note.id, agent, workspaceId })), `a new ${agentName(agent)} session`)
         break
       }
       case 'idea-add':
@@ -988,7 +1073,9 @@ export function startNotes(): NotesNav {
           if (adding.has(held)) break
           adding.add(held)
           if (kind === 'summary') sender.saw(target.id, target.body)
-          void run(kind === 'todo' ? orca.plugin.request('todos.add', { text }) : sender.send('notes.update', { id: target.id, body: withSummary(target.body, text) }))
+          // The summary goes as any text of the note does: a failed save keeps it with the rest of the text, and Add tries that text again.
+          const summed = (): string => (target.body.includes(`> **Summary:** ${text}`) ? target.body : withSummary(target.body, text))
+          void (kind === 'todo' ? run(orca.plugin.request('todos.add', { text })) : send(target.id, summed(), false))
             .then((added) => {
               if (added) gone()
             })
@@ -1064,14 +1151,23 @@ export function startNotes(): NotesNav {
     if (!composing) paintLimit(step.cut)
     fit(area)
     // The agent buttons follow the text as it is typed: an empty note has nothing to hand over.
-    if (!asking && !sending)
-      body.querySelectorAll('.note-agent .agent-actions button').forEach((button) => {
-        if (area.value.trim()) button.removeAttribute('aria-disabled')
-        else button.setAttribute('aria-disabled', 'true')
-      })
+    agentButtons()
     statsSoon()
     clearTimeout(editing.timer)
     if (step.save) editing.timer = setTimeout(save, SAVE_MS)
+  }
+
+  /** While a note is edited there is no repaint, so its agent buttons are set in place. */
+  function agentButtons(): void {
+    if (!editing || asking || sending) return
+    const { area } = editing
+    body.querySelectorAll<HTMLElement>('.note-agent .agent-actions button').forEach((button) => {
+      // Opened while a request was out, the editor still showed it as asked.
+      const label = AGENT_LABELS[button.dataset.noteAction ?? '']
+      if (label && button.lastChild && button.lastChild.textContent !== label) button.lastChild.textContent = label
+      if (area.value.trim()) button.removeAttribute('aria-disabled')
+      else button.setAttribute('aria-disabled', 'true')
+    })
   }
 
   /** The size line, and its live region only when the level changed. */
@@ -1107,7 +1203,7 @@ export function startNotes(): NotesNav {
       if (event.key === 'Escape' && !event.isComposing) {
         event.preventDefault()
         event.stopPropagation()
-        closeEditor()
+        closeEditorByKey()
       } else if (event.key === 'Enter' && !event.isComposing) {
         event.preventDefault()
         area.focus({ preventScroll: true })
@@ -1119,7 +1215,7 @@ export function startNotes(): NotesNav {
       if (event.key === 'Escape' && !event.isComposing) {
         event.preventDefault()
         event.stopPropagation()
-        closeEditor()
+        closeEditorByKey()
       } else moveInBar(event, button)
       return
     }
@@ -1132,19 +1228,9 @@ export function startNotes(): NotesNav {
     } else if (event.key === 'Escape' && !event.isComposing) {
       event.preventDefault()
       event.stopPropagation()
-      closeEditor()
+      closeEditorByKey()
     } else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-      const before = area.value.slice(0, area.selectionStart)
-      const line = before.slice(before.lastIndexOf('\n') + 1)
-      let next = continueList(line)
-      if (next === null) return
-      // Text after the caret: the item is not empty, so it gets a new line.
-      const tail = area.value.slice(area.selectionEnd).split('\n', 1)[0]
-      if (next === '' && tail.trim()) next = continueList(line + tail)
-      event.preventDefault()
-      if (next === '') area.setRangeText('', area.selectionStart - line.length, area.selectionStart, 'end')
-      else area.setRangeText(`\n${next}`, area.selectionStart, area.selectionEnd, 'end')
-      area.dispatchEvent(new Event('input', { bubbles: true }))
+      if (enterInList(area)) event.preventDefault()
     }
   })
   // A press on empty space in the pane is not clicking away: focus stays in the editor.
@@ -1240,10 +1326,14 @@ export function startNotes(): NotesNav {
     setSplit(ui.split + (event.key === 'ArrowUp' ? 0.05 : -0.05), true)
   })
 
-  addEventListener('pagehide', commitRemoval)
+  // The page goes: what was typed in the last SAVE_MS is sent now. An editor left empty is only saved, not taken for closed.
+  addEventListener('pagehide', () => {
+    save()
+    commitRemoval()
+  })
 
   const readSetting = (): Promise<void> =>
-    orca.settings.get(NOTES_SETTING).then(
+    patiently(() => orca.settings.get(NOTES_SETTING)).then(
       (value) => {
         enabled = value !== false
         if (!enabled) closeEditor()
@@ -1263,13 +1353,13 @@ export function startNotes(): NotesNav {
   })
 
   async function loadIdeas(): Promise<void> {
-    ideas = parseNoteIdeas(await orca.storage.get(NOTE_IDEAS_KEY))
+    ideas = parseNoteIdeas(await patiently(() => orca.storage.get(NOTE_IDEAS_KEY)))
     render()
   }
 
   void (async () => {
     void loadIdeas().catch(() => undefined)
-    ui = parseNotesUi(await orca.storage.get(NOTES_UI_KEY))
+    ui = parseNotesUi(await patiently(() => orca.storage.get(NOTES_UI_KEY)))
     // The note open last time opens again, with the bars one step back.
     if (ui.selected) history = push(history, { kind: 'details', id: ui.selected })
     await readSetting()

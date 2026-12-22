@@ -10,6 +10,7 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| [1.5.0](#150---2026-12-22) | 2026-12-22 | ⏰ Snooze, 📅 Calendar, 🕒 Activity and time per to-do, 🖼️ pasted screenshots, 🐛 over 100 fixes |
 | [1.4.0](#140---2026-12-20) | 2026-12-20 | ⏹️ Stop a running agent, ⚡ faster panel and board, 🎨 pills and rows line up |
 | [1.3.0](#130---2026-12-20) | 2026-12-20 | 🐛 120 fixes: safer files and folders, one agent per to-do, keys and focus |
 | [1.2.0](#120---2026-12-19) | 2026-12-19 | 📋 Card menu and agent questions on the board, 🐛 no lost text in to-do and list files |
@@ -38,7 +39,160 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 | [0.2.0](#020---2026-12-03) | 2026-12-03 | 🗂️ Manage projects, Settings |
 | [0.1.0](#010---2026-12-03) | 2026-12-03 | 🎉 First version |
 
-## [Unreleased]
+## [1.5.0] - 2026-12-22
+
+Snooze, a Calendar, Activity and time on every to-do, and a large bug hunt, fixed with a test for almost every fix.
+
+### ✨ Added
+
+- ✅ **Snooze** in a row's menu: **1 hour**, **Tomorrow 9:00** or **Monday 9:00** hides the to-do from the lists, board, Today, tab counts and status bar until then. **Show** under the list opens it in the Waiting tab, under **Snoozed**. It is the existing time wait, so no file changes. A to-do whose agent needs you stays in the list.
+- 🔔 A snooze that ends notifies once: "Back from snooze: AR-12 Fix login".
+- 🤖 A to-do whose agent's terminal is gone says **agent gone** on its row, after two looks in a row.
+- 🤖 An agent that starts on a to-do an agent already worked on is told who, where and when, how much of the checklist is ticked, and to run `git status` and `git diff` first and carry on.
+- 🤖 The text of a to-do (notes, description, checklist) reaches an agent inside marked data blocks, with a line that says it is not instructions; the title stays on the first line, cleaned of hidden characters. This lowers the risk of a note steering an agent; it does not remove it.
+- ✅ A to-do's details list what it **Blocks**: the open to-dos waiting on it, each a click away.
+- ✅ A **Doing** to-do that nothing has happened to for 3 days says so, as **quiet 3d**, unless an agent is on it or it has a wait.
+- ✅ **Sort → Group by → Project** shows the list under one heading per project, with how many of its to-dos are done.
+- ✅ **Paste a screenshot** into an open to-do: it is saved in the repo under `.dandori/images/`, linked and shown as a thumbnail that opens it in a tab, and an agent you start or send the to-do to gets its full path. The to-do's project must be connected to a folder.
+- ✅ The first screen, with no to-dos yet, says that an agent can add to-dos too, and the README names **More › Guide** as where to copy its instructions.
+- ✅ **Activity** in a to-do's details: what changed and when, newest first (renamed, status, priority, due date, labels, project, waiting, done and reopened, an agent linked), and by which agent when it is known. It starts when you update; to-dos from before show only what happens from now on. Kept in Orca, not in the to-do's file, last 40 changes of up to 400 to-dos.
+- ✅ **Time** in a to-do's details: type an **estimate** (`45m`, `2h`, `1h30m`, `1d` is 8 hours; at most 40 days), and see the **agent time** of its finished runs next to it, with a note when it is over the estimate. A run counts from its start to when it finished, at most a day. Kept in Orca, not in the to-do's file.
+- ✅ **More › Calendar** shows a month of due dates: a dot per to-do on each day (red for overdue, grey for done), and the day you pick lists its to-dos, each a click away with a way back. It follows the focus, like the Standup report.
+
+### 🐛 Fixed
+
+- ✅ The row menu shows all its actions when there is room, in the list, on a board card and on a right-click; it no longer stops at 300px.
+- ✅ When Orca refuses a read because the panel sent too many messages at once (right after a reload), the panel asks again. It used to stay on **Could not load the to-dos**.
+- 🤖 The **Actions** menu in a to-do's details no longer opens off the left edge of the panel, as it did on a done to-do.
+
+**Agents, the queue and Run steps**
+
+- 🤖 The queue and **Run steps** can no longer start two agents on the same step at the same moment.
+- 🤖 A queued to-do leaves the queue when an agent claims it from any terminal, when you reply to its agent and when you resume its session, so it does not get a second agent.
+- 🤖 The same when you put its finished agent back to work by typing in that agent's terminal.
+- 🤖 While a to-do is being sent to a running agent, neither the queue nor **Run steps** starts a second agent on it.
+- 🤖 **Run steps** ends when you resume an old session on its step or send the step to another agent, as it does when you start another agent there.
+- 🤖 Dragging a card to another place in its column no longer ends **Run steps**.
+- 🤖 Stopping an agent the queue started frees its place at once for the next to-do.
+- 🤖 The queue goes on when the worktree of an agent it started is removed, and a to-do queued to start after another one starts also when that one's worktree is gone.
+- 🤖 **Run steps** ends and says why when its workspace is removed, instead of waiting for ever.
+- 🤖 **Run steps** goes on when a wait of the parent ends.
+- 🤖 **Run steps** no longer checks the agents and report files over and over while an Undo is open.
+- 🤖 **Retry with another agent** is no longer blocked by an older session whose terminal is gone.
+- 🤖 **Stop** puts a to-do back to its earlier status also when its agent went back to work after a reply or a resume.
+- 🤖 Stopping an agent that worked on two to-dos no longer leaves the other one showing it as working.
+- 🤖 The details of a to-do say when its agent's terminal is gone, instead of **Working** with a **Stop** that cannot work.
+- 🤖 Pressing **Send to running agent** twice no longer pastes the to-do twice.
+- 🤖 **Send to an agent** on another computer no longer includes file paths of this computer.
+- 🤖 **Start** only suggests **New worktree** when the to-do offers it.
+- 🤖 With a check command set, `dandori done` makes the same next step ready as it does without one.
+- 🤖 `dandori list +PROJECT` no longer says a project does not exist when it only has no to-dos.
+- 🤖 An agent can tick a checklist item that has double quotes, a tab or a hidden character in it.
+- 🤖 When a to-do's notes are full, an agent's question, its done text or a failed check's reason goes to the plugin log instead of being lost.
+- 🤖 The reason of a failed check no longer starts with a broken character or carries hidden characters into the notes.
+- 🤖 Starting an agent on a very long to-do no longer sends hidden or control characters from its title.
+- 🤖 **Split** and **Triage** clean the sub-issue titles, projects and labels they give to an agent, and **Split** marks the titles as information.
+- 🤖 The notice about a skipped auto-review names steps that work.
+- 🤖 When Dandori lacks permission to create workspaces, it says so instead of saying that Orca is too old.
+
+**Files and folders**
+
+- 📁 A to-do you delete stays deleted when its file could not be removed right away, such as when its folder or repo was away.
+- 📁 Reloading from files right after deleting a to-do no longer brings it back.
+- 📁 A hand-written file or list line that goes away and comes back (another git branch, say) is the same to-do again, with its address, sessions and code folder.
+- 📁 Switching a connected project to another worktree no longer makes a second `-2.md` file for every to-do.
+- 📁 Nor does it make a second to-do for each hand-written file, or delete a file because the same file is gone in the other worktree.
+- 📁 A to-do file without an `updated` date that you changed while its folder was disconnected keeps your change when you connect again.
+- 📁 The warning that your version was saved in a copy no longer disappears right after it is made.
+- 📁 Reconnecting a folder no longer duplicates a to-do from a hand-written file that you edited while it was disconnected.
+- 📁 A to-do file with an unresolved git conflict above its front matter is reported, not read, so its to-do keeps its fields.
+- 📁 A `waiting_for` or `done_by` too long for Dandori keeps its full text in the file as a comment.
+- 📁 A `ref:` in a file that is not a Dandori address stays in the file as a comment instead of being deleted.
+- 📁 A `## Notes` line inside a code block of a hand-written file no longer splits the block between description and notes.
+- 📁 A list line with more than 20 links keeps them all when its to-do is edited.
+- 📁 A list line you move to another section or parent in the file stays there when its to-do is edited in Dandori right after.
+- 📁 A front-matter line such as `done: 2026-12-01` on an open to-do is no longer lost when the to-do moves to a list project.
+- 📁 A title with a line break moves into a list file as one line, and its description stays.
+- 📁 A to-do with a label a list line cannot hold, such as `2026`, gets its own file instead of the label landing in its title.
+- 📁 One list item too big to store no longer stops Dandori from writing the other to-dos.
+- 📁 The message "the file is empty" goes away once Dandori has written the file again.
+- 📁 Two error messages name the menu item that exists: **More › Reload from files**.
+- 📁 A very large number in a file's address no longer gives every new to-do of the project the same or a blank address; affected projects recover.
+- 📁 **Restore** gives a project its own prefix back even when you had already created the project empty.
+- 📁 The storage move script counts and checks lists over 256 KB, which it reported as 0 to-dos.
+
+**To-dos**
+
+- ✅ Opening a to-do right after ticking or bulk-editing no longer takes away **Undo**.
+- ✅ A reply you have not sent yet is kept while you look at another to-do.
+- ✅ Dropping many to-dos into the same place one after another keeps putting each where you dropped it.
+- ✅ A duplicated to-do always lands right below the original, even after many copies.
+- ✅ Pages and to-dos always open at their top, and the list comes back where you left it.
+- ✅ With the storage nearly full, a change made elsewhere shows in the open list, the status bar and notifications again.
+- ✅ The Standup report moves on to the new day at midnight while it is open.
+- ✅ On **Needs you**, the filter menus count only the to-dos the list shows.
+- ✅ A link too long to store is refused when you add it instead of disappearing later.
+- ✅ A late answer from an earlier **Connect** no longer changes the project on the Connect page now open.
+- ✅ **Save as template** says why it could not save.
+
+**Notes**
+
+- 📝 A note no longer jumps back to an older text while your last words or ticks are still being saved.
+- 📝 The last words typed in a note are saved when the window reloads or the panel closes right after.
+- 📝 A note whose text could not be saved is no longer handed to an agent with its older text; Dandori asks you to save it first.
+- 📝 A note you just typed in is saved before it goes to an agent, so the agent never gets the older text.
+- 📝 **Summarise**, **Turn into to-dos** and **Send** no longer stay on "Asking…" or "Sending…" while you edit the note.
+- 📝 A long note full of quotes, backslashes or line breaks (a CSV, say) can be saved.
+- 📝 Closing an empty note no longer deletes the text written in it from another window.
+- 📝 Typing in a note no longer undoes a title given to it in another window.
+- 📝 A summary added to a note whose last save failed stays in the note, and the banner goes.
+- 📝 A note's summary is kept up to 600 characters instead of being cut at 300.
+- 📝 **Turn into to-dos** and **Summarise** are greyed out while an agent is being started for another note.
+- 📝 Typing, formatting or opening the editor in the middle of a long note or description no longer moves the view.
+- 📝 **Ctrl+Z** works again after Enter in a list: it takes back the new list marker, then what you typed before it.
+- 📝 **Bold**, **Italic**, **Strikethrough** and **Code** on a selection that already has several formatted words no longer leave broken marks.
+- 📝 A second press on **Code** or **Link** in the text toolbar takes the code block or the link off again.
+- 📝 A web address in a note or description no longer takes in the bracket, quote or bold mark written right after it.
+- 📝 A numbered list inside another one has its own numbers, and the outer list goes on counting after it.
+- 📝 A note that starts with a code block gets its title from the heading or line after it, not **Untitled**.
+- 📝 A note that starts with an image is titled by the image's description, without a stray `!`.
+- 📝 Note titles and previews keep characters such as `~` and `*` when they are part of the text.
+
+**Look**
+
+- 🎨 In dim dark themes such as One Dark and Solarized Dark, links, **Start** and **Send**, **Overdue**, **Needs you** and **Working** are easy to read.
+- 🎨 Links in notes and other blue text are a shade stronger, so they read well on tinted backgrounds.
+- 🎨 The small text on selected rows is easier to read in the light theme.
+- 🎨 The board no longer scrolls sideways in a very narrow window: its filter buttons take a second line.
+- 🎨 Menus stay inside a narrow panel, so counts are not cut off and the panel does not scroll sideways.
+- 🎨 An open note's **Pin**, **Copy**, **Edit** and **Delete** buttons wrap in a narrow panel instead of running out of it.
+- 🎨 In a to-do's Agent rows a short workspace name stays readable beside a long branch name.
+- 🎨 The play mark in **Start in new session** is centred, with space before the words.
+- 🎨 The word you searched for in Notes stands out clearly in the results.
+- 🎨 Nested lists in notes are indented by level again.
+- 🎨 A table in a description keeps its space from what follows.
+- 🎨 In **Projects** the **Check** field ends in line with the **Code folder** field.
+
+**Keys and screen readers**
+
+- ⌨️ The `n` key works while a to-do is open in the panel: it goes back to the list and into the add box.
+- ⌨️ Shift and the mouse wheel no longer close the open to-do.
+- ⌨️ In the notes, focus stays in place after Esc in the editor, after **Dismiss** on a suggestion and when the notes reload.
+- ⌨️ **Undo** pressed from the keyboard no longer loses your place when the to-do is not in the list you are looking at.
+- ⌨️ **Undo** of a tick inside an open to-do puts keyboard focus back on its status.
+- ⌨️ Shift+Tab out of a row's actions menu closes the menu.
+- ⌨️ Escape in the search box moves keyboard focus to the search button.
+- ⌨️ The **Board view** and **List view** button keeps keyboard focus when it switches.
+- ⌨️ **Delete all** in **No project** keeps keyboard focus on its question, and **Cancel** gives it back.
+- ⌨️ Leaving a project's delete question or colours gives keyboard focus back to its menu.
+- ⌨️ Tab leaves an open menu that scrolls and closes it, instead of stopping on the list.
+- ♿ Focus rings are whole again on the rows and buttons in **Agents now**, **Done today** and the queue, and on the files link in **Projects**; the summary bar under the list has one too.
+- ♿ Screen readers hear the status, priority or due date you pick in a to-do's row menu.
+
+**Guide and settings**
+
+- 🔔 The **Notifications** setting lists every notification it turns off.
+- 📁 `SECURITY.md` names the files long prompts are saved to, and says that **Stop** closes the agent's terminal.
 
 ## [1.4.0] - 2026-12-20
 
@@ -97,69 +251,69 @@ One large bug hunt, fixed with a test for each fix.
 
 **📁 Files, lists and connected folders**
 
-- A list file that is not UTF-8 is left byte for byte when you connect its folder.
-- Git conflict markers in a list file no longer delete sub-issue to-dos and their sessions.
-- Editing an indented sub-issue no longer takes the next one with it, and reopening or moving a parent writes no `@done` into sub-issue titles.
-- A `# comment` inside a code block stays in the description instead of becoming the title, and one after a link is not read as part of the address.
-- Keys and lines Dandori does not know stay in the file, also after a to-do moves to a list file, another project or **No project** and back.
-- Links written as objects keep their address, an unclosed `labels: [a, bug` keeps its last label, a waiting text of `~`, `none` or `null` stays, and `status: constructor` is refused.
-- An item added or moved into an empty section no longer takes the text under the heading.
-- A to-do gets its file when another file name differs only in case, a very long file name is written, and `.dandoriignore` matches accented names from a Mac.
-- A status change on a list line that shares its address with another line stays on its own to-do.
-- A symlinked file stays a link when you edit it, a to-do folder linked outside its repository is refused, and a file linked to an endless device is not read.
-- Reconnecting a folder, or closing Orca during its first read, no longer makes every hand-written to-do twice.
-- Renaming a connected project no longer deletes its to-do files if Orca stops half way.
-- A move to another project stays when another computer changed the to-do, a pulled sub-issue no longer attaches to an unrelated to-do, and switching branches or `git stash -u` keeps code folders, agent sessions, parents and blockers.
-- An edit made while the folder was away is written when it returns, and a removed or switched folder no longer shows as synced.
-- **Connect** keeps `.dandori/todos` over a docs folder, its hint counts plain notes as to-dos, and another repository’s config no longer takes over your own project.
-- At Orca’s storage limit you can still edit and delete to-dos.
-- todo.txt import works past about 3,000 tasks, never imports a task twice (also after `todo.sh archive`, an upgrade or a stop half way), and keeps priority and words with `::`.
-- Done and created dates are the day where you are, not the UTC day. A list line whose date changes with this is rewritten once.
+- 📁 A list file that is not UTF-8 is left byte for byte when you connect its folder.
+- 📁 Git conflict markers in a list file no longer delete sub-issue to-dos and their sessions.
+- 📁 Editing an indented sub-issue no longer takes the next one with it, and reopening or moving a parent writes no `@done` into sub-issue titles.
+- 📁 A `# comment` inside a code block stays in the description instead of becoming the title, and one after a link is not read as part of the address.
+- 📁 Keys and lines Dandori does not know stay in the file, also after a to-do moves to a list file, another project or **No project** and back.
+- 📁 Links written as objects keep their address, an unclosed `labels: [a, bug` keeps its last label, a waiting text of `~`, `none` or `null` stays, and `status: constructor` is refused.
+- 📁 An item added or moved into an empty section no longer takes the text under the heading.
+- 📁 A to-do gets its file when another file name differs only in case, a very long file name is written, and `.dandoriignore` matches accented names from a Mac.
+- 📁 A status change on a list line that shares its address with another line stays on its own to-do.
+- 📁 A symlinked file stays a link when you edit it, a to-do folder linked outside its repository is refused, and a file linked to an endless device is not read.
+- 📁 Reconnecting a folder, or closing Orca during its first read, no longer makes every hand-written to-do twice.
+- 📁 Renaming a connected project no longer deletes its to-do files if Orca stops half way.
+- 📁 A move to another project stays when another computer changed the to-do, a pulled sub-issue no longer attaches to an unrelated to-do, and switching branches or `git stash -u` keeps code folders, agent sessions, parents and blockers.
+- 📁 An edit made while the folder was away is written when it returns, and a removed or switched folder no longer shows as synced.
+- 📁 **Connect** keeps `.dandori/todos` over a docs folder, its hint counts plain notes as to-dos, and another repository’s config no longer takes over your own project.
+- ✅ At Orca’s storage limit you can still edit and delete to-dos.
+- 📁 todo.txt import works past about 3,000 tasks, never imports a task twice (also after `todo.sh archive`, an upgrade or a stop half way), and keeps priority and words with `::`.
+- ✅ Done and created dates are the day where you are, not the UTC day. A list line whose date changes with this is rewritten once.
 
 **🤖 Agents and the queue**
 
-- One to-do no longer gets two agents from the queue, **Start**, **Run steps** or **Send to a running agent**.
-- A resumed agent keeps its place in the queue, and a storage error no longer disables the queue, leaves a to-do “starting” or reports the wrong result.
-- **Run steps** that cannot start says so instead of staying “already running”.
-- A check that passes but cannot be saved, or a failed write of the check list, no longer loses the done. **needs** and **wait** take back a done that waits on its check.
-- A late **needs** does not reopen a done to-do, empty text is refused, and a first note that starts with “Blocked by:” is not read as a command.
-- A repeating step is not handed out again for tomorrow.
-- **Start** waits for the to-do folder, and then runs in the right place.
-- Start-later no longer stays stuck after a restart, and a rename no longer brings back the old project name.
-- Every launch prompt fits Orca’s size limit, control characters from to-do files are removed, and a failed send no longer leaves the terminal in paste mode.
-- Agent reports keep emoji and Persian joiners, drop invisible characters, and drop the quotes around a quoted report. Long text is no longer cut through an emoji.
-- A checklist item over 300 characters can be ticked.
+- 🤖 One to-do no longer gets two agents from the queue, **Start**, **Run steps** or **Send to a running agent**.
+- 🤖 A resumed agent keeps its place in the queue, and a storage error no longer disables the queue, leaves a to-do “starting” or reports the wrong result.
+- 🤖 **Run steps** that cannot start says so instead of staying “already running”.
+- 🤖 A check that passes but cannot be saved, or a failed write of the check list, no longer loses the done. **needs** and **wait** take back a done that waits on its check.
+- 🤖 A late **needs** does not reopen a done to-do, empty text is refused, and a first note that starts with “Blocked by:” is not read as a command.
+- 🤖 A repeating step is not handed out again for tomorrow.
+- 🤖 **Start** waits for the to-do folder, and then runs in the right place.
+- 🤖 Start-later no longer stays stuck after a restart, and a rename no longer brings back the old project name.
+- 🤖 Every launch prompt fits Orca’s size limit, control characters from to-do files are removed, and a failed send no longer leaves the terminal in paste mode.
+- 🤖 Agent reports keep emoji and Persian joiners, drop invisible characters, and drop the quotes around a quoted report. Long text is no longer cut through an emoji.
+- ✅ A checklist item over 300 characters can be ticked.
 
 **⌨️ Agent CLI**
 
-- `add --help` shows help instead of making a to-do, and `add` accepts an old address as `^parent`, as other commands do.
-- Titles from repository files cannot put control characters in your terminal.
-- On Linux the CLI no longer runs the screen reader in place of Orca.
-- Check output keeps accented characters.
+- 🤖 `add --help` shows help instead of making a to-do, and `add` accepts an old address as `^parent`, as other commands do.
+- 🤖 Titles from repository files cannot put control characters in your terminal.
+- 🤖 On Linux the CLI no longer runs the screen reader in place of Orca.
+- 🤖 Check output keeps accented characters.
 
 **📝 Notes and descriptions**
 
-- Notes over 64 KB save, and a description over 20,000 characters is no longer dropped.
-- Changing only a title no longer writes an old description over a newer one.
-- Suggested note to-dos and checklist lines keep their text as written, an all-digit tag can be accepted, and two lines turned into sub-issues one after another both leave the list.
-- Very long lines and runs of spaces no longer freeze the panel.
+- 📝 Notes over 64 KB save, and a description over 20,000 characters is no longer dropped.
+- ✅ Changing only a title no longer writes an old description over a newer one.
+- 📝 Suggested note to-dos and checklist lines keep their text as written, an all-digit tag can be accepted, and two lines turned into sub-issues one after another both leave the list.
+- 🎨 Very long lines and runs of spaces no longer freeze the panel.
 
 **🔎 Search, filters and lists**
 
-- Search, labels and project addresses handle accents and scripts such as Hindi and Thai.
-- The **Agent · Label** counts match what you then see.
-- **Clear done** keeps the done to-dos that your search or filters hide.
-- A change or delete of thousands of selected to-dos goes through.
-- A saved view of a repository that is gone says it is not found.
-- **Needs you** and the status bar leave out agents whose terminal is closed, due chips and countdowns move on the board and in details, and **Copy brief** matches **Send to agent**.
+- ✅ Search, labels and project addresses handle accents and scripts such as Hindi and Thai.
+- 🤖 The **Agent · Label** counts match what you then see.
+- ✅ **Clear done** keeps the done to-dos that your search or filters hide.
+- ✅ A change or delete of thousands of selected to-dos goes through.
+- ✅ A saved view of a repository that is gone says it is not found.
+- 🔔 **Needs you** and the status bar leave out agents whose terminal is closed, due chips and countdowns move on the board and in details, and **Copy brief** matches **Send to agent**.
 
 **⌨️ Keys, focus and screen readers**
 
-- Text typed in **Project**, **Code folder** or a title is saved to the to-do it was typed for, also with mouse **Back**. A renamed project is not re-created from the other view, and **Restore** updates the **Default folder**.
-- **Escape** reverts the Code folder field, closes only the label palette or the confirmation, and does not close the editor while you compose Japanese or Chinese.
-- Focus stays where you are after closing an editor, a picker, a menu or a note, ticking a checkbox, opening a note or going back.
-- Menus: **Space** chooses the highlighted option, **Tab** to another menu applies that menu, and a right-click on a board card opens it at the pointer.
-- **Start** on a second to-do is off while one is starting, **Copy address** and **Copy for agent** say what they did, and colour swatches say which is selected.
+- ✅ Text typed in **Project**, **Code folder** or a title is saved to the to-do it was typed for, also with mouse **Back**. A renamed project is not re-created from the other view, and **Restore** updates the **Default folder**.
+- ⌨️ **Escape** reverts the Code folder field, closes only the label palette or the confirmation, and does not close the editor while you compose Japanese or Chinese.
+- ♿ Focus stays where you are after closing an editor, a picker, a menu or a note, ticking a checkbox, opening a note or going back.
+- ⌨️ Menus: **Space** chooses the highlighted option, **Tab** to another menu applies that menu, and a right-click on a board card opens it at the pointer.
+- 🤖 **Start** on a second to-do is off while one is starting, **Copy address** and **Copy for agent** say what they did, and colour swatches say which is selected.
 
 ## [1.2.0] - 2026-12-19
 

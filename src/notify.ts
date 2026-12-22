@@ -5,7 +5,7 @@
 // The record, the 12-hour grace and the shared notification follow the due reminders of orca-todos
 // by uttam-gelot (MIT), src/worker/reminders.ts.
 import { localDay } from './due'
-import { agentNeedsYou, cutText, isDone,isWaiting, NEEDS_YOU_LINE, sessionKey, type Todo } from './model'
+import { agentNeedsYou, cutText, isDone,isSnoozed, isWaiting, NEEDS_YOU_LINE, sessionKey, type Todo } from './model'
 
 export const NOTIFIED_KEY = 'notified'
 export const NOTIFICATIONS_SETTING = 'notifications.enabled'
@@ -157,6 +157,35 @@ export function planDue(todos: readonly Todo[], told: readonly string[] | null, 
   const notices =
     fresh.length > NOTIFY_MAX_SEPARATE
       ? [{ title: `${TITLE}: ${fresh.length} to-dos due`, body: clip(fresh.join('\n')) }]
+      : fresh.map((text) => ({ title: TITLE, body: clip(text) }))
+  return { notices, record }
+}
+
+/** The snoozes seen (`<id> <until>`): its own storage key, so an older version leaves it alone. */
+export const SNOOZE_TOLD_KEY = 'notifiedSnooze'
+
+/**
+ * The wake notifications to show now and the record to store (the snoozes still asleep). A key that was recorded and is gone, whose time has
+ * passed and whose to-do is still open, is told once. With no record yet (`told` null) nothing is told, only recorded. A to-do unsnoozed
+ * early, moved to a later time, deleted or done gives none.
+ */
+export function planWake(todos: readonly Todo[], told: readonly string[] | null, now: number): { notices: Notice[]; record: string[] } {
+  const record: string[] = []
+  for (const todo of todos) if (todo.wait?.until && isSnoozed(todo, now)) record.push(`${todo.id} ${todo.wait.until}`)
+  const fresh: string[] = []
+  for (const key of told ?? []) {
+    if (record.includes(key)) continue
+    const space = key.indexOf(' ')
+    const id = key.slice(0, space)
+    const todo = todos.find((t) => t.id === id)
+    const at = Date.parse(key.slice(space + 1))
+    // Moved to a later time: still asleep, under a new key.
+    if (record.some((r) => r.startsWith(`${id} `))) continue
+    if (space > 0 && todo && !isDone(todo) && Number.isFinite(at) && at <= now) fresh.push(`Back from snooze: ${todo.ref || todo.id} ${todo.title}`)
+  }
+  const notices =
+    fresh.length > NOTIFY_MAX_SEPARATE
+      ? [{ title: `${TITLE}: ${fresh.length} to-dos back from snooze`, body: clip(fresh.map((text) => text.replace('Back from snooze: ', '')).join('\n')) }]
       : fresh.map((text) => ({ title: TITLE, body: clip(text) }))
   return { notices, record }
 }

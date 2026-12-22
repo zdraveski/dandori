@@ -66,6 +66,38 @@ test('a link puts the caret where something is still missing', () => {
   assert.equal(run('|', 'link'), '[|](https://)')
 })
 
+test('a selection of several marked words gets one format, and a second press takes that off', () => {
+  assert.equal(run('|**a** and **b**|', 'bold'), '**|a and b|**')
+  assert.equal(run('**|a** and **b|**', 'bold'), '**|a and b|**', 'also with the outer marks left out of the selection')
+  assert.equal(run('**|a and b|**', 'bold'), '|a and b|')
+  assert.equal(run('|~~a~~ x ~~b~~|', 'strike'), '~~|a x b|~~')
+  assert.equal(run('|_a_ x _b_|', 'italic'), '_|a x b|_')
+  assert.equal(run('|`a` x `b`|', 'code'), '`|a x b|`')
+  assert.equal(run('|x **a** y|', 'bold'), '**|x a y|**')
+  assert.equal(run('|**a** and **b**\n- c|', 'bold'), '|**a and b**\n- **c**|', 'on each line of a longer selection')
+})
+
+test('one format is still taken off when its text only looks as if it held the mark', () => {
+  assert.equal(run('|_snake_case_|', 'italic'), '|snake_case|')
+  assert.equal(run('|__init__|', 'italic'), '|_init_|')
+  assert.equal(run('|**use `**kw` here**|', 'bold'), '|use `**kw` here|', 'code is not a mark')
+  assert.equal(run('|`**a` and `**b`|', 'bold'), '**|`**a` and `**b`|**', 'and code is never changed')
+  assert.equal(run('|2 ** 3|', 'bold'), '**|2 ** 3|**', 'a lone mark is text')
+})
+
+test('a second press on Code takes the fence off, and on Link the link', () => {
+  assert.equal(run('```\n|a\nb|\n```', 'code'), '|a\nb|')
+  assert.equal(run('x\n|```js\na\nb\n```|\ny', 'code'), 'x\n|a\nb|\ny', 'also with the fence itself selected')
+  assert.equal(run('```\nx\n```\n|a\nb|\n```\ny\n```', 'code'), '```\nx\n```\n```\n|a\nb|\n```\n```\ny\n```', 'the fences of the blocks beside it are not its own')
+  assert.equal(run('see [docs](https://|) now', 'link'), 'see |docs| now')
+  assert.equal(run('[|docs|](https://x.dev/a_(b))', 'link'), '|docs|')
+  assert.equal(run('|[docs](https://x.dev)|', 'link'), '|docs|')
+  assert.equal(run('[|](https://example.com)', 'link'), '|https://example.com|', 'with no words, the address stays')
+  assert.equal(run('[|](https://)', 'link'), '|')
+  assert.equal(run('[a](https://x.dev)|b|', 'link'), '[a](https://x.dev)[b](https://|)', 'a link beside the selection is left alone')
+  assert.equal(run('row[|0|](x)', 'link'), 'row[[0](https://|)](x)', 'nor is it a link when the address does not open')
+})
+
 test('what the buttons write renders as they say', () => {
   const made = (format: Format): string => renderMarkdown(run('|word|', format).replaceAll('|', ''), 'note')
   assert.match(made('bold'), /<strong>word<\/strong>/)

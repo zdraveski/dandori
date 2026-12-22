@@ -831,7 +831,7 @@ async function fileHome({ pointer = ID } = {}) {
   const dir = join(home, '.dandori', ID, 'cli')
   await mkdir(dir, { recursive: true })
   if (pointer !== null) await writeFile(join(home, '.dandori', 'cli.id'), pointer)
-  return { home, dir, [Symbol.asyncDispose]: () => rm(home, { recursive: true, force: true }) }
+  return { home, dir, [Symbol.asyncDispose]: () => rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }) }
 }
 const OFF = /Orca is not running or Agent CLI is off in Settings/
 const down = (e) => e.code === 'down' && OFF.test(e.message)
@@ -963,7 +963,7 @@ test('list +PROJECT shows that project only, its sub-issues with it, case aside'
 test('list +PROJECT refuses a project no to-do is in, naming the ones there are; only one is taken', async () => {
   const none = await dandori(['list', '+Wbe'], twoProjects())
   assert.equal(none.code, 1)
-  assert.match(none.err, /no project Wbe \(projects: Back end, Web\)/)
+  assert.match(none.err, /no to-dos in a project named Wbe \(projects with to-dos: Back end, Web\)/)
   assert.equal((await dandori(['list', '+web', '+Back end'], twoProjects())).code, 1)
 })
 

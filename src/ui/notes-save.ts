@@ -156,6 +156,48 @@ export function createDrafts(): Drafts {
   }
 }
 
+/**
+ * The texts and titles sent and not yet answered, by note, in memory only: a read that lands meanwhile may have been made
+ * before the write, so they are laid over it. An answered one is kept until a read that started after its answer (reads
+ * are numbered, as for `heldPins`). A save that fails is a draft instead.
+ */
+export type SentTexts = {
+  /** A save of the note went out; an undefined body or title was not in it, and what was sent of it before still counts. */
+  sent(id: string, what: { body: string | undefined; title: string | undefined }): void
+  /** Its newest save worked, when `reads` reads had started. */
+  answered(id: string, reads: number): void
+  /** Whether a save of the note has yet to be answered. */
+  waits(id: string): boolean
+  /** The save failed, or the note or its text was let go. */
+  drop(id: string): void
+  /** The notes that read number `read` found, with what it may have missed; notes gone from the store stay gone. */
+  apply(notes: Note[], read: number): Note[]
+}
+
+export function createSentTexts(): SentTexts {
+  const texts = new Map<string, { body?: string; title?: string; answered?: number }>()
+  return {
+    sent(id, { body, title }) {
+      const before = texts.get(id)
+      texts.set(id, { body: body ?? before?.body, title: title ?? before?.title })
+    },
+    answered(id, reads) {
+      const text = texts.get(id)
+      if (text) texts.set(id, { ...text, answered: reads })
+    },
+    waits: (id) => texts.has(id) && texts.get(id)?.answered === undefined,
+    drop: (id) => void texts.delete(id),
+    apply(notes, read) {
+      for (const [id, { answered }] of texts) if (answered !== undefined && read > answered) texts.delete(id)
+      if (!texts.size) return notes
+      return notes.map((n) => {
+        const text = texts.get(n.id)
+        return text ? updateNote(n, { body: text.body, title: text.title }, n.updatedAt) : n
+      })
+    }
+  }
+}
+
 export type SavePlan = 'skip' | 'send' | 'gone' | 'forget'
 
 /**
@@ -327,12 +369,12 @@ const MARKS_MAX = 50
 const utf8 = new TextEncoder()
 const sizeOf = (text: string): number => utf8.encode(text).length
 
-/** `text` cut into parts of at most `PART_BYTES` each, never between the halves of a surrogate pair. */
+/** `text` cut into parts of at most `PART_BYTES` each as a message holds them (a quote or a line break takes two), never between the halves of a surrogate pair. */
 function partsOf(text: string): string[] {
   const parts: string[] = []
   for (let at = 0; at < text.length; ) {
     let end = Math.min(text.length, at + PART_BYTES)
-    for (let size = sizeOf(text.slice(at, end)); size > PART_BYTES; size = sizeOf(text.slice(at, end))) end = at + Math.floor(((end - at) * PART_BYTES) / size)
+    for (let size = noteBytes(text.slice(at, end)); size > PART_BYTES; size = noteBytes(text.slice(at, end))) end = at + Math.floor(((end - at) * PART_BYTES) / size)
     if (end < text.length && /[\ud800-\udbff]/.test(text[end - 1])) end--
     parts.push(text.slice(at, end))
     at = end

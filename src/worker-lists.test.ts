@@ -44,7 +44,7 @@ let dir: string | undefined
 afterEach(async () => {
   await worker?.deactivate()
   worker = undefined
-  if (dir) await rm(dir, { recursive: true, force: true })
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   dir = undefined
 })
 
@@ -235,7 +235,7 @@ test('fleshing a to-do of a list file adds checklist lines that stay its checkli
     worker = undefined
     workerModule.reportInbox.home = null
     workerModule.reportInbox.ms = 5000
-    await rm(home, { recursive: true, force: true })
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   }
 })
 
@@ -287,4 +287,65 @@ test('a done line keeps its day when Dandori writes it, in any time zone', async
     if (zone === undefined) delete process.env.TZ
     else process.env.TZ = zone
   }
+})
+
+test('a line moved to another section or parent in the file and edited in Dandori at once keeps the place the file gave it', async () => {
+  const { folder } = await connected({ 'todo-list.md': LIST })
+  const file = `${folder}/todo-list.md`
+  const line = '- [ ] GEN-9 Rotate the token !high #security\n'
+  const drawer = '  - [ ] GEN-7 Details drawer !med @review\n'
+  await writeFile(file, ADDRESSED.replace(line, '').replace(drawer, '').replace('\n## Ready\n', `${line}${drawer}\n## Ready\n`))
+  await worker!.request('todos.update', { id: (await byRef('GEN-9')).id, priority: 'low' })
+  await worker!.request('todos.update', { id: (await byRef('GEN-7')).id, priority: 'low' })
+  const text = await settledText(file, (t) => (t.match(/!low/g) ?? []).length === 2)
+  assert.equal(text, ADDRESSED.replace(line, '').replace(drawer, '').replace('\n## Ready\n', `${line}${drawer}\n## Ready\n`.replace('!high', '!low').replace('!med', '!low')))
+  const parent = await byRef('GEN-9')
+  assert.deepEqual([parent.status, parent.priority], ['doing', 'low'])
+  assert.deepEqual([(await byRef('GEN-7')).parentId, (await byRef('GEN-7')).priority], [parent.id, 'low'])
+  assert.deepEqual(await worker!.request('todos.refresh'), { added: 0, updated: 0, removed: 0, errors: [] })
+})
+
+test('records stored before a line’s hash held its place still match: an edit is written and a delete removes the line', async () => {
+  const { folder } = await connected({ 'todo-list.md': LIST })
+  const file = `${folder}/todo-list.md`
+  const storage = structuredClone(worker!.host.data().storage) as NonNullable<MockHostOptions['storage']>
+  await worker!.deactivate()
+  const records = storage.files as unknown as Synced
+  for (const [path, rec] of Object.entries(records)) records[path] = { ...rec, lines: rec.lines!.split('-')[0] }
+  worker = await mountWorker(workerModule, {
+    host: mockHost({
+      storage,
+      results: {
+        'workspace.list': {
+          workspaces: [{ id: 'w0', kind: 'worktree', name: 'main', project: 'gen', projectId: 'p0', path: `${dir}/gen`, branch: 'main', hostId: 'local' }],
+          truncated: false
+        }
+      }
+    })
+  })
+  await worker.request('todos.update', { id: (await byRef('GEN-9')).id, priority: 'low' })
+  await worker.request('todos.remove', { id: (await byRef('GEN-10')).id })
+  const want = ADDRESSED.replace('token !high', 'token !low').replace('- [ ] GEN-10 Water the plants\n', '')
+  assert.equal(await settledText(file, (t) => t === want), want)
+})
+
+test('one item grown too big to store does not stop the others of its list from being written', async () => {
+  const { folder } = await connected({ 'todo-list.md': LIST })
+  const file = `${folder}/todo-list.md`
+  const big = ADDRESSED.replace('- [ ] GEN-10', `  ${'log line '.repeat(33_000)}\n- [ ] GEN-10`)
+  await writeFile(file, big)
+  await worker!.request('todos.update', { id: (await byRef('GEN-9')).id, priority: 'low' })
+  await worker!.request('todos.update', { id: (await byRef('GEN-10')).id, priority: 'low' })
+  const want = big.replace('GEN-10 Water the plants', 'GEN-10 Water the plants !low')
+  const text = await settledText(file, (t) => t === want)
+  assert.ok(text === want, 'GEN-10 is written, and GEN-9 stays as the file has it')
+  assert.equal((await byRef('GEN-9')).priority, 'low', 'the edit stays in Dandori')
+})
+
+test('a deleted item whose line is removed does not come back from a refresh at once', async () => {
+  const { folder } = await connected({ 'todo-list.md': LIST })
+  await worker!.request('todos.remove', { id: (await byRef('GEN-10')).id })
+  const read = (await worker!.request('todos.refresh')) as RefreshSummary
+  assert.deepEqual([read.added, (await todos()).some((t) => t.ref === 'GEN-10')], [0, false])
+  assert.equal((await readFile(`${folder}/todo-list.md`, 'utf8')).includes('GEN-10'), false)
 })

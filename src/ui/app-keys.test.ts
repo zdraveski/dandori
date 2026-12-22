@@ -13,7 +13,7 @@ test('app: a project record reads its folder status and code-folder flag by own 
 test('app: Esc during IME composition is left alone in the add field, search, title and editor', async () => {
   const app = await readFile('src/ui/app.ts', 'utf8')
   assert.match(app, /event\.key === 'Escape' && !event\.isComposing\) addInput\.value = ''/)
-  assert.match(app, /event\.key === 'Escape' && !event\.isComposing\) openSearch\(false\)/)
+  assert.match(app, /event\.key !== 'Escape' \|\| event\.isComposing\) return\s+openSearch\(false\)/)
   const title = app.indexOf("field.id === 'd-title'")
   assert.ok(/event\.key === 'Escape' && !event\.isComposing\) \{\s+event\.stopPropagation\(\)/.test(app.slice(title, title + 400)), 'title')
   const editor = app.indexOf('if (field instanceof HTMLTextAreaElement) {', title)

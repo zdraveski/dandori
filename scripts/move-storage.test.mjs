@@ -75,6 +75,15 @@ test('--apply copies the storage byte for byte, keeps the source and verifies th
   assert.deepEqual(readdirSync(join(dir, 'local.dandori')), ['storage.json'], 'no temporary file left')
 })
 
+test('a list stored in parts is counted and its ids compared', () => {
+  const parts = { ...STORE, todos: { chunked: 1, gen: 'abc-1', parts: 2 }, 'todos.abc-1.0': STORE.todos.slice(0, 2), 'todos.abc-1.1': STORE.todos.slice(2), 'todos.old-1.0': STORE.todos }
+  const dir = root(parts)
+  writeFileSync(join(dir, 'local.todo-kanso', 'storage.json'), JSON.stringify(parts))
+  assert.match(go(['--root', dir]).text, /local\.todo-kanso: 3 to-dos/)
+  assert.match(go(['--root', dir, '--apply']).text, /already has data \(3 to-dos\)/)
+  assert.match(go(['--root', dir, '--apply', '--force']).text, /verified: 3 to-dos, same ids/)
+})
+
 test('--apply refuses when the target already has data, unless --force', () => {
   const dir = root({ todos: [{ id: 'z', title: 'new' }] })
   const refused = go(['--root', dir, '--apply'])

@@ -3,6 +3,7 @@ import { foldText } from './fold'
 import { cleanCodeFolder, folderLine, storedCodeFolder } from './codefolder'
 import { dueInput, isDate, localDay } from './due'
 import { isRepeat, nextDue, nextId, repeatInput } from './repeat'
+import { DATA_NOTE, dataBlock, promptLine } from './untrusted'
 
 export type Priority = 'high' | 'med' | 'low'
 export type Status = 'backlog' | 'ready' | 'doing' | 'review' | 'done'
@@ -138,6 +139,15 @@ const isPriority = (v: unknown): v is Priority => v === 'high' || v === 'med' ||
 export const isStatus = (v: unknown): v is Status => STATUSES.some((s) => s === v)
 export const isDone = (todo: Todo): boolean => todo.status === 'done'
 export const isWaiting = (todo: Todo): boolean => todo.wait !== undefined && !isDone(todo)
+/** Snoozed: open and waiting only until a time still ahead (not for a person or another to-do). */
+export function isSnoozed(todo: Todo, now: number): boolean {
+  const w = todo.wait
+  if (!w || isDone(todo) || w.for !== undefined || w.by !== undefined || w.until === undefined) return false
+  const at = Date.parse(w.until)
+  return Number.isFinite(at) && at > now
+}
+/** Out of sight: snoozed, and nothing on it needs you (an agent asking, or a question in review, always keeps it in view). */
+export const hiddenBySnooze = (todo: Todo, now: number): boolean => isSnoozed(todo, now) && !needsYou(todo)
 
 const WAIT_PARTS = ['for', 'by', 'until']
 /** A date, or a date and time (seconds and fraction optional) with an optional zone; nothing before or after. bin/dandori.mjs holds a copy. */
@@ -262,16 +272,15 @@ export function trimLinkEnd(url: string): string {
   return url.slice(0, end)
 }
 
-/** A URL, bare github/gitlab path or `owner/repo#123` as a URL; null if not a link. */
+/** A URL, bare github/gitlab path or `owner/repo#123` as a URL; null if not a link. Its length counts as stored: encoded, a link can be much longer than typed. */
 export function normalizeLink(text: string): string | null {
   const word = trimLinkEnd(text.trim())
   const short = /^([\w.-]+)\/([\w.-]+)#(\d+)$/.exec(word)
-  if (short) return `https://github.com/${short[1]}/${short[2]}/issues/${short[3]}`
-  const candidate = /^(github\.com|gitlab\.com)\//i.test(word) ? `https://${word}` : word
+  const candidate = short ? `https://github.com/${short[1]}/${short[2]}/issues/${short[3]}` : /^(github\.com|gitlab\.com)\//i.test(word) ? `https://${word}` : word
   if (!/^https?:\/\//i.test(candidate) || candidate.length > LINK_MAX_LENGTH) return null
   try {
     const url = new URL(candidate)
-    return url.hostname.includes('.') ? url.href : null
+    return url.hostname.includes('.') && url.href.length <= LINK_MAX_LENGTH ? url.href : null
   } catch {
     return null
   }
@@ -416,7 +425,10 @@ export function duplicateTodo(todos: readonly Todo[], id: string, newId: string,
   if (!t) return null
   const status: Status = isDone(t) ? 'ready' : t.status
   const later = todos.filter((o) => o.status === status && o.order > t.order).map((o) => o.order)
-  const order = isDone(t) ? edgeOrder(todos, status, 'last') : later.length ? (t.order + Math.min(...later)) / 2 : t.order + 1
+  const next = Math.min(...later)
+  const middle = (t.order + next) / 2
+  // With no number left between them it takes the to-do's own: the later of two equals in the list sorts second.
+  const order = isDone(t) ? edgeOrder(todos, status, 'last') : later.length ? (middle < next ? middle : t.order) : t.order + 1
   return {
     id: newId,
     ref: '',
@@ -437,6 +449,19 @@ export function duplicateTodo(todos: readonly Todo[], id: string, newId: string,
     ...(t.codeFolder ? { codeFolder: t.codeFolder } : {}),
     ...(t.due ? { due: t.due } : {})
   }
+}
+
+/** `todos` with a `duplicateTodo` of `id` right after it. When no number is left between it and the next, that status is numbered anew. */
+export function withDuplicate(todos: readonly Todo[], id: string, newId: string, now: number): { todos: Todo[]; todo: Todo } | null {
+  const copy = duplicateTodo(todos, id, newId, now)
+  if (!copy) return null
+  const column = todos.filter((t) => t.status === copy.status).sort(byOrder)
+  const at = column.findIndex((t) => t.id === id)
+  const next = at === -1 ? undefined : column[at + 1]
+  if (!next || (copy.order > column[at].order && copy.order < next.order)) return { todos: [...todos, copy], todo: copy }
+  const place = new Map(column.map((t, i) => [t.id, i]))
+  const todo = { ...copy, order: at + 0.5 }
+  return { todos: [...todos.map((t) => ({ ...t, order: place.get(t.id) ?? t.order })), todo], todo }
 }
 
 export type TodoPatch = {
@@ -713,7 +738,7 @@ export function spawnRepeats(before: readonly Todo[], after: Todo[], now: number
   return todos
 }
 
-/** Moves `id` into `status` before `beforeId` (null: last). */
+/** Moves `id` into `status` before `beforeId` (null: last). When no number is left between its new neighbours, that status is numbered anew. */
 export function moveTodo(
   todos: readonly Todo[],
   id: string,
@@ -728,12 +753,18 @@ export function moveTodo(
   const at = beforeId === null ? -1 : column.findIndex((t) => t.id === beforeId)
   const prev = at === -1 ? column[column.length - 1] : column[at - 1]
   const next = at === -1 ? undefined : column[at]
-  const order =
+  let order =
     prev && next ? (prev.order + next.order) / 2 : prev ? prev.order + 1 : next ? next.order - 1 : 0
+  let list = moved.todos
+  if (prev && next && (order <= prev.order || order >= next.order)) {
+    const place = new Map(column.map((t, i) => [t.id, i]))
+    list = list.map((t) => ({ ...t, order: place.get(t.id) ?? t.order }))
+    order = at - 0.5
+  }
   const old = todos.find((t) => t.id === id)
   const changed = order !== old?.order || status !== old.status
   const todo = { ...moved.todo, order, updatedAt: changed ? now : moved.todo.updatedAt }
-  return { todos: moved.todos.map((t) => (t.id === id ? todo : t)), todo }
+  return { todos: list.map((t) => (t.id === id ? todo : t)), todo }
 }
 
 const sameSession = (a: Pick<Session, 'terminalId' | 'sessionId' | 'workspaceId'>, b: Session): boolean =>
@@ -763,7 +794,9 @@ export function linkSession(
   // A record that finished or has no state ends its run: linking it again starts a new one.
   const running = same.filter((s) => s.state !== 'done' && s.state !== null)
   const start = session.state === 'working' && (old.status === 'backlog' || old.status === 'ready')
-  const from = start ? old.status : running.find((s) => s.from)?.from
+  // An agent put back to work in review: Stop puts it back there. A reopened to-do gets none, or Stop would tick it again.
+  const again = session.state === 'working' && old.status === 'review' && !running.length
+  const from = start || again ? old.status : running.find((s) => s.from)?.from
   const linked: Session = {
     ...session,
     ...(from ? { from } : {}),
@@ -894,29 +927,36 @@ export function applyAgentEvent(todos: readonly Todo[], event: AgentEvent, now: 
     }
     if (!touched) continue
     changed = true
-    next = next.map((t) => (t.id === old.id ? { ...t, sessions, updatedAt: now } : t))
+    // Stop puts the to-do back here. Out of review it may be the run Start began, whose agent read as done while it booted.
+    const from = (s: Session): Status => (old.status === 'review' ? (s.from ?? old.status) : old.status)
+    const kept = status === 'doing' ? sessions.map((s) => (matches(s) ? { ...s, from: from(s) } : s)) : sessions
+    next = next.map((t) => (t.id === old.id ? { ...t, sessions: kept, updatedAt: now } : t))
   }
   return changed ? next : null
 }
 
-/** The description, notes and links, one paragraph each; empty ones are blank. */
+/** The description, notes and links, one data block each (untrusted.ts); empty ones are blank. */
 function promptDetails(todo: Todo): string[] {
-  const notes = todo.notes.trim()
-  return [
-    todo.description.trim(),
-    notes ? `Notes:\n${notes}` : '',
-    todo.links.length ? `Links:\n${todo.links.map((url) => `- ${url}`).join('\n')}` : ''
-  ]
+  return [dataBlock('description', todo.description), dataBlock('notes', todo.notes), dataBlock('links', todo.links.map((url) => `- ${url}`).join('\n'))]
 }
 
-/** The first line an agent reads about a to-do: its address (its id until it has one) and title. */
-const todoLine = (todo: Todo): string => `Dandori to-do ${todo.ref || todo.id}: ${todo.title}`
+/** `DATA_NOTE` before the first block of `parts`, when there is one: it says the blocks are data. */
+const withDataNote = (parts: readonly string[]): string[] => (parts.some((part) => part.includes('<dandori-data')) ? [DATA_NOTE, ...parts] : [...parts])
+
+/** Where a pasted image is saved, from the repo's root. */
+export const IMAGE_DIR = '.dandori/images'
+/** An image reaches the worker in parts of base64 this long, at most this many: Orca refuses a panel message over 64 KB, or 120 in 10 seconds. */
+export const IMAGE_PART_CHARS = 48_000
+export const IMAGE_PARTS = 90
+
+/** The first line an agent reads about a to-do: its address (its id until it has one) and title, cleaned and on that line, but in no data block. */
+const todoLine = (todo: Todo): string => promptLine(`Dandori to-do ${todo.ref || todo.id}: ${todo.title}`)
 
 /** What a new agent is told: with `folder`, first to work there; then the address and title, description, notes and links; last the report `footer` (reports.ts), when given. */
 /** `typed`: your own words in place of the to-do's lines. */
 export function agentPrompt(todo: Todo, folder?: string | null, footer?: string | null, typed?: string): string {
   // A to-do can come from a repo's file: none of its control characters reach the agent's terminal.
-  const lines = typed === undefined ? [todoLine(todo), ...promptDetails(todo)].map(noControls) : [typed]
+  const lines = typed === undefined ? [todoLine(todo), ...withDataNote(promptDetails(todo))] : [typed]
   return [folder ? folderLine(folder) : '', ...lines, footer ?? ''].filter(Boolean).join('\n\n')
 }
 
@@ -941,12 +981,15 @@ export function fleshPrompt(todo: Todo, folder: string | null | undefined, foote
 export function handoffText(todo: Todo, file?: string | null, all: readonly Todo[] = [], footer?: string | null): string {
   const parent = parentOf(all, todo)
   const children = childrenOf(all, todo.id)
-  const family = parent
-    ? [`Sub-issue of ${parent.ref || parent.id}: ${parent.title}`, parent.description.trim()].filter(Boolean).join('\n\n')
-    : children.length
-      ? `Sub-issues:\n${children.map((c) => `- ${c.ref || c.id} (${STATUS_NAME[c.status]}): ${c.title}`).join('\n')}`
-      : ''
-  return [todoLine(todo), file ? `File: ${file}` : '', ...promptDetails(todo), family, footer ?? '']
+  const family = dataBlock(
+    parent ? 'parent' : 'sub-issues',
+    parent
+      ? [`Sub-issue of ${parent.ref || parent.id}: ${parent.title}`, parent.description.trim()].filter(Boolean).join('\n\n')
+      : children.length
+        ? `Sub-issues:\n${children.map((c) => `- ${c.ref || c.id} (${STATUS_NAME[c.status]}): ${c.title}`).join('\n')}`
+        : ''
+  )
+  return [todoLine(todo), file ? `File: ${file}` : '', ...withDataNote([...promptDetails(todo), family]), footer ?? '']
     .filter(Boolean)
     .join('\n\n')
 }
@@ -1050,14 +1093,18 @@ export function visibleTodos(
   todos: readonly Todo[],
   filter: Filter,
   query: string,
-  narrow: Narrow = 'any'
+  narrow: Narrow = 'any',
+  withSnoozed = false
 ): Todo[] {
   const { priority, due, sort = 'manual' } = narrowed(narrow)
   const now = Date.now()
   const terms = foldText(query).split(/\s+/).filter((w) => w && w !== '#' && w !== '+' && w !== '@')
+  // A snoozed to-do is out of the lists until it wakes, except in the Waiting tab and when a word is searched for.
+  const hide = !withSnoozed && filter !== 'waiting' && terms.length === 0
   return todos
     .filter((t) => {
       if (!matchesStatus(t, filter) || !matchesPriority(t, priority) || !matchesDue(t, due, now)) return false
+      if (hide && hiddenBySnooze(t, now)) return false
       return terms.every((term) => matchesTerm(t, term))
     })
     .sort(byOrder)
@@ -1266,7 +1313,9 @@ export function priorityCounts(todos: readonly Todo[]): Record<Priority | 'none'
   return result
 }
 
-export function counts(todos: readonly Todo[]): Record<Filter | Status | 'open', number> {
+/** The tabs' counts. A snoozed to-do that is out of sight (`hiddenBySnooze`) counts only as `snoozed` and under Waiting. */
+export function counts(all: readonly Todo[], now: number = Date.now()): Record<Filter | Status | 'open' | 'snoozed', number> {
+  const todos = all.filter((t) => !hiddenBySnooze(t, now))
   const by = (status: Status): number => todos.filter((t) => t.status === status).length
   const done = by('done')
   const backlog = by('backlog')
@@ -1279,8 +1328,9 @@ export function counts(todos: readonly Todo[]): Record<Filter | Status | 'open',
     ready: by('ready'),
     doing: by('doing'),
     review: by('review'),
-    waiting: todos.filter(isWaiting).length,
-    needs: todos.filter(needsYou).length
+    waiting: all.filter(isWaiting).length,
+    needs: todos.filter(needsYou).length,
+    snoozed: all.length - todos.length
   }
 }
 
@@ -1322,19 +1372,21 @@ const clipTo = (text: string, max: number): string => (text.length > max ? `${cu
 
 /** The status bar item: what needs you first, then waiting, in progress and open; `warning` while anything needs you. */
 export function statusBarText(todos: readonly Todo[], now: number = Date.now()): { text: string; tooltip: string; tone: 'neutral' | 'warning' } {
-  const n = counts(todos)
+  const n = counts(todos, now)
   const needs = todos.filter(needsYou)
-  const late = todos.filter((t) => matchesDue(t, 'overdue', now)).length
+  const late = todos.filter((t) => !hiddenBySnooze(t, now) && matchesDue(t, 'overdue', now)).length
   const overdue = late ? `${late} overdue` : ''
-  const open = n.open ? `${n.open} open` : 'No open to-dos'
+  const waiting = todos.filter((t) => isWaiting(t) && !hiddenBySnooze(t, now)).length
+  const snoozed = n.snoozed ? `${n.snoozed} snoozed` : ''
+  const open = n.open ? `${n.open} open` : snoozed || 'No open to-dos'
   const text = [
     needs.length ? `${needs.length} ${needs.length === 1 ? 'needs' : 'need'} you` : '',
     overdue,
-    n.waiting ? `${n.waiting} waiting` : '',
+    waiting ? `${waiting} waiting` : '',
     n.doing ? `${n.doing} in progress` : '',
     open
   ]
-  const breakdown = [overdue, n.waiting ? `${n.waiting} waiting` : '', n.doing ? `${n.doing} in progress` : '', n.review ? `${n.review} in review` : '', open]
+  const breakdown = [overdue, waiting ? `${waiting} waiting` : '', n.doing ? `${n.doing} in progress` : '', n.review ? `${n.review} in review` : '', open, n.open ? snoozed : '']
   const tooltip = [
     needs.length ? `Needs you: ${needs.map((t) => `${t.ref || t.id} ${t.title}`).join(', ')}` : '',
     breakdown.filter(Boolean).join(', '),
@@ -1510,8 +1562,8 @@ export function subProgress(todos: readonly Todo[], id: string): { done: number;
   return { done: children.filter(isDone).length, total: children.length }
 }
 
-/** `WEB-12`: prefix and number. */
-export const REF_PATTERN = /^([A-Z0-9]{1,6})-([1-9]\d*)$/
+/** `WEB-12`: prefix and number, of at most 15 digits so it stays exact as a number. */
+export const REF_PATTERN = /^([A-Z0-9]{1,6})-([1-9]\d{0,14})$/
 
 const stringOrNull = (v: unknown): string | null => (typeof v === 'string' && v ? v : null)
 

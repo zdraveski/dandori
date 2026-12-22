@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { isListFile, itemHash, listItemFile, listPath, parseList, patchList, splitListPath, unclosed, type ListItem, type ListTodo } from './listfile'
+import { fitsLine, isListFile, itemHash, listItemFile, listPath, parseList, patchList, sameLines, splitListPath, unclosed, type ListItem, type ListTodo } from './listfile'
 import { LEGACY_LIST_KEY } from './legacy'
 import { parseTodoFile } from './todofile'
 
@@ -612,4 +612,42 @@ test('itemHash reads a list once, however many of its items are asked for', () =
   for (let i = 1; i <= 1000; i++) assert.ok(itemHash(text, `WEB-${i}`))
   assert.ok(performance.now() - from < 1000, 'the list was read again for each item')
   assert.equal(itemHash(text, 'WEB-1001'), null)
+})
+
+test('a line with more links than a to-do may be given keeps them all when it is edited', () => {
+  const urls = Array.from({ length: 22 }, (_, i) => `https://example.com/p${i + 1}`)
+  const list = `${LIST_HEAD}- [ ] GEN-1 Many ${urls.join(' ')}\n`
+  assert.deepEqual(item(setIn(list, 'GEN-1', { priority: 'high' }), 'GEN-1').links, urls)
+})
+
+test('a field named done that holds a date does not fit on a line, where it is the day the item was done', () => {
+  assert.equal(fitsLine('done: 2026-12-25'), false)
+  assert.equal(fitsLine('done: friday'), true)
+  const out = patchList(LIST_HEAD, [{ kind: 'add', todo: todo({ title: 'N', extra: 'done: 2026-12-25' }) }])
+  assert.equal(item(out, 'new-1').done, null, out)
+})
+
+test('a title with a line break is written on one line', () => {
+  const out = patchList(LIST_HEAD, [{ kind: 'add', todo: todo({ ref: 'GEN-1', title: 'Fix login\n- [ ] and\r\nlogout\u2028now' }) }])
+  assert.deepEqual(parseList(out).items.map((i) => [i.key, i.title]), [['GEN-1', 'Fix login - [ ] and logout now']], out)
+})
+
+test('a label with no letter in it is left off a line, not written into the title', () => {
+  const list = `${LIST_HEAD}- [ ] GEN-1 Ship\n`
+  const read = item(setIn(list, 'GEN-1', { tags: ['2026', '!!', 'ui'] }), 'GEN-1')
+  assert.deepEqual([read.title, read.tags], ['Ship', ['ui']])
+})
+
+test('itemHash changes when a line moves to another section or under another parent, its own lines the same', () => {
+  const list = `${LIST_HEAD}## Ready\n- [ ] GEN-1 One\n  - [ ] GEN-2 Sub\n- [ ] GEN-3 Three\n- [ ] GEN-4 Four @review\n\n## Doing\n`
+  const moved = `${LIST_HEAD}## Ready\n- [ ] GEN-1 One\n- [ ] GEN-3 Three\n  - [ ] GEN-2 Sub\n\n## Doing\n- [ ] GEN-4 Four @review\n`
+  assert.notEqual(itemHash(moved, 'GEN-2'), itemHash(list, 'GEN-2'), 'another parent')
+  assert.equal(itemHash(moved, 'GEN-3'), itemHash(list, 'GEN-3'))
+  assert.equal(itemHash(moved, 'GEN-4'), itemHash(list, 'GEN-4'), 'its status is on its line')
+  const doing = `${LIST_HEAD}## Ready\n\n## Doing\n- [ ] GEN-1 One\n  - [ ] GEN-2 Sub\n`
+  for (const key of ['GEN-1', 'GEN-2']) assert.notEqual(itemHash(doing, key), itemHash(list, key), 'another section')
+  // A record kept by an older version holds the hash of the lines alone.
+  const now = itemHash(list, 'GEN-1')!
+  assert.ok(sameLines(now.split('-')[0], now) && sameLines(now, now))
+  assert.ok(!sameLines(now, itemHash(doing, 'GEN-1')) && !sameLines('00000000', now) && !sameLines(undefined, now) && !sameLines(now, null))
 })

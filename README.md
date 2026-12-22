@@ -58,7 +58,7 @@ orca plugin uninstall <plugin-key>
 ```
 
 > [!WARNING]
-> Before you uninstall, export your to-dos: **More** (`⋯`) › **Settings** › **Export**.
+> Before you uninstall, export your to-dos: **More** (`⋯`) › **Settings** › **Export**. Estimates, agent time and Activity are not in the file.
 
 ## First steps
 
@@ -85,7 +85,7 @@ Claude, Codex, Cursor, Antigravity, Gemini, Grok, Hermes, OpenClaw and Pi. Tick 
 
 </details>
 
-To let agents read and tick to-dos from a terminal, turn on **Agent CLI** in Dandori's Settings (off by default). Settings then shows the command they run. **Start** and agent reports do not need it.
+To let agents list, add, claim and tick to-dos from a terminal, turn on **Agent CLI** in Dandori's Settings (off by default). Settings then shows the command they run, and **More › Guide** ends with instructions to copy into your agent. **Start** and agent reports do not need it.
 
 ## Plan the work
 
@@ -97,6 +97,7 @@ To let agents read and tick to-dos from a terminal, turn on **Agent CLI** in Dan
 | **Search and views** | `/` searches (`@codex` finds what an agent worked on, `#bug` a label). Filter, sort and save views. **Today** shows what is due or overdue. [Saved views →](docs/guide.md#saved-views) |
 | **Due dates** | One-off or recurring, with a desktop alert. [Due dates →](docs/guide.md#due-dates) |
 | **Change several** | Select many to-dos and change them at once, with one Undo. [Select several →](docs/guide.md#select-several) |
+| **Calendar** | A month of due dates with a dot per to-do; pick a day to list what is due. [Calendar →](docs/guide.md#calendar) |
 | **Standup report** | What was done by day or week and by project, ready to copy as markdown. [Standup report →](docs/guide.md#standup-report) |
 | **Notes** | Markdown notes with titles, pins, search and a formatting toolbar, saved beside your to-dos. [Notes pane →](docs/guide.md#notes-pane) |
 

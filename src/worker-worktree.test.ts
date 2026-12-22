@@ -13,7 +13,7 @@ afterEach(async () => {
   await worker?.deactivate()
   worker = undefined
   workerModule.reportInbox.home = null
-  if (dir) await rm(dir, { recursive: true, force: true })
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   dir = undefined
 })
 
@@ -66,6 +66,14 @@ test('without workspace.create the option is hidden', async () => {
   assert.equal(worktree, null)
   await assert.rejects(w.request('todos.start', { id: todo.id, agent: 'claude', newWorktree: true }), /cannot create workspaces/)
   assert.equal(w.host.callsOf('workspace.create').length, 0)
+})
+
+test('a missing permission is not called an old Orca, by Start and by the queue', async () => {
+  const w = await mount({}, { capabilities: ['storage:own', 'workspace:read', 'workspace:write', 'agent:read', 'agent:launch', 'settings:own'] })
+  const todo = await addTodo(w)
+  await assert.rejects(w.request('todos.start', { id: todo.id, agent: 'claude', newWorktree: true }), /it is not allowed to\. Start in a new worktree needs that permission/)
+  await w.request('queue.add', { id: todo.id, agent: 'claude' })
+  await assert.rejects(w.request('queue.start', {}), /it is not allowed to\. The queue needs that permission/)
 })
 
 test('a to-do with no Git project gets the reason instead', async () => {

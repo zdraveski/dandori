@@ -20,6 +20,13 @@ test('a board whose to-dos a search or a filter hides says that, in words', () =
   assert.match(boardHintHtml(todos, '', 'high'), /No to-dos match this filter\. Clear it/)
 })
 
+test('a board whose to-dos are all snoozed says that, not that a filter hides them', () => {
+  const snoozed = (id: string): Todo => todo(id, { wait: { until: new Date(Date.now() + 3 * 60 * 60_000).toISOString() } } as Partial<Todo>)
+  assert.equal(boardHintHtml([snoozed('a')], '', 'any'), '<span>1 to-do here is snoozed. It comes back by itself, and a search shows it.</span>')
+  assert.equal(boardHintHtml([snoozed('a'), snoozed('b')], '', { priority: 'any', due: 'any', sort: 'due' }), '<span>2 to-dos here are snoozed. They come back by themselves, and a search shows them.</span>')
+  assert.match(boardHintHtml([snoozed('a')], '', { priority: 'any', due: 'week' }), /No to-dos match this filter\. Clear it/)
+})
+
 test('a board that shows a card has no hint', () => {
   assert.equal(boardHintHtml([todo('a')], '', 'any'), '')
   assert.equal(boardHintHtml([todo('a')], 'T a', 'any'), '')

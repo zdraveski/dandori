@@ -16,6 +16,41 @@ test('H4-9: underscores inside words stay in a title; a long title is not cut in
   assert.ok(!/[\ud800-\udbff]…$/.test(title), 'no lone surrogate before the ellipsis')
 })
 
+test('a code block before the heading or the first line does not hide them from the title', () => {
+  assert.equal(titleOf('```\ncode\n```\n# Real title'), 'Real title')
+  assert.equal(titleOf('```\n# code\n```\nplain line'), 'plain line')
+  assert.equal(titleOf('```\r\ncode\r\n```\r\n# Real title'), 'Real title')
+})
+
+test('an image at the start gives its alt text, and one without any is passed over', () => {
+  assert.equal(titleOf('![Diagram](https://x.com/a.png)\nHello'), 'Diagram')
+  assert.equal(titleOf('![](a.png)\nHello'), 'Hello')
+  assert.equal(titleOf('![](a.png)'), 'Untitled')
+})
+
+test('a title loses only the marks that form emphasis; code in it stays as written', () => {
+  assert.equal(titleOf('Buy ~10 apples'), 'Buy ~10 apples')
+  assert.equal(titleOf('Area = 2 * 3 * 4'), 'Area = 2 * 3 * 4')
+  assert.equal(titleOf('# Use `*args` and `**kwargs`'), 'Use *args and **kwargs')
+  assert.equal(titleOf('*args and **kwargs'), '*args and **kwargs')
+  assert.equal(titleOf('***all*** ~~gone~~ *em* **a *b* c** **use `x_` now**'), 'all gone em a b c use x_ now')
+  const started = Date.now()
+  for (const mark of ['`', '*', '**a ', '~~', '`a', '![', '_']) titleOf(mark.repeat(60_000))
+  assert.ok(Date.now() - started < 3000, 'long runs of marks stay quick')
+})
+
+test('a title derived by the rule before it kept code, images and lone marks still follows the body', () => {
+  const stored = (title: string, body: string): Note => ({ id: 'a', title, body, source: null, createdAt: 1, updatedAt: 1 })
+  for (const [title, body] of [
+    ['Untitled', '```\ncode\n```\n# Real title'],
+    ['!Diagram', '![Diagram](https://x.com/a.png)'],
+    ['Buy 10 my_apples', 'Buy ~10 my_apples']
+  ]) {
+    assert.equal(handTitle(stored(title, body)), '', title)
+    assert.equal(updateNote(stored(title, body), { body: '# Two' }, 2).title, 'Two', title)
+  }
+})
+
 test('a derived title follows the body; a title set by hand stays', () => {
   const note = makeNote({ body: '# One' }, 'a', 1)
   assert.deepEqual(note, { id: 'a', title: 'One', body: '# One', source: null, createdAt: 1, updatedAt: 1 })

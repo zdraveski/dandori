@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { applyAgentEvent, moveTodo, needsYou, statusBarText, updateTodo, type Session, type Todo } from './model'
-import { NOTIFY_GRACE_MS, parseNotified, planDue, planNotices } from './notify'
+import { NOTIFY_GRACE_MS, parseNotified, planDue, planNotices, planWake } from './notify'
 import { applyReports } from './reports'
 
 const todo = (over: Partial<Todo>): Todo => ({
@@ -275,4 +275,31 @@ test('more than 3 due at once share one notification', () => {
   const plan = planDue(['a', 'b', 'c', 'd'].map((id) => dated(id, '2026-12-15')), [], TEN, 9)
   assert.equal(plan.notices.length, 1)
   assert.equal(plan.notices[0].title, 'Dandori: 4 to-dos due')
+})
+
+test('a snooze that ends is told once, and only once it has really ended', () => {
+  const MIN = 60_000
+  const now = Date.UTC(2026, 11, 21, 10, 0)
+  const until = new Date(now + 30 * MIN).toISOString()
+  const asleep = (over: Partial<Todo> = {}): Todo => todo({ id: 'a', ref: 'WEB-12', title: 'Fix login', wait: { until }, ...over })
+  const bodies = (p: { notices: { body: string }[] }): string[] => p.notices.map((n) => n.body)
+  const first = planWake([asleep()], null, now)
+  assert.deepEqual(first.notices, [], 'the first run only records')
+  assert.deepEqual(first.record, [`a ${until}`])
+  assert.deepEqual(planWake([asleep()], first.record, now + 10 * MIN).notices, [], 'still asleep')
+  const awake = todo({ id: 'a', ref: 'WEB-12', title: 'Fix login' })
+  const woke = planWake([awake], first.record, now + 31 * MIN)
+  assert.deepEqual(bodies(woke), ['Back from snooze: WEB-12 Fix login'])
+  assert.deepEqual(woke.record, [])
+  assert.deepEqual(planWake([awake], woke.record, now + 32 * MIN).notices, [], 'not twice')
+  assert.deepEqual(planWake([awake], first.record, now + 10 * MIN).notices, [], 'unsnoozed by hand before its time')
+  assert.deepEqual(planWake([asleep({ wait: { until: new Date(now + 90 * MIN).toISOString() } })], first.record, now + 40 * MIN).notices, [], 'moved to a later time')
+  assert.deepEqual(planWake([], first.record, now + 31 * MIN).notices, [], 'deleted')
+  assert.deepEqual(planWake([{ ...awake, status: 'done' }], first.record, now + 31 * MIN).notices, [], 'done')
+  assert.deepEqual(planWake([asleep({ wait: { for: 'Sam', until } })], null, now).record, [], 'waiting for a person is no snooze')
+  const many = [1, 2, 3, 4].map((n) => asleep({ id: `t${n}`, ref: `W-${n}` }))
+  const recorded = planWake(many, null, now).record
+  const woken = planWake(many.map((t) => ({ ...t, wait: undefined })), recorded, now + 31 * MIN)
+  assert.equal(woken.notices.length, 1, 'many at once share one notice')
+  assert.match(woken.notices[0].title, /4 to-dos back from snooze/)
 })

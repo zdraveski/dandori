@@ -5,7 +5,7 @@ import { inBatches, readText, writeAtomic } from './filesync'
 
 let dir: string | undefined
 afterEach(async () => {
-  if (dir) await rm(dir, { recursive: true, force: true })
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   dir = undefined
 })
 const temp = async (): Promise<string> => (dir = await mkdtemp(`${tmpdir()}/dandori-fs-`))

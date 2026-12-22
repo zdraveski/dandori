@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { afterEach, assert, mockHost, mountWorker, test, type MockHostOptions, type TestWorker } from 'orca/testing'
 import { cleanCheck, createChecks, runCheck, tailOf, type ChecksDeps, type Outcome, type Pending } from './check'
-import type { Todo } from './model'
+import { TEXT_MAX, type Todo } from './model'
 import { inboxOf } from './reports'
 import * as workerModule from './worker'
 
@@ -14,7 +14,7 @@ afterEach(async () => {
   workerModule.reportInbox.home = null
   workerModule.reportInbox.ms = 5000
   workerModule.checkTiming.ms = 600_000
-  if (dir) await rm(dir, { recursive: true, force: true })
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   dir = undefined
 })
 
@@ -58,6 +58,12 @@ test('cleanCheck takes one line, and an empty one clears it', () => {
   assert.equal(tailOf('a\n\nb\r\n\u001b[31mc\u001b[0m\nd\n'), 'b | c | d')
 })
 
+test('the end of the output is cut before an emoji, and holds no hidden or text-reordering characters', () => {
+  const cut = tailOf(`${'\u{1f600}'.repeat(150)}a`)
+  assert.ok(!/\p{Surrogate}/u.test(cut) && cut.length === 199, JSON.stringify(cut.slice(0, 4)))
+  assert.equal(tailOf('a\u202eb\u009bc\u200bd\te'), 'abcd e')
+})
+
 test('runCheck passes on exit 0 and fails on another exit or a timeout', async () => {
   assert.deepEqual(await runCheck(PASS, tmpdir(), 30_000), { ok: true })
   assert.deepEqual(await runCheck(FAIL, tmpdir(), 30_000), { ok: false, why: 'exit 1: 2 tests failed' })
@@ -79,6 +85,13 @@ test('a failed check moves the to-do to review with the reason', async () => {
   assert.match((await one()).notes, /Needs you: the check failed \(exit 1: 2 tests failed\)/)
 })
 
+test('a failed check on a to-do with full notes puts its reason in the log', async () => {
+  const inbox = await start(FAIL, { todos: [{ ...todo, notes: 'n'.repeat(TEXT_MAX - 5) }] })
+  await writeFile(inbox, 'done K-1\n')
+  assert.ok(await until(async () => (await one()).status === 'review'))
+  assert.ok(worker!.logs.some((l) => l.includes('the check failed (exit 1: 2 tests failed)')), worker!.logs.join('\n'))
+})
+
 test('the agent CLI’s done waits for the check; a tick in the panel does not', async () => {
   await start(FAIL)
   const ticked = (await worker!.request('todos.update', { id: 'a1', status: 'done' })) as Todo
@@ -90,6 +103,17 @@ test('a dev request from a terminal waits for the check too', async () => {
   await worker!.request('todos.update', { id: 'a1', status: 'done' }, { panel: 'orca-cli' })
   assert.ok(await until(async () => (await one()).status === 'review'))
 })
+
+for (const status of ['review', 'doing', 'backlog'] as const) {
+  test(`a checked CLI done makes the step after it ready, as with no check, while an earlier one is ${status}`, async () => {
+    const step = (n: number, over: Partial<Todo>): Todo => ({ ...todo, id: `s${n}`, ref: `K-${n + 1}`, title: `Step ${n}`, status: 'backlog', parentId: 'p', createdAt: n, ...over })
+    await start(PASS, { todos: [{ ...todo, id: 'p', title: 'Parent', status: 'ready' }, step(1, { status }), step(2, { status: 'doing' }), step(3, {})] })
+    await worker!.request('todos.update', { id: 's2', status: 'done' }, { panel: 'orca-cli' })
+    const states = async (): Promise<string[]> => ((await worker!.request('todos.list', { filter: 'all' })) as Todo[]).filter((t) => t.parentId).sort((a, b) => a.createdAt - b.createdAt).map((t) => t.status)
+    assert.ok(await until(async () => (await states())[1] === 'done'))
+    assert.deepEqual(await states(), [status, 'done', 'ready'])
+  })
+}
 
 test('a check cut off by a restart is not run again: the to-do says so', async () => {
   await start(PASS, { checks: [{ id: 'a1', cli: false, by: null, text: '', status: 'doing', project: 'web' }] })
@@ -142,7 +166,7 @@ test('the check runs where the newest linked session worked', async () => {
   await writeFile(inbox, 'done K-1 fixed\n')
   assert.ok(await until(async () => (await one()).status !== 'doing'))
   assert.equal((await one()).status, 'done')
-  await rm(made, { recursive: true, force: true })
+  await rm(made, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
 })
 
 test('a reply drops the done that waits on its check', async () => {

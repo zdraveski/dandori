@@ -27,13 +27,13 @@ export function focusMarkOf(at: {
 }
 
 /**
- * The selector that finds a focused control of an open note again after a repaint, from its data attributes: the Send
- * button and the rows of its list, or a checklist box.
+ * The selector that finds a focused control of an open note again after a repaint, from its data attributes: a button by
+ * its action, a row of the Send list or a suggestion also by what it is for, or a checklist box.
  */
-export function heldSelector(data: { noteAction?: string; terminal?: string; agent?: string; action?: string; index?: string }, escape: (value: string) => string): string {
+export function heldSelector(data: { noteAction?: string; terminal?: string; agent?: string; kind?: string; text?: string; action?: string; index?: string }, escape: (value: string) => string): string {
   if (data.action === 'check-item') return `[data-action="check-item"][data-index="${data.index}"]`
-  const { noteAction, terminal, agent } = data
-  return `[data-note-action="${noteAction}"]${terminal ? `[data-terminal="${escape(terminal)}"]` : ''}${agent ? `[data-agent="${escape(agent)}"]` : ''}`
+  const { noteAction, terminal, agent, kind, text } = data
+  return `[data-note-action="${noteAction}"]${terminal ? `[data-terminal="${escape(terminal)}"]` : ''}${agent ? `[data-agent="${escape(agent)}"]` : ''}${kind && text ? `[data-kind="${kind}"][data-text="${escape(text)}"]` : ''}`
 }
 
 /** Where focus goes when the page changes under it: an opened note's Back button, else (on the bars) the row of the note just left. */

@@ -299,8 +299,8 @@ const GITHUB_DARK: Array<[string, string]> = [
   ['--border-strong', '#30363d'],
   ['--box', '#686d73'], // lifted from GitHub's #484f58: a checkbox edge needs 3:1
   ['--accent', '#2f81f7'],
-  ['--danger', '#f85149'],
-  ['--doing-ink', '#d29922'],
+  ['--danger', '#ff6b60'], // these two lifted from #f85149 and #d29922, which are under the lightness floor for text
+  ['--doing-ink', '#e3a939'],
   ['--card', '#161b22'],
   ['--card-hover', '#1c2128'],
   ['--notes-bg', '#161b22'],
@@ -521,6 +521,53 @@ for (const [name, selector, orca, muted] of THEMES) {
     }
   })
 }
+
+/** Accent and red text, in the default themes and in dim ones, on every surface it is drawn on. Orca's own red and GitHub's. */
+const INK_THEMES: Array<[string, string, Record<string, string>]> = [
+  ...THEMES.map(([name, selector, orca]): [string, string, Record<string, string>] => [name, selector, orca]),
+  ['dark (Solarized Dark)', DARK, orcaTheme('#002b36', '#839496')],
+  ['dark (One Dark, GitHub red)', DARK, orcaTheme('#282c34', '#abb2bf', { '--orca-destructive': '#f85149' })]
+]
+
+for (const [name, selector, orca] of INK_THEMES) {
+  test(`${name}: accent, red, Needs you and Working text read 4.5:1 on the page, a hovered row, a hovered card and the notes`, async () => {
+    const [source, t] = [await css(), await theme(selector, orca)]
+    const surfaces = ['--bg', '--hover', '--card', '--card-hover', '--notes-bg']
+    for (const sel of ['.md a', ".wait-part[data-kind='for']", '.cal-day.is-today .cal-n', '.notes-empty button', '.lo-make:hover', 'button.sec-more:hover', '.error'])
+      for (const surface of surfaces) {
+        const r = ratio(t(token(source, sel, 'color')), t(surface))
+        assert.ok(r >= 4.5, `${sel} on ${surface}: ${r.toFixed(2)}`)
+      }
+    for (const [ink, fill, share] of [['--waiting-ink', '--waiting', 0.16], ['--doing-ink', '--doing', 0.14]] as Array<[string, string, number]>)
+      for (const surface of surfaces) {
+        const r = ratio(t(ink), tint(t(fill), share, t(surface)))
+        assert.ok(r >= 4.5, `${ink} on its tint over ${surface}: ${r.toFixed(2)}`)
+      }
+    const start = selector === DARK ? `${DARK} .start-btn` : '.start-btn'
+    const r = ratio(t(token(source, '.start-btn', 'color')), t(token(source, start, 'background')))
+    assert.ok(r >= 4.5, `Start: ${r.toFixed(2)}`)
+  })
+
+  test(`${name}: a search match in a note's row reads 4.5:1`, async () => {
+    const [source, t] = [await css(), await theme(selector, orca)]
+    const props = new Map([...tokens(source, LIGHT), ...(selector === DARK ? tokens(source, DARK) : [])])
+    const [back, ink] = [token(source, '.note-snippet mark', 'background'), token(source, '.note-snippet mark', 'color')]
+    for (const surface of ['--notes-bg', '--notes-hover', '--notes-active']) {
+      const fill = over(resolve(`var(${back})`, props, orca), t(surface))
+      const r = ratio(t(ink), fill)
+      assert.ok(r >= 4.5, `a match on ${surface}: ${r.toFixed(2)}`)
+    }
+  })
+}
+
+test("light: the ref on a picked row and the dates on the open note's row read 4.5:1", async () => {
+  const [source, t] = [await css(), await theme(LIGHT)]
+  for (const [row, surface] of [['.row.is-picked', '--active'], ['.note-row.is-on', '--notes-active']]) {
+    const own = /--text-3:\s*var\((--[\w-]+)\)/.exec(declared(source, row))?.[1] ?? '--text-3'
+    const r = ratio(t(own), t(surface))
+    assert.ok(r >= 4.5, `muted text in ${row}: ${r.toFixed(2)}`)
+  }
+})
 
 test('target size: small controls are 24px to the pointer (WCAG 2.5.8)', async () => {
   const source = await css()

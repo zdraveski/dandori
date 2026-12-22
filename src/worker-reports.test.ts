@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { afterEach, assert, mockHost, mountWorker, test, type MockHostOptions, type TestWorker } from 'orca/testing'
 import { inboxFiles } from './inbox'
-import type { Todo } from './model'
+import { TEXT_MAX, type Todo } from './model'
 import { fleshFooter, inboxOf, reportFooter, reviewFooter, splitFooter } from './reports'
 import { REFS_KEY } from './refs'
 import * as workerModule from './worker'
@@ -15,7 +15,7 @@ afterEach(async () => {
   worker = undefined
   workerModule.reportInbox.home = null
   workerModule.reportInbox.ms = 5000
-  if (dir) await rm(dir, { recursive: true, force: true })
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   dir = undefined
 })
 
@@ -356,7 +356,7 @@ test('Review with agent hands over the to-do and its branches, links nothing, an
   const [launch] = worker.host.callsOf('agent.launch') as { prompt: string; workspaceId: string }[]
   assert.equal(launch.workspaceId, 'wt1')
   assert.match(launch.prompt, /^Review the work done for this Dandori to-do/)
-  assert.ok(launch.prompt.includes('Dandori to-do K-1: Fix login\n\nNotes:\n- [x] form'), launch.prompt)
+  assert.ok(launch.prompt.includes('<dandori-data part="notes">\n- [x] form\n</dandori-data>'), launch.prompt)
   const findings = inboxOf(dir!, ID, 'review')
   assert.match(findings, /\/review\.md$/)
   assert.ok(launch.prompt.endsWith(reviewFooter('K-1', findings, ['feat/login'])), launch.prompt)
@@ -532,7 +532,7 @@ test('Flesh out with agent: no session, no status change; its own file adds desc
   const [launch] = worker.host.callsOf('agent.launch') as { prompt: string; workspaceId: string }[]
   assert.equal(launch.workspaceId, 'wt1')
   assert.match(launch.prompt, /^Flesh out this Dandori to-do/)
-  assert.ok(launch.prompt.includes('Dandori to-do K-1: Fix login\n\nMine.'), launch.prompt)
+  assert.ok(launch.prompt.includes('<dandori-data part="description">\nMine.\n</dandori-data>'), launch.prompt)
   assert.ok(launch.prompt.endsWith(fleshFooter('K-1', file)), launch.prompt)
   assert.ok(!launch.prompt.includes(inbox), 'not the file that ticks')
   assert.equal(worker.host.callsOf('workspace.create').length, 0)
@@ -602,9 +602,38 @@ test('Review by another agent: a done report starts a different agent in the bui
     } else assert.equal(launches.length, 0, 'off by default')
     await worker.deactivate()
     worker = undefined
-    if (dir) await rm(dir, { recursive: true, force: true })
+    if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
     dir = undefined
   }
+})
+
+test('Review by another agent: a finding on a to-do whose notes are full is logged whole, and so is the move back to review', async () => {
+  await home()
+  workerModule.reportInbox.ms = 20
+  const notes = 'n'.repeat(TEXT_MAX - 40)
+  const todos = [stored({ notes, sessions: [autoSession('codex', 5)] }), stored({ id: 'b2', ref: 'K-2', title: 'Other', sessions: [autoSession('claude', 9)] })]
+  worker = await mountWorker(workerModule, { host: splitHost({ settings: { ...ON, 'reports.autoReview': true }, storage: { todos, ...SENT } }) })
+  await writeFile(inboxOf(dir!, ID), 'done K-1 all there\n')
+  assert.ok(await until(() => worker!.host.callsOf('agent.launch').length === 1), 'a review was started')
+  await writeFile(inboxOf(dir!, ID, 'review'), 'note K-1 No test for a blank name, and none for one of spaces only\n')
+  assert.ok(await until(async () => (await listed()).find((t) => t.id === 'a1')?.status === 'review'))
+  const logged = worker.logs.join('\n')
+  assert.ok(logged.includes('No test for a blank name, and none for one of spaces only') && /Auto-review found something in K-1/.test(logged), logged)
+})
+
+test('Review by another agent: past two reviews the notice names steps that lead to Review with agent', async () => {
+  const inbox = await home()
+  workerModule.reportInbox.ms = 20
+  const ids = ['a1', 'b2', 'c3']
+  const todos = [...ids.map((id, i) => stored({ id, ref: `K-${i + 1}`, sessions: [autoSession('codex', 5)] })), stored({ id: 'd4', ref: 'K-4', title: 'Other', sessions: [autoSession('claude', 9)] })]
+  worker = await mountWorker(workerModule, { host: splitHost({ settings: { ...ON, 'reports.autoReview': true }, storage: { todos, ...SENT, 'reports.todos': ids } }) })
+  await writeFile(inbox, 'done K-1 a\ndone K-2 b\ndone K-3 c\n')
+  assert.ok(await until(() => bodies().some((b) => b.includes('Two reviews'))))
+  const body = bodies().find((b) => b.includes('Two reviews'))!
+  assert.match(body, /set it to In review, then choose Actions › Review with agent\./)
+  const id = ids[Number(/K-(\d)/.exec(body)![1]) - 1]
+  await worker.request('todos.update', { id, status: 'review' })
+  await worker.request('todos.review', { id, workspaceId: 'wt1', agent: 'claude' })
 })
 
 test('Triage with agent keeps suggestions, applies none, and Dismiss drops one', async () => {

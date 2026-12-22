@@ -97,7 +97,13 @@ function readStore(dir) {
   }
 }
 
-const todosOf = (store) => (store && Array.isArray(store.todos) ? store.todos : [])
+/** The stored to-dos; a list past Orca's limit for one value is in parts (src/store.ts), and a part that is missing counts as empty. */
+const todosOf = (store) => {
+  const list = store?.todos
+  if (Array.isArray(list)) return list
+  if (list?.chunked !== 1) return []
+  return Array.from({ length: list.parts }, (_, i) => store[`todos.${list.gen}.${i}`] ?? []).flat()
+}
 const hasData = (store) => Boolean(store && Object.keys(store).length)
 const count = (n) => `${n} to-do${n === 1 ? '' : 's'}`
 const describe = (key, store) =>

@@ -13,7 +13,12 @@
   --box: #878a94; /* 3:1 on the page: a checkbox or a field edge is seen */
   --field: var(--box);
   --accent: #5e6ad2;
+  /* Text in the accent colour (links, today's number): a shade darker, so it holds 4.5:1 on the notes and on a hovered row too. */
+  --accent-ink: #5560c8;
   --ring: rgba(94, 106, 210, 0.22);
+  /* A search match in the notes: its tint and the text on it. */
+  --mark: color-mix(in srgb, var(--accent) 28%, transparent);
+  --mark-ink: var(--text);
   --danger: #c13a30;
   --danger-soft: #fdf0ef;
   /* In progress: the glyph holds 3:1 on every surface (WCAG 1.4.11); --doing-ink is its text colour, 4.5:1 on its own tint. */
@@ -71,7 +76,9 @@
    equals the background in most themes, and its accent (a 12% to 25% step) is too loud for a hover. Each var() falls back to
    GitHub Dark Default, so with no --orca-* variables it looks as before. The status colours stay fixed hues (Orca has none of
    its own); the blue focus ring, the Working text and the error red lean 20%, 25% and 12% toward the foreground, which keeps
-   them at 3:1, 4.5:1 and 4.5:1 on a lighter theme such as Dracula (mixing a colour with itself, the fallback, changes nothing). */
+   the ring at 3:1 on a lighter theme such as Dracula (mixing a colour with itself, the fallback, changes nothing). What is read
+   as text (--accent-ink, --danger, --doing-ink, --waiting-ink) is then lifted to a lightness that holds 4.5:1 in a dim theme such
+   as One Dark or Solarized Dark, where a lean toward the foreground is not enough. */
 html.dark[data-appearance='auto'] {
   --bg: var(--orca-background, #0d1117);
   --text: var(--orca-foreground, #e6edf3);
@@ -87,13 +94,17 @@ html.dark[data-appearance='auto'] {
   --border-strong: var(--orca-border, #30363d);
   --box: color-mix(in srgb, var(--text) 42%, var(--bg));
   --accent: color-mix(in srgb, #2f81f7 80%, var(--orca-foreground, #2f81f7));
+  --accent-ink: oklch(from var(--accent) max(l, 0.72) c h);
   --ring: rgba(31, 111, 235, 0.4);
-  --danger: color-mix(in srgb, var(--orca-destructive, #f85149) 88%, var(--orca-foreground, #f85149));
+  /* A dim theme's text is too faint on the light theme's tint: half the tint, under lifted text. */
+  --mark: color-mix(in srgb, var(--accent) 14%, transparent);
+  --mark-ink: oklch(from var(--text) max(l, 0.82) c h);
+  --danger: oklch(from color-mix(in srgb, var(--orca-destructive, #f85149) 88%, var(--orca-foreground, #f85149)) max(l, 0.74) c h);
   --danger-soft: color-mix(in srgb, var(--danger) 10%, transparent);
   --doing: #d29922;
-  --doing-ink: color-mix(in srgb, #d29922 75%, var(--orca-foreground, #d29922));
+  --doing-ink: oklch(from color-mix(in srgb, #d29922 75%, var(--orca-foreground, #d29922)) max(l, 0.77) c h);
   --waiting: #db6d28;
-  --waiting-ink: color-mix(in srgb, #db6d28 40%, var(--text));
+  --waiting-ink: oklch(from color-mix(in srgb, #db6d28 40%, var(--text)) max(l, 0.77) c h);
   --review: #a371f7;
   --success: #3fb950;
   --column: color-mix(in srgb, var(--card) 60%, transparent);
@@ -687,7 +698,7 @@ input[type='search']::-webkit-search-cancel-button {
   left: 0;
   z-index: 20;
   min-width: 180px;
-  max-width: 280px;
+  max-width: min(280px, calc(100vw - 28px));
   max-height: 300px;
   padding: 4px;
   overflow-y: auto;
@@ -1183,7 +1194,7 @@ html.dark[data-appearance='auto'] .menu-list {
 }
 
 .wait-part[data-kind='for'] {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .wait-left {
@@ -1213,6 +1224,52 @@ html.dark[data-appearance='auto'] .menu-list {
 
 .progress.is-complete {
   color: var(--success);
+}
+
+/* A pasted image, named: the panel cannot show a file of the repo. */
+.md-image {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.md-image button {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.md-image:has(img) {
+  padding: 4px;
+}
+
+.md-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 180px;
+  border-radius: 4px;
+}
+
+.quiet-mark {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+  height: 20px;
+  align-content: center;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--text-3);
 }
 
 /* Due date: a later one is quiet. Today and overdue get their own mark and word, a border and weight, not only a colour. */
@@ -1362,6 +1419,7 @@ html.dark[data-appearance='auto'] .menu-list {
 
 /* The chips with a tooltip or a hover style sit above it too, so the pointer reaches them; a click on one is handed to the title button (app.ts). */
 .title-chips .due,
+.title-chips .quiet-mark,
 .title-chips .project,
 .title-chips .progress,
 .title-chips .label {
@@ -1469,6 +1527,21 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   top: 2px;
 }
 
+/* A label with a capital or a digit ("1.9.4", "Q4") is centred on its capitals, like every other pill; the small-letter trim left it 1.5px high. */
+.label.has-caps,
+.labels-edit .label.has-caps .label-name,
+.terms-menu .chip.has-caps {
+  text-box: trim-both cap alphabetic;
+}
+
+.title-chips .label.has-caps,
+.pick-body .label.has-caps,
+.card-meta .label.has-caps,
+.labels-edit .label.has-caps,
+.terms-menu .chip.has-caps {
+  top: 0;
+}
+
 .label::before {
   content: '';
   display: inline-block;
@@ -1479,6 +1552,10 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   vertical-align: calc((1ex - 6px) / 2);
   border-radius: 999px;
   background: var(--c-dot);
+}
+
+.label.has-caps::before {
+  vertical-align: calc((1cap - 6px) / 2);
 }
 
 .chip {
@@ -1886,6 +1963,12 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   background: var(--active);
 }
 
+/* The muted text is under 4.5:1 on a selected fill in light: it reads as secondary text there. */
+.row.is-picked,
+.note-row.is-on {
+  --text-3: var(--text-2);
+}
+
 .pick-row {
   display: flex;
   flex: 1 1 auto;
@@ -2271,7 +2354,8 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 .md p,
 .md pre,
 .md blockquote,
-.md-list {
+.md-list,
+.md-table {
   margin: 0 0 10px;
 }
 
@@ -2386,7 +2470,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 }
 
 .md a {
-  color: var(--accent);
+  color: var(--accent-ink);
   text-decoration: none;
 }
 
@@ -2987,6 +3071,8 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 
 .board-bar .priority-menu {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
   margin-left: auto;
 }
@@ -3025,7 +3111,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   position-anchor: --card-menu;
   inset: anchor(bottom) anchor(right) auto auto;
   margin: 4px 0;
-  max-height: min(300px, calc(100vh - 8px));
+  max-height: calc(100vh - 8px);
   position-try-fallbacks: flip-block, --card-menu-top;
 }
 
@@ -3680,6 +3766,12 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   text-overflow: ellipsis;
 }
 
+/* Beside a branch, a short workspace name stays whole and a long one takes half the line. */
+.session-sub > span:first-child:has(+ span:not(.session-ago)) {
+  flex-shrink: 0;
+  max-width: 50%;
+}
+
 .session-sub > .session-ago {
   flex: none;
 }
@@ -3865,6 +3957,10 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   filter: brightness(0.92);
 }
 
+html.dark[data-appearance='auto'] .start-btn {
+  background: var(--accent-ink);
+}
+
 html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   filter: brightness(1.08);
 }
@@ -3874,7 +3970,8 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   opacity: 0.5;
 }
 
-.start-btn svg {
+.start-btn svg,
+.split-btn svg {
   width: 11px;
   height: 11px;
   fill: currentColor;
@@ -3890,7 +3987,11 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 }
 
 .split-btn {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   height: 26px;
   padding: 0 10px;
   border: 1px solid var(--border);
@@ -4675,6 +4776,11 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   text-align: left;
 }
 
+/* The bar fills the scrolling box it sits in, which would cut off a ring drawn outside it. */
+.sum-bar:focus-visible {
+  outline-offset: -2px;
+}
+
 .sum-said {
   min-width: 0;
 }
@@ -4703,6 +4809,43 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 .d-prompt summary {
   color: var(--text-2);
   font-size: 12px;
+}
+
+.d-activity {
+  margin: 10px 0 4px;
+}
+
+.d-activity summary {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.activity-list {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.activity-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-2);
+}
+
+.activity-by,
+.activity-at,
+.activity-empty {
+  color: var(--text-3);
+}
+
+.activity-at {
+  flex: none;
+  font-variant-numeric: tabular-nums;
 }
 
 .d-prompt textarea,
@@ -4902,7 +5045,20 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 
 .sec-in {
   min-height: 0;
+  margin-inline: -4px;
+  padding-inline: 4px;
   overflow: hidden;
+}
+
+/* The fold cuts off what is drawn outside it, so a ring here is drawn inside; the rows reach 4px past their text to hold it. */
+.sec-in :focus-visible {
+  outline-offset: -2px;
+}
+
+.sec-in :is(.dn-row, .ag-row) {
+  width: calc(100% + 8px);
+  margin-inline: -4px;
+  padding-inline: 4px;
 }
 
 /* Both classes, so the `padding` of `.sec-more` below does not take the indent away. */
@@ -4920,7 +5076,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 }
 
 button.sec-more:hover {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 /* Done today: a quiet check, the ref and title cut to one line, the time done (and who) on the right. */
@@ -5078,7 +5234,7 @@ button.sec-more:hover {
 }
 
 .lo-make:hover {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 @media (forced-colors: active) {
@@ -5407,8 +5563,8 @@ body.has-notes .split-top {
 .note-row-title mark,
 .note-snippet mark {
   border-radius: 2px;
-  background: color-mix(in srgb, var(--accent) 28%, transparent);
-  color: inherit;
+  background: var(--mark);
+  color: var(--mark-ink);
   font-weight: 600;
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -5461,7 +5617,10 @@ body.has-notes .split-top {
 
 .note-tools {
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 4px;
+  max-width: 100%;
   margin-left: auto;
 }
 
@@ -5600,8 +5759,10 @@ body.has-notes .split-top {
   margin-top: 0;
 }
 
+/* Top and bottom only: the left margin is a nested line's step (.md-list .d1). */
 .note-md .md-list li {
-  margin: 2px 0;
+  margin-top: 2px;
+  margin-bottom: 2px;
 }
 
 .note-md hr {
@@ -5707,7 +5868,7 @@ body.has-notes .split-top {
 }
 
 .notes-empty button {
-  color: color-mix(in srgb, var(--accent) 90%, var(--text));
+  color: var(--accent-ink);
 }
 
 .notes-empty button:hover {
@@ -5899,6 +6060,77 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   font-size: 12.5px;
   font-weight: 600;
   text-align: center;
+}
+
+.cal-grid {
+  display: grid;
+  justify-self: stretch;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.cal-head {
+  padding: 4px 0;
+  color: var(--text-3);
+  font-size: 11px;
+  text-align: center;
+}
+
+.cal-day {
+  display: grid;
+  grid-template-rows: auto 6px;
+  justify-items: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 6px 0 5px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.cal-day:hover {
+  background: var(--hover);
+}
+
+.cal-day.is-out {
+  color: var(--text-3);
+}
+
+.cal-day.is-today .cal-n {
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+.cal-day.is-picked {
+  border-color: var(--accent);
+  background: var(--hover);
+}
+
+.cal-dots {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 6px;
+}
+
+.cal-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.cal-dot.is-done {
+  background: var(--text-3);
+}
+
+.cal-dot.is-late {
+  background: var(--danger);
 }
 
 .report-hint,
@@ -6422,6 +6654,11 @@ html.dark[data-appearance='auto'] .segmented::before {
   min-height: 24px;
 }
 
+/* The status line cuts off what is drawn outside it. */
+.proj-status .link-btn:focus-visible {
+  outline-offset: -2px;
+}
+
 .convert-files {
   display: grid;
   gap: 2px;
@@ -6825,23 +7062,23 @@ html.dark[data-appearance='auto'] .segmented::before {
 }
 
 /* Folds open and close rather than snap; with reduced motion they only fade. An engine without ::details-content snaps. */
-:is(.d-prompt, .d-more, .guide-fold)::details-content {
+:is(.d-prompt, .d-more, .d-activity, .guide-fold)::details-content {
   opacity: 0;
   transition:
     opacity var(--dur-2) var(--ease-out),
     content-visibility var(--dur-2) allow-discrete;
 }
 
-:is(.d-prompt, .d-more, .guide-fold)[open]::details-content {
+:is(.d-prompt, .d-more, .d-activity, .guide-fold)[open]::details-content {
   opacity: 1;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :is(.d-prompt, .d-more, .guide-fold) {
+  :is(.d-prompt, .d-more, .d-activity, .guide-fold) {
     interpolate-size: allow-keywords;
   }
 
-  :is(.d-prompt, .d-more, .guide-fold)::details-content {
+  :is(.d-prompt, .d-more, .d-activity, .guide-fold)::details-content {
     block-size: 0;
     overflow: clip;
     transition:
@@ -6851,7 +7088,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   }
 
   /* Once open nothing is clipped, so a menu inside can reach past the fold. */
-  :is(.d-prompt, .d-more, .guide-fold)[open]::details-content {
+  :is(.d-prompt, .d-more, .d-activity, .guide-fold)[open]::details-content {
     block-size: auto;
     overflow: visible;
     transition:
@@ -7504,6 +7741,14 @@ html.dark[data-appearance='auto'] .segmented::before {
   gap: 4px;
 }
 
+.blocks-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
 .parent-value {
   display: contents;
 }
@@ -7726,6 +7971,8 @@ html.dark[data-appearance='auto'] .segmented::before {
   display: flex;
   align-items: center;
   gap: 8px;
+  /* The field's own -4px margin gives a flex item 4px more room: it would end past the Code folder field. */
+  padding-right: 4px;
 }
 
 .proj-check-label {
@@ -8235,6 +8482,12 @@ html.dark[data-appearance='auto'] .segmented::before {
   padding: 0 8px;
 }
 
+/* A Blocks link is as tall as its row’s name line, so the two read level; several stack under it. */
+.props .blocks-list .parent-link {
+  max-width: 100%;
+  min-height: 30px;
+}
+
 .props .parent-edit .label-x {
   margin-left: auto;
 }
@@ -8670,6 +8923,12 @@ html.dark[data-appearance='auto'] .segmented::before {
   content: '';
   position: absolute;
   inset: -7px 0 -8px; /* 24px over the 9px line, without reaching the buttons below */
+}
+
+/* An agent whose terminal is gone: muted words, kept on one line. */
+.session-where.is-gone {
+  color: var(--text-3);
+  white-space: nowrap;
 }
 
 /* An agent that has worked too long, in words on its row. */

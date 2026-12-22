@@ -44,3 +44,13 @@ export function dueText(due: string, now: number): string {
   const [year, month, day] = due.split('-').map(Number)
   return `${day} ${MONTHS[month - 1]}${year === new Date(now).getFullYear() ? '' : ` ${year}`}`
 }
+
+/**
+ * When a snooze ends, from `now`: in an hour, tomorrow at `hour` o'clock local time, and the next Monday strictly after today at `hour`
+ * (a Monday gives a week ahead). Built from the local calendar, so a daylight-saving change keeps the hour.
+ */
+export function snoozeTimes(now: number, hour = 9): { hour: number; tomorrow: number; monday: number } {
+  const day = new Date(now)
+  const at = (ahead: number): number => new Date(day.getFullYear(), day.getMonth(), day.getDate() + ahead, hour).getTime()
+  return { hour: now + 60 * 60_000, tomorrow: at(1), monday: at(((8 - day.getDay()) % 7) || 7) }
+}

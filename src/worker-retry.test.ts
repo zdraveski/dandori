@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { afterEach, assert, hostError, mockHost, mountWorker, test, type MockHostOptions, type TestWorker } from 'orca/testing'
 import type { Session, Todo } from './model'
 import { inboxOf, reportFooter } from './reports'
+import { continuationText } from './retry'
 import * as workerModule from './worker'
 
 let worker: TestWorker | undefined
@@ -11,7 +12,7 @@ afterEach(async () => {
   await worker?.deactivate()
   worker = undefined
   workerModule.reportInbox.home = null
-  if (dir) await rm(dir, { recursive: true, force: true })
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   dir = undefined
 })
 
@@ -60,7 +61,9 @@ test('todos.retry launches exactly the given agent in the stopped session’s wo
   await worker!.request('todos.retry', { id: 'a1', agent: 'codex', key: 'term_1' })
   const launches = worker!.host.callsOf('agent.launch') as { workspaceId: string; agent: string; prompt: string }[]
   assert.equal(launches.length, 1)
-  assert.deepEqual(launches[0], { workspaceId: 'wt1', agent: 'codex', prompt: 'Dandori to-do K-1: Fix login' })
+  const earlier = continuationText(todoWith([stoppedSession]), { workspaceId: 'wt1' }, Date.now())
+  assert.match(earlier, /Claude worked on it in web · feat/)
+  assert.deepEqual(launches[0], { workspaceId: 'wt1', agent: 'codex', prompt: `Dandori to-do K-1: Fix login\n\n${earlier}` })
   const { sessions } = await one()
   assert.equal(sessions.length, 2, 'the old stopped session stays listed')
   assert.equal(sessions[0].agent, 'codex')
@@ -81,7 +84,8 @@ test('todos.retry with reports on ends the prompt with the same report footer St
   await worker!.request('todos.retry', { id: 'a1', agent: 'codex' })
   const id = worker!.host.data().storage['reports.instance'] as string
   const [launch] = worker!.host.callsOf('agent.launch') as { prompt: string }[]
-  assert.equal(launch.prompt, `Dandori to-do K-1: Fix login\n\n${reportFooter('K-1', inboxOf(dir, id))}`)
+  const earlier = continuationText(todoWith([stoppedSession]), { workspaceId: 'wt1' }, Date.now())
+  assert.equal(launch.prompt, `Dandori to-do K-1: Fix login\n\n${earlier}\n\n${reportFooter('K-1', inboxOf(dir, id))}`)
 })
 
 test('todos.retry refuses when the newest session is not stopped, or the to-do has none', async () => {
@@ -122,11 +126,39 @@ test('todos.retry refuses while an older session of the to-do is still active in
     const older: Session = { ...stoppedSession, terminalId: 'term_0', agent: 'codex', at: 2, state, stopped: undefined }
     delete older.stopped
     await mount(todoWith([stoppedSession, older]))
+    worker!.host.respond('agents.list', { agents: [{ terminalId: 'term_0', state, title: 'Codex', agent: 'codex', stateStartedAt: 1 }] })
     await assert.rejects(worker!.request('todos.retry', { id: 'a1', agent: 'cursor', key: 'term_1' }), /another agent is still working on this to-do in web/)
     assert.equal(worker!.host.callsOf('agent.launch').length, 0, `${state}: nothing launched`)
     assert.equal((await one()).sessions.length, 2, `${state}: nothing linked`)
     await worker!.deactivate()
   }
+})
+
+test('todos.retry is not held up by an older session whose terminal is gone; one still listed, or just started, holds it up', async () => {
+  const older = (at: number): Session => ({ workspaceId: 'wt1', workspace: 'web', branch: 'feat', agent: 'codex', terminalId: 'term_0', sessionId: null, state: 'working', at, startedAt: at })
+  const retry = (): Promise<unknown> => worker!.request('todos.retry', { id: 'a1', agent: 'cursor', key: 'term_1' })
+  const lists = (...ids: string[]) => ({ agents: ids.map((terminalId) => ({ terminalId, state: 'working', title: 'Codex', agent: 'codex', stateStartedAt: 1 })) })
+  await mount(todoWith([stoppedSession, older(2)]))
+  worker!.host.respond('agents.list', lists('term_0'))
+  await assert.rejects(retry(), /another agent is still working/)
+  worker!.host.respond('agents.list', lists('term_5'))
+  await retry()
+  assert.equal(worker!.host.callsOf('agent.launch').length, 1)
+  await worker!.deactivate()
+  const now = Date.now()
+  await mount(todoWith([{ ...stoppedSession, at: now }, older(now - 1000)]))
+  worker!.host.respond('agents.list', lists())
+  await assert.rejects(retry(), /another agent is still working/)
+})
+
+test('todos.retry is not held up by a session started long ago whose terminal closed just after it last changed', async () => {
+  const now = Date.now()
+  const older: Session = { ...stoppedSession, agent: 'codex', terminalId: 'term_0', sessionId: null, state: 'working', at: now - 120_000, startedAt: now - 3_600_000 }
+  delete older.stopped
+  await mount(todoWith([{ ...stoppedSession, at: now }, older]))
+  worker!.host.respond('agents.list', { agents: [] })
+  await worker!.request('todos.retry', { id: 'a1', agent: 'cursor', key: 'term_1' })
+  assert.equal(worker!.host.callsOf('agent.launch').length, 1)
 })
 
 test('todos.retry is not held up by older sessions that are done, stopped, or in another workspace', async () => {

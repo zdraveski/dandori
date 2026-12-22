@@ -86,8 +86,8 @@ export function notesListHtml(notes: readonly Note[], last: string | null, now: 
   return `<div class="notes-list notes-page">${notes.map(bar).join('')}</div>`
 }
 
-/** Notes with agent: what can be asked of this note, `busy` while one is, and the results waiting for Add or Dismiss. */
-export type NoteAgentPanel = { busy: NoteAction | null; ideas: readonly NoteIdea[] }
+/** Notes with agent: what can be asked of this note, `busy` while one is, `waiting` while another note's request is out (one at a time), and the results waiting for Add or Dismiss. */
+export type NoteAgentPanel = { busy: NoteAction | null; waiting?: boolean; ideas: readonly NoteIdea[] }
 
 /** Sending an open note to an agent: whether its list is open, the running agents (null while loading), the ticked agents and where a new session would start. */
 export type NoteSendPanel = { open: boolean; busy: boolean; running: readonly RunningAgent[] | null; agents: readonly string[]; workspace: { id: string; name: string } | null }
@@ -105,16 +105,19 @@ function sendListHtml(send: NoteSendPanel): string {
   return `<div class="note-send" role="group" aria-label="Send this note">${list('Running agents', running, send.running === null ? 'Loading…' : 'No agents running')}${list(send.workspace === null ? 'New session' : `New session in ${send.workspace.name}`, fresh, 'No workspace is open in Orca', ' is-new')}</div>`
 }
 
+/** What the agent buttons say while nothing is out, by their action. */
+export const AGENT_LABELS: Readonly<Record<string, string>> = { 'agent-todos': 'Turn into to-dos', 'agent-summary': 'Summarise', 'send-menu': 'Send' }
+
 /** The agent buttons and results under an open note's dates: Turn into to-dos and Summarise when an agent can be asked, and Send. */
 export function noteAgentHtml(note: Note, agent: NoteAgentPanel | null | undefined, send?: NoteSendPanel | null): string {
   if (!agent && !send) return ''
   const empty = !note.body.trim()
-  const ask = (action: NoteAction, label: string, why: string): string =>
+  const ask = (action: NoteAction, why: string): string =>
     agent
-      ? `<button class="text-btn" type="button" data-note-action="agent-${action}" title="${esc(why)}"${agent.busy || empty ? ' aria-disabled="true"' : ''}>${agent.busy === action ? 'Asking…' : esc(label)}</button>`
+      ? `<button class="text-btn" type="button" data-note-action="agent-${action}" title="${esc(why)}"${agent.busy || agent.waiting || empty ? ' aria-disabled="true"' : ''}>${agent.busy === action ? 'Asking…' : AGENT_LABELS[`agent-${action}`]}</button>`
       : ''
   const sendButton = send
-    ? `<button class="text-btn note-send-toggle" type="button" data-note-action="send-menu" aria-expanded="${send.open}" title="Send this note to an agent"${send.busy || empty ? ' aria-disabled="true"' : ''}>${SEND_ICON}${send.busy ? 'Sending…' : 'Send'}</button>`
+    ? `<button class="text-btn note-send-toggle" type="button" data-note-action="send-menu" aria-expanded="${send.open}" title="Send this note to an agent"${send.busy || empty ? ' aria-disabled="true"' : ''}>${SEND_ICON}${send.busy ? 'Sending…' : AGENT_LABELS['send-menu']}</button>`
     : ''
   const row = (i: NoteIdea): string => {
     const data = `data-id="${esc(note.id)}" data-kind="${i.kind}" data-text="${esc(i.text)}"`
@@ -124,7 +127,7 @@ export function noteAgentHtml(note: Note, agent: NoteAgentPanel | null | undefin
   const list = agent?.ideas.length
     ? `<div class="agent-suggest" role="group" aria-label="Suggested by the agent"><p class="agent-suggest-head">Suggested by the agent</p><ul class="suggest-list">${agent.ideas.map(row).join('')}</ul></div>`
     : ''
-  return `<div class="note-agent"><div class="agent-actions">${ask('todos', 'Turn into to-dos', 'An agent suggests to-dos from this note; you add each one. It changes no file.')}${ask('summary', 'Summarise', 'An agent writes a short summary; you add it or not. It changes no file.')}${sendButton}</div>${send?.open && !empty ? sendListHtml(send) : ''}${list}</div>`
+  return `<div class="note-agent"><div class="agent-actions">${ask('todos', 'An agent suggests to-dos from this note; you add each one. It changes no file.')}${ask('summary', 'An agent writes a short summary; you add it or not. It changes no file.')}${sendButton}</div>${send?.open && !empty ? sendListHtml(send) : ''}${list}</div>`
 }
 
 /** An open note: back, Copy and Delete on top, its dates and source, then the markdown (a click edits). */

@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "dandori",
   "name": "Dandori",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Mission Control for Agent To-Dos. Plan work on a list or kanban board, hand a to-do to Claude, Codex or another coding agent, answer its questions and review the result. Projects, a queue, markdown notes and to-do files in your repo.",
   "icon": "images/icon.webp",
   "author": {
@@ -116,7 +116,7 @@
       {
         "key": "notifications.enabled",
         "title": "Notifications",
-        "description": "Show a desktop notification when an agent on a to-do needs you or ticks a to-do done, a to-do is due, an agent’s turn fails or its usage limit resets, a run of steps ends, or review findings do not fit the notes.",
+        "description": "Show a desktop notification when an agent on a to-do needs you or ticks a to-do done, a to-do is due, an agent’s turn fails or its usage limit resets, the queue pauses or resumes by itself, a snooze ends, an automatic review starts or is skipped, a run of steps ends, or review findings do not fit the notes.",
         "type": "boolean",
         "default": true
       },

@@ -123,7 +123,7 @@ const between = (code: string, from: string, to: string): string => {
 
 test('notes.ts wires them: focus is noted before a repaint and put back after, a read keeps a pending pin, typing waits, a pin is told after its answer', async () => {
   const code = (await readFile('src/ui/notes.ts', 'utf8')).replace(/\r/g, '')
-  const render = between(code, 'function render(): void', 'function navigate(')
+  const render = between(code, 'function render(leavingPage = false): void', 'function navigate(')
   assert.ok(render.indexOf('focusMark()') < render.indexOf('body.innerHTML') && render.lastIndexOf('body.innerHTML') < render.indexOf('restoreFocus(mark)'), 'noted first, restored after the last replacement')
   assert.match(render, /searchOutdated\(\{ loaded, count: shown\(\)\.length, query \}\)/)
   assert.match(code, /overlayPins\(stored, held\)/, 'a read lays the pending pins over the store')
@@ -150,6 +150,7 @@ test('a repaint finds a focused checklist box or Send button again', () => {
   const plain = (value: string): string => value
   assert.equal(heldSelector({ action: 'check-item', index: '1' }, plain), '[data-action="check-item"][data-index="1"]')
   assert.equal(heldSelector({ noteAction: 'send-running', terminal: 't1' }, plain), '[data-note-action="send-running"][data-terminal="t1"]')
+  assert.equal(heldSelector({ noteAction: 'idea-dismiss', kind: 'todo', text: 'Ship it' }, plain), '[data-note-action="idea-dismiss"][data-kind="todo"][data-text="Ship it"]', 'a suggestion by its words')
 })
 
 test('a page change from inside the pane takes focus along: to Back in an opened note, to the row of the note just left', () => {
@@ -161,7 +162,7 @@ test('a page change from inside the pane takes focus along: to Back in an opened
 
 test('the pane uses them; Esc that cancels an input-method composition keeps the editor; a title alone is saved as such', async () => {
   const source = (await readFile('src/ui/notes.ts', 'utf8')).replace(/\r/g, '')
-  assert.match(source, /closest<HTMLElement>\('\.note-send-toggle, \.note-send-item, \[data-action="check-item"\]'\)/)
+  assert.match(source, /heldSelector\(held\.dataset, CSS\.escape\)/)
   assert.match(source, /pageFocus\(id, from, CSS\.escape\)/)
   const escapes = source.match(/event\.key === 'Escape'[^)\n]*/g) ?? []
   assert.deepEqual(escapes, Array(3).fill("event.key === 'Escape' && !event.isComposing"))

@@ -9,7 +9,7 @@ let worker: TestWorker | undefined
 let dir: string | undefined
 afterEach(async () => {
   await worker?.deactivate()
-  if (dir) await rm(dir, { recursive: true, force: true })
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   dir = undefined
 })
 
@@ -82,7 +82,9 @@ test('Start in a workspace on another computer leaves the local folder out of th
   await worker.request('todos.start', { id: added.id, workspaceId: 'own', agent: 'claude' })
   const [onBox, here] = worker.host.callsOf('agent.launch') as { prompt: string }[]
   assert.equal(onBox.prompt, 'Dandori to-do K-1: Fix login')
-  assert.equal(here.prompt, `Work in "${CODE}": change to that folder before anything else.\n\nDandori to-do K-1: Fix login`)
+  const lead = `Work in "${CODE}": change to that folder before anything else.\n\nDandori to-do K-1: Fix login`
+  assert.ok(here.prompt.startsWith(`${lead}\n\nEarlier work on this to-do: Claude worked on it in box`), 'the first start on the box is an earlier session now')
+  assert.ok(here.prompt.endsWith('not in your workspace.'))
 })
 
 test('the found check runs outside the write queue: a slow folder never holds up a save', async () => {

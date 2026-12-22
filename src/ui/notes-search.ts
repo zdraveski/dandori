@@ -1,7 +1,7 @@
 // Notes rows: the plain-text snippet of a note, the search over its title and text, and the highlights. Pure: no DOM, the
 // pane (notes.ts) wires the search box. User text and the query are escaped before any <mark> is added.
 import { foldChar, foldText } from '../fold'
-import { EMPHASIS_UNDERSCORES, titleOf, type Note } from '../notes'
+import { plainInline, titleOf, type Note } from '../notes'
 import { esc } from './html'
 
 export { foldText }
@@ -139,16 +139,13 @@ function graphemes(text: string): string[] {
 
 /** One line of a note as plain words: block and emphasis marks, link syntax and table bars gone. */
 function plainLine(line: string): string {
-  return line
-    .replace(/^\s*(?:>\s*)+/, '')
-    .replace(/^\s*#{1,6}\s+/, '')
-    .replace(/^\s*[-*+]\s+(?:\[[ xX]\]\s+)?/, '')
-    .replace(/^\s*\d+[.)]\s+/, '')
-    // Neither label runs past the next opener, so many openers without a close stay quick.
-    .replace(/!\[((?:[^\]!]|!(?!\[))*)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
-    .replace(/\[([^\][]+)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
-    .replace(/[`*~]+/g, '')
-    .replace(EMPHASIS_UNDERSCORES, '')
+  return plainInline(
+    line
+      .replace(/^\s*(?:>\s*)+/, '')
+      .replace(/^\s*#{1,6}\s+/, '')
+      .replace(/^\s*[-*+]\s+(?:\[[ xX]\]\s+)?/, '')
+      .replace(/^\s*\d+[.)]\s+/, '')
+  )
     .replace(/\|/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -207,7 +204,8 @@ export function snippetOf(body: string, query = '', title: string = titleOf(body
     if (bare(line)) continue
     const plain = plainLine(line)
     if (!plain) continue
-    if (!skipped && plain === title) {
+    // The second one: a title stored by the older rule, which stripped every such mark.
+    if (!skipped && (plain === title || plain.replace(/[*`~]+/g, '') === title)) {
       skipped = true
       continue
     }

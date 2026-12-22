@@ -21,6 +21,13 @@ test('Send is aria-disabled for an empty note, so a press does not close the edi
   assert.match(noteAgentHtml(note, null, send({ busy: true })), /send-menu"[^>]*aria-disabled="true"[^>]*><svg.*<\/svg>Sending…/)
 })
 
+test('while another note is being read by an agent, both buttons say they cannot be pressed, without the busy words', () => {
+  const html = noteAgentHtml(note, { busy: null, waiting: true, ideas: [] })
+  assert.match(html, /agent-todos"[^>]*aria-disabled="true"[^>]*>Turn into to-dos</)
+  assert.match(html, /agent-summary"[^>]*aria-disabled="true"[^>]*>Summarise</)
+  assert.ok(!noteAgentHtml(note, { busy: null, waiting: false, ideas: [] }).includes('aria-disabled'))
+})
+
 test('the open list offers running agents and a new session with each ticked agent', () => {
   const html = noteAgentHtml(note, null, send({ open: true, running: [{ terminalId: 't1', agent: 'claude', state: 'done', workspace: 'web', branch: 'main', title: 'Fix <x>' } as never, { terminalId: 't2', agent: 'gemini', state: 'done', workspace: 'web', branch: null, title: '' } as never] }))
   assert.match(html, /send-menu"[^>]*aria-expanded="true"/)

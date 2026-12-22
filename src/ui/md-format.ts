@@ -1,6 +1,8 @@
 // What a formatting button or key does to a note's markdown: one replacement and the selection after it.
 // Pure, so the editor only applies it (and its own Ctrl+Z still works).
-import { removeChecklistItem } from '../model'
+import { closesFence, FENCE_OPEN, removeChecklistItem } from '../model'
+import { EMPHASIS_UNDERSCORES } from '../notes'
+import { continueList } from './markdown'
 
 /**
  * `markdown` without the checklist line that holds `text`: the one at `index`, else the first that does, as lines above it may have gone
@@ -44,16 +46,42 @@ function block(text: string, start: number, end: number): { from: number; to: nu
   return { from, to, lines: text.slice(from, to).split('\n') }
 }
 
-const wrapped = (s: string, mark: string): boolean => s.length >= 2 * mark.length && s.startsWith(mark) && s.endsWith(mark)
+/** Whether the marks around `inner` belong to several formats, not to one: it holds the mark between its words (code spans aside). */
+function holds(inner: string, mark: string): boolean {
+  let s = mark === '`' ? inner : inner.replace(/`[^`]*`/g, ' ')
+  while (s.startsWith(mark)) s = s.slice(mark.length)
+  while (s.endsWith(mark)) s = s.slice(0, -mark.length)
+  // An underscore inside a word is not a mark.
+  return mark === '_' ? s.search(EMPHASIS_UNDERSCORES) >= 0 : s.includes(mark)
+}
+
+const wrapped = (s: string, mark: string): boolean =>
+  s.length >= 2 * mark.length && s.startsWith(mark) && s.endsWith(mark) && !holds(s.slice(mark.length, -mark.length), mark)
+
+/** The formatted words of each mark (group 1), as markdown.ts reads them; code and addresses match first, so they are passed over. */
+const SPANS: Record<string, RegExp> = {
+  '**': /`[^`]+`|https?:\/\/\S+|\*\*([^*]+)\*\*/g,
+  _: /`[^`]+`|https?:\/\/\S+|_(?<![\p{L}\p{N}_]\p{M}*_)([^_\s][^_]*)_(?![\p{L}\p{M}\p{N}_])/gu,
+  '~~': /`[^`]+`|https?:\/\/\S+|~~([^~]+)~~/g,
+  '`': /`([^`]+)`/g
+}
+
+/** `s` in one format: the same marks inside it go, as marks do not nest. */
+const wrap = (s: string, mark: string): string => mark + s.replace(SPANS[mark], (all, words?: string) => words ?? all) + mark
 
 function inline(text: string, start: number, end: number, mark: string): Edit {
   const n = mark.length
   // Marks hug the words: spaces at the ends of the selection stay outside.
   while (start < end && /\s/.test(text[start])) start++
   while (end > start && /\s/.test(text[end - 1])) end--
+  if (text.slice(start - n, start) === mark && text.slice(end, end + n) === mark) {
+    const insert = text.slice(start, end)
+    if (!holds(insert, mark)) return { from: start - n, to: end + n, insert, start: start - n, end: end - n }
+    // The marks of the first and the last of several formats: the whole of them is meant.
+    start -= n
+    end += n
+  }
   const picked = text.slice(start, end)
-  if (text.slice(start - n, start) === mark && text.slice(end, end + n) === mark)
-    return { from: start - n, to: end + n, insert: picked, start: start - n, end: end - n }
   if (start === end) return { from: start, to: end, insert: mark + mark, start: start + n, end: start + n }
   // Marks do not run over lines, so each line of a longer selection gets its own.
   if (picked.includes('\n')) {
@@ -63,7 +91,7 @@ function inline(text: string, start: number, end: number, mark: string): Edit {
     const insert = rows
       .map((r) => {
         const body = r.body.trim()
-        const next = !body ? r.body : off ? body.slice(n, -n) : wrapped(body, mark) ? body : mark + body + mark
+        const next = !body ? r.body : off ? body.slice(n, -n) : wrapped(body, mark) ? body : wrap(body, mark)
         return r.indent + r.mark + next
       })
       .join('\n')
@@ -73,11 +101,37 @@ function inline(text: string, start: number, end: number, mark: string): Edit {
     const insert = picked.slice(n, -n)
     return { from: start, to: end, insert, start, end: start + insert.length }
   }
-  return { from: start, to: end, insert: mark + picked + mark, start: start + n, end: end + n }
+  const insert = wrap(picked, mark)
+  return { from: start, to: end, insert, start: start + n, end: start + insert.length - n }
+}
+
+/** The closed code block that holds the lines `first` to `last`, by its fence lines; null when none does. */
+function fenceAround(lines: readonly string[], first: number, last: number): { open: number; close: number } | null {
+  let ticks = 0
+  let open = 0
+  for (const [i, line] of lines.entries()) {
+    if (!ticks) {
+      if (i > first) return null
+      ticks = FENCE_OPEN.exec(line)?.[2].length ?? 0
+      open = i
+    } else if (closesFence(line, ticks)) {
+      if (i >= last) return open <= first ? { open, close: i } : null
+      ticks = 0
+    }
+  }
+  return null
 }
 
 function fence(text: string, start: number, end: number): Edit {
   const b = block(text, start, end)
+  const all = text.split('\n')
+  const first = text.slice(0, b.from).split('\n').length - 1
+  const around = fenceAround(all, first, first + b.lines.length - 1)
+  if (around) {
+    const from = all.slice(0, around.open).reduce((sum, line) => sum + line.length + 1, 0)
+    const insert = all.slice(around.open + 1, around.close).join('\n')
+    return { from, to: from + all.slice(around.open, around.close + 1).join('\n').length, insert, start: from, end: from + insert.length }
+  }
   const insert = `\`\`\`\n${b.lines.join('\n')}\n\`\`\``
   return { from: b.from, to: b.to, insert, start: b.from + 4, end: b.from + insert.length - 4 }
 }
@@ -115,8 +169,19 @@ function lines(text: string, start: number, end: number, format: LineFormat): Ed
 
 // Only these open as links (markdown.ts).
 const ADDRESS = /^(https?:\/\/|mailto:)\S+$/
+/** A link as it is written, its words and its address still to come or not; an image is none. */
+const WRITTEN = /(?<!!)\[([^\][]*)\]\(((?:https?:\/\/|mailto:)(?:[^\s()]|\([^\s()]*\))*)\)/g
 
 function link(text: string, start: number, end: number): Edit {
+  const line = block(text, start, end)
+  for (const { 0: all, 1: words, 2: address, index } of text.slice(line.from, line.to).matchAll(WRITTEN)) {
+    const from = line.from + index
+    const to = from + all.length
+    // The link itself, or a spot between its first and its last bracket.
+    if (!(from === start && to === end) && !(from < start && end < to)) continue
+    const insert = words || (ADDRESS.test(address) ? address : '')
+    return { from, to, insert, start: from, end: from + insert.length }
+  }
   const picked = text.slice(start, end)
   const address = ADDRESS.test(picked)
   const insert = address ? `[](${picked})` : `[${picked}](https://)`
@@ -162,16 +227,37 @@ export const formatBarHtml = (): string =>
       `<button class="notes-btn" type="button" data-format="${format}" title="${name}" aria-label="${name}" tabindex="${i ? -1 : 0}">${face}</button>`
   ).join('')
 
+/** Replaces `[from, to)` as one typed edit, so the text's own Ctrl+Z takes it back; the caret goes after it. */
+function typeOver(area: HTMLTextAreaElement, from: number, to: number, text: string): void {
+  area.setSelectionRange(from, to)
+  if (from === to && !text) return
+  // The command says it was input itself.
+  if (text ? document.execCommand('insertText', false, text) : document.execCommand('delete')) return
+  area.setRangeText(text, from, to, 'end')
+  area.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
 /** Typed in as one edit, so the text's own Ctrl+Z takes it back. */
 export function applyFormat(area: HTMLTextAreaElement, format: Format): void {
   const edit = formatEdit(area.value, area.selectionStart, area.selectionEnd, format)
   area.focus({ preventScroll: true })
-  area.setSelectionRange(edit.from, edit.to)
-  if (!document.execCommand('insertText', false, edit.insert)) {
-    area.setRangeText(edit.insert, edit.from, edit.to, 'end')
-    area.dispatchEvent(new Event('input', { bubbles: true }))
-  }
+  typeOver(area, edit.from, edit.to, edit.insert)
   area.setSelectionRange(edit.start, edit.end)
+}
+
+/** Enter at the caret of `area`: the next list marker on a new line, or an empty item ended. False off a list: the key does its usual job. */
+export function enterInList(area: HTMLTextAreaElement): boolean {
+  const { selectionStart: start, selectionEnd: end } = area
+  const before = area.value.slice(0, start)
+  const line = before.slice(before.lastIndexOf('\n') + 1)
+  let next = continueList(line)
+  if (next === null) return false
+  // Text after the caret: the item is not empty, so it gets a new line.
+  const tail = area.value.slice(end).split('\n', 1)[0]
+  if (next === '' && tail.trim()) next = continueList(line + tail)
+  if (next) typeOver(area, start, end, `\n${next}`)
+  else typeOver(area, start - line.length, start, '')
+  return true
 }
 
 /** The arrows, Home and End move along a toolbar's buttons; the one with focus is its Tab stop. */

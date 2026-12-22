@@ -11,7 +11,7 @@ let dir = ''
 afterEach(async () => {
   // Awaited: the write pass must be done before its folder is removed.
   await worker?.deactivate()
-  if (dir) await rm(dir, { recursive: true, force: true })
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   dir = ''
 })
 

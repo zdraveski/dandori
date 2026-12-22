@@ -5,7 +5,7 @@ import type { Project } from '../../../src/projects'
 import { addTodo, type Status, type Todo } from '../../../src/model'
 import { fileView, serializeTodo } from '../../../src/todofile'
 
-type Seed = { theme?: 'light' | 'dark'; ui?: Record<string, unknown>; notesUi?: Partial<NotesUi>; offers?: boolean; live?: boolean; agents?: boolean; story?: boolean; hold?: string[]; gone?: string[] }
+type Seed = { theme?: 'light' | 'dark'; ui?: Record<string, unknown>; notesUi?: Partial<NotesUi>; offers?: boolean; live?: boolean; agents?: boolean; story?: boolean; hold?: string[]; gone?: string[]; limited?: number }
 const seed: Seed = location.hash.length > 1 ? JSON.parse(decodeURIComponent(location.hash.slice(1))) : {}
 document.documentElement.classList.add(seed.theme === 'dark' ? 'dark' : 'light')
 
@@ -209,6 +209,22 @@ let defaultFolder: string | null = 'agent/todos'
 const watchers: ((change: { key: string }) => void)[] = []
 
 const replies: Record<string, (input: Record<string, unknown>) => unknown> = {
+  'todos.activity': () => ({ entries: [{ at: Date.now() - 3 * 60 * 60 * 1000, what: 'Created' }, { at: Date.now() - 60 * 60 * 1000, what: 'Done', by: 'Claude' }], estimate: 60, spent: 80 * 60_000 }),
+  'todos.estimate': ({ estimate }) => {
+    if (estimate === 'soon') throw new Error('Write a time such as 45m, 2h, 1h30m or 1d; at most 40 days')
+    return { estimate: 120 }
+  },
+  'todos.attach': ({ part, parts }) => (part === (parts as number) - 1 ? { path: '/.dandori/images/WEB-2-20261220-pasted.png' } : {}),
+  'todos.image': () => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 1600
+    canvas.height = 800
+    const draw = canvas.getContext('2d')!
+    draw.fillStyle = '#4682b4'
+    draw.fillRect(0, 0, 1600, 800)
+    return { type: 'image/png', parts: 1, data: canvas.toDataURL().split(',')[1] }
+  },
+  'todos.openImage': () => ({ opened: true }),
   // Quick add as the worker does it: the plugin's own parser, and the project's next address.
   'todos.add': ({ text, status }) => {
     const list = storage.todos as Todo[]
@@ -288,6 +304,14 @@ const replies: Record<string, (input: Record<string, unknown>) => unknown> = {
     storage.notes = list.map((n) => (n.id === next.id ? next : n))
     setTimeout(() => changed('notes'))
     return next
+  },
+  // With `ifEmpty` a note that holds something by then is kept.
+  'notes.remove': ({ id, ifEmpty }) => {
+    const list = storage.notes as Note[]
+    if (ifEmpty === true && list.find((n) => n.id === id)?.body.trim()) return { removed: 0 }
+    storage.notes = list.filter((n) => n.id !== id)
+    setTimeout(() => changed('notes'))
+    return { removed: 1 }
   }
 }
 
@@ -309,16 +333,22 @@ const request = async (name: string, input: Record<string, unknown> = {}) => {
   await held.get(name)
   return structuredClone(replies[name] ? await replies[name](input) : (requests[name] ?? null))
 }
-Object.assign(globalThis, { demo: { storage, sent, hold, release, changed } })
+Object.assign(globalThis, { demo: { storage, sent, hold, release, changed, replies } })
 
 // WEB-2 as its folder's file holds it, written by the plugin's own serializer.
 Object.assign(globalThis, { demoFile: serializeTodo(fileView(todos, todos.find((t) => t.id === 'web-2') as Todo)) })
 
 const quiet = { dispose: () => undefined }
+// Orca's budget of panel messages spent: the first reads are refused.
+let limited = seed.limited ?? 0
+const refuse = () => Object.assign(new Error('too many panel requests'), { code: 'rate_limited' })
 Object.assign(globalThis, {
   orca: {
     storage: {
-      get: async (key: string) => structuredClone(storage[key] ?? null),
+      get: async (key: string) => {
+        if (limited > 0 && limited--) throw refuse()
+        return structuredClone(storage[key] ?? null)
+      },
       set: async (key: string, value: unknown) => void (storage[key] = value),
       onDidChange: (handler: (change: { key: string }) => void) => (watchers.push(handler), quiet)
     },

@@ -307,6 +307,29 @@ test('a list at Orca’s storage cap can still be changed and deleted from; grow
   await writeChunked(storage, 'todos', done)
   assert.deepEqual(await readChunked(storage, 'todos'), done)
 
+  // The panels and the worker reload on a write of `todos` itself, not of its parts.
+  let told: string[] = []
+  const capped = storage.set
+  storage.set = async (key, value) => {
+    const before = JSON.stringify(data.get(key))
+    await capped(key, value)
+    if (JSON.stringify(value) !== before) told.push(key)
+  }
+  const again = done.map((t) => (t.id === 't2901' ? { ...t, status: 'done' } : t))
+  await writeChunked(storage, 'todos', again)
+  assert.equal(told.at(-1), 'todos', 'a save over the stored parts is announced, after them')
+  told = []
+  await writeChunked(storage, 'todos', done)
+  assert.equal(told.at(-1), 'todos', 'and so is the next one')
+  storage.set = async (key, value) => {
+    if (key === 'todos') throw new Error('storage exceeds 5242880 bytes')
+    return capped(key, value)
+  }
+  await writeChunked(storage, 'todos', again)
+  assert.deepEqual(await readChunked(storage, 'todos'), again, 'saved, even with no room to announce it')
+  storage.set = capped
+  await writeChunked(storage, 'todos', done)
+
   const grown = [...done, ...Array.from({ length: 20 }, (_, i) => ({ id: `n${i}`, text: 'x'.repeat(300), status: 'ready' }))]
   await assert.rejects(writeChunked(storage, 'todos', grown), /storage is full/)
   assert.deepEqual(await readChunked(storage, 'todos'), done, 'nothing changed')

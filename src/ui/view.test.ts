@@ -10,6 +10,7 @@ import { renderMarkdown } from './markdown'
 import {
   ago,
   boardHtml,
+  labelHtml,
   canNest,
   parentItems,
   parentLabelHtml,
@@ -52,6 +53,9 @@ import {
   onTask,
   pinnedSectionsHtml,
   staleTerminals,
+  nextStale,
+  NO_STALE,
+  sessionChip,
   stillStale,
   toolChangeShows,
   toolLabel,
@@ -245,6 +249,12 @@ test('labels are a hairline pill with a dot and the name without #, projects a s
   assert.match(html, /<span class="chip" data-color="red">High<\/span>/)
   assert.match(html, /class="progress"[^>]*>.*1\/3<\/span>/)
   assert.ok(colorsIn(html).every((c) => TAG_COLORS.some((p) => p === c)), 'only pastel palette colours')
+})
+
+test('a label with a capital or a digit is centred on its capitals; a lowercase one on its small letters', () => {
+  assert.match(labelHtml('1.9.4', {}), /^<span class="label has-caps" /)
+  assert.match(labelHtml('Q4', {}), /^<span class="label has-caps" /)
+  assert.match(labelHtml('release', {}), /^<span class="label" /)
 })
 
 test('the board has a drop column per status with draggable cards that open details', () => {
@@ -451,7 +461,7 @@ test('projects show as a dot and name unless the view is focused on one; the pic
   assert.ok(!closed.includes('menu-list'))
   const open = scopePickerHtml([t, todo({ project: 'Atlas' })], 'project:Nova', true, 2)
   assert.deepEqual(picks(open), ['scope:all', 'scope:follow', 'scope:project:Atlas', 'scope:project:Nova', 'scope:none', 'scope:repo:acme/web', 'scope:manage-projects'])
-  assert.match(open, /<div class="menu-sep" role="separator"><\/div><button class="menu-item"[^>]*data-value="manage-projects">/, 'last, under a hairline')
+  assert.match(open, /<div class="menu-sep" role="presentation"><\/div><button class="menu-item"[^>]*data-value="manage-projects">/, 'last, under a hairline')
   assert.deepEqual(selectedPicks(open), ['project:Nova'])
   assert.match(open, /All work.*<div class="menu-group" role="presentation">Projects<\/div>.*Atlas.*No project.*<div class="menu-group" role="presentation">Repositories<\/div>.*acme\/web/s)
   assert.match(open, /class="menu-item is-active"[^>]*data-value="project:Atlas"/)
@@ -736,7 +746,7 @@ test('the header keeps a More menu for the rest, lit while a page of its own is 
   assert.ok(!/data-action="(theme|connect)"/.test(html), 'they are menu items now')
   assert.ok(!/data-action="(guide|settings)"/.test(html), 'menu items too')
   const open = headerHtml([], 'light', false, '<h1>x</h1>', null, 'off', null, false, { name: 'more', active: 0 })
-  assert.deepEqual([...open.matchAll(/data-action="menu-pick" data-menu="more" data-value="(\w+)"/g)].map((m) => m[1]), ['report', 'connect', 'theme', 'guide', 'settings'])
+  assert.deepEqual([...open.matchAll(/data-action="menu-pick" data-menu="more" data-value="(\w+)"/g)].map((m) => m[1]), ['report', 'calendar', 'connect', 'theme', 'guide', 'settings'])
   assert.match(open, /Connect a folder[^]*Match Orca theme[^]*Guide[^]*Settings/)
   assert.match(headerHtml([], 'auto', false, '<h1>x</h1>', null, 'off', null, false, { name: 'more', active: 0 }), /Always light/)
   for (const page of ['connect', 'report'] as const) assert.match(headerHtml([], 'light', false, '<h1>x</h1>', null, 'off', page), /class="menu head-more is-on"/)
@@ -784,7 +794,7 @@ test('manage projects: a row each with its mark, repo or a dash, open count and 
   assert.match(projectActions({ ...web, folder: 'agent/todos' }).find((i) => i.value === 'folder')?.hint ?? '', /^agent\/todos$/)
   assert.deepEqual(projectActions({ ...web, folder: 'agent/todos' }).map((i) => i.value), ['rename', 'prefix', 'color', 'repo', 'folder', 'disconnect', 'delete'], 'a connected project can disconnect')
   assert.match(projectsPageHtml(''), /<h1 class="page-title" tabindex="-1">Projects<\/h1><button class="text-btn page-action" type="button" data-action="connect"><svg[^>]*>.*<\/svg>Connect folder<\/button>/)
-  assert.match(menu, /<div class="menu-sep" role="separator"><\/div><button class="menu-item is-danger"/)
+  assert.match(menu, /<div class="menu-sep" role="presentation"><\/div><button class="menu-item is-danger"/)
   assert.match(menu, /<span class="menu-label">Repository<\/span><span class="menu-hint">acme\/web<\/span>/)
 
   const items = repoItems(docs, ['acme/api', 'acme/web'], [docs, web])
@@ -1394,7 +1404,7 @@ test('waits group by the part that holds longest: a person, then another task, t
   assert.deepEqual(
     waitGroups(list).map((g) => [g.name, g.items.map((t) => t.id)]),
     [
-      ['Clears by itself', ['soon', 'late']],
+      ['Snoozed', ['soon', 'late']],
       ['After another task', ['after']],
       ['Needs a person', ['who']]
     ]
@@ -1406,7 +1416,7 @@ test('the reason line says until when, after which task and who is on it, and fo
   const blocker = todo({ id: 'b', ref: 'AR-17', title: 'Ship it', sessions: [session({ state: 'working' })] })
   const quiet = todo({ id: 'q', ref: 'AR-18', title: 'Quiet', sessions: [session({ state: 'done' })] })
   const text = (t: Todo, all: Todo[]): string[] => waitParts(t, all, NOW).map((p) => p.text)
-  assert.deepEqual(text(todo({ wait: { until: at(11, 9) } }), []), ['until Fri 09:00 · in 3 h'])
+  assert.deepEqual(text(todo({ wait: { until: at(11, 9) } }), []), ['Snoozed until Fri 09:00 · in 3 h'])
   assert.deepEqual(text(todo({ wait: { by: 'b' } }), [blocker]), ['after AR-17 Ship it · Claude working'])
   assert.deepEqual(text(todo({ wait: { by: 'AR-18' } }), [quiet]), ['after AR-18 Quiet'], 'found by its address; a done session names nobody')
   assert.deepEqual(text(todo({ wait: { by: 'zz' } }), []), ['after zz'], 'a blocker not loaded keeps its id')
@@ -1429,7 +1439,7 @@ test('the Waiting tab groups its rows under their kind, with no status drop zone
   const list = [todo({ id: 't', wait: { until: at(11, 9) } }), todo({ id: 'b', wait: { by: 'x' } }), todo({ id: 'f', status: 'backlog', wait: { for: 'Sam' } }), todo({ id: 'x' })]
   const html = listHtml(list, 'waiting', '', 'any', {}, true, new Map(), {}, false, list, null, NOW)
   assert.deepEqual([...html.matchAll(/<h2 class="group wait-group"[^>]*><span class="wait-mark"><svg.*?<\/svg><\/span>([^<]+)<span class="n">(\d+)/g)].map((m) => `${m[1]} ${m[2]}`), [
-    'Clears by itself 1',
+    'Snoozed 1',
     'After another task 1',
     'Needs a person 1'
   ])
@@ -1477,7 +1487,8 @@ test('Done today: to-dos done in the same millisecond keep their stored order', 
 })
 
 test('a to-do opened from the report has a back button that says so', () => {
-  assert.match(detailsHtml(todo({}), 'panel', true), /data-action="page-back" title="Back to Standup report \(Esc\)">.*Standup report<\/button>/)
+  assert.match(detailsHtml(todo({}), 'panel', 'Standup report'), /data-action="page-back" title="Back to Standup report \(Esc\)">.*Standup report<\/button>/)
+  assert.match(detailsHtml(todo({}), 'panel', 'Calendar'), /data-action="page-back" title="Back to Calendar \(Esc\)">.*Calendar<\/button>/)
   assert.match(detailsHtml(todo({}), 'panel'), /data-action="close" title="Back to the list \(Esc\)">.*To-dos<\/button>/)
 })
 
@@ -1560,6 +1571,39 @@ test('reconcile: a workspace whose agents.list failed loses no row', () => {
   ]
   assert.deepEqual([...staleTerminals(list, { terminals: ['tw'], failed: ['ws2'] })].sort(), ['tn', 'tq'], 'only the listed workspace is reconciled')
   assert.deepEqual([...staleTerminals(list, { terminals: [], failed: ['ws1', 'ws2'] })], [], 'every list failed: nothing is stale')
+})
+
+test('a terminal is gone only after two answers in a row miss it, both asked after its session last changed', () => {
+  const at = 100
+  const open = [todo({ id: 'a', status: 'doing', sessions: [session({ terminalId: 't1', state: 'working', at })] })]
+  const none = { terminals: [] as string[], failed: [] as string[] }
+  const first = nextStale(NO_STALE, open, none, 200, false)
+  assert.deepEqual([...first.stale], [], 'one miss after opening marks nothing')
+  assert.equal(first.missed.get('t1'), 200)
+  const second = nextStale(first, open, none, 300, false)
+  assert.deepEqual([...second.stale], ['t1'], 'a second miss in a row does')
+  assert.deepEqual([...nextStale(second, open, { terminals: ['t1'], failed: [] }, 400, false).stale], [], 'listed again: back')
+  assert.equal(nextStale(first, open, { terminals: ['t1'], failed: [] }, 300, false).missed.size, 0, 'listed again: the miss is forgotten')
+  assert.deepEqual([...nextStale(NO_STALE, open, none, 200, true).stale], ['t1'], 'the first answer after opening marks on one miss')
+  const failed = { terminals: [] as string[], failed: ['ws1'] }
+  assert.deepEqual([...nextStale(nextStale(NO_STALE, open, failed, 200, false), open, failed, 300, false).stale], [], 'a failed list marks nothing')
+  const changed = [todo({ id: 'a', status: 'doing', sessions: [session({ terminalId: 't1', state: 'working', at: 250 })] })]
+  const late = nextStale(first, changed, none, 300, false)
+  assert.deepEqual([...late.stale], [], 'the session changed after the first miss')
+  assert.equal(late.missed.get('t1'), 300, 'and the miss counts from this answer')
+  assert.equal(nextStale(NO_STALE, [todo({ id: 'a', status: 'doing', sessions: [session({ terminalId: 't1', at: 400 })] })], none, 300, false).missed.size, 0, 'a session newer than the question is no miss')
+  assert.deepEqual([...nextStale({ stale: new Set(['t1']), missed: new Map() }, open, none, 500, false).stale], ['t1'], 'a gone terminal stays gone while it stays missing')
+})
+
+test('the chip of a gone agent says agent gone, muted, with the way back', () => {
+  const t = todo({ id: 'a', ref: 'WEB-1', status: 'doing', sessions: [session({ terminalId: 't1', state: 'working' })] })
+  const live = { working: { asked: 0, since: {} }, stale: new Set(['t1']) }
+  const html = sessionChip(t, live, 1000)
+  assert.match(html, /<span class="session-where is-gone">· agent gone<\/span>/)
+  assert.match(html, /title="Claude&#39;s terminal in web · feat\/login is gone: it was closed, or Orca restarted\. Start an agent again from the details\."/)
+  assert.ok(!html.includes('data-working'))
+  const fine = sessionChip(t, { ...live, stale: new Set() }, 1000)
+  assert.ok(!fine.includes('agent gone') && fine.includes('data-working'))
 })
 
 test('time on task reads in minutes and hours', () => {
@@ -1851,6 +1895,18 @@ test('Retry blocked by another agent in the same workspace: a plain reason line,
   assert.ok(!warned.includes('retry-warn') && !warned.includes('data-action="retry-confirm"'), 'a block beats a warning that was up')
 })
 
+test('a linked session whose terminal is gone: said so, no working dot, no Stop, and Retry says to unlink it', () => {
+  const session = { workspaceId: 'w1', workspace: 'web', branch: 'main', agent: 'claude', terminalId: 'term_1', sessionId: null, state: 'working' as const, startedAt: 0, at: 0 }
+  const t = todo({ id: 'a1', status: 'doing', sessions: [session] })
+  const live = detailsAgentHtml(t, panel({ stale: new Set(['term_2']) }), 0)
+  assert.match(live, /class="session-state">Working</)
+  assert.match(live, /data-action="stop-ask"/)
+  const gone = detailsAgentHtml(t, panel({ stale: new Set(['term_1']), stopAsked: 'term_1' }), 0)
+  assert.match(gone, /class="session-state"[^>]*>Agent gone</)
+  assert.ok(!gone.includes('is-working') && !gone.includes('stop-ask') && !gone.includes('stop-warn'))
+  assert.ok(gone.includes('data-action="session-open"') && gone.includes('data-action="session-unlink"'))
+})
+
 const values = (t: Todo, over: Partial<AgentPanel>): string[] => agentActionItems(t, panel(over)).map((i) => i.value)
 
 test('details: one primary button, and an Actions menu holding only what applies now', () => {
@@ -1903,6 +1959,27 @@ test('New worktree takes actions out of the menu, and the details say how to get
   const over = { split: { reports: true, busy: false }, worktree: { on: true, project: 'web', projectId: 'p1', reason: null } } as unknown as Partial<AgentPanel>
   assert.ok(detailsStartHtml(todo({}), panel(over), 0).includes('Untick New worktree to split'))
   assert.ok(!detailsStartHtml(todo({}), panel({}), 0).includes('Untick New worktree to split'))
+})
+
+test('a row’s menu offers Snooze on an open to-do that waits for no one, and Unsnooze on a snoozed one', () => {
+  const group = (t: Todo): string[] => rowActionItems(t, NOW).filter((i) => i.group === 'Snooze').map((i) => i.value)
+  assert.deepEqual(group(todo({})), ['snooze:hour', 'snooze:tomorrow', 'snooze:monday'])
+  assert.deepEqual(group(todo({ wait: { until: at(11, 9) } })), ['snooze:hour', 'snooze:tomorrow', 'snooze:monday', 'snooze:none'])
+  assert.deepEqual(group(todo({ status: 'done' })), [], 'a done to-do')
+  assert.deepEqual(group(todo({ wait: { for: 'Sam' } })), [], 'it waits for a person')
+  assert.deepEqual(group(todo({ wait: { by: 'b' } })), [], 'it waits for another to-do')
+  const [hour, tomorrow, monday] = rowActionItems(todo({}), NOW).filter((i) => i.group === 'Snooze')
+  assert.deepEqual([hour.label, tomorrow.label, monday.label], ['1 hour', 'Tomorrow 9:00', 'Monday 9:00'])
+  assert.deepEqual([hour.hint, tomorrow.hint, monday.hint], ['Fri 07:00', 'Sat 09:00', 'Mon 09:00'])
+  assert.ok([hour, tomorrow, monday].every((i) => i.mark))
+})
+
+test('the footer says how many snoozed to-dos are out of sight, with a way to see them', () => {
+  const html = footHtml({ done: 0, clearing: false, snoozed: 2 })
+  assert.match(html, /2 snoozed/)
+  assert.deepEqual(actions(html), ['show-snoozed'])
+  assert.deepEqual(actions(footHtml({ done: 1, clearing: false, snoozed: 1 })), ['clear', 'show-snoozed'])
+  assert.equal(footHtml({ done: 0, clearing: false, snoozed: 0 }), '')
 })
 
 test('menus: every item carries a small icon', () => {

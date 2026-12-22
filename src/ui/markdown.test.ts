@@ -3,6 +3,16 @@ import { assert, test } from 'orca/testing'
 import { checklist, fencedLines, toggleChecklistItem } from '../model'
 import { continueList, inline, lineBox, lineEndOffset, renderMarkdown } from './markdown'
 
+test('a pasted image shows as its name; any other image markdown stays as written', () => {
+  assert.equal(
+    inline('See ![screenshot](.dandori/images/WEB-2-1.png) now'),
+    'See <span class="md-image" title=".dandori/images/WEB-2-1.png">Image · WEB-2-1.png</span> now'
+  )
+  assert.equal(inline('![x](.dandori/images/"><b>.png)').includes('<b>'), false)
+  assert.equal(inline('![x](images/a.png)'), '![x](images/a.png)')
+  assert.equal(inline('![x](/.dandori/images/a.png)'), '<span class="md-image" title="/.dandori/images/a.png">Image · a.png</span>')
+})
+
 test('checklist ticks carry the same index the model toggles, even past code blocks', () => {
   const md = '# Plan\n- [ ] one\n```\n- [ ] in code\n```\n- [x] two'
   const html = renderMarkdown(md, 'notes')
@@ -35,6 +45,42 @@ test('inline marks and links; only http(s) and mailto links, everything escaped'
     'See <a href="https://github.com/acme/web/pull/7" data-action="link" data-href="https://github.com/acme/web/pull/7" title="https://github.com/acme/web/pull/7">acme/web#7</a>, and <em>x</em>'
   )
   assert.match(inline('https://x.dev/a_b_c'), /data-href="https:\/\/x.dev\/a_b_c"/, 'underscores in a URL are not emphasis')
+})
+
+test('a bare URL ends before the brackets, quotes and emphasis marks around it', () => {
+  const link = (url: string): string => {
+    const html = inline(url)
+    assert.match(html, /^<a [^>]*>[^<]*<\/a>$/)
+    return html
+  }
+  const a = link('https://example.com/a')
+  assert.equal(inline('<https://example.com/a>'), `&lt;${a}&gt;`)
+  assert.equal(inline('"https://example.com/a"'), `&quot;${a}&quot;`)
+  assert.equal(inline("'https://example.com/a', 'https://example.com/a'"), `&#39;${a}&#39;, &#39;${a}&#39;`)
+  assert.equal(inline("'https://example.com/a','https://example.com/a'"), `&#39;${a}&#39;,&#39;${a}&#39;`)
+  assert.equal(inline('**https://example.com/a** then **bold**'), `<strong>${a}</strong> then <strong>bold</strong>`)
+  assert.equal(inline('**see https://example.com/a**, *https://example.com/a*. _https://example.com/a_ ~~https://example.com/a~~'), `<strong>see ${a}</strong>, <em>${a}</em>. <em>${a}</em> <del>${a}</del>`)
+  assert.equal(inline('**https://example.com/a.**'), `<strong>${a}.</strong>`)
+  assert.match(link('https://x.dev/a?b=1&c=2'), /data-href="https:\/\/x\.dev\/a\?b=1&amp;c=2"/, 'an & stays in the address')
+  assert.equal(inline('https://example.com/a&'), `${a.replaceAll('/a"', '/a&amp;"').replace('/a<', '/a&amp;<')}`, 'one at its end too, whole')
+  assert.match(link("https://en.wikipedia.org/wiki/Schrodinger's_cat"), /data-href="https:\/\/en\.wikipedia\.org\/wiki\/Schrodinger&#39;s_cat"/, 'an apostrophe inside a word stays')
+})
+
+test('a nested numbered list counts for itself, and the outer one goes on after it', () => {
+  /** The number the browser shows for each item: its `value`, else one more than the item before. */
+  const numbers = (md: string): number[] => {
+    const all = renderMarkdown(md, 'note')
+    const html = all.slice(all.indexOf('<ol'))
+    let n = Number(/<ol[^>]* start="(\d+)"/.exec(html)?.[1] ?? 1) - 1
+    return [...html.matchAll(/<li class="d\d"(?: value="(\d+)")?/g)].map((m) => (n = m[1] ? Number(m[1]) : n + 1))
+  }
+  assert.deepEqual(numbers('1. First\n   1. sub one\n   2. sub two\n2. Second\n3. Third'), [1, 1, 2, 2, 3])
+  assert.deepEqual(numbers('1. a\n   1. b\n      1. c\n   2. d\n2. e\n   1. f'), [1, 1, 1, 2, 2, 1], 'a deeper list starts again under the next item')
+  assert.deepEqual(numbers('1. a\n1. b\n1. c'), [1, 2, 3], 'all written 1, it still counts up')
+  assert.deepEqual(numbers('4. a\n   3. b\n5. c'), [4, 3, 5], 'each starts from its written number')
+  assert.deepEqual(numbers('- a\n    1. x\n    1. y\n    1. z'), [1, 2, 3], 'four spaces, which skip a depth')
+  assert.deepEqual(numbers('1. A\n    1. x\n    1. y\n2. B'), [1, 1, 2, 2], 'four spaces under a numbered item')
+  assert.ok(!renderMarkdown('1. a\n2. b', 'note').includes('value='), 'a plain list needs none')
 })
 
 test('Enter continues a list, a checklist or a numbered list, and ends an empty item', () => {

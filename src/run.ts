@@ -32,9 +32,9 @@ export const runNotice = (ref: string, why: string): Notice => {
   return { title: 'Dandori', body: body.length > 200 ? `${cutText(body, 199)}…` : body }
 }
 
-/** What a person can change on a to-do; the run ends when one of these differs from what it last saw itself. */
+/** What a person can change on a to-do; the run ends when one of these differs from what it last saw itself. Not its place in its column: that says nothing about the work. */
 const printOf = (t: Todo): string =>
-  JSON.stringify([t.title, t.description, t.notes, t.status, t.priority, t.tags, t.project, t.parentId, t.order, t.wait, t.due, t.repeat, t.codeFolder, t.links])
+  JSON.stringify([t.title, t.description, t.notes, t.status, t.priority, t.tags, t.project, t.parentId, t.wait, t.due, t.repeat, t.codeFolder, t.links])
 
 type Live = {
   parentId: string
@@ -44,8 +44,9 @@ type Live = {
   phase: 'starting' | 'working' | 'finishing'
   /** The launch cannot be taken back: an agent appears also when the run ends now. */
   launching: boolean
-  /** The step was reported done. */
+  /** The step was reported done; `heard`: just now, and no look has followed yet. */
   reported: boolean
+  heard: boolean
   terminalId: string | null
   sessionId: string | null
   /** The agent's terminal was listed; its agent was seen busy; when it started. */
@@ -70,11 +71,11 @@ export type RunDeps = {
   read: () => Promise<unknown>
   write: (runs: Runs) => Promise<void>
   reportsOn: () => Promise<boolean>
-  /** Reads the report inbox again, from after this call; never call it inside `serial`. */
   /** Whether the step's `done` waits on its project's check: its agent's turn is over, and the run waits. */
   checking: (todoId: string) => boolean
   /** Whether your own Start or retry of it (or the queue's launch) is under way: no second agent goes on it. */
   starting: (todoId: string) => boolean
+  /** Reads the report inbox again, from after this call; never call it inside `serial`. */
   freshRead: () => Promise<void>
   /** The workspace's name when an agent there can report back; else why not. */
   workspace: (workspaceId: string) => Promise<{ name: string } | { why: string }>
@@ -96,8 +97,10 @@ export function createRunner(deps: RunDeps) {
   let shown: Runs = {}
   /** To-dos a panel holds a delete of, for Undo: the list still has them. Counted, as two panels may hold one. */
   const held = new Map<string, number>()
-  /** Those whose tick to Done a panel holds: the list still has them as not done. Unlike a delete, it ends no run. */
-  /** A held tick by to-do id: when each hold runs out, so one whose panel closed and lost its save does not last. */
+  /**
+   * Those whose tick to Done a panel holds: the list still has them as not done. Unlike a delete, it ends no run.
+   * By to-do id: when each hold runs out, so one whose panel closed and lost its save does not last.
+   */
   const ticking = new Map<string, number[]>()
   /** Holds that ran out before their `release`: that late release must not take a newer hold of the same to-do with it. */
   const lapsed = new Map<string, number>()
@@ -109,6 +112,8 @@ export function createRunner(deps: RunDeps) {
     else ticking.delete(id)
     return !!open?.length
   }
+  /** The steps whose launch is in flight, also when their run has ended since: an agent may still appear. */
+  const launches = new Set<string>()
   let timer: ReturnType<typeof setTimeout> | undefined
   let stopped = false
   const said = (error: unknown): string => (error instanceof Error ? error.message : String(error))
@@ -192,6 +197,7 @@ export function createRunner(deps: RunDeps) {
       }
       if (!mine.some((r) => r.kind === 'done') || !was || isDone(was) || !now || !isDone(now)) continue
       run.reported = true
+      run.heard = true
       if (was.repeat) run.skip.add(nextId(was.id, was.due))
       if (run.phase === 'working') run.phase = 'finishing'
     }
@@ -212,6 +218,14 @@ export function createRunner(deps: RunDeps) {
 
   /** Starts the agent for the step `run` holds in phase `starting`. Outside `serial`. */
   const launch = async (run: Live, step: Todo): Promise<void> => {
+    launches.add(step.id)
+    try {
+      await launchStep(run, step)
+    } finally {
+      launches.delete(step.id)
+    }
+  }
+  const launchStep = async (run: Live, step: Todo): Promise<void> => {
     const { workspaceId, agent } = run.view
     let terminalId: string | null
     try {
@@ -277,6 +291,7 @@ export function createRunner(deps: RunDeps) {
     run.phase = 'starting'
     run.launching = false
     run.reported = false
+    run.heard = false
     run.terminalId = null
     run.sessionId = null
     run.listed = false
@@ -390,7 +405,7 @@ export function createRunner(deps: RunDeps) {
         const pick = pickStep(todos, parent)
         if ('why' in pick) throw invalid(`Nothing to run on ${parent.ref}: ${pick.why}`)
         // Refused here, not ended after: an agent of yours is on its way to the parent or the step.
-        const busy = [parent, pick.step].find((t) => deps.starting(t.id))
+        const busy = [parent, pick.step].find((t) => deps.starting(t.id) || launches.has(t.id))
         if (busy) throw invalid(`an agent for ${busy.ref} is already starting`)
         const run: Live = {
           parentId: parent.id,
@@ -399,6 +414,7 @@ export function createRunner(deps: RunDeps) {
           phase: 'starting',
           launching: false,
           reported: false,
+          heard: false,
           terminalId: null,
           sessionId: null,
           listed: false,
@@ -476,10 +492,14 @@ export function createRunner(deps: RunDeps) {
       }
     },
 
-    /** The person did something to `todoId` that the to-dos do not show, such as starting another agent on it. */
-    interrupt: (todoId: string, why: (ref: string) => string): Promise<void> =>
+    /**
+     * The person did something to `todoId` that the to-dos do not show, such as starting another agent on it.
+     * `terminalId`: where they did it; the run whose own agent is there goes on.
+     */
+    interrupt: (todoId: string, why: (ref: string) => string, terminalId?: string): Promise<void> =>
       deps.serial(async () => {
         for (const run of [...live.values()]) {
+          if (terminalId !== undefined && run.terminalId === terminalId) continue
           if (run.parentId === todoId) await end(run, why(run.ref))
           else if (run.view.step?.id === todoId) await end(run, why(run.view.step.ref))
         }
@@ -488,12 +508,36 @@ export function createRunner(deps: RunDeps) {
     running: (): boolean => live.size > 0,
     /** A panel holds a delete or a tick of it: no agent starts on it. */
     isHeld: (todoId: string): boolean => held.has(todoId) || isTicking(todoId),
+    /** A run is starting an agent on it: no other one goes on it. */
+    isStarting: (todoId: string): boolean => launches.has(todoId) || [...live.values()].some((r) => r.phase === 'starting' && r.view.step?.id === todoId),
     verify,
     remark,
+    /**
+     * A save dropped the passed waits of `before`: that is no person's change. A to-do someone changed as well keeps its
+     * mark, so it still ends its run. Call it inside `serial`.
+     */
+    released(before: readonly Todo[], after: readonly Todo[]): void {
+      const now = (id: string, mark: string | null): string | null => {
+        const was = before.find((t) => t.id === id)
+        const is = after.find((t) => t.id === id)
+        return was && is && printOf(was) === mark ? printOf(is) : mark
+      }
+      for (const run of live.values()) {
+        run.marks.parent = now(run.parentId, run.marks.parent)!
+        if (run.view.step) run.marks.step = now(run.view.step.id, run.marks.step)
+      }
+    },
     reported,
-    /** After an inbox read: moves on the runs whose step it reported done. Not awaited, as a run reads the inbox itself. */
+    /**
+     * After an inbox read: moves on the runs whose step it reported done, once for each report, as a run reads the inbox
+     * itself. One that cannot move on yet is looked at again by the timer. Not awaited.
+     */
     afterRead(): void {
-      for (const run of live.values()) if (run.reported && run.phase === 'finishing') void pump(run)
+      for (const run of live.values()) {
+        if (!run.heard || run.phase !== 'finishing') continue
+        run.heard = false
+        void pump(run)
+      }
     },
 
     /** Orca said what an agent is doing. */
@@ -516,6 +560,7 @@ export function createRunner(deps: RunDeps) {
       held.clear()
       ticking.clear()
       lapsed.clear()
+      launches.clear()
     }
   }
 }

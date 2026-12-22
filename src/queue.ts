@@ -24,7 +24,7 @@ export type QueueDeps = {
   agents: (workspaceId: string) => Promise<RunAgent[] | null>
   /** Whether the to-do's `done` waits on its project's check. */
   checking: (todoId: string) => boolean
-  /** A delete of it waits out its Undo: it is not started. Nor is it while your own Start of it is under way. */
+  /** A delete of it waits out its Undo: it is not started. Nor is it while another agent is on its way to it (your Start, a run, a reply). */
   held: (todoId: string) => boolean
   notify: (body: string) => Promise<void>
   log: (line: string) => void
@@ -299,6 +299,11 @@ export function createQueue(deps: QueueDeps) {
         Object.assign(at, { terminalId: to, since: Date.now(), worked: false, quiet: null })
         await persist()
       }),
+    /** You stopped the agent in `terminalId`: its slot is free at once, whichever to-do holds it. */
+    stopped: async (terminalId: string): Promise<void> => {
+      await change(() => void (queue = { ...queue, active: queue.active.filter((a) => a.terminalId !== terminalId) }))
+      void pump()
+    },
     /** Out of the queue, waiting or at work; an agent already started is not stopped. */
     remove: (id: string): Promise<Queue> =>
       change(() => (queue = { ...queue, items: queue.items.filter((i) => i.id !== id), active: queue.active.filter((a) => a.id !== id) })),

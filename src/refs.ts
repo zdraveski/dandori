@@ -22,6 +22,9 @@ export type RefState = { prefixes: Record<string, string>; next: Record<string, 
  */
 export const MOVED_MAX = 500
 
+/** Numbers stop counting here: a file's address past it (a typo, a generated id) is kept, but new to-dos are not numbered after it. */
+const NEXT_MAX = 1e14
+
 const isPrefix = (value: unknown): value is string => typeof value === 'string' && PREFIX_PATTERN.test(value)
 
 /** Only a project's own entry: one may be named `constructor`. */
@@ -43,7 +46,7 @@ export function parseRefState(value: unknown): RefState {
   const moved = record(r.moved, (x): x is string => typeof x === 'string' && x !== '')
   return {
     prefixes: record(r.prefixes, isPrefix),
-    next: record(r.next, (x): x is number => typeof x === 'number' && Number.isInteger(x) && x > 0),
+    next: record(r.next, (x): x is number => typeof x === 'number' && Number.isInteger(x) && x > 0 && x <= NEXT_MAX),
     ...(Object.keys(former).length ? { former } : {}),
     ...(retired.length ? { retired } : {}),
     ...(Object.keys(moved).length ? { moved } : {})
@@ -154,7 +157,7 @@ export function prefixCandidates(project: string): string[] {
 /**
  * Gives every to-do a ref with its project's prefix. An address read from a file is kept as written when it is valid
  * and no other to-do has it; missing and duplicate refs get the prefix's next number, oldest to-do first. Numbers are
- * never reused, and numbering continues after any address a file has. A to-do without a project keeps a ref of a deleted
+ * never reused, and numbering continues after any address a file has (up to NEXT_MAX). A to-do without a project keeps a ref of a deleted
  * project's (retired) prefix.
  */
 export function withRefs(todos: readonly Todo[], state: RefState): { todos: Todo[]; state: RefState; changed: boolean } {
@@ -192,10 +195,11 @@ export function withRefs(todos: readonly Todo[], state: RefState): { todos: Todo
   }
   for (const t of todos) {
     const ref = parseRef(t.ref)
-    if (ref) next[ref.prefix] = Math.max(next[ref.prefix] ?? 1, ref.number + 1)
+    if (ref && ref.number < NEXT_MAX) next[ref.prefix] = Math.max(next[ref.prefix] ?? 1, ref.number + 1)
   }
   const oldestFirst = todos.map((t, i) => ({ t, i })).sort((a, b) => a.t.createdAt - b.t.createdAt || a.i - b.i)
   const seen = new Set<string>()
+  const held = new Set(todos.map((t) => t.ref))
   const refs = new Map<string, string>()
   const moved = { ...state.moved }
   for (const { t } of oldestFirst) {
@@ -209,7 +213,9 @@ export function withRefs(todos: readonly Todo[], state: RefState): { todos: Todo
       delete moved[t.ref]
       moved[t.ref] = t.id
     }
-    const number = next[prefix] ?? 1
+    let number = next[prefix] ?? 1
+    // Only an address past NEXT_MAX can be ahead of the counter.
+    while (held.has(`${prefix}-${number}`)) number++
     next[prefix] = number + 1
     refs.set(t.id, `${prefix}-${number}`)
     seen.add(`${prefix}-${number}`)

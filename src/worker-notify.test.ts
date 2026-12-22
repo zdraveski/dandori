@@ -302,3 +302,20 @@ test('a to-do due today notifies when its time comes, with no change to the list
     Object.assign(workerModule.dueTiming, { hour, ms })
   }
 })
+
+test('a snooze that ends notifies once, with no change to the list', async () => {
+  const ms = workerModule.dueTiming.ms
+  workerModule.dueTiming.ms = 20
+  try {
+    const until = new Date(Date.now() + 150).toISOString()
+    worker = await mountWorker(workerModule, { host: mockHost({ storage: { todos: [stored({ wait: { until } })], notifiedDue: [] } }) })
+    await settle()
+    assert.deepEqual(shown(), [], 'still asleep, and the first run only records')
+    for (let turn = 0; turn < 100 && !shown().length; turn++) await new Promise((r) => setTimeout(r, 20))
+    assert.deepEqual(shown(), [{ title: 'Dandori', body: 'Back from snooze: K-1 Fix login' }])
+    await new Promise((r) => setTimeout(r, 100))
+    assert.equal(shown().length, 1, 'not twice')
+  } finally {
+    workerModule.dueTiming.ms = ms
+  }
+})

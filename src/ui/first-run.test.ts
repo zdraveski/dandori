@@ -20,6 +20,7 @@ test('the list with no to-dos yet says how to start, and where to learn more', (
   assert.match(html, /No to-dos yet/)
   assert.ok(!html.includes('All clear'))
   assert.match(html, /hand it to a coding agent/)
+  assert.match(html, /Your agent can add to-dos too: the Guide ends with instructions to copy for it/)
   assert.match(html, /<button class="link-btn" type="button" data-action="guide">How Dandori works<\/button>/)
   assert.match(html, /<button class="link-btn" type="button" data-action="connect">Connect a repo folder<\/button>/)
 })
@@ -71,12 +72,20 @@ test('with no workspace open, Start says why it is off', () => {
     assert.ok(!detailsAgentHtml(todo('a'), panel(over), 0).includes('start-why'))
 })
 
-test('with workspaces open but none picked, Start says to pick one or tick New worktree', () => {
+test('with workspaces open but none picked, Start says to pick one, or to tick New worktree where that can be ticked', () => {
   const picked = panel({ workspaces: [{ id: 'w1', name: 'web', branch: 'main' } as never], workspaceId: 'w1' })
   assert.ok(!detailsAgentHtml(todo('a'), picked, 0).includes('start-why'))
-  const none = detailsAgentHtml(todo('a'), panel({ workspaces: picked.workspaces, workspaceId: null }), 0)
+  const worktree = { projectId: 'p1', project: 'web', reason: null, on: false }
+  const none = detailsAgentHtml(todo('a'), panel({ workspaces: picked.workspaces, workspaceId: null, worktree }), 0)
   assert.match(none, /data-action="session-start" data-id="a" aria-describedby="start-why" disabled/)
-  assert.match(none, /id="start-why">Pick a workspace above, or tick New worktree/)
+  assert.match(none, /id="start-why">Pick a workspace above, or tick New worktree, to start an agent\./)
+  assert.match(detailsAgentHtml(todo('a'), panel({ workspaces: [], workspaceId: null, worktree }), 0), /id="start-why">No workspace is open in Orca\. [^<]*tick New worktree/)
+  // No such box, or one that is off: it is not named.
+  for (const over of [{}, { worktree: { ...worktree, projectId: null, reason: 'Add the repo to Orca first' } }])
+    for (const workspaces of [picked.workspaces, []]) {
+      const why = /id="start-why">([^<]*)/.exec(detailsAgentHtml(todo('a'), panel({ workspaces, workspaceId: null, ...over }), 0))?.[1] ?? ''
+      assert.ok(why && !why.includes('New worktree'), why)
+    }
 })
 
 test('the Agent section sits under the description, above the property rows', () => {

@@ -53,7 +53,7 @@ test('app: agents read while the pointer is over the sections or footer wait unt
 
 test('the offers bar, which arrives late, sits after the rows and sticks to the list’s foot', async () => {
   const app = await source('app.ts')
-  assert.match(app, /picked, chips\(\)\) \+ offersBarHtml\(offers, offersBusy\)\)/)
+  assert.match(app, /picked, chips\(\), byProject\(\)\) \+ offersBarHtml\(offers, offersBusy\)\)/)
   const css = await source('app.css')
   const offers = rule(css, '.offers')
   for (const need of [/position: sticky;/, /bottom: 0;/, /background: var\(--bg\);/]) assert.match(offers, need)

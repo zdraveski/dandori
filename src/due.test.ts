@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { dueInput, dueText, dueTone, isDate, localDay } from './due'
+import { dueInput, dueText, dueTone, isDate, localDay, snoozeTimes } from './due'
 import { addTodo, matchesDue, parsePatch, parseQuickAdd, parseTodos, statusBarText, updateTodo } from './model'
 
 const NOW = new Date(2026, 11, 13, 15, 0).getTime()
@@ -86,4 +86,16 @@ test('the status bar counts what is overdue', () => {
   assert.equal(statusBarText(todos, NOW).text, '1 overdue · 2 open')
   assert.ok(statusBarText(todos, NOW).tooltip.startsWith('1 overdue, 2 open'))
   assert.equal(statusBarText(todos.slice(1), NOW).text, '1 open')
+})
+
+test('snooze times: in an hour, tomorrow at 9:00, and the next Monday at 9:00', () => {
+  const at = (d: number, h: number, m = 0): number => new Date(2026, 11, d, h, m).getTime()
+  assert.deepEqual(snoozeTimes(at(16, 15)), { hour: at(16, 16), tomorrow: at(17, 9), monday: at(21, 9) }, 'a Wednesday afternoon')
+  assert.equal(new Date(at(21, 8)).getDay(), 1)
+  assert.equal(snoozeTimes(at(21, 8)).monday, at(28, 9), 'on a Monday the next one is a week ahead')
+  assert.equal(snoozeTimes(at(21, 8)).tomorrow, at(22, 9))
+  assert.equal(new Date(at(13, 22)).getDay(), 0)
+  assert.equal(snoozeTimes(at(13, 22)).monday, at(14, 9), 'on a Sunday it is the next day')
+  assert.equal(snoozeTimes(at(16, 15), 14).tomorrow, at(17, 14), 'another hour of the day')
+  assert.equal(snoozeTimes(new Date(2026, 11, 31, 23, 30).getTime()).tomorrow, new Date(2027, 0, 1, 9).getTime(), 'over the new year')
 })

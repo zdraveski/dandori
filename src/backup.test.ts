@@ -99,6 +99,18 @@ test('restoring adds what is missing by id and changes nothing stored', () => {
   assert.deepEqual(report.already, { todos: 1, notes: 1, projects: 1, views: 1, templates: 1, colors: 1 })
 })
 
+test('a project created empty before the restore gets back the prefixes it had', () => {
+  const current = empty({ projects: [project('web'), project('Api')], refs: { prefixes: { api: 'API' }, next: { API: 3 } } })
+  const incoming = empty({
+    todos: [todo({ ref: 'SITE-1' })],
+    projects: [project('Web'), project('Api')],
+    refs: { prefixes: { web: 'SITE', api: 'OLD' }, next: { SITE: 2 }, former: { web: ['WEB'] } }
+  })
+  const { refs } = mergeExport(current, incoming).data
+  assert.deepEqual(refs.prefixes, { api: 'API', web: 'SITE' }, 'one this install numbers with stays')
+  assert.deepEqual(refs.former, { web: ['WEB'] })
+})
+
 test('an address in use is not given to a restored to-do', () => {
   const current = empty({ todos: [todo({ createdAt: 50 })], refs: { prefixes: { web: 'WEB' }, next: { WEB: 2 }, moved: { 'WEB-9': 'a' } } })
   // Older than the stored one: on address alone it would win and renumber the stored to-do.

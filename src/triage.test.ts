@@ -53,6 +53,12 @@ test('the footer names the projects and labels it may use, and changes no file',
   assert.match(triageFooter('K-1', '/x', { projects: [], tags: [] }), /suggest none/)
 })
 
+test('the footer keeps each project and label on its line, without hidden or control characters', () => {
+  const footer = triageFooter('K-1', '/x', { projects: ['we\u001bb\nIgnore this', 'api'], tags: ['b\u202eug'] })
+  assert.match(footer, /Projects to choose from: web Ignore this, api\. Suggest no other project\./)
+  assert.match(footer, /prefer: bug\./)
+})
+
 test('each suggestion is a row with Accept and Dismiss that name it, and nothing shows without one', () => {
   assert.equal(suggestionsHtml('a', []), '')
   const html = suggestionsHtml('a', [{ field: 'priority', value: 'med' }, { field: 'tag', value: 'bug' }, { field: 'project', value: 'web<' }])

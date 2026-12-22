@@ -11,7 +11,7 @@ afterEach(async () => {
   await worker?.deactivate()
   worker = undefined
   workerModule.reportInbox.home = null
-  if (dir) await rm(dir, { recursive: true, force: true })
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   dir = undefined
 })
 
@@ -45,7 +45,8 @@ async function mount(state: string | null, over: Partial<Todo> = {}): Promise<Te
         'workspace.list': { workspaces: [{ id: 'wt1', kind: 'worktree', name: 'main', project: 'web', projectId: 'p1', path: '/w/wt1', branch: 'main', hostId: null }], truncated: false },
         'agents.list': { agents: state === null ? [] : [{ terminalId: 'term_1', state, title: 'Claude', agent: 'claude', stateStartedAt: 1 }] },
         'terminal.sendText': { accepted: true },
-        'terminal.focus': {}
+        'terminal.focus': {},
+        'terminal.close': { closed: true }
       }
     })
   })
@@ -62,6 +63,17 @@ test('a reply goes to the to-do’s own agent, and the to-do is in progress agai
   assert.equal(after.status, 'doing')
   assert.ok(!after.notes.startsWith('Needs you:'))
 })
+
+for (const [what, over, then] of [
+  ['puts the to-do back In review', {}, 'review'],
+  ['does not tick a Done to-do it reopened again', { status: 'done', doneAt: 2 }, 'doing']
+] as [string, Partial<Todo>, string][]) {
+  test(`Stop after a reply ${what}`, async () => {
+    const w = await mount('done', over)
+    await w.request('todos.reply', { id: 'a', text: 'blue' })
+    assert.equal(((await w.request('todos.stopSession', { id: 'a', key: 'term_1' })) as Todo).status, then)
+  })
+}
 
 test('a named terminal that is not this to-do’s gets nothing', async () => {
   const w = await mount('done')

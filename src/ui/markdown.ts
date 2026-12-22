@@ -15,8 +15,13 @@ export function lineBox(target: Element): HTMLElement | null {
 }
 
 // The label has no `[`, so each `[` scans at most to the next one: many `[` without `]` stay linear.
-// A URL may hold one level of brackets, as Wikipedia's do, and ends before a set-aside code span.
-const LINK = /\[([^\][]+)\]\(((?:https?:\/\/|mailto:)(?:[^\s()\u0000]|\([^\s()\u0000]*\))+)\)|(https?:\/\/[^\s<\u0000]+)/g
+// A URL may hold one level of brackets, as Wikipedia's do, and ends before a set-aside code span. The text is escaped by
+// then: a bare one also ends before `<`, `>` and `"`, and before a `'` that is not inside a word.
+const LINK =
+  /\[([^\][]+)\]\(((?:https?:\/\/|mailto:)(?:[^\s()\u0000]|\([^\s()\u0000]*\))+)\)|(https?:\/\/(?:(?!&(?:lt|gt|quot|#39(?!;[\p{L}\p{N}%/_-]));)[^\s<\u0000])+)/gu
+
+/** Where a bare URL ends: the emphasis marks and quotes after it are not its own, among the punctuation or past it (`**url**,`). */
+const urlEnd = (url: string): number => trimLinkEnd(url.replace(/[*_~']/g, '.')).length
 
 export function inline(text: string): string {
   // Code spans and links are set aside, so nothing in them is read as emphasis, and a link's label may hold code.
@@ -28,10 +33,13 @@ export function inline(text: string): string {
     .replace(/`([^`]+)`/g, (_match, code: string) => keep(`<code>${esc(code)}</code>`))
   return restore(
     esc(coded)
-      .replace(LINK, (_match, label: string | undefined, href: string | undefined, bare: string | undefined) => {
+      // A pasted image (see `todos.attach`): its name, as the panel cannot show a file of the repo.
+      .replace(/!\[[^\][]*\]\((\/?\.dandori\/images\/([\w.-]+))\)/g, (_match, path: string, file: string) => keep(`<span class="md-image" title="${path}">Image · ${file}</span>`))
+      .replace(LINK,(_match, label: string | undefined, href: string | undefined, bare: string | undefined) => {
         if (label && href) return keep(`<a href="${href}" data-action="link" data-href="${href}">${label}</a>`)
-        const url = trimLinkEnd(bare ?? '')
-        const tail = (bare ?? '').slice(url.length)
+        const raw = unesc(bare ?? '')
+        const url = esc(raw.slice(0, urlEnd(raw)))
+        const tail = esc(raw.slice(urlEnd(raw)))
         const name = esc(describeLink(unesc(url)).label)
         return keep(`<a href="${url}" data-action="link" data-href="${url}" title="${url}">${name}</a>`) + tail
       })
@@ -91,6 +99,9 @@ export function renderMarkdown(markdown: string, field: TextField | 'note'): str
   // Split on `\n` like the checklist helpers in the model (so a box keeps its index); a CRLF line's `\r` is not text, and `.` would not match it.
   const lines = markdown.split('\n').map((line) => line.replace(/\r$/, ''))
   let list: 'ul' | 'ol' | null = null
+  // In a numbered list: the last number at each depth, and the one the browser gave the item before.
+  let counts: number[] = []
+  let counted = 0
   let paragraph: string[] = []
   let paragraphEnd = 0
   let quote: string[] = []
@@ -131,6 +142,8 @@ export function renderMarkdown(markdown: string, field: TextField | 'note'): str
     closeList()
     out.push(`<${kind} class="md-list"${start !== 1 ? ` start="${start}"` : ''}>`)
     list = kind
+    counts = []
+    counted = start - 1
   }
   const row = (line: string, i: number, tag: 'th' | 'td', aligns: string[]): string =>
     `<tr data-line="${i}">${cells(line)
@@ -202,8 +215,17 @@ export function renderMarkdown(markdown: string, field: TextField | 'note'): str
     }
     const ordered = /^(\s*)(\d+)[.)]\s+(.*)$/.exec(line)
     if (ordered) {
-      openList('ol', Number(ordered[2]))
-      out.push(`<li class="d${depth(ordered[1])}" data-line="${i}">${inline(ordered[3])}</li>`)
+      const written = Number(ordered[2])
+      openList('ol', written)
+      // All depths share one <ol>, which the browser counts through: an item it would number wrong says its own number.
+      const at = depth(ordered[1])
+      const number = counts[at] === undefined ? written : counts[at] + 1
+      // Its own place, also when the indent skips a depth; the deeper ones start again.
+      counts = counts.slice(0, at)
+      counts[at] = number
+      const value = number === counted + 1 ? '' : ` value="${number}"`
+      counted = number
+      out.push(`<li class="d${at}"${value} data-line="${i}">${inline(ordered[3])}</li>`)
       return
     }
     closeList()

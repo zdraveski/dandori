@@ -1,4 +1,5 @@
 // Notes: temporary markdown notes and imported .md files, kept beside the to-dos.
+import { fencedLines } from './model'
 import { readChunked, type Storage } from './store'
 
 export const NOTES_KEY = 'notes'
@@ -113,34 +114,72 @@ export function acceptEdit(prev: string, next: string): { text: string; cut: boo
   return { text: before + kept + after, cut: true, caret: before.length + kept.length }
 }
 
-/** The first heading, else the first non-empty line, with its block marks and link syntax gone (emphasis marks still in). */
-function titleLine(body: string): string {
-  const lines = body.split('\n').map((l) => l.trim())
-  const fence = lines.findIndex((l) => l.startsWith('```'))
-  const usable = (l: string, i: number): boolean => !!l && (fence < 0 || i < fence) && !/^(-{3,}|\*{3,}|\|[-:| ]+\|?)$/.test(l)
-  const line = lines.find((l, i) => /^#{1,6}\s+\S/.test(l) && usable(l, i)) ?? lines.find(usable) ?? ''
+/**
+ * One line's text as the open note shows it: images and links by their label, and without the marks that form emphasis or
+ * code. Any other `*`, `~` or backtick is text, and code stays as written.
+ */
+export function plainInline(line: string): string {
+  // Code is set aside, so nothing in it is read as a mark.
+  const code: string[] = []
   return line
+    .replace(/\u0000/g, '') // a NUL in the text would read as a placeholder
+    .replace(/(?<!`)(`{1,3})([^`]+)\1(?!`)/g, (_match, _ticks, text: string) => `\u0000${code.push(text) - 1}\u0000`)
+    // Neither label runs past the next opener, so many openers without a close stay quick.
+    .replace(/!\[((?:[^\]!]|!(?!\[))*)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
+    .replace(/\[([^\][]+)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
+    .replace(/(?<![*\w])\*(?![\s*])([^*]*[^*\s])\*(?![*\w])/g, '$1')
+    .replace(/\*\*(?!\s)([^*]*[^*\s])\*\*/g, '$1')
+    .replace(/(?<![*\w])\*(?![\s*])([^*]*[^*\s])\*(?![*\w])/g, '$1')
+    .replace(/~~([^~]+)~~/g, '$1')
+    .replace(EMPHASIS_UNDERSCORES, '') // emphasis underscores only; `snake_case` keeps its own
+    .replace(/\u0000(\d+)\u0000/g, (_match, index: string) => code[Number(index)])
+}
+
+/** A line without its block marks: heading, quote, list and check box. */
+const withoutBlockMarks = (line: string): string =>
+  line
     .replace(/^#{1,6}\s+/, '')
     .replace(/^>\s*/, '')
     .replace(/^[-*+]\s+(\[[ xX]\]\s+)?/, '')
     .replace(/^\d+[.)]\s+/, '')
+
+/** The first heading, else the first line with text, outside fenced code and without its markdown marks. */
+export function titleOf(body: string): string {
+  const raw = body.split(/\r?\n/)
+  const fenced = fencedLines(raw)
+  const lines = raw.map((l) => l.trim()).filter((l, i) => l && !fenced[i] && !/^(-{3,}|\*{3,}|\|[-:| ]+\|?)$/.test(l))
+  for (const list of [lines.filter((l) => /^#{1,6}\s+\S/.test(l)), lines]) {
+    for (const line of list) {
+      // An image without a label leaves nothing.
+      const plain = plainInline(withoutBlockMarks(line)).trim()
+      if (plain) return cut(plain, TITLE_MAX)
+    }
+  }
+  return 'Untitled'
+}
+
+/** The line the older rules took a title from: nothing after the first code fence, and the `!` of an image left in. */
+function legacyTitleLine(body: string): string {
+  const lines = body.split('\n').map((l) => l.trim())
+  const fence = lines.findIndex((l) => l.startsWith('```'))
+  const usable = (l: string, i: number): boolean => !!l && (fence < 0 || i < fence) && !/^(-{3,}|\*{3,}|\|[-:| ]+\|?)$/.test(l)
+  const line = lines.find((l, i) => /^#{1,6}\s+\S/.test(l) && usable(l, i)) ?? lines.find(usable) ?? ''
+  return withoutBlockMarks(line)
     // No `[` in the label, so each `[` scans at most to the next one: many `[` without `]` stay quick.
     .replace(/\[([^\][]+)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
 }
 
-/** The first heading, else the first non-empty line, without its markdown marks. */
-export function titleOf(body: string): string {
-  const plain = titleLine(body)
-    .replace(/[*`~]+/g, '')
-    .replace(EMPHASIS_UNDERSCORES, '') // emphasis underscores only; `snake_case` keeps its own
-    .trim()
-  return cut(plain || 'Untitled', TITLE_MAX)
-}
-
-/** The title the rule before the H4-9 fix derived (every underscore stripped, a long one cut even between surrogate halves): notes stored by it still count as derived in `updateNote`. */
-function legacyTitleOf(body: string): string {
-  const plain = titleLine(body).replace(/[*_`~]+/g, '').trim() || 'Untitled'
-  return plain.length > TITLE_MAX ? `${plain.slice(0, TITLE_MAX - 1).trimEnd()}…` : plain
+/**
+ * The titles older rules derived, both without any `*`, `~` or backtick: the one before the H4-9 fix (every underscore
+ * stripped, a long one cut even between surrogate halves) and the one after it. Notes stored by them still count as derived in `updateNote`.
+ */
+function legacyTitlesOf(body: string): string[] {
+  const line = legacyTitleLine(body).replace(/[*`~]+/g, '')
+  const plain = line.replace(/_+/g, '').trim() || 'Untitled'
+  return [
+    plain.length > TITLE_MAX ? `${plain.slice(0, TITLE_MAX - 1).trimEnd()}…` : plain,
+    cut(line.replace(EMPHASIS_UNDERSCORES, '').trim() || 'Untitled', TITLE_MAX)
+  ]
 }
 
 const isNote = (n: unknown): n is Note => {
@@ -195,7 +234,7 @@ export function makeNote(
   }
 }
 
-const isDerived = (note: Note): boolean => note.title === titleOf(note.body) || note.title === legacyTitleOf(note.body)
+const isDerived = (note: Note): boolean => note.title === titleOf(note.body) || legacyTitlesOf(note.body).includes(note.title)
 
 /** The title set by hand, else '' (it is derived from the body): what the title field holds. */
 export const handTitle = (note: Note): string => (isDerived(note) ? '' : note.title)

@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process'
 import { platform } from 'node:os'
 import { cleanCheck, CHECK_MAX } from './check-command'
+import { UNSAFE_TEXT } from './untrusted'
 
 export { cleanCheck, CHECK_MAX }
 
@@ -31,14 +32,14 @@ export const parsePending = (value: unknown): Pending[] =>
       })
     : []
 
-/** The end of a command's output as one short line, without terminal colour codes. */
+/** The end of a command's output as one short line, without terminal colour codes or hidden characters, and never from inside an emoji. */
 export function tailOf(output: string): string {
   const lines = output
     .replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '')
     .split(/\r?\n|\r/)
-    .map((l) => l.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim())
+    .map((l) => l.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(UNSAFE_TEXT, '').trim())
     .filter(Boolean)
-  return lines.slice(-3).join(' | ').slice(-TAIL_MAX)
+  return lines.slice(-3).join(' | ').slice(-TAIL_MAX).replace(/^[\udc00-\udfff]/, '')
 }
 
 /** Ends the command and everything it started: a shell's children outlive it otherwise. */

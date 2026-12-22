@@ -1,5 +1,10 @@
 // Controller for the panel and the board tab: renders view.ts and sends changes to the worker.
+import type { Entry as ActivityEntry } from '../activity'
+import { EFFORT_KEY, minutesText } from '../effort'
 import {
+  hiddenBySnooze,
+  IMAGE_PART_CHARS,
+  IMAGE_PARTS,
   bulkChanges,
   type BulkChange,
   childrenOf,
@@ -39,16 +44,17 @@ import {
   type TagColor,
   type TextField,
   type Todo,
+  counts,
   needsYou,
   sessionKey,
   agentPrompt
 } from '../model'
 import { cleanCodeFolder, type CodeFolder } from '../codefolder'
-import { dueInput, isDate } from '../due'
+import { dueInput, isDate, localDay, snoozeTimes } from '../due'
 import { repeatInput } from '../repeat'
 import { NOTES_SETTING } from '../notes'
 import { AGENTS, builderOf, chosenReviewer, isSeen, reachedAgent, reviewerLine, seenAgents, shownAgents, startAgent, suggestReviewer, type AgentChoice, type Sighting } from '../agent-choice'
-import { askStands, retryPlan, retryStep, type RetryAction, type RetryPlan } from '../retry'
+import { askStands, continuationText, retryPlan, retryStep, type RetryAction, type RetryPlan } from '../retry'
 import { fillReply } from '../reply-chips'
 import { NOTIFICATIONS_SETTING } from '../notify'
 import { parseTriage, TRIAGE_KEY, withoutSuggestion, type Suggestion, type Suggestions } from '../triage'
@@ -56,7 +62,7 @@ import { REPORTS_SETTING } from '../reports'
 import { GATE_SETTING } from '../done-gate'
 import { AUTO_REVIEW_SETTING } from '../auto-review'
 import { agentContext, sendContext } from './agent-context'
-import { applyFormat, formatBar, formatKey, moveInBar, removeItemWithText } from './md-format'
+import { applyFormat, enterInList, formatBar, formatKey, moveInBar, removeItemWithText } from './md-format'
 import { parseRuns, runLimit, RUNS_KEY, type Runs } from '../run-state'
 import { fillTemplate, parseTemplates, TEMPLATES_KEY, TEMPLATES_MAX, type Template } from '../templates'
 import { goneParts, parseViews, TODAY_VIEW, VIEWS_KEY, VIEWS_MAX, withoutGone, type SavedView, type ViewFilters } from '../views'
@@ -89,9 +95,10 @@ import { coalesceReload, readChunked } from '../store'
 import { brandHtml } from './brand'
 import { copyText } from './clipboard'
 import { periodLabel, periodOf, reportHtml, reportMarkdown, type Span } from './report'
+import { calendarHtml, dayName, monthName, monthOf, shiftMonth } from './calendar'
 import { focusAfterMake, looseAgents, madeNote, NO_LISTED, parseLoose, type Listed } from './loose'
 import { agentBrief, guideHtml, guideJump } from './guide'
-import { continueList, lineBox, lineEndOffset } from './markdown'
+import { lineBox, lineEndOffset } from './markdown'
 import {
   agentItems,
   reviewerItems,
@@ -115,16 +122,17 @@ import {
   detailsLabelsHtml,
   detailsLinksHtml,
   detailsPriorityHtml,
-  canStop, detailsRepeatHtml, repeatNote, waitNote,
+  canStop, canWorktree, detailsRepeatHtml, repeatNote, waitNote,
   bareScope,
   detailsStatusHtml,
   dueTip,
   footHtml,
   drawerHtml,
   queueHtml,
-  staleTerminals,
   stillStale,
+  nextStale,
   withoutStale,
+  waitWhen,
   toolChangeShows,
   headerHtml,
   CONVERT_MENU,
@@ -167,6 +175,7 @@ import {
   menuId,
   menuListHtml,
   menuOptionId,
+  PRIORITY_NAME,
   priorityItems,
   priorityMenuHtml,
   dueMenuHtml,
@@ -209,6 +218,9 @@ import {
   keptText,
   refreshProblemText,
   subIssuesHtml,
+  activityHtml,
+  spentText,
+  blocksHtml,
   tabsHtml,
   workspaceItems,
   codeFolderPlaceholder,
@@ -223,6 +235,7 @@ import {
   type LiveAgents,
   type SendNote,
   type Ui,
+  type Group,
   type WorkspaceOption,
   type StartWorktree,
   type RetryPanel,
@@ -231,7 +244,7 @@ import {
 } from './view'
 import { back, canBack, canForward, current, currentId, forward, LIST, previous, prune, push, replace, startHistory, type Entry, type History, type Page } from './history'
 import { letterKey, slashSearch } from './keys'
-import { focusClass, focusSelector, holdFocus, inMenu, leaveField, refocusOr, showView, viewFocus, type FocusMark } from './focus'
+import { FOCUS_FALLBACKS, focusClass, focusSelector, holdFocus, inMenu, leaveField, refocusOr, showView, VIEW_FALLBACKS, viewFocus, type FocusMark } from './focus'
 import { holdRefused, openEdit, syncEditor, typedEdit, type EditState } from './editsync'
 import { blockerItems, editWait, localInput, waitByHtml, waitRefusal, type WaitChange } from './wait-edit'
 import { failureHtml } from './failure'
@@ -248,7 +261,7 @@ import { bulkItems, bulkPatchOf, bulkText, clearable, leftText, pickBarHtml, ran
 import { removedScope, renamedScope, viewSettings } from './view-settings'
 import { startSections } from './sections'
 import { CLOCK_MS, showsTime, startClock } from './clock'
-import { readEach, together } from './startup'
+import { patiently, readEach, together } from './startup'
 import { startLiveTools } from './livetools'
 import { controlsOf, needsRead, NO_READING, parseSince, WORKING_LONG_MS, workingFor, type WorkingReading } from './working'
 import { enteredRows, freedIds, keepEntering, waitingIds, type Entering } from './motion'
@@ -437,12 +450,12 @@ const isTyping = (el: EventTarget | null): boolean =>
  * Requests that change no to-do: they read, or say what is held. Any other one is sent after a held bulk edit or tick, or
  * that would land on top of what was done next.
  */
-const NO_SETTLE: ReadonlySet<string> = new Set(['agents.live', 'agents.running', 'agents.tools', 'folders.default', 'folders.offers', 'projects.folders', 'projects.list', 'runs.deleting', 'runs.kept', 'runs.ticking', 'runs.unticked', 'sessions.recent', 'todos.folder', 'todos.get', 'workspaces.list'])
+const NO_SETTLE: ReadonlySet<string> = new Set(['data.exports', 'todos.image', 'todos.openImage', 'agents.live','agents.running', 'agents.tools', 'folders.default', 'folders.offers', 'projects.folders', 'projects.list', 'runs.deleting', 'runs.kept', 'runs.ticking', 'runs.unticked', 'sessions.recent', 'todos.activity', 'todos.folder', 'todos.get', 'workspaces.list'])
 
 /** The requests that list to-do ids: thousands of them do not fit one message, so they go in parts, answered as one. */
 const PARTED: ReadonlySet<string> = new Set(['todos.bulk', 'runs.deleting', 'runs.kept', 'runs.ticking', 'runs.unticked'])
 
-/** Orca's bridge as the app uses it, running `first` before every request that is not one of `NO_SETTLE`. */
+/** Orca's bridge as the app uses it, running `first` before every request that is not one of `NO_SETTLE`, and asking a refused read again. */
 function sendingAfter(first: () => void): typeof globalThis.orca {
   const host = globalThis.orca
   const send = host.plugin.request.bind(host.plugin) as (...args: unknown[]) => Promise<unknown>
@@ -454,8 +467,9 @@ function sendingAfter(first: () => void): typeof globalThis.orca {
   return {
     ...host,
     plugin: { on: host.plugin.on.bind(host.plugin), request: request as typeof host.plugin.request },
-    storage: host.storage,
-    settings: host.settings,
+    storage: { ...host.storage, get: (key: string) => patiently(() => host.storage.get(key)) },
+    // With no key it reads every setting, so the arguments go through as they came.
+    settings: { ...host.settings, get: ((...args: [string]) => patiently(() => host.settings.get(...args))) as typeof host.settings.get },
     shell: host.shell
   }
 }
@@ -539,6 +553,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let landed: Todo | null = null
   /** The Standup report's day or week, and how many before the current one it shows (0 or less). */
   let report: { span: Span; offset: number } = { span: 'day', offset: 0 }
+  /** The Calendar page: the month on show (`YYYY-MM`) and the day picked in it. */
+  let calendar: { month: string; day: string | null } = { month: monthOf(Date.now()), day: null }
   /** The open menu and its keyboard-highlighted item. */
   let menu: { name: string; active: number } | null = null
   let searching = false
@@ -584,6 +600,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   const startingIds = new Set<string>()
 /** The to-dos whose reply, and the checklist lines whose sub-issue, are being sent. */
 const replying = new Set<string>()
+/** Replies written and not sent yet, by to-do id: another to-do opened in between does not lose them. */
+const replyDrafts = new Map<string, string>()
 const promotions = new Set<string>()
 /** Where the right-click was that opened the menu `name`. */
 let menuAt: { name: string; x: number; y: number } | null = null
@@ -591,7 +609,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
   let agentLoads = 0
   /** The Send menu's agents, loaded each time it opens; null while loading. */
   let running: RunningAgent[] | null = null
-  let sendingId: string | null = null
+  /** The to-dos being sent to a running agent. */
+  const sendingIds = new Set<string>()
   let splittingId: string | null = null
   let reviewingId: string | null = null
   /** The reviewer the user picked, by to-do id, in memory only (gone when the panel reloads); a to-do without one: the suggestion. */
@@ -735,6 +754,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
   const leaving = new Map<string, { status: Status; order: number; held?: boolean; gone?: boolean }>()
   /** Agents now: terminals agents.list no longer showed when the panel opened, at `staleSince` (the worker's open tools are `liveTools`). */
   let staleAgents: ReadonlySet<string> = new Set()
+  /** The terminals one answer missed, and which answer (see `nextStale`). */
+  let staleMissed: ReadonlyMap<string, number> = new Map()
   let staleSince = 0
   /** The stale terminals, less those a session has changed on since the reconcile (an agent relaunched there). */
   const stale = (): ReadonlySet<string> => (staleAgents = stillStale(staleAgents, todos, staleSince))
@@ -804,11 +825,14 @@ let menuAt: { name: string; x: number; y: number } | null = null
   }
   const page = (): Page | null => {
     const { kind } = current(history)
-    return kind === 'settings' || kind === 'projects' || kind === 'guide' || kind === 'connect' || kind === 'report' ? kind : null
+    return kind === 'settings' || kind === 'projects' || kind === 'guide' || kind === 'connect' || kind === 'report' || kind === 'calendar' ? kind : null
   }
 
   const layoutNow = (): Layout => (mode === 'panel' ? ui.layout : ui.tabLayout)
   const listFilter = (): Filter => (layoutNow() === 'board' ? 'all' : ui.filter)
+  /** The list's grouping, for the Sort menu; none on the board, whose columns are the statuses. */
+  const listGrouping = (): Group | undefined => (layoutNow() === 'board' || listFilter() === 'waiting' ? undefined : (ui.group ?? 'status'))
+  const byProject = (): boolean => listGrouping() === 'project'
   const projectInput = (): HTMLInputElement | null => detailsView.querySelector<HTMLInputElement>('#d-project')
 
   /** What to change so `todo` shows in the list or board; null when it shows. */
@@ -859,6 +883,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       picked: retryPicks.get(todo.id),
       fallback: ui.agent,
       done: isDone(todo),
+      gone: stale(),
       now: Date.now(),
       name: agentName,
       clock: clockOf
@@ -903,10 +928,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (name.startsWith('pick:')) return { items: bulkItems(name, todos, projects), current: '' }
     if (name === 'scope') return { items: scopeItems(todos, scopeNow(), projects), current: ui.follow ? FOLLOW_WORKSPACE : ui.scope }
     // The same items the menu draws, so the arrow keys walk them.
-    if (name === 'priority') return { items: priorityItems(scoped(), listFilter()), current: priority }
-    if (name === 'due-filter') return { items: dueItems(scoped(), listFilter()), current: due }
-    if (name === 'sort') return { items: sortItems(), current: ui.sort }
-    if (name === 'terms') return { items: termItems(scoped(), listFilter(), query), current: '' }
+    if (name === 'priority') return { items: priorityItems(inMenus(), listFilter()), current: priority }
+    if (name === 'due-filter') return { items: dueItems(inMenus(), listFilter()), current: due }
+    if (name === 'sort') return { items: sortItems(listGrouping()), current: ui.sort }
+    if (name === 'terms') return { items: termItems(inTab(), listFilter(), query), current: '' }
     if (name === 'views') return { items: viewItems(views, viewNow(), appliedView, layoutNow() === 'board'), current: viewInEffectNow() }
     if (name === HEAD_MENU) return { items: headItems(ui.appearance, refreshOf(projects, refreshing)), current: '' }
     if (name.startsWith('row:')) return { items: rowActionItems(findTodo(name.slice('row:'.length))), current: '' }
@@ -951,13 +976,15 @@ let menuAt: { name: string; x: number; y: number } | null = null
 
   /**
    * One per-minute redraw keeps the countdowns on timed waits true, Agents now's time on task current, and rolls Done today over at
-   * local midnight; it runs only while the page is visible and the list shows a countdown or a due date, or a pinned section shows a row.
+   * local midnight; it runs only while the page is visible and the list shows a countdown or a due date, a pinned section shows a row, or a page that names today is open.
    * The board and the open to-do count the same as the list.
    */
   const clock = startClock({
     page: document,
     wanted: () =>
       boardWorking() ||
+      page() === 'calendar' ||
+      page() === 'report' ||
       showsTime(list, board, detailsView) ||
       (!!listView && !listView.hidden && !!sectionsBox && !sectionsBox.hidden && sectionsBox.querySelector('.dn-row, .ag-row') !== null),
     // A redraw mid-drag would strip the drag's marks.
@@ -1052,8 +1079,14 @@ let menuAt: { name: string; x: number; y: number } | null = null
   let backRow: string | null = null
   /** `list` as the chosen tab holds it: under Needs you, an agent whose terminal is gone needs no one. */
   const inTab = (list: readonly Todo[] = scoped()): readonly Todo[] => (listFilter() === 'needs' ? withoutStale(list, stale()) : list)
+  /** What the Priority and Due menus count, as the list shows it: a snoozed to-do only under Waiting and in a search. */
+  const inMenus = (list: readonly Todo[] = scoped()): readonly Todo[] => {
+    const now = Date.now()
+    const searched = query.split(/\s+/).some((w) => !/^[#+@]?$/.test(w))
+    return listFilter() === 'waiting' || searched ? inTab(list) : inTab(list).filter((t) => !hiddenBySnooze(t, now))
+  }
   const groupsNow = (all: readonly Todo[] = scoped()) =>
-    layoutNow() === 'board' ? boardGroups(all, query, narrow(), leaving) : listGroups(inTab(all), listFilter(), query, narrow(), leaving, ui.subs === 'parent')
+    layoutNow() === 'board' ? boardGroups(all, query, narrow(), leaving) : listGroups(inTab(all), listFilter(), query, narrow(), leaving, ui.subs === 'parent', byProject())
   /** Whether the list or board holds `todo` behind a "Show more" (it may not be loaded yet). */
   const capped = (todo: Todo): boolean => capLimit(groupsNow(findTodo(todo.id) ? scoped() : [...scoped(), todo]), limits, todo.id) !== null
   /** Raises its group's limit so the list or board draws `id`; true when the next render has to. */
@@ -1120,7 +1153,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const refresh = refreshOf(projects, refreshing)
     const shownPage = page()
     const scopeHtml = scopePickerHtml(todos, scope, scopeActive !== null, scopeActive ?? -1, projects, ui.follow)
-    const lit = shownPage === 'guide' || shownPage === 'connect' || shownPage === 'report' ? shownPage : shownPage ? 'settings' : null
+    const lit = shownPage === 'guide' || shownPage === 'connect' || shownPage === 'report' || shownPage === 'calendar' ? shownPage : shownPage ? 'settings' : null
     paint(head, headerHtml(inScope, ui.appearance, searching, scopeHtml, layoutNow(), refresh, lit, mode === 'panel', menu))
     searchRow.hidden = !searching
     const todo = selected()
@@ -1134,7 +1167,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const filter = listFilter()
     const priorityActive = menu?.name === 'priority' ? menu.active : null
     const dueActive = menu?.name === 'due-filter' ? menu.active : null
-    const narrowing = bareScope(inScope, priority, due) ? '' : dueMenuHtml(inScope, filter, due, dueActive !== null, dueActive ?? -1) + priorityMenuHtml(inScope, filter, priority, priorityActive !== null, priorityActive ?? -1) + termMenuHtml(inScope, filter, query, menu?.name === 'terms', menu?.name === 'terms' ? menu.active : -1) + sortMenuHtml(ui.sort, menu?.name === 'sort', menu?.name === 'sort' ? menu.active : -1)
+    const narrowing = bareScope(inScope, priority, due) ? '' : dueMenuHtml(inMenus(inScope), filter, due, dueActive !== null, dueActive ?? -1) + priorityMenuHtml(inMenus(inScope), filter, priority, priorityActive !== null, priorityActive ?? -1) + termMenuHtml(inTab(inScope), filter, query, menu?.name === 'terms', menu?.name === 'terms' ? menu.active : -1) + sortMenuHtml(ui.sort, menu?.name === 'sort', menu?.name === 'sort' ? menu.active : -1, listGrouping())
     paint(priorityMenu, narrowing + viewsMenuHtml(views, viewNow(), appliedView, asBoard, menu?.name === 'views', menu?.name === 'views' ? menu.active : -1))
     const said = viewNoteHtml(viewNote)
     paint(viewNoteBox, said)
@@ -1171,7 +1204,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       listView.hidden = mode === 'panel' ? !detailsView.hidden : asBoard
       tabs.hidden = asBoard
       list.hidden = asBoard
-      if (mode === 'panel' && !detailsView.hidden) return
+      if (mode === 'panel' && !detailsView.hidden) return placeMenu()
       paint(tabs, tabsHtml(inScope, ui.filter, stale()))
       list.setAttribute('aria-labelledby', `tab-${ui.filter}`)
       // A focused project not yet connected offers a folder when it has no to-dos.
@@ -1185,11 +1218,11 @@ let menuAt: { name: string; x: number; y: number } | null = null
       // The offers bar arrives late: after the rows, and stuck to the list's foot, so it moves none of them.
       // The offers line arrives when it is new to a list already on show, not with the first drawing.
       const unoffered = list.childElementCount > 0 && !list.querySelector('.offers')
-      paintHeld(list, (l) => problemsBarHtml(scopedProblems(scope), problemsShown) + listHtml(inScope, ui.filter, query, narrow(), colors, showProject, l, marks, ui.subs === 'parent', todos, offer, undefined, asBoard ? null : menu, limits, picked, chips()) + offersBarHtml(offers, offersBusy))
+      paintHeld(list, (l) => problemsBarHtml(scopedProblems(scope), problemsShown) + listHtml(inScope, ui.filter, query, narrow(), colors, showProject, l, marks, ui.subs === 'parent', todos, offer, undefined, asBoard ? null : menu, limits, picked, chips(), byProject()) + offersBarHtml(offers, offersBusy))
       if (unoffered) arrive(list.querySelector('.offers'))
       if (focusedPick && picked && document.activeElement === document.body) focusPick(focusedPick)
       drawPicks()
-      const footer = asBoard ? '' : footHtml({ done: clearable(inScope, query, narrow()).length, clearing: confirmingClear, none: scope === 'none' ? inScope.length : 0, confirmingNone: confirmingDeleteAll })
+      const footer = asBoard ? '' : footHtml({ done: clearable(inScope, query, narrow()).length, clearing: confirmingClear, none: scope === 'none' ? inScope.length : 0, confirmingNone: confirmingDeleteAll, snoozed: filter === 'waiting' || filter === 'done' || query.trim() ? 0 : counts(inScope).snoozed })
       paint(foot, footer)
       foot.hidden = footer === ''
       drawSections(inScope)
@@ -1338,15 +1371,20 @@ let menuAt: { name: string; x: number; y: number } | null = null
           const stuck = stuckNow()
           working = { asked, since: parseSince(result) }
           listed = { asked, agents: parseLoose(result) }
+          // A session whose terminal no agent list shows has no row: at once in the first answer after opening, after two misses in a row in every later one.
+          // A failed list drops nothing.
+          const before = staleAgents
+          const next = nextStale({ stale: stillStale(staleAgents, todos, staleSince), missed: staleMissed }, todos, live, asked, !reconciled)
+          staleAgents = next.stale
+          staleMissed = next.missed
+          // From when it was asked: an agent started since is not in the answer.
+          staleSince = asked
+          const goneChanged = before.size !== next.stale.size || [...next.stale].some((terminal) => !before.has(terminal))
           if (!reconciled) {
-            // Reconcile once on opening: a session whose terminal no agent list shows has no row. A failed list drops nothing.
             reconciled = true
-            staleAgents = staleTerminals(todos, live)
-            // From when it was asked: an agent started since is not in the answer.
-            staleSince = asked
             render()
           } else if (dragId === null) {
-            if (stuck !== stuckNow()) render()
+            if (stuck !== stuckNow() || goneChanged) render()
             else drawSections()
           }
         })
@@ -1401,12 +1439,14 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const key = `page:${kind}:${from}`
     const fresh = detailsView.dataset.id !== key
     if (fresh) detailsView.dataset.id = key
-    if (kind === 'settings' || kind === 'guide' || kind === 'connect' || kind === 'report') {
+    if (kind === 'settings' || kind === 'guide' || kind === 'connect' || kind === 'report' || kind === 'calendar') {
       const typing = detailsView.querySelector('#c-new, #c-folder, #s-folder, #s-restore')
       if (!fresh && typing && document.activeElement === typing) return
       const html =
         kind === 'guide'
           ? guideHtml(nav, copied?.what === 'brief' ? copied.result : null, cliEnabled ? cliCommand : null, todos.length === 0, isMac)
+          : kind === 'calendar'
+            ? calendarHtml({ ...calendar, todos: scoped(scopeNow()), now: Date.now(), scope: scopeLabel(todos, scopeNow(), projects) }, nav)
           : kind === 'report'
             ? reportHtml({ ...reportView((reportDrawn = Date.now())), copied: copied?.what === 'report' ? copied.result : null }, nav)
             : kind === 'connect'
@@ -1414,13 +1454,11 @@ let menuAt: { name: string; x: number; y: number } | null = null
             : settingsHtml({ notes: notesEnabled, notify: notifyEnabled, reports: reportsEnabled, resume: resumeEnabled, tick: tickEnabled, gate: gateEnabled, review: reviewEnabled, data: dataView, cli: cliEnabled, cliCommand, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder, folderError: badFolders.get('default'), agents: ui.agents, agentsOpen }, nav)
       if (fresh) {
         detailsView.innerHTML = html
-        // A long page starts at its top, wherever the view before was scrolled.
-        if ((kind === 'guide' && !guideSection) || kind === 'report') for (const el of mode === 'board' ? [detailsView] : [document.scrollingElement, document.getElementById('top')]) el?.scrollTo(0, 0)
       } else if (drawn.get(detailsView) !== html) {
         // Pressed on: left as drawn, so the release redraws it.
         if (press.holds(detailsView)) return
         // A to-do done elsewhere can move the report's rows: focus stays with the to-do it was on.
-        const row = kind === 'report' && document.activeElement instanceof HTMLElement && document.activeElement.matches('.report .dn-row') ? document.activeElement.dataset.id : undefined
+        const row = (kind === 'report' || kind === 'calendar') && document.activeElement instanceof HTMLElement && document.activeElement.matches('.report .dn-row') ? document.activeElement.dataset.id : undefined
         morphTo(detailsView, html)
         if (row) (detailsView.querySelector<HTMLElement>(`.report [data-id="${CSS.escape(row)}"]`) ?? detailsView.querySelector<HTMLElement>('.page-title'))?.focus({ preventScroll: true })
       }
@@ -1536,11 +1574,13 @@ let menuAt: { name: string; x: number; y: number } | null = null
 
   /** What the Agent section and its Actions menu are drawn from. */
   function agentPanelOf(todo: Todo): AgentPanel {
+    const gone = stale()
     // A warning whose agent finished is not drawn: dropped, so it takes no Escape and does not come back.
-    if (confirmingStop?.id === todo.id && !todo.sessions.some((s) => sessionKey(s) === confirmingStop!.key && canStop(todo, s))) confirmingStop = null
+    if (confirmingStop?.id === todo.id && !todo.sessions.some((s) => sessionKey(s) === confirmingStop!.key && canStop(todo, s, gone))) confirmingStop = null
     const intro = !todos.some((t) => t.sessions.length > 0)
     const target = replyTarget(todo)
     return {
+      stale: gone,
       stopAsked: confirmingStop?.id === todo.id ? confirmingStop.key : null,
       replying: !!target && (target.state === 'waiting' || target.state === 'blocked' || needsYou(todo)),
       intro,
@@ -1553,7 +1593,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       recent,
       menu,
       running,
-      sending: sendingId === todo.id,
+      sending: sendingIds.has(todo.id),
       split: todo.parentId ? undefined : { reports: reportsEnabled, busy: splittingId === todo.id },
       review: {
         reports: reportsEnabled,
@@ -1581,12 +1621,14 @@ let menuAt: { name: string; x: number; y: number } | null = null
   }
 
   function renderDetails(todo: Todo): void {
-    const fromReport = previous(history)?.kind === 'report'
-    if (detailsView.dataset.id !== todo.id) {
+    const before = previous(history)?.kind
+    const fromReport = before === 'report' ? 'Standup report' : before === 'calendar' ? 'Calendar' : null
+    const rebuilt = detailsView.dataset.id !== todo.id
+    if (rebuilt) {
       detailsView.dataset.id = todo.id
       detailsView.innerHTML = detailsHtml(todo, mode, fromReport)
       editing = null
-    } else if (mode === 'panel' && (detailsView.querySelector('.d-nav [data-action="page-back"]') !== null) !== fromReport) {
+    } else if (mode === 'panel' && (detailsView.querySelector('.d-nav [data-action="page-back"]') !== null) !== (fromReport !== null)) {
       // The same to-do reached another way: only its way out changes, what is being typed stays.
       const back = detailsView.querySelector('.d-nav .back')
       if (back) back.outerHTML = detailsBackHtml(fromReport)
@@ -1648,6 +1690,12 @@ let menuAt: { name: string; x: number; y: number } | null = null
     // To its own agent, once that one has something to answer or to change.
     const target = replyTarget(todo)
     element('#d-reply', detailsView).hidden = !(target && (todo.status === 'review' || todo.status === 'done' || needsYou(todo)))
+    const draft = rebuilt ? replyDrafts.get(todo.id) : undefined
+    if (draft !== undefined) {
+      const box = element<HTMLTextAreaElement>('#d-reply-text', detailsView)
+      box.value = draft
+      autosize(box)
+    }
     // Named, so you see where the text goes: any program of yours can link a terminal to a to-do through the CLI.
     const send = element('#d-reply [data-action="reply-send"]', detailsView)
     send.dataset.terminal = target?.terminalId ?? ''
@@ -1669,8 +1717,24 @@ let menuAt: { name: string; x: number; y: number } | null = null
     codeField.placeholder = codeFolderPlaceholder(folderInfo?.folder ?? null)
     const stamp = folderStamp(todo)
     if (workspaceList && stamp !== folderFor) loadFolder(todo, stamp)
+    // The log, estimate and agent time are read each time a to-do opens, and again when it or they change.
+    // A wait that ends and a project renamed are logged but leave `updatedAt` alone.
+    const activityStamp = `${todo.id}:${todo.updatedAt}:${JSON.stringify([todo.wait ?? null, todo.project])}`
+    if (activityStamp !== activityFor) loadActivity(todo.id, activityStamp)
+    const effort = activityLog?.id === todo.id ? activityLog : null
+    paint(element('#d-activity-list', detailsView), activityHtml(effort ? effort.entries : null, Date.now(), effort?.failed))
+    const estimateField = element<HTMLInputElement>('#d-estimate', detailsView)
+    const badEstimate = estimateErrors.get(todo.id)
+    if (document.activeElement !== estimateField) estimateField.value = badEstimate?.typed ?? (effort?.estimate ? minutesText(effort.estimate) : '')
+    const estimateError = element('#d-estimate-error', detailsView)
+    estimateError.textContent = badEstimate?.why ?? ''
+    estimateError.hidden = !badEstimate
+    element('#d-spent', detailsView).textContent = effort?.failed ? 'The estimate and agent time could not be read.' : spentText(effort?.spent ?? 0, effort?.estimate ?? null)
     const parent = parentOf(todos, todo)
     const children = childrenOf(todos, todo.id)
+    const blocks = blocksHtml(todo, todos)
+    element('#d-blocks-row', detailsView).hidden = blocks === ''
+    paint(element('#d-blocks', detailsView), blocks)
     element('#d-subs-wrap', detailsView).hidden = parent !== null
     paint(element('#d-subs', detailsView), parent ? '' : subIssuesHtml(todo, children))
     element('#d-parent-row', detailsView).hidden = !parent && children.length > 0
@@ -1894,8 +1958,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
     area.setSelectionRange(at, at)
   }
 
-  /** Fits a textarea to its text. */
+  /** Fits a textarea to its text. Measuring folds it for a moment, which would scroll a long one back: what scrolls around it stays put. */
   function autosize(area: HTMLTextAreaElement): void {
+    const scrolled: [Element, number][] = []
+    for (let el = area.parentElement; el; el = el.parentElement) if (el.scrollTop) scrolled.push([el, el.scrollTop])
     const current = area.style.height
     area.style.height = 'auto'
     const target = `${area.scrollHeight}px`
@@ -1904,6 +1970,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       void area.offsetHeight // commit the old height for the transition
     }
     area.style.height = target
+    for (const [el, top] of scrolled) el.scrollTop = top
   }
 
   /** The open to-do's folder is still being looked up, so where its agent starts is not known. */
@@ -1926,6 +1993,34 @@ let menuAt: { name: string; x: number; y: number } | null = null
   }
 
   /** Where Start's agent will work and the workspace that holds it; the answer for an older stamp is dropped. */
+  /** The log of the open to-do, as last read; `activityFor` names the read it came from (the to-do's id, change time, wait and project). */
+  let activityLog: { id: string; entries: ActivityEntry[]; estimate?: number; spent?: number; failed?: boolean } | null = null
+  /** An estimate the worker refused, by to-do id: what was typed and why, kept until it is fixed or cleared. */
+  const estimateErrors = new Map<string, { typed: string; why: string }>()
+  let activityFor = ''
+  function loadActivity(id: string, stamp: string): void {
+    activityFor = stamp
+    patiently(() => orca.plugin.request('todos.activity', { id })).then(
+      (result) => {
+        if (activityFor !== stamp) return
+        const got = result as { entries?: unknown; estimate?: unknown; spent?: unknown }
+        activityLog = {
+          id,
+          entries: Array.isArray(got?.entries) ? (got.entries as ActivityEntry[]) : [],
+          ...(typeof got?.estimate === 'number' ? { estimate: got.estimate } : {}),
+          ...(typeof got?.spent === 'number' ? { spent: got.spent } : {})
+        }
+        render()
+      },
+      () => {
+        if (activityFor !== stamp) return
+        // What was read of this to-do before stays; without any, the log and the estimate say they are unknown, not empty.
+        if (activityLog?.id !== id) activityLog = { id, entries: [], failed: true }
+        render()
+      }
+    )
+  }
+
   function loadFolder(todo: Todo, stamp: string): void {
     const load = agentLoads
     const clicks = worktreeClicks
@@ -2021,9 +2116,11 @@ let menuAt: { name: string; x: number; y: number } | null = null
 
   /** Pastes the hand-off into a running agent; the worker links the session. */
   function send(todo: Todo, terminalId: string): void {
+    // A second press before the answer would paste it twice.
+    if (sendingIds.has(todo.id)) return render()
     const load = agentLoads
     const name = agentName(running?.find((a) => a.terminalId === terminalId)?.agent ?? null)
-    sendingId = todo.id
+    sendingIds.add(todo.id)
     render()
     own(orca.plugin
       .request('todos.send', { id: todo.id, terminalId }))
@@ -2032,7 +2129,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
         (error: unknown) => load === agentLoads && say(error instanceof Error ? error.message : `Could not send to ${name}.`, true)
       )
       .finally(() => {
-        sendingId = null
+        sendingIds.delete(todo.id)
         render()
       })
   }
@@ -2421,13 +2518,13 @@ let menuAt: { name: string; x: number; y: number } | null = null
     connectPage = { ...connectPage, busy: 'connect' }
     const { token } = connectPage
     render()
-    connectProject(p, name, repo)
+    connectProject(token, p, name, repo)
       .then((target) => orca.plugin.request('projects.connect', { name: target.name, repo, folder }).then((result) => connected(token, target, result)))
       .catch((error: unknown) => connectFailed(token, error instanceof Error ? error.message : 'Could not connect the folder.'))
   }
 
-  /** The picked project, else the new one named after the repo, created with it first. */
-  async function connectProject(p: Project | null, name: string | null, repo: string): Promise<Project> {
+  /** The picked project, else the new one named after the repo, created with it first; `token`: the page that asked. */
+  async function connectProject(token: number, p: Project | null, name: string | null, repo: string): Promise<Project> {
     if (p) return p
     const checked = checkProjectName(projects, name ?? '')
     if (typeof checked === 'string') throw new Error(`${checked[0].toUpperCase()}${checked.slice(1)}.`)
@@ -2435,7 +2532,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     await orca.plugin.request('projects.add', { name: checked.name, repo, color })
     const made: Project = { name: checked.name, color, repo, folder: null, createdAt: Date.now() }
     projects = [...projects, made]
-    if (connectPage) connectPage = { ...connectPage, project: made.name }
+    if (connectPage?.token === token) connectPage = { ...connectPage, project: made.name }
     return made
   }
 
@@ -2453,7 +2550,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     connectPage = { ...connectPage, busy: 'setup' }
     const { token } = connectPage
     render()
-    connectProject(p, name, repo)
+    connectProject(token, p, name, repo)
       .then((target) =>
         orca.plugin.request('projects.setup', { name: target.name, repo, folder, terminalId }).then((result) => {
           connected(token, target, result)
@@ -2504,6 +2601,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
 
   /** Pastes the conversion brief into a running agent. */
   function sendConvert(terminalId: string): void {
+    if (convertSending) return render()
     const p = projects.find((r) => r.name.toLowerCase() === problemsOpen)
     if (!p) return render()
     const name = agentName(running?.find((a) => a.terminalId === terminalId)?.agent ?? null)
@@ -2980,8 +3078,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const { appearance, subs, agents, agent, agentPicked } = stored
     const { follow } = stored
     const moved = follow !== ui.follow
-    if (appearance === ui.appearance && subs === ui.subs && !moved && String(agents) === String(ui.agents) && agent === ui.agent && agentPicked === ui.agentPicked) return
-    ui = { ...ui, appearance, subs, agents, agent, agentPicked, ...(moved ? { follow, scope: stored.scope } : {}) }
+    if (appearance === ui.appearance && subs === ui.subs && (stored.group ?? 'status') === (ui.group ?? 'status') && !moved && String(agents) === String(ui.agents) && agent === ui.agent && agentPicked === ui.agentPicked) return
+    ui = { ...ui, appearance, subs, group: stored.group, agents, agent, agentPicked, ...(moved ? { follow, scope: stored.scope } : {}) }
     if (moved) {
       followSay = null
       loadFollow()
@@ -3131,7 +3229,9 @@ let menuAt: { name: string; x: number; y: number } | null = null
     await loadTodos()
     if (tick) {
       if (uncap(id)) render()
-      if (refocus) itemOf(id)?.querySelector<HTMLElement>('.status-icon')?.focus()
+      // With a to-do open the row is under it: its own status, or that of the sub-issue, takes the focus.
+      const inDetails = detailsView.hidden ? null : detailsView.querySelector<HTMLElement>(selectedId === id ? '#d-status [aria-checked="true"]' : `.sub-row .status-icon[data-id="${CSS.escape(id)}"]`)
+      if (refocus) focusOr(inDetails ?? itemOf(id)?.querySelector<HTMLElement>('.status-icon'))
       announce(undone)
       return
     }
@@ -3140,8 +3240,19 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (uncap(id)) render()
     // A closed details view keeps its old markup: its button cannot take the focus.
     const again = detailsView.hidden ? null : detailsView.querySelector<HTMLElement>('[data-action="delete"]')
-    if (byKey) (again ?? itemOf(id)?.querySelector<HTMLElement>('.title'))?.focus()
+    if (byKey) focusOr(again ?? itemOf(id)?.querySelector<HTMLElement>('.title') ?? itemOf(id))
     announce(undone)
+  }
+
+  /**
+   * Focuses `el`; when that leaves focus on nothing shown (the to-do has no row in this tab or filter, or its row is under the details),
+   * the open view, else the first to-do, the search box or the add box.
+   */
+  function focusOr(el: HTMLElement | null | undefined): void {
+    el?.focus()
+    const now = document.activeElement
+    if (now instanceof HTMLElement && now !== document.body && now.getClientRects().length > 0) return
+    ;[...VIEW_FALLBACKS, ...FOCUS_FALLBACKS].flatMap(shownAll)[0]?.focus({ preventScroll: true })
   }
 
   /** Does one thing to every selected to-do still shown, as one held action that one Undo drops, then leaves selection. */
@@ -3476,6 +3587,11 @@ let menuAt: { name: string; x: number; y: number } | null = null
     opened: (section) => (section ? detailsView.querySelector<HTMLElement>(`#g-${CSS.escape(section)}-h`) : null) ?? detailsView.querySelector<HTMLElement>('.page-title') ?? detailsView
   })
 
+  /** What scrolls a page or the details: the board's drawer itself, else the panel. */
+  const scrollers = (): (Element | null)[] => (mode === 'board' ? [detailsView] : [document.scrollingElement, document.getElementById('top')])
+  /** Where the list was scrolled when another view took its place. */
+  let listScroll: number[] = []
+
   /** Shows the current view of `next`; `direction` animates the change. */
   function navigate(next: History, direction?: Direction): void {
     const from = viewKey(current(history))
@@ -3495,6 +3611,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (from === viewKey(LIST) && to !== from) {
       const opened = currentId(next)
       backRow = opened && itemOf(opened) ? opened : null
+      listScroll = scrollers().map((el) => el?.scrollTop ?? 0)
     }
     history = next
     const id = currentId(next)
@@ -3516,6 +3633,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       if (to !== 'connect') connectPage = null
       else if (!connectPage) connectPage = freshConnect(null)
       shownFile = null
+      activityFor = ''
       confirmingStop = null
       badFolders.clear()
       problemsOpen = null
@@ -3530,7 +3648,11 @@ let menuAt: { name: string; x: number; y: number } | null = null
     // The closing drawer and scrim are hidden by `render`; copies of them slide away.
     const closing = from !== 'list' && to === 'list'
     const ghosts = mode === 'board' && direction && closing ? [detailsView, scrim].flatMap((el) => (el ? [ghost(el)] : [])) : []
+    // The Guide opened on a section goes to that section.
+    const toSection = guideSection !== null
     render()
+    // Every view starts at its top, wherever the one before was scrolled; the list where it was left.
+    if (to !== from && !toSection) scrollers().forEach((el, i) => el?.scrollTo(0, to === viewKey(LIST) ? (listScroll[i] ?? 0) : 0))
     if (direction && to !== from) travel(direction, from === 'list', ghosts)
   }
 
@@ -3610,7 +3732,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
 
   /** Esc on a to-do: back to the Standup report it was opened from, else to the list. */
   function leaveDetails(): void {
-    if (previous(history)?.kind === 'report') go('back')
+    if (previous(history)?.kind === 'report' || previous(history)?.kind === 'calendar') go('back')
     else closeDetails()
   }
 
@@ -3619,6 +3741,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (kind === 'connect') connectPage = freshConnect(arg ?? null)
     if (kind === 'guide') guideSection = arg ?? null
     if (kind === 'report') report = { ...report, offset: 0 }
+    if (kind === 'calendar') calendar = { month: monthOf(Date.now()), day: localDay(Date.now()) }
     navigate(push(history, { kind }), 'forward')
   }
 
@@ -3668,6 +3791,16 @@ let menuAt: { name: string; x: number; y: number } | null = null
     paletteTag = null
     render()
     if (tag) detailsView.querySelector<HTMLElement>(`#d-labels [data-action="tag-palette"][data-tag="${CSS.escape(tag)}"]`)?.focus()
+  }
+
+  /** Esc or Cancel on a project's delete question, or Esc in its colours: focus goes back to that project's menu. */
+  function closeProjectAsk(): void {
+    const key = confirmingProject ?? projectPalette
+    projectPalette = null
+    confirmingProject = null
+    render()
+    const p = projects.find((r) => r.name.toLowerCase() === key)
+    if (p) focusTrigger(projectMenu(p.name))
   }
 
   /** Esc or Cancel on the Clear done question: focus goes back to Clear done. */
@@ -3861,15 +3994,23 @@ let menuAt: { name: string; x: number; y: number } | null = null
   function placeMenu(): void {
     if (menuAt && menu?.name !== menuAt.name) menuAt = null
     if (!menu) return
+    // A menu lined up with its button's right edge starts off the frame when the button is at the left: it opens to the right.
+    const opened = document.querySelector<HTMLElement>('.menu-list:not(.is-closing)')
+    if (!menuAt && opened?.offsetParent && opened.offsetParent.getBoundingClientRect().left + opened.offsetLeft < 0) {
+      Object.assign(opened.style, { left: '0', right: 'auto', transformOrigin: 'top left' })
+    }
     // The list view stays drawn, hidden, under the board, with a copy of the same row: the menu is in the drawn one.
     const host = [...document.querySelectorAll<HTMLElement>(`.row-actions[data-menu="${CSS.escape(menu.name)}"]`)].find((h) => h.querySelector(':scope > .menu-list:not(.is-closing)'))
     const list = host?.querySelector<HTMLElement>(':scope > .menu-list:not(.is-closing)')
     if (!host || !list) return
     if (!menuAt) {
       if (host.closest('.board')) list.style.transformOrigin = list.offsetTop < host.getBoundingClientRect().top ? 'bottom right' : ''
+      // A list row's menu takes what the list has room for, so no action hides below a scroll of its own.
+      const scroller = host.closest('.row') && host.closest('#list')
+      if (scroller) list.style.maxHeight = `${Math.max(300, scroller.clientHeight - 8)}px`
       return
     }
-    Object.assign(list.style, { position: 'fixed', positionTryFallbacks: 'none', margin: '0', right: 'auto', bottom: 'auto', maxHeight: `min(300px, ${innerHeight - 8}px)` })
+    Object.assign(list.style, { position: 'fixed', positionTryFallbacks: 'none', margin: '0', right: 'auto', bottom: 'auto', maxHeight: `${innerHeight - 8}px` })
     const { x, y } = menuAt
     const { offsetWidth: width, offsetHeight: height } = list
     const leftward = x + width > innerWidth - 4
@@ -3897,7 +4038,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (name.startsWith('proj:')) return pickProject(name, value)
     if (name === CONVERT_MENU) return sendConvert(value)
     if (name === 'agent-actions') return pickAgentAction(value)
-    if (name === HEAD_MENU && (value === 'guide' || value === 'connect' || value === 'report' || value === 'settings')) return openPage(value)
+    if (name === HEAD_MENU && (value === 'guide' || value === 'connect' || value === 'report' || value === 'calendar' || value === 'settings')) return openPage(value)
     if (name === HEAD_MENU && value === 'refresh') {
       refresh()
       render()
@@ -3954,6 +4095,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
       loadOffers()
     } else if (name === 'priority') {
       priority = parsePriority(value)
+    } else if (name === 'sort' && value?.startsWith('group:')) {
+      saveUi({ group: value === 'group:project' ? 'project' : 'status' })
     } else if (name === 'sort') {
       saveUi({ sort: parseUi({ sort: value }).sort })
     } else if (name === 'due-filter') {
@@ -4113,20 +4256,46 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const todo = findTodo(id)
     if (!todo) return render()
     const [kind, arg = ''] = value.split(':')
-    if (kind === 'status' && isStatus(arg) && arg !== todo.status) update(id, { status: arg })
-    else if (kind === 'prio') {
-      const level = arg === 'high' || arg === 'med' || arg === 'low' ? arg : null
-      if (todo.priority !== level) update(id, { priority: level })
-    } else if (kind === 'due') {
+    if (kind === 'status' && isStatus(arg) && arg !== todo.status) {
+      update(id, { status: arg })
+      // Done says so itself, with its Undo.
+      if (arg !== 'done') announce(`Moved ${todo.title} to ${STATUS_NAME[arg]}.`)
+    } else if (kind === 'prio') setRowPriority(id, arg)
+    else if (kind === 'due') {
       const day = arg === 'none' ? null : dueInput(arg, Date.now())
-      if ((day ?? undefined) !== todo.due) update(id, { due: day })
-    } else if (kind === 'start') void startFromRow(id)
+      if ((day ?? undefined) !== todo.due) {
+        update(id, { due: day })
+        announce(day === null ? 'Due date removed.' : `Due ${arg === 'today' || arg === 'tomorrow' ? arg : dayName(day)}.`)
+      }
+    } else if (kind === 'snooze') snoozeRow(todo, arg)
+    else if (kind === 'start') void startFromRow(id)
     else if (kind === 'duplicate') duplicate(id, false)
     else if (kind === 'markdown') void copyText(todoMarkdown(todo, todos)).then((ok) => announce(ok ? 'Copied as Markdown.' : 'Could not copy the to-do.'))
     else if (kind === 'delete') return deleteTodo(todo, byKey)
     render()
     focusTrigger(rowActionsMenu(id))
     if (!document.activeElement || document.activeElement === document.body) (document.querySelector<HTMLElement>(board.hidden ? '#list .title' : '#board .card') ?? addInput).focus()
+  }
+
+  /**
+   * Snooze (or unsnooze) from a row's menu: the wait the details' "Waiting on" would send for that time, nothing else changed. A wait for a person
+   * or another to-do is left as it is.
+   */
+  function snoozeRow(todo: Todo, mode: string): void {
+    if (todo.wait?.for !== undefined || todo.wait?.by !== undefined) return
+    const now = Date.now()
+    const times = snoozeTimes(now)
+    const at = mode === 'hour' ? times.hour : mode === 'tomorrow' ? times.tomorrow : mode === 'monday' ? times.monday : null
+    if (mode !== 'none' && at === null) return
+    const wait = at === null ? null : { until: new Date(at).toISOString() }
+    const next = updateTodo(todos, todo.id, { wait }, now, { answer: true })
+    if (next) todos = next.todos
+    retriable(() => own(orca.plugin.request('todos.update', { id: todo.id, wait, waitBase: todo.wait ?? {} })))
+    announce(
+      wait === null
+        ? 'Unsnoozed.'
+        : `Snoozed until ${waitWhen(wait.until, now)}.${needsYou(todo) ? ' Its agent needs you, so it stays in the list.' : ''}`
+    )
   }
 
   /**
@@ -4147,7 +4316,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       const fresh = startsWorktree(folder?.worktree)
       const workspaceId = [folder?.workspaceId ?? null, list.focused].find((w): w is string => w !== null && ids.includes(w)) ?? ids[0] ?? null
       if (!fresh && !workspaceId) {
-        showError('No workspace is open in Orca. Open one to start an agent, or open the to-do and tick New worktree.')
+        showError(`No workspace is open in Orca. Open one to start an agent${canWorktree(folder?.worktree) ? ', or open the to-do and tick New worktree' : ''}.`)
         return
       }
       const name = todo.ref || todo.title
@@ -4169,9 +4338,16 @@ let menuAt: { name: string; x: number; y: number } | null = null
     }
   }
 
-  function pickRowPriority(id: string, value: string): void {
+  /** A priority picked in a row's menu, said aloud when it changed: the button focus goes back to names the to-do, not its priority. */
+  function setRowPriority(id: string, value: string): void {
     const level = value === 'high' || value === 'med' || value === 'low' ? value : null
-    if (findTodo(id)?.priority !== level) update(id, { priority: level })
+    if (findTodo(id)?.priority === level) return
+    update(id, { priority: level })
+    announce(level ? `Priority ${PRIORITY_NAME[level]}.` : 'Priority removed.')
+  }
+
+  function pickRowPriority(id: string, value: string): void {
+    setRowPriority(id, value)
     render()
     focusTrigger(rowPriorityMenu(id))
     if (!document.activeElement || document.activeElement === document.body) (document.querySelector<HTMLElement>('#list .title') ?? addInput).focus()
@@ -4221,8 +4397,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (!menu || fieldMenu(menu.name)) return
     // Another menu's trigger is outside this one: left open, Enter there would pick this one's item.
     if (event.target instanceof Element && inMenu(event.target, menu.name)) return
-    // A right-click's own focus can land on the row after its menu opened: the row keeps its menu.
-    if (menu.name.startsWith('row:') && event.target instanceof Element && event.target.closest<HTMLElement>('#list .row[data-drag-id], #board .card[data-drag-id]')?.dataset.dragId === menu.name.slice('row:'.length)) return
+    // A right-click's own focus can land on the row after its menu opened: the row keeps its menu. Focus moved by Tab (it shows its ring) closes it.
+    if (menu.name.startsWith('row:') && event.target instanceof Element && !event.target.matches(':focus-visible') && event.target.closest<HTMLElement>('#list .row[data-drag-id], #board .card[data-drag-id]')?.dataset.dragId === menu.name.slice('row:'.length)) return
     menu = null
     render()
   })
@@ -4525,6 +4701,13 @@ let menuAt: { name: string; x: number; y: number } | null = null
       case 'drawer':
         saveUi({ drawer: ui.drawer !== true })
         break
+      case 'show-snoozed':
+        // It counts every snoozed to-do, so it shows every one.
+        priority = 'any'
+        due = 'any'
+        saveUi({ filter: 'waiting' })
+        document.querySelector<HTMLElement>('#tab-waiting')?.focus()
+        break
       case 'clear':
         confirmingDeleteAll = false
         confirmingClear = true
@@ -4547,10 +4730,13 @@ let menuAt: { name: string; x: number; y: number } | null = null
         confirmingClear = false
         confirmingDeleteAll = true
         render()
+        // As Clear done: the question takes focus on Cancel, and Cancel gives it back.
+        document.querySelector<HTMLElement>('[data-action="delete-none-cancel"]')?.focus()
         break
       case 'delete-none-cancel':
         confirmingDeleteAll = false
         render()
+        document.querySelector<HTMLElement>('[data-action="delete-none"]')?.focus()
         break
       case 'delete-none-confirm': {
         const ids = todos.filter((t) => !t.project).map((t) => t.id)
@@ -4828,11 +5014,18 @@ let menuAt: { name: string; x: number; y: number } | null = null
         break
       }
       case 'template-save': {
-        const name = detailsView.querySelector<HTMLInputElement>('#d-template-name')?.value.trim()
+        const nameField = detailsView.querySelector<HTMLInputElement>('#d-template-name')
+        const name = nameField?.value.trim()
         const text = detailsView.querySelector<HTMLTextAreaElement>('#d-prompt-text')?.value.trim()
-        if (!name || !text) break
+        if (!name) {
+          nameField?.focus()
+          showError('Name the template first.')
+          break
+        }
         const others = templates.filter((t) => t.name !== name)
-        if (others.length < TEMPLATES_MAX) saveTemplates([...others, { name, text }])
+        if (!text) showError('Write the prompt first.')
+        else if (others.length >= TEMPLATES_MAX) showError(`You have ${TEMPLATES_MAX} templates, the most there can be. Delete one first.`)
+        else saveTemplates([...others, { name, text }])
         break
       }
       case 'template-delete': {
@@ -4845,6 +5038,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
         const box = detailsView.querySelector<HTMLTextAreaElement>('#d-reply-text')
         if (!box || !value) break
         box.value = fillReply(box.value, value, box.maxLength > 0 ? box.maxLength : undefined)
+        if (selectedId) replyDrafts.set(selectedId, box.value)
         box.focus()
         box.setSelectionRange(box.value.length, box.value.length)
         break
@@ -4861,7 +5055,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
           orca.plugin
             .request('todos.reply', { id, text, terminalId: detailsView.querySelector<HTMLElement>('#d-reply [data-action="reply-send"]')?.dataset.terminal ?? '' })
             .then(() => {
-              if (box.value.trim() === text) box.value = ''
+              if (replyDrafts.get(id)?.trim() === text) replyDrafts.delete(id)
+              // The box may be a new one by now, or another to-do's.
+              const shown = detailsView.dataset.id === id ? detailsView.querySelector<HTMLTextAreaElement>('#d-reply-text') : null
+              if (shown?.value.trim() === text) shown.value = ''
             })
             .finally(() => {
               replying.delete(id)
@@ -4890,7 +5087,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
         break
       case 'layout': {
         const next: Layout = value === 'board' ? 'board' : 'list'
+        const focused = document.activeElement === target
         saveUi(mode === 'panel' ? { layout: next } : { tabLayout: next })
+        // The button now names the other layout, so the redraw does not know it as the same one.
+        if (focused) head.querySelector<HTMLElement>('[data-action="layout"]')?.focus()
         break
       }
       case 'expand':
@@ -4939,6 +5139,9 @@ let menuAt: { name: string; x: number; y: number } | null = null
         break
       case 'file-open':
         if (todo) openIt('the to-do’s file', orca.plugin.request('todos.openFile', { id: todo.id }))
+        break
+      case 'open-image':
+        if (todo) openIt('the image', orca.plugin.request('todos.openImage', { id: todo.id, name: target.dataset.value ?? '' }))
         break
       case 'problems-show':
         problemsShown = !problemsShown
@@ -5038,9 +5241,35 @@ let menuAt: { name: string; x: number; y: number } | null = null
         if (target.dataset.tag) deleteProject(target.dataset.tag)
         break
       case 'project-delete-cancel':
-        confirmingProject = null
-        render()
+        closeProjectAsk()
         break
+      case 'calendar-step': {
+        const month = shiftMonth(calendar.month, Number(value) < 0 ? -1 : 1)
+        calendar = { month, day: null }
+        render()
+        announce(`${monthName(month)}.`)
+        break
+      }
+      case 'calendar-day': {
+        const day = typeof value === 'string' && isDate(value) ? value : null
+        const before = calendar.month
+        // A day of the month next to this one moves the page to that month.
+        calendar = { month: day ? day.slice(0, 7) : calendar.month, day: day === calendar.day ? null : day }
+        render()
+        if (calendar.month !== before) {
+          // The button pressed keeps its place in the grid and now stands for another date: focus goes with the day picked.
+          detailsView.querySelector<HTMLElement>(`[data-action="calendar-day"][data-value="${day}"]`)?.focus({ preventScroll: true })
+          announce(`${monthName(calendar.month)}.`)
+        }
+        break
+      }
+      case 'calendar-today': {
+        const today = localDay(Date.now())
+        calendar = { month: monthOf(Date.now()), day: today }
+        render()
+        announce(`${monthName(calendar.month)}, ${dayName(today)}.`)
+        break
+      }
       case 'report-span':
         if (value !== report.span) showPeriod(value === 'week' ? 'week' : 'day', 0)
         break
@@ -5076,7 +5305,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       case 'copy-handoff':
         if (current) {
           void fileFor(current)
-            .then((file) => copyText(handoffText(current, file?.path ?? null, todos)))
+            .then((file) => copyText(handoffText(current, file?.path ?? null, todos, continuationText(current, { workspaceId: null }, Date.now()))))
             .then((ok) => {
               flashCopied('handoff', ok)
               announce(ok ? 'Copied for agent.' : 'Could not copy for the agent.')
@@ -5112,9 +5341,34 @@ let menuAt: { name: string; x: number; y: number } | null = null
     })
   })
   searchInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !event.isComposing) openSearch(false)
+    if (event.key !== 'Escape' || event.isComposing) return
+    openSearch(false)
+    // The box that had focus is hidden now.
+    head.querySelector<HTMLElement>('[data-action="search"]')?.focus()
   })
 
+  // The estimate is saved on leaving the field or Enter; a refused one stays in the field with the reason under it.
+  detailsView.addEventListener('change', (event) => {
+    const field = event.target as HTMLInputElement
+    const id = selected()?.id
+    if (field.id !== 'd-estimate' || !id) return
+    const typed = field.value
+    orca.plugin.request('todos.estimate', { id, estimate: typed }).then(
+      (result) => {
+        estimateErrors.delete(id)
+        const estimate = (result as { estimate?: unknown })?.estimate
+        if (activityLog?.id === id) {
+          const { estimate: _old, ...rest } = activityLog
+          activityLog = typeof estimate === 'number' ? { ...rest, estimate } : rest
+        }
+        render()
+      },
+      (error: unknown) => {
+        estimateErrors.set(id, { typed, why: error instanceof Error ? error.message : 'That is not a time' })
+        render()
+      }
+    )
+  })
   detailsView.addEventListener('change', (event) => {
     if (event.target instanceof HTMLSelectElement && event.target.id === 'd-template') {
       const name = event.target.value
@@ -5255,6 +5509,17 @@ let menuAt: { name: string; x: number; y: number } | null = null
       }
       return
     }
+    if (field instanceof HTMLInputElement && field.id === 'd-estimate') {
+      if (event.key === 'Escape' && !event.isComposing) {
+        estimateErrors.delete(todo.id)
+        // The stored estimate goes back first: leaving the field then has nothing typed to save.
+        const stored = activityLog?.id === todo.id ? activityLog.estimate : undefined
+        field.value = stored ? minutesText(stored) : ''
+        field.blur()
+        render()
+      }
+      return
+    }
     if (field instanceof HTMLInputElement && field.id === 'd-wait-for') {
       if (event.key === 'Escape' && !event.isComposing) {
         showStored(field, todo.wait?.for ?? '')
@@ -5368,20 +5633,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
         if (field.classList.contains('md-editor')) closeEditorByKey()
         else field.blur()
       } else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-        const before = field.value.slice(0, field.selectionStart)
-        const line = before.slice(before.lastIndexOf('\n') + 1)
-        let next = continueList(line)
-        if (next === null) return
-        // Text after the caret: the item is not empty, so it gets a new line.
-        const tail = field.value.slice(field.selectionEnd).split('\n', 1)[0]
-        if (next === '' && tail.trim()) next = continueList(line + tail)
-        event.preventDefault()
-        if (next === '') {
-          field.setRangeText('', field.selectionStart - line.length, field.selectionStart, 'end')
-        } else {
-          field.setRangeText(`\n${next}`, field.selectionStart, field.selectionEnd, 'end')
-        }
-        field.dispatchEvent(new Event('input', { bubbles: true }))
+        if (enterInList(field)) event.preventDefault()
       }
       return
     }
@@ -5398,6 +5650,148 @@ let menuAt: { name: string; x: number; y: number } | null = null
     }
     addLabels(field)
   })
+  // A pasted screenshot is saved by the worker in the repo, next to the to-do files, and the to-do gets a link to it.
+  document.addEventListener('paste', (event) => {
+    const todo = selected()
+    const target = event.target
+    const file = [...(event.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'))
+    // Text that comes with a picture (a copied table or passage) pastes as text.
+    if (!todo || !file || event.clipboardData!.getData('text/plain')) return
+    if (!(target === document.body || (target instanceof Node && detailsView.contains(target)))) return
+    event.preventDefault()
+    announce('Saving the image')
+    run(attachImage(todo.id, file))
+  })
+
+  /** Sends the image in parts (see `IMAGE_PART_CHARS`), then links it where you type, else at the end of the description. */
+  async function attachImage(id: string, file: File): Promise<void> {
+    const { type, data } = await imageData(file)
+    const upload = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+    const parts = Math.ceil(data.length / IMAGE_PART_CHARS)
+    let path = ''
+    for (let part = 0; part < parts; part++) {
+      await partSlot()
+      const reply = await orca.plugin.request('todos.attach', { id, upload, part, parts, type, data: data.slice(part * IMAGE_PART_CHARS, (part + 1) * IMAGE_PART_CHARS) })
+      path = (reply as { path?: string }).path ?? path
+    }
+    // Its thumbnail is drawn from what was just sent, not fetched back.
+    const key = `${findTodo(id)?.project}/${path.slice(path.lastIndexOf('/') + 1)}`
+    await thumbnailUrl(type, data).then((url) => thumbnails.set(key, url), () => {})
+    const link = `![screenshot](${path})`
+    const area = editing && selected()?.id === id ? element(`#d-${editing}`, detailsView).querySelector('textarea') : null
+    if (area) {
+      area.setRangeText(link, area.selectionStart, area.selectionEnd, 'end')
+      area.dispatchEvent(new Event('input', { bubbles: true }))
+    } else {
+      const todo = findTodo(id)
+      if (todo) {
+        const kept = todo.description.replace(/\s+$/, '')
+        update(id, { description: kept ? `${kept}\n\n${link}` : link, descriptionBase: todo.description })
+      }
+    }
+    announce('Image saved')
+  }
+
+  /** Orca takes 120 messages in 10 seconds: image parts keep under that, leaving room for the rest of the panel. */
+  const partTimes: number[] = []
+  async function partSlot(): Promise<void> {
+    while (partTimes.length >= 100) {
+      const left = partTimes[0]! + 10_000 - Date.now()
+      if (left > 0) await new Promise<void>((resolve) => setTimeout(resolve, left))
+      else partTimes.shift()
+    }
+    partTimes.push(Date.now())
+  }
+
+  // A pasted image named in the open to-do becomes a button that opens it in a tab, with a thumbnail once it has come.
+  // Watched, not called: every redraw of the details puts the plain name back.
+  const thumbnails = new Map<string, string>() // `project/name` -> data URL, '' while it has not come or cannot be shown
+  function showThumbnails(): void {
+    const todo = selected()
+    if (!todo) return
+    for (const box of detailsView.querySelectorAll<HTMLElement>('.md-image')) {
+      const name = box.title.slice(box.title.lastIndexOf('/') + 1)
+      const key = `${todo.project}/${name}`
+      const url = thumbnails.get(key)
+      if (url === undefined) {
+        thumbnails.set(key, '') // asked once
+        loadThumbnail(todo.id, key, name).catch(() => {}) // its name stands, and a click says what is wrong
+      }
+      let button = box.querySelector('button')
+      if (!button) {
+        button = document.createElement('button')
+        button.type = 'button'
+        Object.assign(button.dataset, { action: 'open-image', id: todo.id, value: name })
+        button.setAttribute('aria-label', `Open image ${name}`)
+        button.textContent = box.textContent
+        box.replaceChildren(button)
+      }
+      if (url && !button.querySelector('img')) {
+        const image = new Image()
+        image.src = url
+        image.alt = ''
+        button.replaceChildren(image)
+      }
+    }
+  }
+  new MutationObserver(showThumbnails).observe(detailsView, { childList: true, subtree: true })
+
+  async function loadThumbnail(id: string, key: string, name: string): Promise<void> {
+    let data = ''
+    let type = ''
+    for (let part = 0, parts = 1; part < parts; part++) {
+      await partSlot()
+      const reply = (await orca.plugin.request('todos.image', { id, name, part })) as { type: string; parts: number; data: string }
+      type = reply.type
+      parts = reply.parts
+      data += reply.data
+    }
+    if (!data) return
+    thumbnails.set(key, await thumbnailUrl(type, data))
+    showThumbnails()
+  }
+
+  const base64Of = (blob: Blob): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
+      reader.onerror = () => reject(reader.error)
+      reader.readAsDataURL(blob)
+    })
+
+  /** The picture drawn again at `scale` of its size, as the base64 of a `type` file. */
+  async function redrawn(bitmap: ImageBitmap, scale: number, type: 'image/jpeg' | 'image/webp'): Promise<string> {
+    const canvas = new OffscreenCanvas(Math.max(1, Math.round(bitmap.width * scale)), Math.max(1, Math.round(bitmap.height * scale)))
+    const draw = canvas.getContext('2d')!
+    if (type === 'image/jpeg') {
+      // JPEG has no see-through: what is clear becomes white, not black.
+      draw.fillStyle = '#fff'
+      draw.fillRect(0, 0, canvas.width, canvas.height)
+    }
+    draw.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    return base64Of(await canvas.convertToBlob({ type, quality: 0.85 }))
+  }
+
+  /** What a thumbnail keeps: a small image as it is, else a small copy, never a whole screenshot. */
+  async function thumbnailUrl(type: string, data: string): Promise<string> {
+    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type }))
+    // Twice the height a thumbnail is drawn at (app.css), for a sharp screen.
+    const scale = Math.min(1, 360 / bitmap.height, 1200 / bitmap.width)
+    if (scale === 1 && data.length <= 200_000) return `data:${type};base64,${data}`
+    return `data:image/webp;base64,${await redrawn(bitmap, scale, 'image/webp')}`
+  }
+
+  /** Its base64. One too big to send, or of a kind the worker refuses, is drawn again as a JPEG, smaller until it fits. */
+  async function imageData(file: File): Promise<{ type: string; data: string }> {
+    const data = await base64Of(file)
+    if (data.length <= IMAGE_PART_CHARS * IMAGE_PARTS && /^image\/(png|jpeg|gif|webp)$/.test(file.type)) return { type: file.type, data }
+    const bitmap = await createImageBitmap(file)
+    let scale = Math.min(1, 2560 / Math.max(bitmap.width, bitmap.height))
+    let jpeg = await redrawn(bitmap, scale, 'image/jpeg')
+    while (jpeg.length > IMAGE_PART_CHARS * IMAGE_PARTS) jpeg = await redrawn(bitmap, (scale *= 0.75), 'image/jpeg')
+    return { type: 'image/jpeg', data: jpeg }
+  }
+
   // Pasting links into the empty field adds them at once.
   detailsView.addEventListener('paste', (event) => {
     const field = event.target
@@ -5439,6 +5833,11 @@ let menuAt: { name: string; x: number; y: number } | null = null
       return
     }
     if (!(field instanceof HTMLTextAreaElement)) return
+    const replyTo = field.id === 'd-reply-text' ? selected() : undefined
+    if (replyTo) {
+      if (field.value) replyDrafts.set(replyTo.id, field.value)
+      else replyDrafts.delete(replyTo.id)
+    }
     if (field.id === 'd-prompt-text') {
       field.dataset.edited = '1'
       element('#d-prompt summary', detailsView).textContent = 'Prompt (edited: Start sends this)'
@@ -5553,6 +5952,12 @@ let menuAt: { name: string; x: number; y: number } | null = null
         .map((el) => ({ id: el.dataset.dragId ?? '', child: el.classList.contains('is-child'), leaving: el.classList.contains('is-leaving') }))
     const step = event.key === 'ArrowUp' ? -1 : 1
     const key = id && isStatus(status) ? keyMove(slots, id, status, step, findTodo) : null
+    // A project group takes no reorder: its rows are not one status's manual order.
+    if (target && item && id && !status && byProject() && item.closest('#list')) {
+      event.preventDefault()
+      announce('Grouped by project. Group by status under Sort to reorder.')
+      return true
+    }
     if (!target || !item || !id || !key) return false
     event.preventDefault()
     if (ui.sort !== 'manual') {
@@ -5665,8 +6070,12 @@ let menuAt: { name: string; x: number; y: number } | null = null
       keyPane === 'notes'
     const letter = letterKey(event, busy)
     if (letter === 'new') {
+      // The board's open drawer is modal: the add box under it waits until it closes.
+      if (mode === 'board' && !detailsView.hidden) return
       // Without this the n lands in the box.
       event.preventDefault()
+      // The panel's add box is under an open to-do, as its search is: the list comes back first.
+      if (searchCovered()) closeDetails()
       addInput.focus()
       return
     }
@@ -5707,9 +6116,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
         render()
         focusTrigger('agent-actions')
       } else if (projectPalette || confirmingProject) {
-        projectPalette = null
-        confirmingProject = null
-        render()
+        closeProjectAsk()
       } else if (paletteTag) closePalette()
       else if (page()) leavePage()
       else if (selectedId) leaveDetails()
@@ -5790,7 +6197,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
         swipe = startSwipe()
       }, SWIPE_IDLE_MS)
       if (swipe.phase === 'ignore' || swipe.phase === 'lifted') return
-      if (event.ctrlKey || isTyping(document.activeElement)) {
+      // Shift turns a mouse wheel sideways, which is no swipe.
+      if (event.ctrlKey || event.shiftKey || isTyping(document.activeElement)) {
         if (swipe.phase === 'track') hideSwipeHint()
         swipe = { ...swipe, phase: 'ignore' }
         return
@@ -6037,6 +6445,11 @@ let menuAt: { name: string; x: number; y: number } | null = null
     // A project connected elsewhere is no longer offered.
     if (key === PROJECTS_KEY) loadOffers()
     if (key === TAG_COLORS_KEY) void loadColors()
+    // An estimate set in the other view, or a run that ended: neither changes the to-do itself.
+    if (key === EFFORT_KEY) {
+      activityFor = ''
+      render()
+    }
     if (key === RUNS_KEY) void loadRuns()
     if (key === TRIAGE_KEY) void loadTriage().catch(() => undefined)
     if (key === QUEUE_KEY || key === QUEUE_RESUME_KEY) void loadQueue()

@@ -49,6 +49,13 @@ test('menus: no highlight or a closed menu points nowhere', () => {
   assert.equal(attr(closed, trigger, 'aria-activedescendant'), null)
 })
 
+test('menus: a list holds only options and presentation, and Tab does not stop on it', () => {
+  const list = menuListHtml('row:a', [{ value: 'a', label: 'Alpha', group: 'First' }, { value: 'b', label: 'Beta', divider: true }], '', 0)
+  assert.deepEqual([...new Set([...list.matchAll(/\srole="([^"]+)"/g)].map((m) => m[1]))].sort(), ['listbox', 'option', 'presentation'])
+  assert.equal(attr(list, /<div class="menu-list"[^>]*>/, 'tabindex'), '-1')
+  assert.equal(attr(menuListHtml('terms', [], '', -1, 'None'), /<div class="menu-list"[^>]*>/, 'tabindex'), '-1', 'an empty one too')
+})
+
 test('menus: names with spaces or colons make valid, distinct ids', () => {
   const a = menuId('proj:My web')
   const b = menuId('proj:My_web')

@@ -1,3 +1,4 @@
+import { dataBlock, NOTE_DATA_NOTE } from './untrusted'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
@@ -10,7 +11,7 @@ afterEach(async () => {
   await worker?.deactivate()
   worker = undefined
   workerModule.reportInbox.home = null
-  if (dir) await rm(dir, { recursive: true, force: true })
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   dir = null
 })
 
@@ -65,7 +66,7 @@ test('a note is pasted whole into a running agent and submitted', async () => {
 test('a short note starts a new session with the text as its prompt', async () => {
   const w = await mount()
   await w.request('notes.send', { id: 'n1', agent: 'codex', workspaceId: 'wt1' })
-  assert.deepEqual(launched(w), [{ workspaceId: 'wt1', agent: 'codex', prompt: 'Here is a note from Dandori:\n\nShip the release\nthen tell Sam' }])
+  assert.deepEqual(launched(w), [{ workspaceId: 'wt1', agent: 'codex', prompt: `Here is a note from Dandori:\n\n${NOTE_DATA_NOTE}\n\n<dandori-data part="note">\nShip the release\nthen tell Sam\n</dandori-data>` }])
 })
 
 test('a note too long for a prompt is saved to a file the prompt names', async () => {
@@ -75,7 +76,7 @@ test('a note too long for a prompt is saved to a file the prompt names', async (
   assert.ok(prompt.length <= 4096)
   const path = /"([^"]+note-n3\.md)"/.exec(prompt)?.[1]
   assert.ok(path, prompt)
-  assert.equal(await readFile(path, 'utf8'), `${long.trimEnd()}\n`)
+  assert.equal(await readFile(path, 'utf8'), `${NOTE_DATA_NOTE}\n\n${dataBlock('note', long.trimEnd())}\n`)
 })
 
 test('an agent on another computer is not handed a path it cannot read, or a cut note', async () => {
@@ -121,5 +122,5 @@ test('New note with the Notes pane off says how to turn it on and leaves nothing
 test('control characters of a note reach no new session', async () => {
   const w = await mount({ [NOTES_KEY]: [makeNote({ body: 'a\x1b[201~b\r\nc' }, 'n4', 1)] })
   await w.request('notes.send', { id: 'n4', agent: 'claude', workspaceId: 'wt1' })
-  assert.ok(launched(w)[0].prompt.endsWith('a[201~b\nc'), launched(w)[0].prompt)
+  assert.ok(launched(w)[0].prompt.endsWith('a[201~b\nc\n</dandori-data>'), launched(w)[0].prompt)
 })

@@ -1,3 +1,4 @@
+import { DATA_NOTE } from './untrusted'
 import type { JsonValue } from 'orca'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import type { Todo } from './model'
@@ -215,7 +216,7 @@ test('starting an agent launches it with the to-do as its prompt, and its status
   const added = (await worker.request('todos.add', { text: 'Fix login acme/web#7' })) as Todo
   const started = (await worker.request('todos.start', { id: added.id, workspaceId: 'wt1', agent: 'claude' })) as Todo
   assert.deepEqual(worker.host.callsOf('agent.launch'), [
-    { workspaceId: 'wt1', agent: 'claude', prompt: 'Dandori to-do K-1: Fix login\n\nLinks:\n- https://github.com/acme/web/issues/7' }
+    { workspaceId: 'wt1', agent: 'claude', prompt: ['Dandori to-do K-1: Fix login', DATA_NOTE, '<dandori-data part="links">\n- https://github.com/acme/web/issues/7\n</dandori-data>'].join('\n\n') }
   ])
   assert.equal(started.status, 'doing')
   assert.deepEqual(
@@ -533,6 +534,31 @@ test('notes: a body too big for one panel message goes in parts and arrives whol
   assert.equal((await storedNotes())[0].body === wide, true, 'update: three-byte characters and emoji too')
   await assert.rejects(worker.request('notes.update', { id: added.id, upload: 'never-sent', parts: 2 }), /did not arrive whole/)
   assert.equal((await storedNotes())[0].body === wide, true)
+})
+
+test('notes: a big body full of quotes, backslashes or line breaks goes in parts Orca takes', async () => {
+  worker = await mountWorker(workerModule, { host: mockHost() })
+  const panel = notePanel()
+  // Each of these characters takes two in a message.
+  for (const body of ['"1","2","3"\n'.repeat(9000), 'C:\\a\\b\n'.repeat(9000), '\n'.repeat(119_000)]) {
+    const added = (await panel.send('notes.add', { body, source: null })) as Note
+    assert.equal(added.body === body, true)
+  }
+})
+
+test('notes.remove ifEmpty: a note that has a text or a title of its own by then is kept', async () => {
+  worker = await mountWorker(workerModule, { host: mockHost() })
+  const { id } = (await worker.request('notes.add', { body: '' })) as Note
+  await worker.request('notes.update', { id, body: 'Written in the other window' })
+  assert.deepEqual(await worker.request('notes.remove', { id, ifEmpty: true }), { removed: 0 })
+  assert.equal((await storedNotes())[0].body, 'Written in the other window')
+  await worker.request('notes.update', { id, body: ' \n', title: 'Named' })
+  assert.deepEqual(await worker.request('notes.remove', { id, ifEmpty: true }), { removed: 0 })
+  await worker.request('notes.update', { id, title: '' })
+  assert.deepEqual(await worker.request('notes.remove', { id, ifEmpty: true }), { removed: 1 })
+  assert.deepEqual(await storedNotes(), [])
+  const full = (await worker.request('notes.add', { body: 'text' })) as Note
+  assert.deepEqual(await worker.request('notes.remove', { id: full.id }), { removed: 1 }, 'Delete removes it whatever it holds')
 })
 
 test('notes: a panel does not write over a text saved elsewhere since it opened the note; a title alone keeps the newer text', async () => {

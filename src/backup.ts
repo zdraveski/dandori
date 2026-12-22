@@ -105,15 +105,15 @@ export function parseExport(text: string): Backup | { error: string } {
   return { todos, notes, projects, refs: parseRefState(file.refs), tagColors: parseTagColors(file.tagColors), views, templates, defaultFolder: parseDefaultFolder(file.defaultFolder) }
 }
 
-/** `current`'s prefixes and counters with what `incoming` knows about the projects that are new here. */
-function mergeRefs(current: Backup, incoming: Backup, fresh: readonly Project[], todos: readonly Todo[]): RefState {
+/** `current`'s prefixes and counters with what `incoming` knows about the projects that are new here or have no prefix yet. */
+function mergeRefs(current: Backup, incoming: Backup, todos: readonly Todo[]): RefState {
   const { refs: mine } = current
   const theirs = incoming.refs
   const prefixes = { ...mine.prefixes }
   const former = { ...mine.former }
   // A prefix a stored to-do carries stays free of new owners, or that to-do would be renumbered.
   const taken = new Set([NO_PROJECT_PREFIX, ...Object.values(prefixes), ...Object.values(former).flat(), ...(mine.retired ?? []), ...current.todos.flatMap((t) => parseRef(t.ref)?.prefix ?? [])])
-  for (const project of fresh) {
+  for (const project of incoming.projects) {
     const key = project.name.toLowerCase()
     if (Object.hasOwn(prefixes, key)) continue
     const prefix = Object.hasOwn(theirs.prefixes, key) ? theirs.prefixes[key] : undefined
@@ -122,7 +122,7 @@ function mergeRefs(current: Backup, incoming: Backup, fresh: readonly Project[],
       taken.add(prefix)
     }
     const old = (theirs.former && Object.hasOwn(theirs.former, key) ? theirs.former[key] : []).filter((p) => !taken.has(p))
-    if (old.length) former[key] = old
+    if (old.length) former[key] = [...(Object.hasOwn(former, key) ? former[key] : []), ...old]
     old.forEach((p) => taken.add(p))
   }
   const retired = [...(mine.retired ?? []), ...(theirs.retired ?? []).filter((p) => !taken.has(p))]
@@ -213,7 +213,7 @@ export function mergeExport(current: Backup, incoming: Backup): { data: Backup; 
     todos,
     notes: allNotes,
     projects: [...current.projects, ...newProjects],
-    refs: mergeRefs(current, incoming, newProjects, todos),
+    refs: mergeRefs(current, incoming, todos),
     tagColors: Object.fromEntries([...Object.entries(current.tagColors), ...newColors]),
     views: [...current.views, ...newViews],
     templates: [...current.templates, ...newTemplates],

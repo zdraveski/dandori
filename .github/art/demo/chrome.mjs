@@ -23,8 +23,33 @@ export async function openChrome() {
   try {
     return await drive(chrome, profile)
   } catch (error) {
-    chrome.kill()
+    await stop(chrome, profile)
     throw error
+  }
+}
+
+/** Ends Chrome and removes its profile. */
+async function stop(chrome, profile) {
+  if (process.platform === 'win32') {
+    // The browser is detached from the spawned process: stop the processes that were started with this profile, by id, until none is left.
+    for (let i = 0; i < 5; i++) {
+      const ids = spawnSync('powershell', ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*${profile}*' }).ProcessId`], { encoding: 'utf8' }).stdout.split(/\s+/).filter(Boolean)
+      if (!ids.length) break
+      for (const id of ids) spawnSync('taskkill', ['/PID', id, '/T', '/F'])
+      await sleep(500)
+    }
+  } else if (chrome.exitCode === null && chrome.signalCode === null) {
+    const gone = new Promise((ok) => chrome.once('exit', ok))
+    chrome.kill()
+    await gone
+  }
+  // Windows can still hold a file of a killed Chrome for a while: a temporary folder left behind after that is no failed check.
+  for (const end = Date.now() + 10000; ; await sleep(250)) {
+    try {
+      return rmSync(profile, { recursive: true, force: true })
+    } catch (error) {
+      if (Date.now() > end) return console.warn(`${profile} was not removed: ${error.message}`)
+    }
   }
 }
 
@@ -177,22 +202,7 @@ async function drive(chrome, profile) {
     send,
     async close() {
       ws.close()
-      if (process.platform === 'win32') {
-        // The browser is detached from the spawned process: stop the processes that were started with this profile, by id.
-        const ids = spawnSync('powershell', ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*${profile}*' }).ProcessId`], { encoding: 'utf8' }).stdout.split(/\s+/).filter(Boolean)
-        for (const id of ids) spawnSync('taskkill', ['/PID', id, '/T', '/F'])
-        await sleep(500)
-      } else {
-        const gone = new Promise((ok) => chrome.once('exit', ok))
-        chrome.kill()
-        await gone
-      }
-      // Windows can still hold a file of a killed Chrome: a temporary folder left behind is no failed check.
-      try {
-        rmSync(profile, { recursive: true, force: true, maxRetries: 5 })
-      } catch (error) {
-        console.warn(`${profile} was not removed: ${error.message}`)
-      }
+      await stop(chrome, profile)
     }
   }
   return tab

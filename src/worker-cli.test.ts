@@ -22,7 +22,7 @@ afterEach(async () => {
   workerModule.cliTiming.fastMs = 25
   workerModule.cliTiming.fastForMs = 2000
   cliFiles.rename = rename
-  if (dir) await rm(dir, { recursive: true, force: true })
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   dir = undefined
 })
 

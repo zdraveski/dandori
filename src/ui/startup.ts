@@ -15,3 +15,19 @@ export async function readEach(reads: Promise<unknown>[]): Promise<{ values: unk
     error: results.find((result) => result.status === 'rejected')?.reason
   }
 }
+
+/** Orca takes 120 messages from the panel in 10 seconds and refuses the rest; these waits add up to more than that. */
+const RATE_WAITS_MS = [1000, 2000, 4000, 8000]
+
+/** `read`, asked again while Orca refuses it for too many panel messages. Only for reads: a write asked again could land after a newer one. */
+export async function patiently<T>(read: () => Promise<T>, waits: readonly number[] = RATE_WAITS_MS): Promise<T> {
+  for (let asked = 0; ; asked++) {
+    try {
+      return await read()
+    } catch (error) {
+      const wait = waits[asked]
+      if (wait === undefined || (error as { code?: unknown } | null)?.code !== 'rate_limited') throw error
+      await new Promise((done) => setTimeout(done, wait))
+    }
+  }
+}

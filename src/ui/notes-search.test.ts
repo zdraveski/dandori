@@ -17,6 +17,11 @@ test('snippetOf: marks stripped, title line and code fences skipped, lines joine
   assert.equal(snippetOf(''), '')
 })
 
+test('snippetOf: only marks that form emphasis go, and code stays as written', () => {
+  assert.equal(snippetOf('T\nBuy ~10 apples, 2 * 3 * 4\nuse `**kwargs` **now**'), 'Buy ~10 apples, 2 * 3 * 4 · use **kwargs now')
+  assert.equal(snippetOf('Buy ~10 apples\nmore', '', 'Buy 10 apples'), 'more', 'a title stored by the older rule still counts as the first line')
+})
+
 test('snippetOf: cut by character with an ellipsis, never inside an emoji', () => {
   const long = `T\n${'word '.repeat(100)}`
   const cut = snippetOf(long)

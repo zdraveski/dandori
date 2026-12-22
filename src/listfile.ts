@@ -1,5 +1,5 @@
 // List files, pure side: many to-dos as one checklist file, read into items and patched line by line.
-import { cleanTag, LINKS_MAX, normalizeLink, parseQuickAdd, REF_PATTERN, STATUSES, type Priority, type Status } from './model'
+import { cleanTag, normalizeLink, parseQuickAdd, REF_PATTERN, STATUSES, type Priority, type Status } from './model'
 import { LEGACY_LIST_KEY } from './legacy'
 import { dateMs, serializeTodo } from './todofile'
 
@@ -186,7 +186,7 @@ function readWords(
     if (field && field[1] === 'done' && DATE.test(field[2])) done = field[2]
     else if (field && field[1] === 'created' && DATE.test(field[2])) created = field[2]
     else if (quick.links.length) {
-      if (!links.includes(quick.links[0]) && links.length < LINKS_MAX) links.push(quick.links[0])
+      if (!links.includes(quick.links[0])) links.push(quick.links[0])
     } else if (field && isField(field[1], field[2])) extra.push(`${field[1]}: ${field[2]}`)
     else if (state) override = state.toLowerCase() as Status
     else if (quick.tags.length) {
@@ -407,12 +407,15 @@ export const unclosed = (text: string): boolean => {
 /** Each item's hash by key, for the last few texts: the worker asks per item, and a read per item is quadratic. */
 const hashed = new Map<string, Map<string, string>>()
 
-/** Hash of the item's own lines, null when absent: tells whether it changed outside since last read. */
+/** What an item takes from where its line is: its section's status, when it has none of its own, and a sub-issue's parent. */
+const placeOf = (n: Node): string => `${n.implicit ? n.item.status : ''}${n.item.depth && n.item.parent ? `^${n.item.parent}` : ''}`
+
+/** Hash of the item's own lines, then its place, null when absent: tells whether it changed outside since last read. */
 export function itemHash(text: string, key: string): string | null {
   let hashes = hashed.get(text)
   if (!hashes) {
     hashes = new Map()
-    for (const n of read(text).nodes) if (n.valid && !hashes.has(n.item.key)) hashes.set(n.item.key, hash(n.lines.join('\n')))
+    for (const n of read(text).nodes) if (n.valid && !hashes.has(n.item.key)) hashes.set(n.item.key, `${hash(n.lines.join('\n'))}-${placeOf(n)}`)
     // Four: a write compares a list before and after, and a few lists take turns.
     if (hashed.size >= 4) hashed.delete(hashed.keys().next().value!)
     hashed.set(text, hashes)
@@ -420,13 +423,18 @@ export function itemHash(text: string, key: string): string | null {
   return hashes.get(key) ?? null
 }
 
+/** Whether `now` (from `itemHash`) is the item as recorded in `stored`; one stored before hashes held the place has only its lines. */
+export const sameLines = (stored: string | undefined, now: string | null): boolean =>
+  now !== null && stored !== undefined && (stored === now || (!stored.includes('-') && now.startsWith(`${stored}-`)))
+
 const shortLink = (url: string): string => url.replace(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/issues\/(\d+)$/, '$1/$2#$3')
 
 /** `extra` lines that fit in one word as `key:value`. */
 const fieldWords = (extra: string): string[] =>
   extra.split('\n').flatMap((l) => {
     const m = /^([a-z][a-z0-9_-]*):[ \t]*(\S+|".*")[ \t]*$/.exec(l)
-    if (!m || !isField(m[1], m[2])) return []
+    // On a line `done:` with a date is the day the item was done, not a field.
+    if (!m || !isField(m[1], m[2]) || (m[1] === 'done' && DATE.test(m[2]))) return []
     const word = `${m[1]}:${m[2]}`
     return /\s/.test(m[2]) && !QUOTED_WORD.test(word) ? [] : [word]
   })
@@ -442,9 +450,11 @@ function itemLines(todo: ListTodo, depth: 0 | 1, section: Status, cr: string, in
   const done = todo.status === 'done'
   const words = [
     todo.ref,
-    titleWords(todo.title),
+    // One line: what follows a line break would be read as text under the item, or as another item.
+    titleWords(todo.title.replace(/[\r\n\u2028\u2029]+/g, ' ').trim()),
     todo.priority ? `!${todo.priority}` : '',
-    ...new Set(todo.tags.map((t) => `#${cleanTag(t) || t}`)),
+    // One no line can hold (only digits or signs) would be read as part of the title.
+    ...new Set(todo.tags.map(cleanTag).filter(Boolean).map((t) => `#${t}`)),
     ...todo.links.map(shortLink),
     depth === 0 && todo.parent ? `^${todo.parent}` : '',
     !done && todo.status !== section ? `@${todo.status}` : '',

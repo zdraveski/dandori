@@ -90,7 +90,7 @@ test('an agent’s state is said in words on a row’s chip, and one working too
   assert.equal(said({}, since(34 * 60_000)), 'stuck 34m')
   assert.equal(said({}, since(5 * 60_000)), 'working')
   assert.equal(said({ state: 'done' }), 'web')
-  assert.equal(said({}, { working: { asked: 0, since: {} }, stale: new Set(['t1']) }), 'web', 'an agent Orca no longer lists is not said to work')
+  assert.equal(said({}, { working: { asked: 0, since: {} }, stale: new Set(['t1']) }), 'agent gone', 'an agent Orca no longer lists is not said to work: it says it is gone')
   const stuck = todo('a', { sessions: [session('working', 't1')] })
   assert.match(boardHtml([stuck], '', 'any', {}, true, new Map(), {}, [stuck], NOW, new Map(), since(34 * 60_000)), /stuck 34m/)
   assert.match(listHtml([stuck], 'active', '', 'any', {}, true, new Map(), {}, false, [stuck], null, NOW, null, new Map(), null, since(34 * 60_000)), /stuck 34m/)
@@ -103,7 +103,7 @@ test('a narrow row is two lines: the title, then ref, due, agent and project at 
   const order = ['.meta-ref', '.title-chips .due', '.title-chips .session-chip', '.title-chips .project'].map((s) => Number(new RegExp(`\\.row ${s.replace(/\./g, '\\.')} \\{[^}]*order: (-\\d)`).exec(rows)?.[1]))
   assert.deepEqual(order, [-4, -3, -2, -1])
   assert.match(rows, /\.row \.title-chips > \*,\s+\.row \.title-chips \.title-meta > \* \{[^}]*flex: none;/)
-  const html = listHtml([todo('a', { ref: 'WEB-7' })], 'active', '', 'any', {})
+  const html = listHtml([todo('a', { ref: 'WEB-7', updatedAt: Date.now() })], 'active', '', 'any', {})
   assert.match(html, /<span class="title-chips is-ref-only"><span class="meta-ref" aria-hidden="true">WEB-7<\/span><\/span>/)
 })
 

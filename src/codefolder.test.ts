@@ -1,4 +1,5 @@
 import { assert, test } from 'orca/testing'
+import { DATA_NOTE } from './untrusted'
 import { cleanCodeFolder, folderLine, quotePath, resolveCodeFolder, workspaceFor } from './codefolder'
 import { agentPrompt, parseTodos, type Todo } from './model'
 import { parseProjects, type Project } from './projects'
@@ -102,9 +103,10 @@ test('the prompt begins with the folder line, the path quoted whole even with tw
   assert.equal(quotePath("/tmp/it's"), `"/tmp/it's"`, 'always double quotes')
   assert.equal(folderLine(path), `Work in "${path}": change to that folder before anything else.`)
   const t = todo({ ref: 'WEB-12', description: 'Steps' })
-  assert.equal(agentPrompt(t, path), `Work in "${path}": change to that folder before anything else.\n\nDandori to-do WEB-12: Fix login\n\nSteps`)
-  assert.equal(agentPrompt(t), 'Dandori to-do WEB-12: Fix login\n\nSteps', 'no folder: the address line first')
-  assert.equal(agentPrompt(t, null), 'Dandori to-do WEB-12: Fix login\n\nSteps')
+  const body = ['Dandori to-do WEB-12: Fix login', DATA_NOTE, '<dandori-data part="description">\nSteps\n</dandori-data>'].join('\n\n')
+  assert.equal(agentPrompt(t, path), `Work in "${path}": change to that folder before anything else.\n\n${body}`)
+  assert.equal(agentPrompt(t), body, 'no folder: the address line first')
+  assert.equal(agentPrompt(t, null), body)
 })
 
 test('old to-dos and projects without a code folder still load; a stored one that is not a full path is dropped', () => {

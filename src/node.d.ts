@@ -1,8 +1,8 @@
 // The few Node built-ins the worker uses; it runs in Node, but the plugin has no @types/node.
 declare module 'node:fs/promises' {
-  export function readFile(path: string, encoding: 'utf8'): Promise<string>
+  export function readFile(path: string, encoding: 'utf8' | 'base64'): Promise<string>
   export function readFile(path: string): Promise<Uint8Array>
-  export function writeFile(path: string, data: string | Uint8Array, options?: { flag?: 'w' | 'wx'; mode?: number }): Promise<void>
+  export function writeFile(path: string, data: string | Uint8Array, options?: { flag?: 'w' | 'wx'; mode?: number; encoding?: 'base64' }): Promise<void>
   export function lstat(path: string): Promise<{ isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean; size: number; mtimeMs: number }>
   export function realpath(path: string): Promise<string>
   export function chmod(path: string, mode: number): Promise<void>
@@ -14,7 +14,7 @@ declare module 'node:fs/promises' {
   export function readdir(path: string, options: { withFileTypes: true }): Promise<Dirent[]>
   export function symlink(target: string, path: string, type?: 'dir' | 'file' | 'junction'): Promise<void>
   export function rename(from: string, to: string): Promise<void>
-  export function rm(path: string, options?: { force?: boolean; recursive?: boolean }): Promise<void>
+  export function rm(path: string, options?: { force?: boolean; recursive?: boolean; maxRetries?: number; retryDelay?: number }): Promise<void>
   export function stat(path: string): Promise<{ isDirectory(): boolean; isFile(): boolean; size: number; mtimeMs: number; mode: number }>
   export type FileHandle = {
     read(buffer: Uint8Array, offset: number, length: number, position: number): Promise<{ bytesRead: number }>

@@ -12,7 +12,7 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BLOCK, childrenOf, firstFree, isLater, isoTime, nextStep, splitHead, stepOf, waitingWhy, WAIT } from './next.mjs'
+import { BLOCK, childrenOf, isLater, isoTime, nextStep, splitHead, stepAfter, stepOf, waitingWhy, WAIT } from './next.mjs'
 
 /** The plugin key: Orca names a development plugin `local.<manifest id>`. */
 export const DEFAULT_PLUGIN = 'local.dandori'
@@ -281,7 +281,7 @@ export async function run(argv, { request: send, env = {}, out: print, err: warn
         const mine = (t) => !wanted || projectOf(t)?.toLowerCase() === wanted.toLowerCase()
         if (!list.some(mine)) {
           const names = [...new Set(list.map(projectOf).filter(Boolean))].sort()
-          if (wanted) throw new UsageError(`no project ${wanted} (projects: ${names.join(', ') || 'none'})`)
+          if (wanted) throw new UsageError(`no to-dos in a project named ${wanted} (projects with to-dos: ${names.join(', ') || 'none'})`)
         }
         const shown = list.filter((t) => mine(t) && (waiting ? waitingWhy(t, list).length > 0 : every || ACTIVE.includes(t.status)))
         for (const t of shown) out(lineOf(t, list))
@@ -385,13 +385,7 @@ export async function run(argv, { request: send, env = {}, out: print, err: warn
           const again = list.find((s) => s.id === againId && s.status !== 'done')
           if (again) out(`Next: ${lineOf(again, list)}`)
           if (!t.parentId) return 0
-          const kids = childrenOf(list, t.parentId)
-          // A ready sibling that is not waiting is already next; the steps after the ticked one first, in step order; earlier ones only if none after is left.
-          const at = kids.findIndex((s) => s.id === t.id)
-          const order = [...kids.slice(at + 1), ...kids.slice(0, Math.max(at, 0))].filter((s) => s.status === 'backlog')
-          // The next occurrence is ready for its date, not as the next step: it must not hold the steps after it back.
-          const ready = kids.filter((s) => s.id !== t.id && s.id !== again?.id && s.status === 'ready')
-          const { free, skipped } = firstFree([...ready, ...order], list)
+          const { free, skipped } = stepAfter(childrenOf(list, t.parentId), t.id, list, again?.id)
           for (const s of skipped) out(s)
           if (free?.status === 'ready') {
             out(`Already ready: ${free.ref} ${free.title}`)

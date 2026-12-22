@@ -36,7 +36,7 @@ let dir: string | undefined
 afterEach(async () => {
   await worker?.deactivate()
   worker = undefined
-  if (dir) await rm(dir, { recursive: true, force: true })
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   dir = undefined
 })
 
@@ -157,7 +157,8 @@ test('disconnect and delete keep the files; reconnecting matches by id', async (
   await pastDebounce()
   assert.deepEqual(await readdir(folder), ['WEB-1.md'])
   assert.deepEqual((await todos()).map((t) => [t.ref, t.project ?? null]), [['WEB-1', null]])
-  assert.deepEqual([worker.host.data().storage.files, statusOf(worker)], [{}, {}])
+  // Dandori did not write the file since it was read back: whose it is stays noted, under no path of its own.
+  assert.deepEqual([Object.keys(worker.host.data().storage.files as object).filter((path) => !path.startsWith('gone:')), statusOf(worker)], [[], {}])
   assert.deepEqual(worker.refusals, [])
 })
 
@@ -253,7 +254,7 @@ test('a folder deleted after a sync reads no-folder and is not created again unt
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
   const a = (await worker.request('todos.add', { text: 'Fix +web' })) as Todo
   await worker.request('projects.connect', { name: 'web' })
-  await rm(folder, { recursive: true })
+  await rm(folder, { recursive: true, maxRetries: 10, retryDelay: 50 })
   await worker.request('todos.update', { id: a.id, title: 'Fix it' })
   await pastDebounce()
   await assert.rejects(readdir(folder))
@@ -299,7 +300,7 @@ test('migration: the old files setting or file records connect their old folder 
   }
 
   // The setting alone, with nothing written yet, connects the folder and writes it.
-  await rm(folder, { recursive: true })
+  await rm(folder, { recursive: true, maxRetries: 10, retryDelay: 50 })
   worker = await mountWorker(workerModule, { host: mockHost({ results, settings: { 'storage.mode': 'files' }, storage: { ...before, files: {} } }) })
   assert.deepEqual(await connected(worker), [['web', 'web', LEGACY_TODO_DIR]])
   assert.match(await settledText(`${folder}/WEB-1.md`, /ref: WEB-1/), /\nref: WEB-1\n/)
@@ -857,7 +858,7 @@ for (const stored of ['todos', 'files']) {
     const folder = await webWith(files, host)
     await worker!.deactivate()
     // As a kill would leave them: the files untouched.
-    await rm(folder, { recursive: true, force: true })
+    await rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
     await mkdir(folder, { recursive: true })
     for (const [name, text] of Object.entries(files)) await writeFile(`${folder}/${name}`, text)
     worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') }, storage: killed! }) })
@@ -1005,7 +1006,7 @@ test('a to-do folder that links outside its repository is not connected, read, w
   // Swapped for a link once connected.
   await mkdir(`${dir}/web/todos`, { recursive: true })
   await worker.request('projects.connect', { name: 'Web', folder: 'todos' })
-  await rm(`${dir}/web/todos`, { recursive: true, force: true })
+  await rm(`${dir}/web/todos`, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   await symlink(`${dir}/outside`, `${dir}/web/todos`, 'junction')
   await worker.request('todos.refresh')
   await worker.request('todos.add', { text: 'Mine +web' })

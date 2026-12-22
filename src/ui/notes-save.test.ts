@@ -8,6 +8,7 @@ import {
   alertUpdate,
   announcement,
   createDrafts,
+  createSentTexts,
   failedSave,
   goneDraft,
   inputStep,
@@ -547,4 +548,35 @@ test('a save refused for a text written elsewhere keeps both: the banner offers 
   const later = drafts.failed('a', drafts.begin('a'), 'mine more', fail())!
   assert.equal(retryRequest(later, null).method, 'notes.add', 'a later failure does not turn it back into an overwrite')
   assert.equal(drafts.apply([note('a', 'theirs')])[0].body, 'mine more', 'the kept text still shows on its note')
+})
+
+test('a read shows a text that was sent and is not answered yet, until a read that started after the answer', () => {
+  const sent = createSentTexts()
+  const stored = [note('a', 'older'), note('b', 'other')]
+  assert.equal(sent.apply(stored, 1), stored, 'nothing sent: the stored notes')
+  sent.sent('a', { body: 'newest', title: undefined })
+  const shown = sent.apply(stored, 1)
+  assert.deepEqual(shown.map((n) => n.body), ['newest', 'other'])
+  assert.equal(shown[1], stored[1])
+  assert.ok(sent.waits('a'))
+  sent.answered('a', 2)
+  assert.ok(!sent.waits('a'))
+  assert.equal(sent.apply(stored, 2)[0].body, 'newest', 'this read may have started before the write')
+  assert.equal(sent.apply(stored, 3), stored, 'this one saw it: what is stored shows, newer text from elsewhere too')
+  assert.equal(sent.apply(stored, 1), stored, 'and it is over')
+  sent.answered('a', 4)
+  assert.equal(sent.apply(stored, 4), stored, 'an answer with nothing waiting is no text')
+})
+
+test('a title sent alone keeps the text sent before it; a note dropped or gone from the store is not brought back', () => {
+  const sent = createSentTexts()
+  sent.sent('a', { body: 'newest', title: undefined })
+  sent.sent('a', { body: undefined, title: 'Named' })
+  assert.deepEqual(sent.apply([note('a', 'older')], 1).map((n) => [n.body, n.title]), [['newest', 'Named']])
+  sent.sent('b', { body: undefined, title: 'Named' })
+  assert.equal(sent.apply([note('b', 'newer, from elsewhere')], 1)[0].body, 'newer, from elsewhere', 'the worker keeps that text')
+  assert.deepEqual(sent.apply([], 1), [])
+  sent.drop('a')
+  const stored = [note('a', 'older')]
+  assert.equal(sent.apply(stored, 1)[0], stored[0])
 })

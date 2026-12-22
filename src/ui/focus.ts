@@ -31,7 +31,8 @@ const NAMES: Record<Exclude<Entry['kind'], 'list'>, string> = {
   projects: 'Projects',
   guide: 'Guide',
   connect: 'Connect a folder',
-  report: 'Standup report'
+  report: 'Standup report',
+  calendar: 'Calendar'
 }
 
 /** The name a screen reader gives the details view or page shown. */

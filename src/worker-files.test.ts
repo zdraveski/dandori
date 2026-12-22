@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import type { Todo } from './model'
+import { DATA_NOTE } from './untrusted'
 import type { ProjectInfo } from './projects'
 import { type RefreshSummary, textHash, Conflict } from './todofile'
 import * as workerModule from './worker'
@@ -34,7 +35,7 @@ workerModule.filesDebounce.ms = 20
 
 afterEach(async () => {
   await worker?.deactivate()
-  if (dir) await rm(dir, { recursive: true, force: true })
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   dir = undefined
 })
 
@@ -72,6 +73,33 @@ test('every to-do gets a per-project ref; old ones are migrated oldest first; to
   await assert.rejects(worker.request('todos.refresh'), invalid)
 })
 
+test('send to session names an earlier agent’s work, but not the terminal it sends to', async () => {
+  const mk = (terminalId: string, agent: string, at: number) => ({ workspaceId: 'wt1', workspace: 'web', branch: 'main', agent, terminalId, sessionId: null, state: 'done', at, startedAt: at })
+  const sent = async (sessions: Record<string, string | number | null>[]): Promise<string> => {
+    worker = await mountWorker(workerModule, {
+      host: mockHost({
+        storage: { todos: [{ id: 'a', title: 'Fix login', project: 'web', createdAt: 1, sessions }] },
+        results: {
+          'workspace.list': listing('/src/web'),
+          'agents.list': { agents: [{ terminalId: 'term_1', title: 'Claude', agent: 'claude', state: 'done', stateStartedAt: 1, sessionId: 's1' }] },
+          'workspace.readContext': () => ({ workspaceId: 'wt1', branch: 'main', displayName: 'web', terminals: [{ id: 'term_1' }] }),
+          'terminal.focus': { focused: true },
+          'terminal.sendText': { accepted: true }
+        }
+      })
+    })
+    await worker.request('todos.send', { id: 'a', terminalId: 'term_1' })
+    const [call] = worker.host.callsOf('terminal.sendText') as { text: string }[]
+    await worker.deactivate()
+    return call.text
+  }
+  const other = await sent([mk('term_0', 'codex', 5)])
+  assert.ok(other.includes('Earlier work on this to-do: Codex worked on it in web · main'), other)
+  assert.ok(other.includes('run git status and git diff first'), 'the target is in the same workspace')
+  const own = await sent([mk('term_1', 'claude', 9)])
+  assert.ok(!own.includes('Earlier work on this to-do'), 'the target terminal’s own session is skipped')
+})
+
 test('send to session: lists running agents everywhere, pastes the hand-off (showing another workspace first), links the session', async () => {
   const agents = (p: { workspaceId: string }) => ({
     agents:
@@ -101,7 +129,7 @@ test('send to session: lists running agents everywhere, pastes the hand-off (sho
   await worker.request('todos.update', { id: a.id, description: 'Line one\nLine two' })
   const sent = (await worker.request('todos.send', { id: a.id, terminalId: 'term_1' })) as Todo
   assert.deepEqual(worker.host.callsOf('terminal.sendText'), [
-    { terminalId: 'term_1', text: 'Work on this to-do: \x1b[200~Dandori to-do WEB-1: Fix login\r\rLine one\rLine two\x1b[201~', enter: true }
+    { terminalId: 'term_1', text: `Work on this to-do: \x1b[200~${['Dandori to-do WEB-1: Fix login', DATA_NOTE, '<dandori-data part="description">\nLine one\nLine two\n</dandori-data>'].join('\n\n').replace(/\n/g, '\r')}\x1b[201~`, enter: true }
   ])
   assert.deepEqual(worker.host.callsOf('terminal.focus'), [], 'already in the focused workspace')
   assert.equal(sent.status, 'doing')
@@ -892,4 +920,203 @@ test('an .md file too big to store is reported and skipped; the rest of its fold
   const again = (await worker.request('todos.refresh')) as RefreshSummary
   assert.deepEqual([again.added, again.removed], [0, 0])
   assert.equal(((await worker.request('todos.list')) as Todo[]).length, 2)
+})
+
+test('an edit made just after the project moved to another worktree goes into the files that are there, with no second file per to-do', async () => {
+  dir = (await mkdtemp(`${tmpdir()}/dandori-test-`)).replace(/\\/g, '/')
+  const [a, b] = [`${dir}/a/.dandori/todos`, `${dir}/b/.dandori/todos`]
+  let at = `${dir}/a`
+  await mkdir(at, { recursive: true })
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': () => listing(at) } }) })
+  const first = (await worker.request('todos.add', { text: 'First +web' })) as Todo
+  await worker.request('todos.add', { text: 'Second +web' })
+  await worker.request('todos.add', { text: 'Third +web' })
+  await worker.request('projects.connect', { name: 'web' })
+  assert.deepEqual(await settledFiles(a, ['WEB-1.md', 'WEB-2.md', 'WEB-3.md']), ['WEB-1.md', 'WEB-2.md', 'WEB-3.md'])
+  // The other worktree has two of them, one with text of its branch.
+  await mkdir(b, { recursive: true })
+  await writeFile(`${b}/WEB-1.md`, (await readFile(`${a}/WEB-1.md`, 'utf8')).replace('labels: []', 'labels: [branch]'))
+  await writeFile(`${b}/WEB-2.md`, await readFile(`${a}/WEB-2.md`, 'utf8'))
+  at = `${dir}/b`
+  await worker.request('todos.update', { id: first.id, priority: 'high' })
+  const names = ['WEB-1.md', 'WEB-2.md', 'WEB-3.md']
+  await until(async () => (await readFile(`${b}/WEB-1.md`, 'utf8')).includes('priority: high'), 'the edit reaches the file that was there')
+  await until(async () => (await readdir(b)).includes('WEB-3.md'), 'the one it did not have is written')
+  // What the file held there is saved beside it: Dandori's version is newer.
+  const copies = (await readdir(b)).filter((name) => name.startsWith('_'))
+  assert.equal(copies.length, 1)
+  assert.match(await readFile(`${b}/${copies[0]}`, 'utf8'), /labels: \[branch\]/)
+  assert.deepEqual((await readdir(b)).filter((name) => !name.startsWith('_')).sort(), names)
+  assert.match(await readFile(`${b}/WEB-1.md`, 'utf8'), /priority: high/)
+  assert.deepEqual(((await worker.request('todos.list')) as Todo[]).map((t) => t.ref).sort(), ['WEB-1', 'WEB-2', 'WEB-3'])
+  assert.deepEqual(await readdir(a), names, 'the folder left behind is not touched')
+})
+
+test('a to-do whose file vanished in another worktree is still in the first: an edit there first, or a reload, does not delete it', async () => {
+  dir = (await mkdtemp(`${tmpdir()}/dandori-test-`)).replace(/\\/g, '/')
+  const [a, b] = [`${dir}/a/.dandori/todos`, `${dir}/b/.dandori/todos`]
+  let at = `${dir}/a`
+  await mkdir(at, { recursive: true })
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': () => listing(at) } }) })
+  const first = (await worker.request('todos.add', { text: 'First +web' })) as Todo
+  const second = (await worker.request('todos.add', { text: 'Second +web' })) as Todo
+  await worker.request('projects.connect', { name: 'web' })
+  await mkdir(b, { recursive: true })
+  for (const name of ['WEB-1.md', 'WEB-2.md']) await writeFile(`${b}/${name}`, await readFile(`${a}/${name}`, 'utf8'))
+  at = `${dir}/b`
+  await worker.request('todos.refresh')
+  await rm(`${b}/WEB-1.md`)
+  assert.equal(((await worker.request('todos.refresh')) as RefreshSummary).removed, 1)
+  at = `${dir}/a`
+  await worker.request('todos.update', { id: second.id, priority: 'high' })
+  await until(async () => (await readFile(`${a}/WEB-2.md`, 'utf8')).includes('priority: high'), 'the edit is written')
+  await wait(100)
+  assert.deepEqual((await readdir(a)).sort(), ['WEB-1.md', 'WEB-2.md'])
+  assert.deepEqual(await worker.request('todos.refresh'), { added: 1, updated: 0, removed: 0, errors: [] })
+  assert.deepEqual(((await worker.request('todos.list')) as Todo[]).map((t) => t.id).sort(), [first.id, second.id].sort())
+  await wait(100)
+  assert.deepEqual((await readdir(a)).sort(), ['WEB-1.md', 'WEB-2.md'])
+})
+
+test('a to-do whose file vanished, brought back by Restore and then deleted, stays deleted', async () => {
+  const { folder, id } = await oneWritten()
+  workerModule.reportInbox.home = dir!
+  try {
+    await worker!.request('todos.add', { text: 'Second +web' })
+    await settledFiles(folder, ['WEB-1.md', 'WEB-2.md'])
+    const out = (await worker!.request('data.export')) as { path: string }
+    await rm(`${folder}/WEB-1.md`)
+    await worker!.request('todos.refresh')
+    assert.deepEqual(((await worker!.request('todos.list')) as Todo[]).map((t) => t.ref), ['WEB-2'])
+    await worker!.request('data.restore', { path: out.path })
+    await settledFiles(folder, ['WEB-1.md', 'WEB-2.md'])
+    await worker!.request('todos.remove', { id })
+    assert.deepEqual(await settledFiles(folder, ['WEB-2.md']), ['WEB-2.md'])
+    assert.equal(((await worker!.request('todos.refresh')) as RefreshSummary).added, 0)
+    assert.deepEqual(((await worker!.request('todos.list')) as Todo[]).map((t) => t.ref), ['WEB-2'])
+  } finally {
+    workerModule.reportInbox.home = null
+  }
+})
+
+test('a conflict found on connecting again names the to-do’s file', async () => {
+  dir = (await mkdtemp(`${tmpdir()}/dandori-test-`)).replace(/\\/g, '/')
+  const file = `${dir}/.dandori/todos/WEB-1.md`
+  await mkdir(`${dir}/.dandori/todos`, { recursive: true })
+  const text = '---\nid: x\nref: WEB-1\ntitle: Fix login\nstatus: ready\nupdated: 2026-12-01T10:00:00.000Z\n---\n'
+  await writeFile(file, text)
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing(dir) } }) })
+  await worker.request('projects.add', { name: 'web' })
+  await worker.request('projects.connect', { name: 'web' })
+  await worker.request('projects.disconnect', { name: 'web' })
+  await worker.request('todos.update', { id: 'x', title: 'Mine' })
+  await writeFile(file, text.replace('Fix login', 'Theirs').replace('2026-12-01', '2099-12-01'))
+  await worker.request('projects.connect', { name: 'web' })
+  assert.deepEqual([conflicts().x?.file, conflicts().x?.fields], [file, ['title']])
+})
+
+test('a copy saved by the write just before a read of the folder is still told in its status after that read', async () => {
+  const { folder, id } = await oneWritten()
+  const warnings = async (): Promise<string[]> =>
+    ((await worker!.request('projects.list')) as ProjectInfo[])[0].sync?.problems.filter((p) => p.level === 'warning').map((p) => p.error) ?? []
+  try {
+    // The edit is not written until the poller, which sees the file changed, writes it and then reads the folder.
+    workerModule.filesDebounce.ms = 60_000
+    const text = await readFile(`${folder}/WEB-1.md`, 'utf8')
+    await worker!.request('todos.update', { id, title: 'Mine' })
+    await writeFile(`${folder}/WEB-1.md`, text.replace('title: Fix login', 'title: Theirs'))
+    await until(() => conflicts()[id] !== undefined, 'the conflict')
+    // The read that follows is over once the worker answers.
+    await wait(300)
+    const told = await warnings()
+    assert.equal(told.length, 1, told.join('\n'))
+    assert.match(told[0], /changed in Dandori and in this file; the file's title stays, and Dandori's version is saved in _WEB-1-/)
+    // The next read, with nothing to say, clears it as before.
+    await worker!.request('todos.refresh')
+    assert.deepEqual(await warnings(), [])
+  } finally {
+    workerModule.filesDebounce.ms = 20
+    workerModule.folderPoll.ms = 2000
+  }
+})
+
+test('a write that restores an emptied file clears its problem', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const file = `${dir}/.dandori/todos/WEB-1.md`
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing(dir) } }) })
+  const todo = (await worker.request('todos.add', { text: 'Fix login +web' })) as Todo
+  await worker.request('todos.add', { text: 'Second +web' })
+  await worker.request('projects.connect', { name: 'web' })
+  const problems = async (): Promise<string[]> => ((await worker!.request('projects.list')) as ProjectInfo[])[0].sync?.problems.map((p) => `${p.file}: ${p.error}`) ?? []
+  await writeFile(file, '')
+  await writeFile(`${dir}/.dandori/todos/WEB-2.md`, '')
+  await worker.request('todos.refresh')
+  assert.match((await problems()).join('\n'), /^WEB-1\.md: the file is empty.*\nWEB-2\.md: the file is empty/)
+  await worker.request('todos.update', { id: todo.id, title: 'Fix the login' })
+  await until(async () => (await readFile(file, 'utf8')).includes('title: Fix the login'), 'the file is written again')
+  await until(async () => (await problems()).length < 2, 'the problem goes')
+  assert.match((await problems()).join('\n'), /^WEB-2\.md: the file is empty[^\n]*$/, 'the other file still has its own')
+})
+
+test('a to-do deleted in Dandori stays deleted: a refresh at once, a folder that was away, a repo that was closed', async () => {
+  dir = (await mkdtemp(`${tmpdir()}/dandori-test-`)).replace(/\\/g, '/')
+  const folder = `${dir}/.dandori/todos`
+  let open = true
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': () => (open ? listing(dir!) : { workspaces: [], truncated: false }) } }) })
+  const ids: string[] = []
+  for (const text of ['One', 'Two', 'Three', 'Four']) ids.push(((await worker.request('todos.add', { text: `${text} +web` })) as Todo).id)
+  await worker.request('projects.connect', { name: 'web' })
+  const refs = async (): Promise<string[]> => ((await worker!.request('todos.list')) as Todo[]).map((t) => t.ref).sort()
+
+  await worker.request('todos.remove', { id: ids[0] })
+  const read = (await worker.request('todos.refresh')) as RefreshSummary
+  assert.deepEqual([read.added, read.kept], [0, undefined])
+  assert.deepEqual(await refs(), ['WEB-2', 'WEB-3', 'WEB-4'])
+  assert.deepEqual((await readdir(folder)).sort(), ['WEB-2.md', 'WEB-3.md', 'WEB-4.md'])
+
+  await rename(folder, `${dir}/away`)
+  await worker.request('todos.remove', { id: ids[1] })
+  await wait(200)
+  await rename(`${dir}/away`, folder)
+  await worker.request('todos.refresh')
+  assert.deepEqual(await refs(), ['WEB-3', 'WEB-4'])
+
+  open = false
+  await worker.request('todos.remove', { id: ids[2] })
+  await wait(200)
+  open = true
+  await worker.request('todos.refresh')
+  assert.deepEqual(await refs(), ['WEB-4'])
+  await worker.request('todos.refresh')
+  assert.deepEqual(await refs(), ['WEB-4'])
+})
+
+test('a to-do whose file goes away and comes back has its estimate and Activity again', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
+  const file = `${dir}/.dandori/todos/WEB-1.md`
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing(dir) } }) })
+  const todo = (await worker.request('todos.add', { text: 'Fix login +web' })) as Todo
+  const other = (await worker.request('todos.add', { text: 'Second +web' })) as Todo
+  await worker.request('projects.connect', { name: 'web' })
+  await worker.request('todos.estimate', { id: todo.id, estimate: '2h' })
+  await worker.request('todos.update', { id: todo.id, priority: 'high' })
+  await until(async () => (await readFile(file, 'utf8')).includes('priority: high'), 'the edit is written')
+  const activity = async (): Promise<unknown> => await worker!.request('todos.activity', { id: todo.id })
+  const before = await activity()
+  await rename(file, `${dir}/WEB-1.md`)
+  assert.equal(((await worker.request('todos.refresh')) as RefreshSummary).removed, 1)
+  // Saves while it is away, a removal among them, keep what is held for it.
+  await worker.request('todos.update', { id: other.id, priority: 'low' })
+  await worker.request('todos.remove', { id: other.id })
+  await wait(200)
+  await rename(`${dir}/WEB-1.md`, file)
+  assert.equal(((await worker.request('todos.refresh')) as RefreshSummary).added, 1)
+  const list = (await worker.request('todos.list')) as Todo[]
+  assert.deepEqual(list.map((t) => [t.id, t.ref]), [[todo.id, 'WEB-1']])
+  assert.deepEqual(await activity(), before)
+  // Deleted for good, it takes them along.
+  await worker.request('todos.remove', { id: todo.id })
+  await wait(200)
+  const stored = worker.host.data().storage as Record<string, Record<string, unknown>>
+  assert.deepEqual([Object.keys(stored.activity), Object.keys(stored.effort)], [[], []])
 })

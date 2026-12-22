@@ -28,7 +28,7 @@ workerModule.folderPoll.ms = 100
 afterEach(async () => {
   await worker?.deactivate()
   worker = undefined
-  if (dir) await rm(dir, { recursive: true, force: true })
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   dir = undefined
 })
 

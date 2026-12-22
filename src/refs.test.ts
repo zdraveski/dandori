@@ -241,3 +241,30 @@ test('an accented name takes its letters, not the pieces around its accents', ()
   assert.equal(prefixCandidates('Écran')[0], 'ECR')
   assert.equal(prefixCandidates('Müller')[0], 'MUL')
 })
+
+test('a huge number in a file does not use up the counter: new to-dos still get their own small numbers', () => {
+  for (const huge of ['WEB-9007199254740992', 'WEB-99999999999999999999999', 'WEB-999999999999999', 'WEB-100000000000000']) {
+    const { todos, state } = withRefs([todo({ id: 'f', ref: huge, project: 'Web' }), todo({ id: 'a', project: 'Web', createdAt: 1 }), todo({ id: 'b', project: 'Web', createdAt: 2 })], empty)
+    const refs = refsOf(todos)
+    assert.equal(new Set(Object.values(refs)).size, 3, huge)
+    assert.match(refs.a, /^WEB-[1-9]$/)
+    assert.match(refs.b, /^WEB-[1-9]$/)
+    assert.ok(state.next.WEB < 10, huge)
+  }
+  const stamp = withRefs([todo({ id: 'f', ref: 'WEB-20261222101500', project: 'Web' }), todo({ id: 'a', project: 'Web', createdAt: 1 })], empty)
+  assert.deepEqual(refsOf(stamp.todos), { f: 'WEB-20261222101500', a: 'WEB-20261222101501' }, 'a timestamp stays an address numbering goes on after')
+})
+
+test('at the top of the counter two new to-dos never share an address, also after a reload', () => {
+  const first = withRefs([todo({ id: 'f', ref: 'WEB-99999999999999', project: 'Web' }), todo({ id: 'a', project: 'Web', createdAt: 1 })], empty)
+  const again = withRefs([...first.todos, todo({ id: 'b', project: 'Web', createdAt: 2 })], parseRefState(first.state))
+  const all = Object.values(refsOf(again.todos))
+  assert.equal(new Set(all).size, 3, all.join())
+})
+
+test('a counter a huge address already spoiled starts over, and to-dos sharing that address get their own', () => {
+  const state = parseRefState({ prefixes: { web: 'WEB' }, next: { WEB: 9007199254740992, API: 1e23, K: 4 } })
+  assert.deepEqual(state.next, { K: 4 })
+  const shared = ['a', 'b'].map((id, i) => todo({ id, ref: 'WEB-9007199254740992', project: 'Web', createdAt: i }))
+  assert.deepEqual(refsOf(withRefs(shared, state).todos), { a: 'WEB-1', b: 'WEB-2' })
+})
