@@ -78,3 +78,11 @@ test('app: an open editor and a focused title follow a change made elsewhere unl
   assert.match(details, /titleBase = synced\.base/, 'and remembers what it now matches')
   assert.match(details, /titleBase = todo\.title/, 'an unfocused title matches the stored one')
 })
+
+test('app: retrying a refused editor save clears refusedEdits when it succeeds', async () => {
+  const app = await readFile('src/ui/app.ts', 'utf8')
+  const save = part(app, 'function saveEditor(', 'function closeEditor(')
+  const upd = part(app, 'function update(', 'const BEAT_MS')
+  assert.match(upd, /retriable\(\(\) => own\(orca\.plugin\.request\('todos\.update', \{ id, \.\.\.patch \}\)\), onOk, onFail\)/)
+  assert.match(save, /if \(saved && saved\.typed === typed && saved\.base === base\) holdRefused\(refusedEdits, key, null\)/)
+})

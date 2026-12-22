@@ -46,7 +46,6 @@ function cleanCodeFolder(input) {
     return { error: 'codeFolder must not contain " < > | ? * or a colon after the drive' };
   }
   if (ROOT.test(path)) return path;
-  if (/^\/+$/.test(path)) return "/";
   const trimmed = path.replace(/[\\/]+$/, "") || "/";
   return /^[a-zA-Z]:$/.test(trimmed) ? `${trimmed}${path[2]}` : trimmed;
 }
@@ -744,6 +743,11 @@ var needsYou = (todo) => !isDone(todo) && (todo.sessions.some(agentNeedsYou) || 
 var CHECK_LINE = /^(\s*[-*+]\s+)\[( |x|X)\](?=\s|$)/;
 var FENCE_OPEN = /^([ \t]*)(`{3,}|~{3,})[ \t]*(?![ \t])([\w+#.-]*)(?![\w+#.-])(.*)$/;
 var FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/;
+function openFence(line3) {
+  const match = FENCE_OPEN.exec(line3);
+  if (!match || match[2][0] === "`" && match[4].includes("`")) return null;
+  return { indent: match[1].length, ticks: match[2].length, char: match[2][0], lang: match[3] };
+}
 function closesFence(line3, ticks, char = "`") {
   const run = FENCE_CLOSE.exec(line3);
   return run !== null && run[1][0] === char && run[1].length >= ticks;
@@ -755,9 +759,9 @@ function fencedLines(lines2) {
       if (closesFence(line3, open.ticks, open.char)) open = null;
       return true;
     }
-    const match = FENCE_OPEN.exec(line3);
-    if (!match || match[2][0] === "`" && match[4].includes("`")) return false;
-    open = { ticks: match[2].length, char: match[2][0] };
+    const fence2 = openFence(line3);
+    if (!fence2) return false;
+    open = { ticks: fence2.ticks, char: fence2.char };
     return true;
   });
 }
@@ -1297,7 +1301,7 @@ function tidyFolder(input) {
   if (typeof input !== "string") return { error: "folder must be a folder inside the repo, such as agent/todos" };
   if (/[\u0000-\u001f\u007f]/.test(input)) return { error: "folder must not contain control characters" };
   const raw = input.trim().replace(/\\/g, "/");
-  if (raw.startsWith("/") || raw.startsWith("~") || /^[a-zA-Z]:/.test(raw)) return { error: "folder must be relative to the repo" };
+  if (raw.startsWith("/") || raw.startsWith("~") || /^[a-zA-Z]:\//.test(raw)) return { error: "folder must be relative to the repo" };
   const folder = raw.replace(/\/{2,}/g, "/").replace(/^(\.\/)+/, "").replace(/\/+$/, "");
   if (!folder) return { error: "folder must be a folder inside the repo, such as agent/todos" };
   const parts2 = folder.split("/");
@@ -1662,11 +1666,11 @@ function renderMarkdown(markdown, field) {
       }
       return;
     }
-    const open = FENCE_OPEN.exec(line3);
-    if (open && !(open[2][0] === "`" && open[4].includes("`"))) {
-      const nested = list2 !== null && open[1].length > 0;
+    const open = openFence(line3);
+    if (open) {
+      const nested = list2 !== null && open.indent > 0;
       if (!nested) closeBlocks();
-      fence2 = { lang: open[3], lines: [], indent: open[1].length, nested, ticks: open[2].length, char: open[2][0] };
+      fence2 = { lang: open.lang, lines: [], indent: open.indent, nested, ticks: open.ticks, char: open.char };
       return;
     }
     if (table) {
@@ -1828,16 +1832,15 @@ function inline2(text2, start, end, mark) {
   return { from: start, to: end, insert, start: start + n, end: start + insert.length - n };
 }
 function fenceAround(lines2, first, last) {
-  let ticks = 0;
-  let open = 0;
+  let active = null;
   for (const [i, line3] of lines2.entries()) {
-    if (!ticks) {
+    if (!active) {
       if (i > first) return null;
-      ticks = FENCE_OPEN.exec(line3)?.[2].length ?? 0;
-      open = i;
-    } else if (closesFence(line3, ticks)) {
-      if (i >= last) return open <= first ? { open, close: i } : null;
-      ticks = 0;
+      const opened = openFence(line3);
+      if (opened) active = { ticks: opened.ticks, char: opened.char, line: i };
+    } else if (closesFence(line3, active.ticks, active.char)) {
+      if (i >= last) return active.line <= first ? { open: active.line, close: i } : null;
+      active = null;
     }
   }
   return null;
@@ -4531,8 +4534,8 @@ var selfCheck = (scope) => [
 ].map((line3, i) => `${i + 1}. ${line3}`).join("\n");
 var TABLE = "Then reply with a table: file, title, status, and any item you were unsure of. Dandori reads the files within a few seconds.";
 function convertBrief({ repo, folder, project, files }) {
-  const safeRepo = clean(repo);
-  const safeFolder = clean(folder);
+  const safeRepo = clean(repo).replace(/`/g, "'");
+  const safeFolder = clean(folder).replace(/`/g, "'");
   const safeProject = clean(project);
   return `# Convert to-do files for Dandori
 
@@ -4555,10 +4558,10 @@ ${formatSection()}
 ## Mapping
 Dandori already reads a file without front matter (title from the first \`# heading\`, else the file name) and the aliases \`state\`, \`tags\`, \`url\`, \`created_at\`, \`closed_at\`. A file that fails has something else wrong; fix only that and keep the file name.
 ${MAPPING_RULES}
-- A file reported as holding tasks (\`holds N tasks\`) that is a checklist: make it a list file in place, with no new files. Add \`dandori: list\` to its front matter (or a front matter at the top) and move each item under its status section; keep each item's text and nesting as written. Only when it is not a checklist (a plan with phases, long tasks), split it: one new file per top-level task in \`${folder}\`, named from the title in kebab-case, and the original goes in \`.dandoriignore\` (see Safety).
+- A file reported as holding tasks (\`holds N tasks\`) that is a checklist: make it a list file in place, with no new files. Add \`dandori: list\` to its front matter (or a front matter at the top) and move each item under its status section; keep each item's text and nesting as written. Only when it is not a checklist (a plan with phases, long tasks), split it: one new file per top-level task in \`${safeFolder}\`, named from the title in kebab-case, and the original goes in \`.dandoriignore\` (see Safety).
 
 ## Safety
-- Edit only inside \`${folder}\`. A file that is one task, or a checklist you make a list file: fix it in place and keep its name. A file you split: leave the original untouched, add new files, and add the original's file name on its own line to \`${folder}/.dandoriignore\` (create it if missing) so Dandori stops reading it.
+- Edit only inside \`${safeFolder}\`. A file that is one task, or a checklist you make a list file: fix it in place and keep its name. A file you split: leave the original untouched, add new files, and add the original's file name on its own line to \`${safeFolder}/.dandoriignore\` (create it if missing) so Dandori stops reading it.
 ${SAFETY_RULES}
 
 ## Self-check before you finish
@@ -4572,8 +4575,8 @@ ${TABLE}
 `;
 }
 function setupBrief({ repo, folder, project }) {
-  const safeRepo = clean(repo);
-  const safeFolder = clean(folder);
+  const safeRepo = clean(repo).replace(/`/g, "'");
+  const safeFolder = clean(folder).replace(/`/g, "'");
   const safeProject = clean(project);
   return `# Set up to-do files for Dandori
 
@@ -4585,8 +4588,8 @@ Dandori reads this folder as one to-do per \`.md\` file, or one per line in a li
 ## Steps
 1. Look through the repository for existing to-do lists: \`TODO\`, \`TASKS\`, \`PLAN\`, \`ROADMAP\`, \`CHECKLIST\` and \`BACKLOG\` files (any case, any extension, anywhere in a name such as \`launch-checklist.md\`), \`todo.txt\`, folders like \`todos/\`, \`tasks/\` and \`agent/todos/\`, issue-like markdown (one task or bug per file), and any markdown file whose content is mostly a task checklist (lines starting with \`- [ ]\`, \`- [x]\` or \`* [ ]\`). Design notes, plans written as prose, brainstorms and docs are not to-do lists unless they hold task checkboxes.
 2. List what you found, with the number of tasks in each, before you write anything. If you found more than one source, convert them all only when each is clearly a task list; when unsure about one, list it and skip it.
-3. Convert every open and done task: each small one (one or two lines) becomes an item of one list file, \`${folder}/todo-list.md\`; each bigger one (a longer description, notes, its own steps) becomes its own \`.md\` file in \`${folder}\`, named from the title in kebab-case. Both formats are below. ${TITLE_RULE}
-4. A source list that lives inside \`${folder}\`: add its file name on its own line to \`${folder}/.dandoriignore\` (create it if missing) so Dandori stops reading it.
+3. Convert every open and done task: each small one (one or two lines) becomes an item of one list file, \`${safeFolder}/todo-list.md\`; each bigger one (a longer description, notes, its own steps) becomes its own \`.md\` file in \`${safeFolder}\`, named from the title in kebab-case. Both formats are below. ${TITLE_RULE}
+4. A source list that lives inside \`${safeFolder}\`: add its file name on its own line to \`${safeFolder}/.dandoriignore\` (create it if missing) so Dandori stops reading it.
 
 ${formatSection()}
 
@@ -4595,14 +4598,14 @@ Each source task becomes one to-do, a list line or a file; keep every value it h
 ${MAPPING_RULES}
 
 ## Safety
-- Write only inside \`${folder}\`. Never change, move or delete any file outside it; the original lists stay as they are.
+- Write only inside \`${safeFolder}\`. Never change, move or delete any file outside it; the original lists stay as they are.
 ${SAFETY_RULES}
 
 ## Self-check before you finish
 For every file you created, confirm:
 ${selfCheck([
-    `\`git status\` shows changes only inside \`${folder}\`; no file outside it was touched.`,
-    `Every source list inside \`${folder}\` is named in \`${folder}/.dandoriignore\`; \`todo-list.md\` is not.`
+    `\`git status\` shows changes only inside \`${safeFolder}\`; no file outside it was touched.`,
+    `Every source list inside \`${safeFolder}\` is named in \`${safeFolder}/.dandoriignore\`; \`todo-list.md\` is not.`
   ])}
 
 ${TABLE}
@@ -5301,9 +5304,14 @@ function ghostAt(root, el, box) {
 var MAX_ONE_BY_ONE = 12;
 function markLanding(el) {
   el.classList.add("is-landing");
-  const clear = () => el.classList.remove("is-landing");
-  el.addEventListener?.("animationend", clear, { once: true });
-  el.addEventListener?.("animationcancel", clear, { once: true });
+  const clear = (e) => {
+    if (e.target !== el) return;
+    el.classList.remove("is-landing");
+    el.removeEventListener?.("animationend", clear);
+    el.removeEventListener?.("animationcancel", clear);
+  };
+  el.addEventListener?.("animationend", clear);
+  el.addEventListener?.("animationcancel", clear);
 }
 function play(before, root, selector, keyOf2, options = {}) {
   if (!before || !root || calm()) return;
@@ -5640,11 +5648,12 @@ function navPane(input, where) {
 
 // src/ui/pending-delete.ts
 var UNDO_MS = 5e3;
+var OVERLAY_FALLBACK_MS = 4e3;
 var REAL = { set: (fn, ms) => setTimeout(fn, ms), clear: (handle) => clearTimeout(handle) };
 function pendingDelete(send, ended, timers = REAL, told) {
   let held = null;
   const sending = /* @__PURE__ */ new Map();
-  let readsSeen = 0;
+  let readsStarted = 0;
   let timer = null;
   let stored = /* @__PURE__ */ new Map();
   let statuses = /* @__PURE__ */ new Map();
@@ -5675,14 +5684,23 @@ function pendingDelete(send, ended, timers = REAL, told) {
     held = null;
     return action;
   };
+  const dropSending = (action) => {
+    const entry = sending.get(action);
+    if (!entry) return;
+    if (entry.timer !== null) timers.clear(entry.timer);
+    sending.delete(action);
+  };
   const commit = () => {
     const action = take();
     if (action === null) return;
     const answer = action.send();
     if (answer) {
-      sending.set(action, null);
+      sending.set(action, { answeredAt: null, timer: null });
       const answered = () => {
-        if (sending.has(action)) sending.set(action, readsSeen);
+        const entry = sending.get(action);
+        if (!entry) return;
+        entry.answeredAt = readsStarted;
+        entry.timer = timers.set(() => dropSending(action), OVERLAY_FALLBACK_MS);
       };
       answer.then(answered, answered);
     }
@@ -5751,10 +5769,12 @@ function pendingDelete(send, ended, timers = REAL, told) {
       return holdBulk(todos, [id], { delete: true }, (_, stamps) => send(id, stamps), leftAlone);
     },
     holdBulk,
+    /** Call when a storage read starts so overlays answered before it can tell which reads are newer. */
+    beginRead: () => ++readsStarted,
     /** A list just read from storage, as it shows; one that has none of the held to-dos left to change ends the window. */
     hide(todos, readSeq) {
-      const seq = readSeq ?? ++readsSeen;
-      if (seq > readsSeen) readsSeen = seq;
+      const seq = readSeq ?? ++readsStarted;
+      if (seq > readsStarted) readsStarted = seq;
       stored = new Map(todos.map((t) => [t.id, t.updatedAt]));
       statuses = new Map(todos.map((t) => [t.id, t.status]));
       const liveIds = new Set(todos.map((t) => t.id));
@@ -5764,8 +5784,8 @@ function pendingDelete(send, ended, timers = REAL, told) {
         if (set.size > 50) set.delete(set.values().next().value);
         read2.set(t.id, set);
       }
-      for (const [action2, answeredAt] of sending) {
-        if (answeredAt !== null && seq > answeredAt) sending.delete(action2);
+      for (const [action2, entry] of [...sending]) {
+        if (entry.answeredAt !== null && seq > entry.answeredAt) dropSending(action2);
       }
       const activeIds = new Set(held?.ids ?? []);
       for (const action2 of sending.keys()) for (const id of action2.ids) activeIds.add(id);
@@ -8299,7 +8319,7 @@ ${repo}`;
     deletion.wrote(answer);
     return answer;
   });
-  function update(id, patch2, onFail) {
+  function update(id, patch2, onFail, onOk) {
     const parsed = parsePatch(patch2);
     if (typeof parsed === "string") {
       showError(parsed);
@@ -8312,7 +8332,7 @@ ${repo}`;
       todos = next.todos;
       render();
     }
-    retriable(() => own(orca2.plugin.request("todos.update", { id, ...patch2 })), void 0, onFail);
+    retriable(() => own(orca2.plugin.request("todos.update", { id, ...patch2 })), onOk, onFail);
   }
   const BEAT_MS = 600;
   const FOLD_MS = 240;
@@ -8653,9 +8673,8 @@ ${repo}`;
     loading = loading.then(readTodos, readTodos);
     return loading;
   }
-  let todoReads = 0;
   async function readTodos() {
-    const readSeq = ++todoReads;
+    const readSeq = deletion.beginRead();
     const [stored, records, status, skipped, refs] = await Promise.all([
       readChunked(orca2.storage, STORAGE_KEY),
       orca2.storage.get(PROJECTS_KEY),
@@ -8977,6 +8996,9 @@ ${repo}`;
     update(todo.id, { [field]: typed, [`${field}Base`]: base }, () => {
       if (editing === field && selectedId === todo.id) editBase = base;
       holdRefused(refusedEdits, key, { typed, base });
+    }, () => {
+      const saved = refusedEdits.get(key);
+      if (saved && saved.typed === typed && saved.base === base) holdRefused(refusedEdits, key, null);
     });
   }
   function closeEditor() {
@@ -10737,19 +10759,26 @@ ${link2}` : link2, descriptionBase: todo.description });
     openSafeExternal(link2.dataset.href);
   });
   const thumbnails = /* @__PURE__ */ new Map();
+  const thumbnailFailedUntil = /* @__PURE__ */ new Map();
   const THUMBNAILS_MAX = 100;
+  const THUMBNAIL_RETRY_MS = 3e4;
   function showThumbnails() {
     const todo = selected();
     if (!todo) return;
+    const now = Date.now();
     for (const box of detailsView.querySelectorAll(".md-image")) {
       const name = box.title.slice(box.title.lastIndexOf("/") + 1);
       const key = `${todo.project}/${name}`;
       const url = thumbnails.get(key);
-      if (url === void 0) {
+      const retryAt = thumbnailFailedUntil.get(key) ?? 0;
+      if (url === void 0 && now >= retryAt) {
+        if (retryAt) thumbnailFailedUntil.delete(key);
         if (thumbnails.size >= THUMBNAILS_MAX) thumbnails.delete(thumbnails.keys().next().value);
         thumbnails.set(key, "");
         loadThumbnail(todo.id, key, name).catch(() => {
           if (thumbnails.get(key) === "") thumbnails.delete(key);
+          if (thumbnailFailedUntil.size >= THUMBNAILS_MAX) thumbnailFailedUntil.delete(thumbnailFailedUntil.keys().next().value);
+          thumbnailFailedUntil.set(key, Date.now() + THUMBNAIL_RETRY_MS);
         });
       }
       let button = box.querySelector("button");
@@ -11117,18 +11146,20 @@ ${link2}` : link2, descriptionBase: todo.description });
       return;
     }
     if (event.key === "Tab" && mode === "board" && !detailsView.hidden) {
-      const tabbables = [...detailsView.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), summary, [tabindex]:not([tabindex="-1"])')].filter(
-        (el) => el.offsetParent !== null && !el.closest("[hidden], [inert]")
-      );
+      const selector = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+      const roots = [detailsView, undoBar, errorBar].filter((r) => !r.hidden);
+      const tabbables = roots.flatMap((root) => [...root.querySelectorAll(selector)]).filter((el) => el.tabIndex >= 0 && el.offsetParent !== null && !el.closest("[hidden], [inert], .is-closing"));
       if (tabbables.length) {
         const first = tabbables[0];
         const last = tabbables[tabbables.length - 1];
-        if (event.shiftKey && (document.activeElement === first || document.activeElement === detailsView)) {
+        const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const inside = active !== null && roots.some((r) => r.contains(active));
+        if (event.shiftKey && (!inside || active === first || active === detailsView)) {
           event.preventDefault();
           last.focus();
           return;
         }
-        if (!event.shiftKey && document.activeElement === last) {
+        if (!event.shiftKey && (!inside || active === last)) {
           event.preventDefault();
           first.focus();
           return;

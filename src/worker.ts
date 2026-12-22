@@ -607,22 +607,24 @@ export default function activate(orca: OrcaWorkerApi): void {
     }).catch((error: unknown) => orca.log(`Could not update the conflict of ${todo.ref}: ${message(error)}`))
   }
 
+  /** Runs `fn` on the stored list (caller must hold `serial`), and stores the result; a to-do result comes back with its ref. */
+  const changeUnlocked = async <T>(fn: (todos: Todo[]) => { todos: Todo[]; result: T } | Promise<{ todos: Todo[]; result: T }>, now?: number): Promise<T> => {
+    const before = await load()
+    const { todos, result } = await fn(before)
+    const saving = save(todos, undefined, now)
+    noteEdits(before, todos, saving)
+    const saved = await saving
+    const id = typeof result === 'object' && result !== null && 'ref' in result && 'id' in result ? result.id : undefined
+    return (saved.find((t) => t.id === id) ?? result) as T
+  }
   /** Runs `fn` on the stored list, queued behind other writes, and stores the result; a to-do result comes back with its ref. */
   const change = <T>(fn: (todos: Todo[]) => { todos: Todo[]; result: T } | Promise<{ todos: Todo[]; result: T }>, now?: number): Promise<T> =>
-    serial(async () => {
-      const before = await load()
-      const { todos, result } = await fn(before)
-      const saving = save(todos, undefined, now)
-      noteEdits(before, todos, saving)
-      const saved = await saving
-      const id = typeof result === 'object' && result !== null && 'ref' in result && 'id' in result ? result.id : undefined
-      return (saved.find((t) => t.id === id) ?? result) as T
-    })
+    serial(() => changeUnlocked(fn, now))
 
-  /** `change` of one to-do, whose answer also says the `updatedAt` it was applied to (ui/pending-delete.ts `wrote`). */
-  const changeOne = async (fn: (todos: Todo[]) => { todos: Todo[]; result: Todo } | Promise<{ todos: Todo[]; result: Todo }>): Promise<Todo & { was?: number }> => {
+  /** `changeUnlocked` of one to-do, whose answer also says the `updatedAt` it was applied to (ui/pending-delete.ts `wrote`). */
+  const changeOneUnlocked = async (fn: (todos: Todo[]) => { todos: Todo[]; result: Todo } | Promise<{ todos: Todo[]; result: Todo }>): Promise<Todo & { was?: number }> => {
     let was: number | undefined
-    const todo = await change(async (before) => {
+    const todo = await changeUnlocked(async (before) => {
       const done = await fn(before)
       was = before.find((t) => t.id === done.result.id)?.updatedAt
       return done
@@ -630,6 +632,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     // Left out for a to-do this change created: Orca refuses an answer holding `undefined`.
     return was === undefined ? todo : { ...todo, was }
   }
+  /** `change` of one to-do, whose answer also says the `updatedAt` it was applied to (ui/pending-delete.ts `wrote`). */
+  const changeOne = (fn: (todos: Todo[]) => { todos: Todo[]; result: Todo } | Promise<{ todos: Todo[]; result: Todo }>): Promise<Todo & { was?: number }> =>
+    serial(() => changeOneUnlocked(fn))
 
   /** The handlers the agent CLI's file channel calls too (cli.ts lets only these through). */
   const forCli = new Map<string, (input: unknown) => unknown>()
@@ -812,7 +817,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   /** The repo's config: the first of its names that exists, with its text; null when there is none. Only a missing file counts as none: an unreadable one throws. */
   const readConfig = async (root: string): Promise<{ file: string; text: string } | null> => {
     for (const file of CONFIG_FILES) {
-      const text = await readText(`${root.replace(/[\\/]+$/, '')}/${file}`).catch(() => {
+      const text = await readText(`${root.replace(/[\\/]+$/, '')}/${file}`, root).catch(() => {
         throw Object.assign(invalid(`${file} cannot be read`), { file })
       })
       // Without a byte order mark, which Windows PowerShell writes and `JSON.parse` refuses.
@@ -1225,7 +1230,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   /** `seen` is given the list as it was before the change. */
-  const updateOne = (input: unknown, seen?: (before: readonly Todo[]) => void) => {
+  const updateOneWith = (runChange: typeof changeOne, input: unknown, seen?: (before: readonly Todo[]) => void) => {
     const key = idOf(input)
     const patch = parsePatch(input)
     if (typeof patch === 'string') throw invalid(patch)
@@ -1234,7 +1239,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if ('parent' in fieldsIn && parent !== null && (typeof parent !== 'string' || !parent.trim())) {
       throw invalid('parent must be a to-do id or address, such as "WEB-12", or null')
     }
-    return changeOne(async (todos) => {
+    return runChange(async (todos) => {
       seen?.(todos)
       const id = idIn(todos, key)
       const now = Date.now()
@@ -1262,6 +1267,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       return { todos: updated.todos.map((t) => (t.id === id ? todo : t)), result: todo }
     })
   }
+  const updateOne = (input: unknown, seen?: (before: readonly Todo[]) => void) => updateOneWith(changeOne, input, seen)
+  const updateOneUnlocked = (input: unknown, seen?: (before: readonly Todo[]) => void) => updateOneWith(changeOneUnlocked, input, seen)
   /** A change ticked to-dos done: what you set to start after one is queued, when `start`. */
   let unblocked: (before: readonly Todo[], next: readonly Todo[], start: boolean) => void = () => undefined
   /** `before` with the one changed to-do in place. */
@@ -3970,6 +3977,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!text || text.length > REPLY_MAX) throw invalid(`text must be 1 to ${REPLY_MAX} characters`)
     const todo = await todoOf(idOf(input))
     if (replying.has(todo.id)) throw invalid('a reply is already being sent')
+    if (launching.has(todo.id) || runner.isStarting(todo.id)) throw invalid('an agent for this to-do is already starting')
     replying.add(todo.id)
     try {
       return await pasteReply(input, text, todo)
@@ -4001,10 +4009,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     const payload = `About the Dandori to-do ${todo.ref || todo.id}: ` + asPaste([text, footer].filter(Boolean).join('\n\n'))
     // Re-read just before the paste: it ends with Enter, which would answer a permission prompt.
     const latest = await pickReplyAgent()
+    if (latest.terminalId !== agent.terminalId || latest.workspaceId !== agent.workspaceId) {
+      throw invalid('its agent changed: send the reply again')
+    }
     await pasteInto(latest, payload, 'your reply')
     // After the paste: when the terminal did not take the text, nothing was told, and the held done stays.
     await dropCheck(todo)
-    await link(todo.id, { workspaceId: agent.workspaceId, workspace: agent.workspace, branch: agent.branch, agent: agent.agent, terminalId: agent.terminalId, sessionId: agent.sessionId, state: 'working' })
+    await link(todo.id, { workspaceId: latest.workspaceId, workspace: latest.workspace, branch: latest.branch, agent: latest.agent, terminalId: latest.terminalId, sessionId: latest.sessionId, state: 'working' })
     // As with Start: an agent has it, so the queue is not to start a second one.
     await agentQueue.forget(new Set([todo.id]))
     return changeOne((todos) => {
@@ -5045,43 +5056,54 @@ export default function activate(orca: OrcaWorkerApi): void {
     const key = idOf(input)
     const patch = parsePatch(input)
     if (typeof patch === 'string') throw invalid(patch)
-    let todo = byIdOrRef(await load(), key)
+    const todo = byIdOrRef(await load(), key)
     // Whoever asks here is an agent: the done gate holds its done while its checklist has an open item.
     const holds = (t: Todo | undefined): t is Todo => !!t && !isDone(t) && doneGate(t, true, 'agent').hold
     const rest = Object.keys(others).some((k) => k !== 'id')
-    /** The other fields of this request are saved already. */
-    let saved = false
     if (holds(todo) && (await gateOn())) {
       // This channel is read every fraction of a second, the inbox every few seconds: a `tick` the agent wrote
       // just before its `done` may not be applied yet, so it is read first (outside `serial`, which it takes).
       await freshReports()
-      todo = byIdOrRef(await load(), key)
-      if (holds(todo)) {
-        if (rest) await update(others)
-        saved = rest
-        const id = todo.id
-        const result = await serial(() => holdDone(id))
-        if (result.held) return { ...result.todo, held: true }
-        // Nothing was open any more (this request's own description, or a tick, got in first): a `done` as with no gate.
-        todo = byIdOrRef(await load(), key)
-      }
     }
-    const asked = saved ? { id: others.id, status, ...(by === undefined ? {} : { by }) } : input
-    const open = todo
-    if (!open || isDone(open)) return update(asked)
-    if (rest && !saved) await update(others)
-    // Decide check-command queueing atomically inside `serial` on the latest stored state to prevent TOCTOU bypass.
-    const queued = await serial(async () => {
-      const latest = byIdOrRef(await load(), key)
-      if (!latest || isDone(latest)) return null
-      if ((await gateOn()) && doneGate(latest, true, 'agent').hold) return await holdDone(latest.id)
-      if (!checkOf(await loadProjects(), latest)) return null
-      await checks.add([{ id: latest.id, cli: true, by: patch.doneBy ?? null, text: '', status: latest.status, project: latest.project ?? '' }])
-      return { todo: latest, checking: true as const }
+    const doneOnly = { id: others.id, status, ...(by === undefined ? {} : { by }) }
+    // Decide done-gate, check-command queueing, and the final save atomically inside one `serial` turn to prevent TOCTOU bypass and avoid double-writes.
+    const outcome = await serial(async () => {
+      let current = byIdOrRef(await load(), key)
+      if (!current || isDone(current)) {
+        let before: readonly Todo[] = []
+        const result = await updateOneUnlocked(input, (todos) => (before = todos))
+        return { kind: 'done' as const, todo: result, before }
+      }
+      let savedRest = false
+      if ((await gateOn()) && doneGate(current, true, 'agent').hold) {
+        if (rest) {
+          await updateOneUnlocked(others)
+          savedRest = true
+        }
+        const result = await holdDone(current.id)
+        if (result.held) return { kind: 'held' as const, todo: result.todo }
+        // Nothing was open any more (this request's own description, or a tick, got in first): a `done` as with no gate.
+        current = byIdOrRef(await load(), key)
+        if (!current || isDone(current)) {
+          let before: readonly Todo[] = []
+          const result = await updateOneUnlocked(savedRest ? doneOnly : input, (todos) => (before = todos))
+          return { kind: 'done' as const, todo: result, before }
+        }
+      }
+      if (checkOf(await loadProjects(), current)) {
+        if (rest && !savedRest) await updateOneUnlocked(others)
+        const after = byIdOrRef(await load(), key) ?? current
+        await checks.add([{ id: after.id, cli: true, by: patch.doneBy ?? null, text: '', status: after.status, project: after.project ?? '' }])
+        return { kind: 'checking' as const, todo: after }
+      }
+      let before: readonly Todo[] = []
+      const result = await updateOneUnlocked(savedRest ? doneOnly : input, (todos) => (before = todos))
+      return { kind: 'done' as const, todo: result, before }
     })
-    if (queued && 'held' in queued && queued.held) return { ...queued.todo, held: true }
-    if (queued && 'checking' in queued) return { ...queued.todo, checking: true }
-    return update(rest ? { id: others.id, status, ...(by === undefined ? {} : { by }) } : asked)
+    if (outcome.kind === 'held') return { ...outcome.todo, held: true }
+    if (outcome.kind === 'checking') return { ...outcome.todo, checking: true }
+    unblocked(outcome.before, withOne(outcome.before, outcome.todo), false)
+    return outcome.todo
   })
 
   // The agent CLI (cli.ts): while its setting is on, the request folder is read every cliTiming.ms and each request

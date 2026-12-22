@@ -39,6 +39,40 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 | [0.2.0](#020---2026-12-03) | 2026-12-03 | 🗂️ Manage projects, Settings |
 | [0.1.0](#010---2026-12-03) | 2026-12-03 | 🎉 First version |
 
+## [Unreleased]
+
+### 🐛 Fixed
+
+**Files and folders**
+
+- 📁 Files, symlinks, and symlinked folders that point outside the repository or into `.git` (including nested `.git` directories and case variants on macOS/Windows) are refused instead of being read or written.
+- 📁 Connected folder names with trailing dots or spaces are cleaned safely on Windows, and paths at drive roots (`C:\`) stay anchored to the drive instead of resolving against the current directory.
+- 📁 Saving conflict copies handles uppercase `.MD` extensions, treats CRLF and LF text as equal, and skips unreadable names without looping.
+- 📁 Reading a file with an unreadable list field or a UTF-8 byte order mark in a folder scan no longer drops the rest of the file or misses its marker.
+- 📁 Writing to-dos to disk hashes the exact text written so the next refresh does not see a false change, and deleting a file retries briefly when Windows holds it open.
+- 📁 Temporary prompt files and report directories are created with private owner-only permissions, and agent report inboxes refuse symlinks and directories.
+
+**Agents, the queue and Run steps**
+
+- 🤖 A project check command runs only in a workspace that belongs to that project, and timed-out or stopped checks kill their entire process tree on Windows, macOS and Linux.
+- 🤖 Replying to an agent and starting an agent on the same to-do cannot run at the same time; replies re-verify the target agent right before sending so they never land in the wrong terminal or link a stale session.
+- 🤖 `dandori done` from the agent CLI checks the done gate and project check command atomically in one turn, avoiding duplicate writes and race conditions.
+- 🤖 Queue start counters stay accurate when an unblocked to-do starts a new run after an earlier launch failed, and the queue stops writing unchanged state on idle ticks.
+- 🤖 A delete held for Undo expires on the worker side if its panel closes before sending, so it cannot block the queue or **Run steps** forever.
+- 🤖 Converting or setting up a connected folder cleans hidden characters and backticks from repository and folder names and wraps failing file lists inside marked data blocks.
+- 🤖 Usage-limit resets only match unambiguous reset cues, and WSL Linux paths preserve case sensitivity when matching workspaces and worktree subfolders.
+
+**To-dos, notes and the interface**
+
+- ✅ Deleting a to-do no longer briefly reappears when an older storage read lands right after the delete finishes, and in-memory undo history stays bounded.
+- ✅ Saving an open description or notes editor keeps your draft when the worker rejects the save, and clears that draft once a Retry succeeds.
+- ✅ Invalid dates such as years before 1000 or hour `24:xx` are rejected instead of rolling over.
+- ✅ Tilde code fences (`~~~`) and inline backtick spans render and toggle cleanly in to-do and note markdown, and `..` links cannot escape markdown link checks.
+- ✅ Failed image thumbnails wait before retrying instead of re-requesting on every redraw, and pasted links/images validate protocols and bounds safely.
+- 📝 Closing the panel mid-delete still removes a deleted note after its Undo window, navigating away during the delete fade does not pull you back, and note search stays responsive.
+- ⌨️ `Cmd+Z` / `Ctrl+Z` undoes a deleted note on the Notes page, and board drawer `Tab` navigation stays inside the open drawer (including visible error and Undo banners) while skipping non-tabbable menu items.
+- ♿ Menu focus, live status announcements, drag-and-drop landing glows, and contrast on the panel and board are cleaned up and no longer leak animation listeners.
+
 ## [1.5.0] - 2026-12-22
 
 Snooze, a Calendar, Activity and time on every to-do, and a large bug hunt, fixed with a test for almost every fix.

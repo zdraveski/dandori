@@ -88,3 +88,30 @@ for (const state of ['working', 'waiting', 'blocked', null]) {
     assert.equal(sent().length, 0)
   })
 }
+
+test('todos.reply rejects while an agent for the same to-do is already starting', async () => {
+  let releaseLaunch!: () => void
+  const launchHeld = new Promise<void>((r) => (releaseLaunch = r))
+  dir = await mkdtemp(`${tmpdir()}/dandori-reply-`)
+  workerModule.reportInbox.home = dir
+  worker = await mountWorker(workerModule, {
+    host: mockHost({
+      storage: { todos: [todo()] } as never,
+      results: {
+        'workspace.list': { workspaces: [{ id: 'wt1', kind: 'worktree', name: 'main', project: 'web', projectId: 'p1', path: '/w/wt1', branch: 'main', hostId: null }], truncated: false },
+        'agents.list': { agents: [{ terminalId: 'term_1', state: 'done', title: 'Claude', agent: 'claude', stateStartedAt: 1 }] },
+        'agent.launch': async () => {
+          await launchHeld
+          return { terminalId: 'term_2' }
+        },
+        'terminal.sendText': { accepted: true },
+        'terminal.focus': {}
+      }
+    })
+  })
+  const starting = worker.request('todos.start', { id: 'a', workspaceId: 'wt1', agent: 'claude' })
+  await new Promise((r) => setTimeout(r, 20))
+  await assert.rejects(worker.request('todos.reply', { id: 'a', text: 'blue' }), /already starting/)
+  releaseLaunch()
+  await starting
+})

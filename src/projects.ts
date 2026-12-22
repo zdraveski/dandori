@@ -129,7 +129,7 @@ export function tidyFolder(input: unknown): string | { error: string } {
   if (typeof input !== 'string') return { error: 'folder must be a folder inside the repo, such as agent/todos' }
   if (/[\u0000-\u001f\u007f]/.test(input)) return { error: 'folder must not contain control characters' }
   const raw = input.trim().replace(/\\/g, '/')
-  if (raw.startsWith('/') || raw.startsWith('~') || /^[a-zA-Z]:/.test(raw)) return { error: 'folder must be relative to the repo' }
+  if (raw.startsWith('/') || raw.startsWith('~') || /^[a-zA-Z]:\//.test(raw)) return { error: 'folder must be relative to the repo' }
   const folder = raw.replace(/\/{2,}/g, '/').replace(/^(\.\/)+/, '').replace(/\/+$/, '')
   if (!folder) return { error: 'folder must be a folder inside the repo, such as agent/todos' }
   const parts = folder.split('/')

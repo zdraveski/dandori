@@ -904,8 +904,10 @@ export function startNotes(): NotesNav {
     leaving = false
     if (removing?.note.id !== note.id) return
     armRemovalTimer()
-    const pruned = prune(prevHistory, exists)
-    navigate(currentId(pruned) ? push(pruned, LIST) : pruned, 'back')
+    if (history === prevHistory) {
+      const pruned = prune(prevHistory, exists)
+      navigate(currentId(pruned) ? push(pruned, LIST) : pruned, 'back')
+    }
     say(undoHtml(), UNDO_MS)
   }
 

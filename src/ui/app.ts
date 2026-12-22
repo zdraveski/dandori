@@ -2931,7 +2931,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     })
 
   /** Optimistic: shows the change, then sends it. */
-  function update(id: string, patch: Record<string, string | null | string[]>, onFail?: () => void): void {
+  function update(id: string, patch: Record<string, string | null | string[]>, onFail?: () => void, onOk?: () => void): void {
     const parsed = parsePatch(patch)
     if (typeof parsed === 'string') {
       showError(parsed)
@@ -2946,7 +2946,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       todos = next.todos
       render()
     }
-    retriable(() => own(orca.plugin.request('todos.update', { id, ...patch })), undefined, onFail)
+    retriable(() => own(orca.plugin.request('todos.update', { id, ...patch })), onOk, onFail)
   }
 
   const BEAT_MS = 600
@@ -3370,10 +3370,9 @@ let menuAt: { name: string; x: number; y: number } | null = null
     return loading
   }
 
-  let todoReads = 0
   /** The to-dos, the project records, their folder status and skipped edits, which change together. */
   async function readTodos(): Promise<void> {
-    const readSeq = ++todoReads
+    const readSeq = deletion.beginRead()
     const [stored, records, status, skipped, refs] = await Promise.all([
       readChunked(orca.storage, STORAGE_KEY),
       orca.storage.get(PROJECTS_KEY),
@@ -3781,6 +3780,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
       // Worker rejected the edit: keep typed text so the reload does not wipe the open editor.
       if (editing === field && selectedId === todo.id) editBase = base
       holdRefused(refusedEdits, key, { typed, base })
+    }, () => {
+      // Retry succeeded: drop this attempt's refused draft so reopening later does not load stale text.
+      const saved = refusedEdits.get(key)
+      if (saved && saved.typed === typed && saved.base === base) holdRefused(refusedEdits, key, null)
     })
   }
 
@@ -5732,20 +5735,26 @@ let menuAt: { name: string; x: number; y: number } | null = null
   // A pasted image named in the open to-do becomes a button that opens it in a tab, with a thumbnail once it has come.
   // Watched, not called: every redraw of the details puts the plain name back.
   const thumbnails = new Map<string, string>() // `project/name` -> data URL, '' while in flight
+  const thumbnailFailedUntil = new Map<string, number>() // cooldown after failure to avoid mutation-driven IPC storms
   const THUMBNAILS_MAX = 100
+  const THUMBNAIL_RETRY_MS = 30_000
   function showThumbnails(): void {
     const todo = selected()
     if (!todo) return
+    const now = Date.now()
     for (const box of detailsView.querySelectorAll<HTMLElement>('.md-image')) {
       const name = box.title.slice(box.title.lastIndexOf('/') + 1)
       const key = `${todo.project}/${name}`
       const url = thumbnails.get(key)
-      if (url === undefined) {
+      const retryAt = thumbnailFailedUntil.get(key) ?? 0
+      if (url === undefined && now >= retryAt) {
+        if (retryAt) thumbnailFailedUntil.delete(key)
         if (thumbnails.size >= THUMBNAILS_MAX) thumbnails.delete(thumbnails.keys().next().value!)
         thumbnails.set(key, '') // in flight
         loadThumbnail(todo.id, key, name).catch(() => {
-          // Drop failed placeholder so a transient failure can retry later.
           if (thumbnails.get(key) === '') thumbnails.delete(key)
+          if (thumbnailFailedUntil.size >= THUMBNAILS_MAX) thumbnailFailedUntil.delete(thumbnailFailedUntil.keys().next().value!)
+          thumbnailFailedUntil.set(key, Date.now() + THUMBNAIL_RETRY_MS)
         })
       }
       let button = box.querySelector('button')
@@ -6177,20 +6186,24 @@ let menuAt: { name: string; x: number; y: number } | null = null
       }
       return
     }
-    // Keep Tab focus inside the board's modal details drawer.
+    // Keep Tab focus inside the board's modal details drawer (plus its sibling error/undo banners outside main.app).
     if (event.key === 'Tab' && mode === 'board' && !detailsView.hidden) {
-      const tabbables = [...detailsView.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), summary, [tabindex]:not([tabindex="-1"])')].filter(
-        (el) => el.offsetParent !== null && !el.closest('[hidden], [inert]')
-      )
+      const selector = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
+      const roots = [detailsView, undoBar, errorBar].filter((r) => !r.hidden)
+      const tabbables = roots
+        .flatMap((root) => [...root.querySelectorAll<HTMLElement>(selector)])
+        .filter((el) => el.tabIndex >= 0 && el.offsetParent !== null && !el.closest('[hidden], [inert], .is-closing'))
       if (tabbables.length) {
         const first = tabbables[0]
         const last = tabbables[tabbables.length - 1]
-        if (event.shiftKey && (document.activeElement === first || document.activeElement === detailsView)) {
+        const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+        const inside = active !== null && roots.some((r) => r.contains(active))
+        if (event.shiftKey && (!inside || active === first || active === detailsView)) {
           event.preventDefault()
           last.focus()
           return
         }
-        if (!event.shiftKey && document.activeElement === last) {
+        if (!event.shiftKey && (!inside || active === last)) {
           event.preventDefault()
           first.focus()
           return

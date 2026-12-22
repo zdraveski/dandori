@@ -23,12 +23,8 @@ const randomHex = (bytes: number): string =>
 async function readBytes(path: string, root?: string): Promise<Uint8Array | null> {
   try {
     const ls = await lstat(path)
-    if (ls.isSymbolicLink()) {
-      const bound = root ?? (await repoAbove(path))
-      if (bound !== null && !(await insideRoot(bound, path))) throw unreadable('links outside the repository')
-    } else if (root !== undefined && !(await insideRoot(root, path))) {
-      throw unreadable('links outside the repository')
-    }
+    const bound = root ?? (await repoAbove(path))
+    if (bound !== null && !(await insideRoot(bound, path))) throw unreadable('links outside the repository')
     const s = ls.isSymbolicLink() ? await stat(path) : ls
     if (!s.isFile()) throw unreadable('not a regular file')
     if (s.size > READ_MAX) throw unreadable('too large to read (over 10 MB)')
@@ -93,7 +89,7 @@ export async function insideRoot(root: string, path: string): Promise<boolean> {
     if (p === b) return true
     if (!p.startsWith(`${b}/`)) return false
     const tail = p.slice(b.length + 1)
-    return !tail.split('/').some((seg) => seg === '..' || seg === '.git')
+    return !tail.split('/').some((seg) => seg === '..') && !hasGitSegment(tail)
   }
   const baseNorm = normPath(base)
   for (let at = path; at; at = parentOf(at)) {
@@ -103,7 +99,7 @@ export async function insideRoot(root: string, path: string): Promise<boolean> {
       if (realNorm !== baseNorm && !realNorm.startsWith(`${baseNorm}/`)) return false
       const rel = realNorm === baseNorm ? '' : realNorm.slice(baseNorm.length + 1)
       const tail = path.slice(at.length).replace(/\\/g, '/')
-      if (hasGitSegment(rel) || hasGitSegment(tail)) return false
+      if (tail.split('/').some((seg) => seg === '..') || hasGitSegment(rel) || hasGitSegment(tail)) return false
       return true
     } catch (error) {
       if (!absent(error)) throw error

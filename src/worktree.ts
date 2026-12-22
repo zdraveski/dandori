@@ -4,6 +4,7 @@
 // per-project choice Start remembers. Sending a to-do to a new workspace of its project, its name from
 // the title clipped to a few words, and refusing a folder project follow orca-tasks by rickyking (MIT),
 // src/core/project-send.ts and src/core/send-prefs.ts.
+import { normalizePath } from './codefolder'
 import type { Todo } from './model'
 
 /** The longest workspace (and branch) name Start makes, before a clash suffix. */
@@ -80,22 +81,6 @@ export function worktreeTarget(projects: readonly OrcaProject[] | null, from: Wo
   if (!project) return { reason: 'No Git project for this to-do: give its project a repo or a code folder that Orca has open.' }
   if (project.kind !== 'git') return { reason: `${project.name} is a folder project; a new worktree needs a Git project.` }
   return { project }
-}
-
-/** Normalized path with `.` and `..` resolved, forward slashes, no trailing one; Windows paths compared case-insensitively. */
-function normalizePath(path: string): { display: string; key: string } {
-  const win = /^(?:[a-zA-Z]:|[\\/]{2}[^\\/])/.test(path)
-  const slashed = path.replace(/\\/g, '/')
-  const drive = /^[a-zA-Z]:/.test(slashed)
-  const share = win && !drive
-  const parts: string[] = []
-  for (const part of slashed.slice(drive ? 2 : 0).split('/')) {
-    if (!part || part === '.') continue
-    if (part !== '..') parts.push(part)
-    else if (parts.length > (share ? 2 : 0)) parts.pop()
-  }
-  const display = `${drive ? slashed.slice(0, 2) : ''}${share ? '//' : '/'}${parts.join('/')}`
-  return { display, key: win ? display.toLowerCase() : display }
 }
 
 /** `path` relative to `root`, with forward slashes, when it is a folder inside it; null when it is `root` or outside. */

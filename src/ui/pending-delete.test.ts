@@ -265,21 +265,65 @@ test('app: the worker is told of every held delete and of each one let go', asyn
 
 test('a stale read started before commit resolved does not resurrect a deleted to-do', async () => {
   let resolveSend!: () => void
-  const s = setup()
+  const timers = new Map<number, () => void>()
+  let nextId = 1
   const pending = pendingDelete(
     () => new Promise<void>((r) => { resolveSend = r }),
     () => {},
-    { set: () => 1, clear: () => {} }
+    {
+      set: (fn) => {
+        const id = nextId++
+        timers.set(id, fn)
+        return id
+      },
+      clear: (id) => {
+        timers.delete(id as number)
+      }
+    }
   )
   const list = [todo('a'), todo('b')]
-  pending.hide(list, 1)
+  pending.hide(list, pending.beginRead())
   pending.hold(list, 'a')
-  // Read 2 begins before commit resolves.
+  // Read 2 starts BEFORE commit resolves, and lands with the stale list [a, b] AFTER commit resolves.
+  const staleRead = pending.beginRead()
   pending.commit()
   resolveSend()
   await Promise.resolve()
-  // Stale read 1 (started before resolve) still hides 'a'; read 2 (started after resolve) clears the overlay.
-  assert.deepEqual(pending.hide(list, 1).map((t) => t.id), ['b'])
-  assert.deepEqual(pending.hide([todo('b')], 2).map((t) => t.id), ['b'])
-  assert.deepEqual(s.sent, [])
+  assert.deepEqual(pending.hide(list, staleRead).map((t) => t.id), ['b'], 'stale read started before resolve keeps overlay')
+  // A fresh read started after resolve drops the overlay.
+  const freshRead = pending.beginRead()
+  assert.deepEqual(pending.hide([todo('a'), todo('b')], freshRead).map((t) => t.id), ['a', 'b'], 'fresh read clears answered overlay')
+})
+
+test('an answered overlay drops via fallback timer if no storage read follows, and own/read history is bounded', async () => {
+  let resolveSend!: () => void
+  const timers = new Map<number, () => void>()
+  let nextId = 1
+  const pending = pendingDelete(
+    () => new Promise<void>((r) => { resolveSend = r }),
+    () => {},
+    {
+      set: (fn) => {
+        const id = nextId++
+        timers.set(id, fn)
+        return id
+      },
+      clear: (id) => {
+        timers.delete(id as number)
+      }
+    }
+  )
+  const list = [todo('a'), todo('b')]
+  pending.hide(list, pending.beginRead())
+  pending.hold(list, 'a')
+  pending.commit()
+  resolveSend()
+  await Promise.resolve()
+  assert.equal(timers.size, 1, 'fallback timer armed after answer')
+  for (const fn of [...timers.values()]) fn()
+  // Even a stale-seq read now sees storage directly because the fallback cleared the overlay.
+  assert.deepEqual(pending.hide(list, 1).map((t) => t.id), ['a', 'b'])
+  // Over 60 reads of 'b' keep capping bounded and prune deleted 'a' without throwing.
+  for (let i = 1; i <= 60; i++) pending.hide([{ ...todo('b'), updatedAt: i }])
+  assert.deepEqual(pending.hide([{ ...todo('b'), updatedAt: 61 }]).map((t) => t.id), ['b'])
 })

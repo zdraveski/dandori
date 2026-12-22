@@ -1415,6 +1415,13 @@ export const FENCE_OPEN = /^([ \t]*)(`{3,}|~{3,})[ \t]*(?![ \t])([\w+#.-]*)(?![\
 /** A closing fence candidate (group 1: the fence run). */
 export const FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/
 
+/** Whether this line opens a code fence: indent, run length, fence character and language, or null (CommonMark: a backtick fence's info string cannot hold a backtick). */
+export function openFence(line: string): { indent: number; ticks: number; char: '`' | '~'; lang: string } | null {
+  const match = FENCE_OPEN.exec(line)
+  if (!match || (match[2][0] === '`' && match[4].includes('`'))) return null
+  return { indent: match[1].length, ticks: match[2].length, char: match[2][0] as '`' | '~', lang: match[3] }
+}
+
 /** Whether this line closes a fence opened with `ticks` of `char`: a bare run of at least as many. */
 export function closesFence(line: string, ticks: number, char: '`' | '~' = '`'): boolean {
   const run = FENCE_CLOSE.exec(line)
@@ -1429,9 +1436,9 @@ export function fencedLines(lines: readonly string[]): boolean[] {
       if (closesFence(line, open.ticks, open.char)) open = null
       return true
     }
-    const match = FENCE_OPEN.exec(line)
-    if (!match || (match[2][0] === '`' && match[4].includes('`'))) return false
-    open = { ticks: match[2].length, char: match[2][0] as '`' | '~' }
+    const fence = openFence(line)
+    if (!fence) return false
+    open = { ticks: fence.ticks, char: fence.char }
     return true
   })
 }

@@ -156,9 +156,14 @@ const MAX_ONE_BY_ONE = 12
 /** Marks a dropped row/card with `is-landing` and clears it once the glow finishes so it does not break keyed reuse. */
 function markLanding(el: HTMLElement): void {
   el.classList.add('is-landing')
-  const clear = (): void => el.classList.remove('is-landing')
-  el.addEventListener?.('animationend', clear, { once: true })
-  el.addEventListener?.('animationcancel', clear, { once: true })
+  const clear = (e: Event): void => {
+    if (e.target !== el) return
+    el.classList.remove('is-landing')
+    el.removeEventListener?.('animationend', clear)
+    el.removeEventListener?.('animationcancel', clear)
+  }
+  el.addEventListener?.('animationend', clear)
+  el.addEventListener?.('animationcancel', clear)
 }
 
 export function play(before: Shot | null, root: HTMLElement | null, selector: string, keyOf: KeyOf, options: PlayOptions = {}): void {

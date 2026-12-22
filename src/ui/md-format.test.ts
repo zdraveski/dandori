@@ -87,6 +87,8 @@ test('one format is still taken off when its text only looks as if it held the m
 
 test('a second press on Code takes the fence off, and on Link the link', () => {
   assert.equal(run('```\n|a\nb|\n```', 'code'), '|a\nb|')
+  assert.equal(run('~~~\n|a\nb|\n~~~', 'code'), '|a\nb|', 'tilde fences unwrap cleanly')
+  assert.equal(run('```x```\n|a\nb|', 'code'), '```x```\n```\n|a\nb|\n```', 'inline backtick run does not open a fence')
   assert.equal(run('x\n|```js\na\nb\n```|\ny', 'code'), 'x\n|a\nb|\ny', 'also with the fence itself selected')
   assert.equal(run('```\nx\n```\n|a\nb|\n```\ny\n```', 'code'), '```\nx\n```\n```\n|a\nb|\n```\n```\ny\n```', 'the fences of the blocks beside it are not its own')
   assert.equal(run('see [docs](https://|) now', 'link'), 'see |docs| now')

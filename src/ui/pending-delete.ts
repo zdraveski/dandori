@@ -2,6 +2,8 @@
 import { bulkTodos, moveTodo, updateTodo, type BulkChange, type Status, type Todo } from '../model'
 
 export const UNDO_MS = 5000
+/** Fallback ceiling for dropping an answered overlay if a committed no-op triggers no subsequent storage read. */
+export const OVERLAY_FALLBACK_MS = 4000
 
 type Timers = { set: (fn: () => void, ms: number) => unknown; clear: (handle: unknown) => void }
 
@@ -39,9 +41,9 @@ type Told = { held: (ids: string[], tick: boolean) => void; freed: (ids: string[
 /** `send`: tell the worker of a single delete, with the stamps that keep it off a to-do changed meanwhile. `ended`: the window is over, sent or not, without an undo. One action is held at a time. */
 export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unknown> | void, ended: () => void, timers: Timers = REAL, told?: Told) {
   let held: Held | null = null
-  /** Sent and not answered yet (null), or answered at `readSeq` (kept overlaid until a newer read starts and lands). */
-  const sending = new Map<Held, number | null>()
-  let readsSeen = 0
+  /** Sent and not answered yet (`answeredAt === null`), or answered at `readsStarted` (kept overlaid until a newer read lands or fallback fires). */
+  const sending = new Map<Held, { answeredAt: number | null; timer: unknown }>()
+  let readsStarted = 0
   let timer: unknown = null
   /** Each to-do's `updatedAt` in the list last read: what the panel draws over it is no evidence of what is stored. */
   let stored = new Map<string, number>()
@@ -79,15 +81,24 @@ export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unkn
     held = null
     return action
   }
+  const dropSending = (action: Held): void => {
+    const entry = sending.get(action)
+    if (!entry) return
+    if (entry.timer !== null) timers.clear(entry.timer)
+    sending.delete(action)
+  }
   /** Sends what is held now: the window ended, another action came, or the page is closing. */
   const commit = (): void => {
     const action = take()
     if (action === null) return
     const answer = action.send()
     if (answer) {
-      sending.set(action, null)
+      sending.set(action, { answeredAt: null, timer: null })
       const answered = (): void => {
-        if (sending.has(action)) sending.set(action, readsSeen)
+        const entry = sending.get(action)
+        if (!entry) return
+        entry.answeredAt = readsStarted
+        entry.timer = timers.set(() => dropSending(action), OVERLAY_FALLBACK_MS)
       }
       answer.then(answered, answered)
     }
@@ -181,10 +192,12 @@ export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unkn
       return holdBulk(todos, [id], { delete: true }, (_, stamps) => send(id, stamps), leftAlone)
     },
     holdBulk,
+    /** Call when a storage read starts so overlays answered before it can tell which reads are newer. */
+    beginRead: (): number => ++readsStarted,
     /** A list just read from storage, as it shows; one that has none of the held to-dos left to change ends the window. */
     hide(todos: Todo[], readSeq?: number): Todo[] {
-      const seq = readSeq ?? ++readsSeen
-      if (seq > readsSeen) readsSeen = seq
+      const seq = readSeq ?? ++readsStarted
+      if (seq > readsStarted) readsStarted = seq
       stored = new Map(todos.map((t) => [t.id, t.updatedAt]))
       statuses = new Map(todos.map((t) => [t.id, t.status]))
       const liveIds = new Set(todos.map((t) => t.id))
@@ -195,8 +208,8 @@ export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unkn
         read.set(t.id, set)
       }
       // Drop answered overlays only once a read started *after* they resolved has landed.
-      for (const [action, answeredAt] of sending) {
-        if (answeredAt !== null && seq > answeredAt) sending.delete(action)
+      for (const [action, entry] of [...sending]) {
+        if (entry.answeredAt !== null && seq > entry.answeredAt) dropSending(action)
       }
       // Prune deleted ids no longer referenced by any held or in-flight action.
       const activeIds = new Set<string>(held?.ids ?? [])

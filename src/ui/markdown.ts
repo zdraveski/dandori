@@ -1,5 +1,5 @@
 // A small, safe markdown renderer: text is escaped first; links allow only http(s) and mailto.
-import { ANSWERED_LINE, CHECK_LINE, FENCE_OPEN, NEEDS_YOU_LINE, closesFence, trimLinkEnd, type TextField } from '../model'
+import { ANSWERED_LINE, CHECK_LINE, NEEDS_YOU_LINE, closesFence, openFence, trimLinkEnd, type TextField } from '../model'
 import { esc, unesc } from './html'
 import { describeLink } from './links'
 import { points } from './points'
@@ -174,12 +174,12 @@ export function renderMarkdown(markdown: string, field: TextField | 'note'): str
       }
       return
     }
-    const open = FENCE_OPEN.exec(line)
-    if (open && !(open[2][0] === '`' && open[4].includes('`'))) {
+    const open = openFence(line)
+    if (open) {
       // An indented fence right under a list item stays in the list; its lines drop the item's indentation, up to the opener's.
-      const nested = list !== null && open[1].length > 0
+      const nested = list !== null && open.indent > 0
       if (!nested) closeBlocks()
-      fence = { lang: open[3], lines: [], indent: open[1].length, nested, ticks: open[2].length, char: open[2][0] as '`' | '~' }
+      fence = { lang: open.lang, lines: [], indent: open.indent, nested, ticks: open.ticks, char: open.char }
       return
     }
     if (table) {

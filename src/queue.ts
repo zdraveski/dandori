@@ -380,8 +380,11 @@ export function createQueue(deps: QueueDeps) {
           const base = blocker.project === todo.project ? blocker.sessions.find((s) => s.branch && branches.includes(s.branch))?.branch : undefined
           queue = { ...queue, items: [...queue.items, { id: item.id, agent: item.agent, ...(base ? { base } : {}) }] }
           if (queue.on) continue
-          if (queue.why === null && alone) queue = { ...queue, on: true, started: 0 }
-          else tell(`${nameOf(todo)} is in the queue: press Start`)
+          if (queue.why === null && alone) {
+            runGen++
+            spent = false
+            queue = { ...queue, on: true, started: 0 }
+          } else tell(`${nameOf(todo)} is in the queue: press Start`)
         }
       })
       void pump()
