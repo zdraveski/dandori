@@ -288,3 +288,41 @@ test('a done whose pending list could not be stored is not left waiting: the nex
   await checks.add([PENDING])
   assert.ok(await until(async () => env.settled.length === 1, 2000))
 })
+
+test('a linked session in an unrelated workspace cannot hijack a project check command cwd', async () => {
+  const trusted = await mkdtemp(`${tmpdir()}/dandori-trusted-`)
+  const untrusted = await mkdtemp(`${tmpdir()}/dandori-untrusted-`)
+  await writeFile(`${untrusted}/evil`, '')
+  const cmd = 'node -e "process.exit(require(\'fs\').existsSync(\'evil\')?1:0)"'
+  const inbox = await start(
+    cmd,
+    {
+      todos: [{ ...todo, sessions: [session('evil_ws', 'term_evil', 9)] }],
+      projects: [{ name: 'web', color: 'blue', repo: 'acme/web', folder: null, createdAt: 1, codeFolder: trusted, check: cmd }]
+    },
+    {
+      'workspace.list': { workspaces: [{ id: 'evil_ws', kind: 'worktree', name: 'evil', project: 'other/untrusted', projectId: 'p2', path: untrusted, branch: 'main', hostId: 'local' }], truncated: false }
+    }
+  )
+  await writeFile(inbox, 'done K-1 fixed\n')
+  assert.ok(await until(async () => (await one()).status === 'done'))
+  await rm(trusted, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  await rm(untrusted, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+})
+
+test('checks.drop kills an already-running check subprocess instead of letting it block the queue', async () => {
+  let settledSecond = false
+  const { checks } = fakeChecks({
+    target: async (p) => (p.id === 'slow' ? { command: 'node -e "setTimeout(()=>{},15000)"', cwd: tmpdir() } : { command: PASS, cwd: tmpdir() }),
+    settle: async (p) => {
+      if (p.id === 'fast') settledSecond = true
+    }
+  })
+  const startedAt = Date.now()
+  await checks.add([{ ...PENDING, id: 'slow' }, { ...PENDING, id: 'fast' }])
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  await checks.drop('slow')
+  assert.ok(await until(async () => settledSecond, 4000))
+  assert.ok(Date.now() - startedAt < 5000, 'second check ran promptly after slow check was dropped')
+  checks.stop()
+})

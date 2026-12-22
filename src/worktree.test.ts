@@ -95,6 +95,8 @@ test('a code folder below the repo root is named relative to it', () => {
   assert.equal(subfolderOf('/w/web', '/w/web/src'), 'src')
   assert.equal(subfolderOf('C:\\Code\\web', 'C:\\Code\\web'), null)
   assert.equal(subfolderOf('C:\\Code\\web', 'C:\\Code\\webapp'), null)
+  assert.equal(subfolderOf('/w/web', '/w/web/../../etc'), null)
+  assert.equal(subfolderOf('C:\\Code\\web', 'C:\\Code\\web\\a\\..\\b'), 'b')
   assert.equal(subfolderLine('packages/api'), 'Work in the "packages/api" folder of this worktree: change to it before anything else.')
 })
 

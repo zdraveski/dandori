@@ -1,4 +1,5 @@
 // todo.txt, pure side: its lines as to-do fields, for importing into a connected folder.
+import { isDate } from './due'
 import { dateMs, type FileTodo } from './todofile'
 
 /** One todo.txt line as to-do fields; `extra`: its `key:value` tags as front-matter lines. */
@@ -11,7 +12,7 @@ const KEY_VALUE = /^([a-z][\w-]*):([^\s:]+)$/i
 // Keys the file format owns; such a tag stays in the title.
 const OWN_KEYS = /^(id|ref|parent|title|status|state|priority|labels|tags|links|created|updated|completed)$/i
 
-const dateOf = (s: string | undefined): number | null => (s && DATE.test(s) && !Number.isNaN(Date.parse(s)) ? dateMs(s) : null)
+const dateOf = (s: string | undefined): number | null => (s && isDate(s) ? dateMs(s) : null)
 const yamlValue = (s: string): string => (/^[\w./-]+$/.test(s) && !/^(null|true|false|yes|no|on|off|none|~)$/i.test(s) ? s : JSON.stringify(s))
 
 const priorityOf = (letter: string): FileTodo['priority'] => (letter === 'A' ? 'high' : letter === 'B' ? 'med' : 'low')

@@ -153,6 +153,19 @@ function ghostAt(root: HTMLElement, el: HTMLElement, box: Box): HTMLElement {
 const MAX_ONE_BY_ONE = 12
 
 /** Plays the change from `before` to how `root` shows now. */
+/** Marks a dropped row/card with `is-landing` and clears it once the glow finishes so it does not break keyed reuse. */
+function markLanding(el: HTMLElement): void {
+  el.classList.add('is-landing')
+  const clear = (e: Event): void => {
+    if (e.target !== el) return
+    el.classList.remove('is-landing')
+    el.removeEventListener?.('animationend', clear)
+    el.removeEventListener?.('animationcancel', clear)
+  }
+  el.addEventListener?.('animationend', clear)
+  el.addEventListener?.('animationcancel', clear)
+}
+
 export function play(before: Shot | null, root: HTMLElement | null, selector: string, keyOf: KeyOf, options: PlayOptions = {}): void {
   if (!before || !root || calm()) return
   // A glide still under way would be measured as part of the new place: stop it first, so the new one starts from where `before` saw it.
@@ -198,11 +211,11 @@ export function play(before: Shot | null, root: HTMLElement | null, selector: st
       : [{ transform: at }, { transform: 'none' }]
     const ms = glideMs(dx, dy) + (settle ? t.d2 : 0)
     tagged(entry.el.animate(frames, { duration: ms, easing: settle ? t.spring : t.out }), 'flip')
-    if (settle) entry.el.classList.add('is-landing')
+    if (settle) markLanding(entry.el)
   }
   for (const key of options.settle ?? []) {
     const entry = after.items.get(key)
-    if (entry && !moved.has(key)) entry.el.classList.add('is-landing')
+    if (entry && !moved.has(key)) markLanding(entry.el)
   }
   if (plan.swap) {
     for (const a of root.getAnimations()) if (a.id === 'swap') a.cancel()

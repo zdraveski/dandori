@@ -1,4 +1,5 @@
 import { AGENT_BRIEF } from './ui/guide'
+import { DATA_NOTE, dataBlock, UNSAFE } from './untrusted'
 
 export type ConvertInput = { repo: string; folder: string; project: string; files: { file: string; error: string }[] }
 
@@ -10,7 +11,7 @@ export const briefFiles = (problems: readonly { file: string; error: string; lev
   problems.flatMap((p) => (p.level === 'error' ? [{ file: p.file, error: p.line ? `line ${p.line}: ${p.error}` : p.error }] : []))
 
 // eslint-disable-next-line no-control-regex
-const clean = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim()
+const clean = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(UNSAFE, '').trim()
 
 // The smallest valid file, as the guide shows it; the rest of the guide is about hand-offs.
 const MINIMAL = /```md\n[\s\S]*?```/.exec(AGENT_BRIEF)?.[0] ?? '```md\n---\ntitle: What needs doing\n---\n```'
@@ -53,9 +54,9 @@ dandori: list
 \`\`\``
 
 const fileList = (files: ConvertInput['files']): string => {
-  const shown = files.slice(0, CONVERT_LIMIT).map(({ file, error }) => `- \`${clean(file)}\`: ${clean(error)}`)
+  const shown = files.slice(0, CONVERT_LIMIT).map(({ file, error }) => `- \`${clean(file).replace(/`/g, "'")}\`: ${clean(error)}`)
   if (files.length > CONVERT_LIMIT) shown.push(`- …and ${files.length - CONVERT_LIMIT} more`)
-  return shown.join('\n')
+  return `${DATA_NOTE}\n\n${dataBlock('files', shown.join('\n'))}`
 }
 
 const formatSection = (): string => `## Target format
@@ -126,10 +127,13 @@ const TABLE = 'Then reply with a table: file, title, status, and any item you we
 
 /** The self-contained brief an agent follows to make every file in a connected folder parse. */
 export function convertBrief({ repo, folder, project, files }: ConvertInput): string {
+  const safeRepo = clean(repo).replace(/`/g, "'")
+  const safeFolder = clean(folder).replace(/`/g, "'")
+  const safeProject = clean(project)
   return `# Convert to-do files for Dandori
 
-Repository: \`${repo}\`
-Folder: \`${folder}\` (project **${project}**)
+Repository: \`${safeRepo}\`
+Folder: \`${safeFolder}\` (project **${safeProject}**)
 
 Dandori reads this folder as one to-do per \`.md\` file, or one per line in a list file (front matter \`dandori: list\`). The files below do not parse yet. Convert them so every file in the folder parses. Do not commit; the user reviews with \`git diff\`.
 
@@ -147,10 +151,10 @@ ${formatSection()}
 ## Mapping
 Dandori already reads a file without front matter (title from the first \`# heading\`, else the file name) and the aliases \`state\`, \`tags\`, \`url\`, \`created_at\`, \`closed_at\`. A file that fails has something else wrong; fix only that and keep the file name.
 ${MAPPING_RULES}
-- A file reported as holding tasks (\`holds N tasks\`) that is a checklist: make it a list file in place, with no new files. Add \`dandori: list\` to its front matter (or a front matter at the top) and move each item under its status section; keep each item's text and nesting as written. Only when it is not a checklist (a plan with phases, long tasks), split it: one new file per top-level task in \`${folder}\`, named from the title in kebab-case, and the original goes in \`.dandoriignore\` (see Safety).
+- A file reported as holding tasks (\`holds N tasks\`) that is a checklist: make it a list file in place, with no new files. Add \`dandori: list\` to its front matter (or a front matter at the top) and move each item under its status section; keep each item's text and nesting as written. Only when it is not a checklist (a plan with phases, long tasks), split it: one new file per top-level task in \`${safeFolder}\`, named from the title in kebab-case, and the original goes in \`.dandoriignore\` (see Safety).
 
 ## Safety
-- Edit only inside \`${folder}\`. A file that is one task, or a checklist you make a list file: fix it in place and keep its name. A file you split: leave the original untouched, add new files, and add the original's file name on its own line to \`${folder}/.dandoriignore\` (create it if missing) so Dandori stops reading it.
+- Edit only inside \`${safeFolder}\`. A file that is one task, or a checklist you make a list file: fix it in place and keep its name. A file you split: leave the original untouched, add new files, and add the original's file name on its own line to \`${safeFolder}/.dandoriignore\` (create it if missing) so Dandori stops reading it.
 ${SAFETY_RULES}
 
 ## Self-check before you finish
@@ -166,18 +170,21 @@ ${TABLE}
 
 /** The self-contained brief an agent follows to gather a repo's existing to-do lists into a newly connected folder. */
 export function setupBrief({ repo, folder, project }: { repo: string; folder: string; project: string }): string {
+  const safeRepo = clean(repo).replace(/`/g, "'")
+  const safeFolder = clean(folder).replace(/`/g, "'")
+  const safeProject = clean(project)
   return `# Set up to-do files for Dandori
 
-Repository: \`${repo}\`
-Folder: \`${folder}\` (project **${project}**)
+Repository: \`${safeRepo}\`
+Folder: \`${safeFolder}\` (project **${safeProject}**)
 
 Dandori reads this folder as one to-do per \`.md\` file, or one per line in a list file. Gather the to-dos this repository already keeps elsewhere into it. Do not commit; the user reviews with \`git diff\`.
 
 ## Steps
 1. Look through the repository for existing to-do lists: \`TODO\`, \`TASKS\`, \`PLAN\`, \`ROADMAP\`, \`CHECKLIST\` and \`BACKLOG\` files (any case, any extension, anywhere in a name such as \`launch-checklist.md\`), \`todo.txt\`, folders like \`todos/\`, \`tasks/\` and \`agent/todos/\`, issue-like markdown (one task or bug per file), and any markdown file whose content is mostly a task checklist (lines starting with \`- [ ]\`, \`- [x]\` or \`* [ ]\`). Design notes, plans written as prose, brainstorms and docs are not to-do lists unless they hold task checkboxes.
 2. List what you found, with the number of tasks in each, before you write anything. If you found more than one source, convert them all only when each is clearly a task list; when unsure about one, list it and skip it.
-3. Convert every open and done task: each small one (one or two lines) becomes an item of one list file, \`${folder}/todo-list.md\`; each bigger one (a longer description, notes, its own steps) becomes its own \`.md\` file in \`${folder}\`, named from the title in kebab-case. Both formats are below. ${TITLE_RULE}
-4. A source list that lives inside \`${folder}\`: add its file name on its own line to \`${folder}/.dandoriignore\` (create it if missing) so Dandori stops reading it.
+3. Convert every open and done task: each small one (one or two lines) becomes an item of one list file, \`${safeFolder}/todo-list.md\`; each bigger one (a longer description, notes, its own steps) becomes its own \`.md\` file in \`${safeFolder}\`, named from the title in kebab-case. Both formats are below. ${TITLE_RULE}
+4. A source list that lives inside \`${safeFolder}\`: add its file name on its own line to \`${safeFolder}/.dandoriignore\` (create it if missing) so Dandori stops reading it.
 
 ${formatSection()}
 
@@ -186,14 +193,14 @@ Each source task becomes one to-do, a list line or a file; keep every value it h
 ${MAPPING_RULES}
 
 ## Safety
-- Write only inside \`${folder}\`. Never change, move or delete any file outside it; the original lists stay as they are.
+- Write only inside \`${safeFolder}\`. Never change, move or delete any file outside it; the original lists stay as they are.
 ${SAFETY_RULES}
 
 ## Self-check before you finish
 For every file you created, confirm:
 ${selfCheck([
-  `\`git status\` shows changes only inside \`${folder}\`; no file outside it was touched.`,
-  `Every source list inside \`${folder}\` is named in \`${folder}/.dandoriignore\`; \`todo-list.md\` is not.`
+  `\`git status\` shows changes only inside \`${safeFolder}\`; no file outside it was touched.`,
+  `Every source list inside \`${safeFolder}\` is named in \`${safeFolder}/.dandoriignore\`; \`todo-list.md\` is not.`
 ])}
 
 ${TABLE}

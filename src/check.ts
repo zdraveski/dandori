@@ -59,10 +59,12 @@ export function runCheck(command: string, cwd: string, timeoutMs: number, starte
     let output = ''
     let settled = false
     let timer: ReturnType<typeof setTimeout> | undefined
+    let exitTimer: ReturnType<typeof setTimeout> | undefined
     const done = (outcome: Outcome): void => {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      clearTimeout(exitTimer)
       resolve(outcome)
     }
     const failed = (why: string): void => {
@@ -86,8 +88,8 @@ export function runCheck(command: string, cwd: string, timeoutMs: number, starte
       const ended = (code: number | null): void => (code === 0 ? done({ ok: true }) : failed(code === null ? 'it was ended' : `exit ${code}`))
       child.on('close', ended)
       // Something it started may hold the output open: a moment for the last of it, then that goes too.
-      child.on('exit', (code) =>
-        setTimeout(() => {
+      child.on('exit', (code) => {
+        exitTimer = setTimeout(() => {
           if (settled) return
           // On Windows a pid that has exited may already be another program's, and its children cannot be found by it.
           if (platform() !== 'win32') stop()
@@ -95,7 +97,7 @@ export function runCheck(command: string, cwd: string, timeoutMs: number, starte
           child.stderr?.destroy()
           ended(code)
         }, 1000)
-      )
+      })
       timer = setTimeout(() => {
         stop()
         failed(`it ran over ${Math.round(timeoutMs / 1000)} seconds`)
@@ -124,6 +126,7 @@ export function createChecks(deps: ChecksDeps) {
   const waiting = new Map<string, Pending>()
   let chain: Promise<void> = Promise.resolve()
   let stopCurrent: (() => void) | undefined
+  let currentId: string | null = null
   let stopped = false
   const persist = (): Promise<void> => deps.write([...waiting.values()])
 
@@ -134,7 +137,15 @@ export function createChecks(deps: ChecksDeps) {
     // Stopped or taken back while the host was asked: nothing is started.
     if (stopped || waiting.get(pending.id) !== pending) return
     const outcome: Outcome | null =
-      target === null ? null : 'why' in target ? { ok: false, why: target.why } : await runCheck(target.command, target.cwd, deps.timing.ms, (stop) => (stopCurrent = stop))
+      target === null
+        ? null
+        : 'why' in target
+          ? { ok: false, why: target.why }
+          : await runCheck(target.command, target.cwd, deps.timing.ms, (stop) => {
+              currentId = pending.id
+              stopCurrent = stop
+            })
+    currentId = null
     stopCurrent = undefined
     await deps.serial(async () => {
       // A `stuck` since, or the worker stopping: this result counts for nothing.
@@ -169,7 +180,9 @@ export function createChecks(deps: ChecksDeps) {
     },
     /** Call it inside `serial`. */
     drop: async (id: string): Promise<void> => {
-      if (waiting.delete(id)) await persist()
+      if (!waiting.delete(id)) return
+      if (currentId === id) stopCurrent?.()
+      await persist()
     },
     /** At the worker's start: a check cut off by a restart is not run again unasked. */
     restore: (): Promise<void> =>

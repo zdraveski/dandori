@@ -202,3 +202,16 @@ test('the setup brief finds checklist files and skips prose', () => {
   assert.ok(brief.includes('before you write anything'))
   assert.ok(brief.includes('when unsure about one, list it and skip it'))
 })
+
+test('both briefs clean bidi/tag characters and backticks from folder and repo everywhere', () => {
+  const dirty = 'todos/\u202Eevil`\u{E0001}dir'
+  for (const brief of [
+    convertBrief({ ...input, repo: '/work/a`b\u202E', folder: dirty }),
+    setupBrief({ repo: '/work/a`b\u202E', folder: dirty, project: 'Web' })
+  ]) {
+    assert.ok(!brief.includes('\u202E'), 'no bidi override')
+    assert.ok(!brief.includes('\u{E0001}'), 'no Unicode tag char')
+    assert.ok(!brief.includes('evil`'), 'no raw backtick from folder')
+    assert.ok(!brief.includes('/work/a`b'), 'no raw backtick from repo')
+  }
+})

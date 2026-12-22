@@ -1,5 +1,5 @@
 // Repo-declared folders: a repo's `.dandori/config.json` (or the personal default folder) names where its to-dos live; Dandori offers to connect it.
-import { cutText, PROJECT_MAX } from './model'
+import { cutText, PROJECT_MAX, repoKey } from './model'
 import { cleanFolder, cleanProjectName, findProject, isConnected, repoOwner, type Project } from './projects'
 import { LEGACY_CONFIG_FILE } from './legacy'
 import { PREFIX_PATTERN } from './refs'
@@ -67,7 +67,10 @@ export function offerProject(projects: readonly Project[], repo: string, preferr
   if (linked) return linked.name
   const label = cutText(cleanProjectName(preferred ?? ''), PROJECT_MAX) || cutText(cleanProjectName(repo), PROJECT_MAX)
   const named = findProject(projects, label)
-  const keeps = named && busy.has(named.name.toLowerCase()) && named.name.toLowerCase() !== cleanProjectName(repo).toLowerCase()
+  const keeps =
+    named &&
+    (busy.has(named.name.toLowerCase()) || Boolean(named.check) || Boolean(named.codeFolder)) &&
+    named.name.toLowerCase() !== cleanProjectName(repo).toLowerCase()
   if (!named || (!named.repo && !keeps)) return named?.name ?? label
   // The name is taken by a project linked elsewhere, or one whose to-dos stay out of this repo: number it.
   for (let n = 2; ; n++) {
@@ -78,12 +81,12 @@ export function offerProject(projects: readonly Project[], repo: string, preferr
 
 /** Repos whose folder exists, that no project is connected to and that were not dismissed, by repo name. */
 export function decideOffers(repos: readonly RepoFolder[], projects: readonly Project[], dismissed: readonly string[], busy: ReadonlySet<string> = new Set()): Offer[] {
-  const connected = new Set(projects.filter(isConnected).map((p) => p.repo.toLowerCase()))
-  const hidden = new Set(dismissed.map((r) => r.toLowerCase()))
+  const connected = new Set(projects.filter(isConnected).map((p) => repoKey(p.repo)))
+  const hidden = new Set(dismissed.map((r) => repoKey(r)))
   // Each offer is named against the stored projects and the offers before it, so two repos never get one name.
   let known = [...projects]
   return repos
-    .filter((r) => r.exists && !connected.has(r.repo.toLowerCase()) && !hidden.has(r.repo.toLowerCase()))
+    .filter((r) => r.exists && !connected.has(repoKey(r.repo)) && !hidden.has(repoKey(r.repo)))
     .sort((a, b) => a.repo.localeCompare(b.repo))
     .map((r) => {
       const project = offerProject(known, r.repo, r.project, busy)

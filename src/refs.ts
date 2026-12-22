@@ -178,7 +178,13 @@ export function withRefs(todos: readonly Todo[], state: RefState): { todos: Todo
       // Also one another project's to-do carries (from a file): a new project must not renumber it.
       const carried = todos.filter((t) => t.project?.toLowerCase() !== key).flatMap((t) => parseRef(t.ref)?.prefix ?? [])
       const taken = new Set([...Object.values(prefixes), ...Object.values(former).flat(), ...retired, ...carried])
-      prefixes[key] = reclaimed ?? prefixCandidates(project).find((p) => !taken.has(p)) ?? key
+      const fallbackPrefix = (): string => {
+        for (let n = 1; ; n++) {
+          const p = `P${n.toString(36).toUpperCase()}`
+          if (PREFIX_PATTERN.test(p) && !taken.has(p)) return p
+        }
+      }
+      prefixes[key] = reclaimed ?? prefixCandidates(project).find((p) => !taken.has(p)) ?? fallbackPrefix()
       retired.delete(prefixes[key])
     }
     return prefixes[key]

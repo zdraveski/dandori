@@ -9,10 +9,11 @@ export type CodeFolder = { path: string; from: CodeFolderFrom }
 
 export const CODE_FOLDER_MAX = 400
 
-const ABSOLUTE = /^(?:[a-zA-Z]:[\\/]|\/|\\\\[^\\])/
+const ABSOLUTE = /^(?:[a-zA-Z]:[\\/]|\/(?!\/)|\\\\[^\\/]+[\\/][^\\/]|\/\/[^\\/]+[\\/][^\\/])/
 const ROOT = /^(?:[a-zA-Z]:[\\/]|\/)$/
 /** A drive (`C:`) or a share (`\\\\server` or `//server`): Windows rules, any case. */
 const WINDOWS = /^(?:[a-zA-Z]:|[\\/]{2}[^\\/])/
+const WSL_SHARE = /^\/\/wsl(?:\.localhost|\$)\/[^/]+/i
 
 /** A full path without its last slash (a drive root keeps it); null when empty, which clears it; or why it cannot be used. */
 export function cleanCodeFolder(input: unknown): string | null | { error: string } {
@@ -28,7 +29,7 @@ export function cleanCodeFolder(input: unknown): string | null | { error: string
     return { error: 'codeFolder must not contain " < > | ? * or a colon after the drive' }
   }
   if (ROOT.test(path)) return path
-  const trimmed = path.replace(/[\\/]+$/, '') || path
+  const trimmed = path.replace(/[\\/]+$/, '') || '/'
   // A drive keeps its slash: `C:` alone names the folder last used on it.
   return /^[a-zA-Z]:$/.test(trimmed) ? `${trimmed}${path[2]}` : trimmed
 }
@@ -40,10 +41,10 @@ export const storedCodeFolder = (value: unknown): string | undefined => {
 }
 
 /**
- * Windows paths (a drive or a share) compare in any case and with either slash; others as written. `.` and `..` are
- * resolved first, as path.win32/posix.normalize would (this module also runs in the panel, which has no node:path).
+ * Normalized path with `.` and `..` resolved, forward slashes, no trailing one (except root). `key` folds Windows
+ * drives and shares case-insensitively while keeping WSL Linux subpaths case-sensitive (panel-safe, no node:path).
  */
-const comparable = (path: string): string => {
+export function normalizePath(path: string): { display: string; key: string } {
   const windows = WINDOWS.test(path)
   const slashed = windows ? path.replace(/\\/g, '/') : path
   const drive = /^[a-zA-Z]:/.test(slashed)
@@ -54,9 +55,14 @@ const comparable = (path: string): string => {
     if (part !== '..') parts.push(part)
     else if (parts.length > (share ? 2 : 0)) parts.pop() // never above the root, nor above a share's \\server\share
   }
-  const normal = `${drive ? slashed.slice(0, 2) : ''}${share ? '//' : '/'}${parts.join('/')}`
-  return windows ? normal.toLowerCase() : normal
+  const display = `${drive ? slashed.slice(0, 2) : ''}${share ? '//' : '/'}${parts.join('/')}`
+  if (!windows) return { display, key: display }
+  // WSL mounts a case-sensitive Linux filesystem under `//wsl.localhost/<distro>/...`: fold only the share prefix.
+  const wsl = WSL_SHARE.exec(display)
+  return { display, key: wsl ? `${wsl[0].toLowerCase()}${display.slice(wsl[0].length)}` : display.toLowerCase() }
 }
+
+const comparable = (path: string): string => normalizePath(path).key
 
 /** The project named `name`, in any case. */
 const projectOf = (projects: readonly Project[], name: string | null): Project | undefined =>

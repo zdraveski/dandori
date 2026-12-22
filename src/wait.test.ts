@@ -73,7 +73,18 @@ test('isoTime: a date or a full ISO date-time with an optional zone, nothing aft
   assert.equal(isoTime('2026-12-20T09:00'), new Date('2026-12-20T09:00').toISOString())
   assert.equal(isoTime('2026-12-20T09:00:00.5+02:00'), '2026-12-20T07:00:00.500Z')
   assert.equal(isoTime(' 2026-12-20T09:00:00-0130 '), '2026-12-20T10:30:00.000Z')
-  for (const bad of ['2026-12-20 junk', 'next sprint', '2026-12-20T', '2026-12-20T9:00', '2026-12-20T09:00:00Zjunk', '2026-02-30x', '2026-02-30', '20261220']) {
+  for (const bad of [
+    '2026-12-20 junk',
+    'next sprint',
+    '2026-12-20T',
+    '2026-12-20T9:00',
+    '2026-12-20T09:00:00Zjunk',
+    '2026-02-30x',
+    '2026-02-30',
+    '20261220',
+    '0999-01-01',
+    '2026-12-20T24:00:00Z'
+  ]) {
     assert.equal(isoTime(bad), null, bad)
   }
 })

@@ -95,8 +95,18 @@ export type RunDeps = {
 export function createRunner(deps: RunDeps) {
   const live = new Map<string, Live>()
   let shown: Runs = {}
-  /** To-dos a panel holds a delete of, for Undo: the list still has them. Counted, as two panels may hold one. */
-  const held = new Map<string, number>()
+  /** To-dos a panel holds a delete of, for Undo: the list still has them. Expires like `ticking` so a closed panel never locks out a to-do. */
+  const held = new Map<string, number[]>()
+  /** Delete holds that ran out before their `release`. */
+  const lapsedHeld = new Map<string, number>()
+  const isDeleted = (id: string): boolean => {
+    const all = held.get(id)
+    const open = all?.filter((until) => until > Date.now())
+    if (all && open && open.length < all.length) lapsedHeld.set(id, (lapsedHeld.get(id) ?? 0) + all.length - open.length)
+    if (open?.length) held.set(id, open)
+    else held.delete(id)
+    return !!open?.length
+  }
   /**
    * Those whose tick to Done a panel holds: the list still has them as not done. Unlike a delete, it ends no run.
    * By to-do id: when each hold runs out, so one whose panel closed and lost its save does not last.
@@ -111,6 +121,12 @@ export function createRunner(deps: RunDeps) {
     if (open?.length) ticking.set(id, open)
     else ticking.delete(id)
     return !!open?.length
+  }
+  const sweepHolds = (): void => {
+    for (const id of [...held.keys()]) isDeleted(id)
+    for (const id of [...ticking.keys()]) isTicking(id)
+    if (lapsed.size > 200) lapsed.clear()
+    if (lapsedHeld.size > 200) lapsedHeld.clear()
   }
   /** The steps whose launch is in flight, also when their run has ended since: an agent may still appear. */
   const launches = new Set<string>()
@@ -207,9 +223,10 @@ export function createRunner(deps: RunDeps) {
   const doubt = async (run: Live, step: Todo, todos: readonly Todo[]): Promise<string | null> => {
     if (run.reported) return `${step.ref} was reported done before its agent started`
     for (const { id, ref } of [{ id: run.parentId, ref: run.ref }, step]) {
-      if (held.has(id)) return `${ref} was deleted`
+      if (isDeleted(id)) return `${ref} was deleted`
       if (deps.starting(id)) return `an agent for ${ref} is already starting`
       if (isTicking(id)) return `${ref} is being marked done`
+      if (deps.checking(id)) return `${ref} is waiting on its check command`
       const todo = todos.find((t) => t.id === id)
       if (todo && !(await deps.inFile(todo))) return `${ref} is no longer in its file`
     }
@@ -407,6 +424,7 @@ export function createRunner(deps: RunDeps) {
         // Refused here, not ended after: an agent of yours is on its way to the parent or the step.
         const busy = [parent, pick.step].find((t) => deps.starting(t.id) || launches.has(t.id))
         if (busy) throw invalid(`an agent for ${busy.ref} is already starting`)
+        if (deps.checking(pick.step.id)) throw invalid(`${pick.step.ref} is waiting on its check command`)
         const run: Live = {
           parentId: parent.id,
           ref: parent.ref,
@@ -457,13 +475,14 @@ export function createRunner(deps: RunDeps) {
      * also ends now a run whose parent or step is among them. Over with `release`, once undone or saved to the list.
      */
     hold(ids: readonly string[], tick = false): Promise<void> {
+      sweepHolds()
+      const until = Date.now() + deps.timing.tickHoldMs
       // At once, not in the queue: a launch queued before this asks `held` too.
       if (tick) {
-        const until = Date.now() + deps.timing.tickHoldMs
         for (const id of ids) ticking.set(id, [...(ticking.get(id) ?? []), until])
         return Promise.resolve()
       }
-      for (const id of ids) held.set(id, (held.get(id) ?? 0) + 1)
+      for (const id of ids) held.set(id, [...(held.get(id) ?? []), until])
       return deps.serial(async () => {
         for (const run of [...live.values()]) {
           if (ids.includes(run.parentId) || (run.view.step && ids.includes(run.view.step.id))) await end(run, 'it or its step was deleted')
@@ -485,9 +504,15 @@ export function createRunner(deps: RunDeps) {
           else ticking.delete(id)
           continue
         }
-        const count = held.get(id)
-        if (count === undefined) continue
-        if (count > 1) held.set(id, count - 1)
+        isDeleted(id)
+        const owed = lapsedHeld.get(id) ?? 0
+        if (owed > 0) {
+          if (owed > 1) lapsedHeld.set(id, owed - 1)
+          else lapsedHeld.delete(id)
+          continue
+        }
+        const [, ...rest] = held.get(id) ?? []
+        if (rest.length) held.set(id, rest)
         else held.delete(id)
       }
     },
@@ -507,7 +532,7 @@ export function createRunner(deps: RunDeps) {
 
     running: (): boolean => live.size > 0,
     /** A panel holds a delete or a tick of it: no agent starts on it. */
-    isHeld: (todoId: string): boolean => held.has(todoId) || isTicking(todoId),
+    isHeld: (todoId: string): boolean => isDeleted(todoId) || isTicking(todoId),
     /** A run is starting an agent on it: no other one goes on it. */
     isStarting: (todoId: string): boolean => launches.has(todoId) || [...live.values()].some((r) => r.phase === 'starting' && r.view.step?.id === todoId),
     verify,
@@ -558,6 +583,7 @@ export function createRunner(deps: RunDeps) {
       timer = undefined
       live.clear()
       held.clear()
+      lapsedHeld.clear()
       ticking.clear()
       lapsed.clear()
       launches.clear()

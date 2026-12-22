@@ -4,6 +4,7 @@
 // per-project choice Start remembers. Sending a to-do to a new workspace of its project, its name from
 // the title clipped to a few words, and refusing a folder project follow orca-tasks by rickyking (MIT),
 // src/core/project-send.ts and src/core/send-prefs.ts.
+import { normalizePath } from './codefolder'
 import type { Todo } from './model'
 
 /** The longest workspace (and branch) name Start makes, before a clash suffix. */
@@ -82,18 +83,13 @@ export function worktreeTarget(projects: readonly OrcaProject[] | null, from: Wo
   return { project }
 }
 
-/** Forward slashes, no trailing one; Windows paths (a drive or a share) in any case. */
-const comparablePath = (path: string): string => {
-  const slashed = path.replace(/\\/g, '/').replace(/\/+$/, '')
-  return /^(?:[a-zA-Z]:|\/\/)/.test(slashed) ? slashed.toLowerCase() : slashed
-}
-
 /** `path` relative to `root`, with forward slashes, when it is a folder inside it; null when it is `root` or outside. */
 export function subfolderOf(root: string, path: string): string | null {
-  const r = comparablePath(root)
-  const p = comparablePath(path)
-  if (p === r || !p.startsWith(`${r}/`)) return null
-  return path.replace(/\\/g, '/').replace(/\/+$/, '').slice(r.length + 1) || null
+  const r = normalizePath(root)
+  const p = normalizePath(path)
+  const prefix = r.key.endsWith('/') ? r.key : `${r.key}/`
+  if (p.key === r.key || !p.key.startsWith(prefix)) return null
+  return p.display.slice(prefix.length) || null
 }
 
 /** The first line of a prompt in a new worktree whose code is in a folder below its root. */

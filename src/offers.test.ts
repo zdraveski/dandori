@@ -87,3 +87,10 @@ test("a config's project name does not adopt a project that already has to-dos: 
   assert.equal(decideOffers([{ ...repo('work', 'todos'), project: 'Work' }], [project('Work')], [], busy)[0].project, 'Work', 'named like the repo')
   assert.equal(decideOffers([repo('work', 'todos')], [project('Work')], [], busy)[0].project, 'Work')
 })
+
+test('a config project name does not adopt an empty project that has check or codeFolder configured', () => {
+  const guarded: Project = { ...project('Work'), check: 'npm test' }
+  const withFolder: Project = { ...project('App'), codeFolder: '/code/app' }
+  assert.equal(offerProject([guarded], 'stranger', 'Work'), 'Work 2')
+  assert.equal(offerProject([withFolder], 'stranger', 'App'), 'App 2')
+})

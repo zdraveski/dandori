@@ -326,6 +326,18 @@ test('a held tick whose save never comes lets go after a while', async () => {
   await until(() => creates() === 1, 'the start once the hold ran out')
 })
 
+test('a held delete whose panel closed lets go after tickHoldMs so the queue is not stuck forever', async () => {
+  refuse = false
+  agents = {}
+  workerModule.runTiming.tickHoldMs = 60
+  await mount()
+  const [a] = await addTodos('One')
+  await worker!.request('queue.add', { id: a.id, agent: 'claude' })
+  await worker!.request('runs.deleting', { ids: [a.id] })
+  await worker!.request('queue.start', {})
+  await until(() => creates() === 1, 'the start once the delete hold ran out')
+})
+
 test('the late release of a hold that ran out does not free a newer hold of the same to-do', async () => {
   refuse = false
   agents = {}

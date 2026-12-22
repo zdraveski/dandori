@@ -54,7 +54,7 @@ test('app: the description and notes editor saves only what was typed since it m
   assert.ok(save.length > 200, 'found saveEditor')
   assert.match(save, /typedEdit\(\{ typed: area\.value, base: editBase \}\)/, 'what was typed since the editor matched storage')
   assert.match(save, /if \(typed === null\) return/, 'nothing typed: nothing is sent, the stored text may be newer')
-  assert.match(save, /const base = editBase\s*editBase = typed\s*update\(todo\.id, \{ \[field\]: typed, \[`\$\{field\}Base`\]: base \}\)/, 'what was typed is sent, with what it was typed over, so the worker keeps lines added meanwhile')
+  assert.match(save, /const base = editBase\s*editBase = typed\s*update\(todo\.id, \{ \[field\]: typed, \[`\$\{field\}Base`\]: base \}/, 'what was typed is sent, with what it was typed over, so the worker keeps lines added meanwhile')
   assert.ok(!/area\.value !== todo\[field\]/.test(save), 'the editor’s text is never compared with the stored text alone')
 })
 
@@ -77,4 +77,12 @@ test('app: an open editor and a focused title follow a change made elsewhere unl
   assert.match(details, /syncEditor\(\{ typed: title\.value, base: titleBase \}, todo\.title\)/, 'the focused title follows a rename made elsewhere')
   assert.match(details, /titleBase = synced\.base/, 'and remembers what it now matches')
   assert.match(details, /titleBase = todo\.title/, 'an unfocused title matches the stored one')
+})
+
+test('app: retrying a refused editor save clears refusedEdits when it succeeds', async () => {
+  const app = await readFile('src/ui/app.ts', 'utf8')
+  const save = part(app, 'function saveEditor(', 'function closeEditor(')
+  const upd = part(app, 'function update(', 'const BEAT_MS')
+  assert.match(upd, /retriable\(\(\) => own\(orca\.plugin\.request\('todos\.update', \{ id, \.\.\.patch \}\)\), onOk, onFail\)/)
+  assert.match(save, /if \(saved && saved\.typed === typed && saved\.base === base\) holdRefused\(refusedEdits, key, null\)/)
 })

@@ -1120,3 +1120,20 @@ test('a to-do whose file goes away and comes back has its estimate and Activity 
   const stored = worker.host.data().storage as Record<string, Record<string, unknown>>
   assert.deepEqual([Object.keys(stored.activity), Object.keys(stored.effort)], [[], []])
 })
+
+test('writeFiles stores the hash of the serialized file in files so refresh sees no false diff', async () => {
+  dir = (await mkdtemp(`${tmpdir()}/dandori-test-`)).replace(/\\/g, '/')
+  const file = `${dir}/.dandori/todos/WEB-1.md`
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing(dir) } }) })
+  const todo = (await worker.request('todos.add', { text: 'Check raw hash +web' })) as Todo
+  await worker.request('projects.connect', { name: 'web' })
+  await worker.request('todos.update', { id: todo.id, description: 'Body text' })
+  await until(async () => (await readFile(file, 'utf8')).includes('Body text'), 'file written')
+  const onDisk = await readFile(file, 'utf8')
+  const expected = textHash(onDisk)
+  await until(() => {
+    const synced = (worker!.host.data().storage['files'] ?? {}) as Record<string, { raw?: string }>
+    const key = Object.keys(synced).find((k) => k.endsWith('/WEB-1.md'))
+    return !!key && synced[key].raw === expected
+  }, 'SyncRecord.raw matches hash of serialized file on disk')
+})

@@ -1,7 +1,7 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { afterEach, assert, mockHost, mountWorker, test, type MockHostOptions, type TestWorker } from 'orca/testing'
-import { inboxFiles } from './inbox'
+import { inboxFiles, readInbox } from './inbox'
 import { TEXT_MAX, type Todo } from './model'
 import { fleshFooter, inboxOf, reportFooter, reviewFooter, splitFooter } from './reports'
 import { REFS_KEY } from './refs'
@@ -704,4 +704,19 @@ test('Notes with agent is refused for a missing note, and with Agent reports off
   await assert.rejects(worker.request('notes.agent', { id: made.id, action: 'summary', agent: 'claude', workspaceId: 'wt1' }), /needs Agent reports/)
   await assert.rejects(worker.request('notes.agent', { id: 'nope', action: 'summary', agent: 'claude', workspaceId: 'wt1' }), /no note/)
   assert.equal(worker.host.callsOf('agent.launch').length, 0)
+})
+
+test('readInbox refuses a directory or symlink inbox instead of opening it', async () => {
+  dir = await mkdtemp(`${tmpdir()}/dandori-reports-`)
+  const asDir = `${dir}/as-dir.md`
+  await mkdir(`${asDir}.taken`, { recursive: true })
+  await assert.rejects(readInbox(asDir, async () => {}), /not a regular file/)
+  const secret = `${dir}/secret.txt`
+  await writeFile(secret, 'done K-1 secret\n')
+  const asLink = `${dir}/as-link.md`
+  const linked = await symlink(secret, `${asLink}.taken`, 'file').then(
+    () => true,
+    (error: { code?: string }) => (error.code === 'EPERM' ? false : Promise.reject(error))
+  )
+  if (linked) await assert.rejects(readInbox(asLink, async () => {}), /not a regular file/)
 })

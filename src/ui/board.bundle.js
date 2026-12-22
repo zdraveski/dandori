@@ -31,7 +31,7 @@ function foldText(text2) {
 
 // src/codefolder.ts
 var CODE_FOLDER_MAX = 400;
-var ABSOLUTE = /^(?:[a-zA-Z]:[\\/]|\/|\\\\[^\\])/;
+var ABSOLUTE = /^(?:[a-zA-Z]:[\\/]|\/(?!\/)|\\\\[^\\/]+[\\/][^\\/]|\/\/[^\\/]+[\\/][^\\/])/;
 var ROOT = /^(?:[a-zA-Z]:[\\/]|\/)$/;
 var WINDOWS = /^(?:[a-zA-Z]:|[\\/]{2}[^\\/])/;
 function cleanCodeFolder(input) {
@@ -46,7 +46,7 @@ function cleanCodeFolder(input) {
     return { error: 'codeFolder must not contain " < > | ? * or a colon after the drive' };
   }
   if (ROOT.test(path)) return path;
-  const trimmed = path.replace(/[\\/]+$/, "") || path;
+  const trimmed = path.replace(/[\\/]+$/, "") || "/";
   return /^[a-zA-Z]:$/.test(trimmed) ? `${trimmed}${path[2]}` : trimmed;
 }
 var storedCodeFolder = (value) => {
@@ -205,9 +205,14 @@ function isoTime(text2) {
   const t = text2.trim();
   const m = ISO_TIME.exec(t);
   if (!m) return null;
-  const day = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  const year = Number(m[1]);
+  if (year < 1e3) return null;
+  const day = new Date(Date.UTC(year, Number(m[2]) - 1, Number(m[3])));
   if (day.getUTCMonth() !== Number(m[2]) - 1 || day.getUTCDate() !== Number(m[3])) return null;
-  if (t.length === 10) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toISOString();
+  if (t.length === 10) return new Date(year, Number(m[2]) - 1, Number(m[3])).toISOString();
+  const hour = Number(t.slice(11, 13));
+  const minute = Number(t.slice(14, 16));
+  if (hour > 23 || minute > 59) return null;
   const ms = Date.parse(t);
   return Number.isNaN(ms) ? null : new Date(ms).toISOString();
 }
@@ -736,21 +741,28 @@ var ANSWERED_LINE = "Answered:";
 var answeredNotes = (notes) => notes.split("\n").map((l) => l.startsWith(NEEDS_YOU_LINE) ? ANSWERED_LINE + l.slice(NEEDS_YOU_LINE.length) : l).join("\n");
 var needsYou = (todo) => !isDone(todo) && (todo.sessions.some(agentNeedsYou) || todo.status === "review" && todo.notes.split("\n").some((l) => l.startsWith(NEEDS_YOU_LINE)));
 var CHECK_LINE = /^(\s*[-*+]\s+)\[( |x|X)\](?=\s|$)/;
-var FENCE_OPEN = /^([ \t]*)(`{3,})[ \t]*(?![ \t])([\w+#.-]*)(?![\w+#.-])[^`]*$/;
-var FENCE_CLOSE = /^\s*(`{3,})\s*$/;
-function closesFence(line3, ticks) {
+var FENCE_OPEN = /^([ \t]*)(`{3,}|~{3,})[ \t]*(?![ \t])([\w+#.-]*)(?![\w+#.-])(.*)$/;
+var FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/;
+function openFence(line3) {
+  const match = FENCE_OPEN.exec(line3);
+  if (!match || match[2][0] === "`" && match[4].includes("`")) return null;
+  return { indent: match[1].length, ticks: match[2].length, char: match[2][0], lang: match[3] };
+}
+function closesFence(line3, ticks, char = "`") {
   const run = FENCE_CLOSE.exec(line3);
-  return run !== null && run[1].length >= ticks;
+  return run !== null && run[1][0] === char && run[1].length >= ticks;
 }
 function fencedLines(lines2) {
-  let ticks = 0;
+  let open = null;
   return lines2.map((line3) => {
-    if (ticks) {
-      if (closesFence(line3, ticks)) ticks = 0;
+    if (open) {
+      if (closesFence(line3, open.ticks, open.char)) open = null;
       return true;
     }
-    ticks = FENCE_OPEN.exec(line3)?.[2].length ?? 0;
-    return ticks > 0;
+    const fence2 = openFence(line3);
+    if (!fence2) return false;
+    open = { ticks: fence2.ticks, char: fence2.char };
+    return true;
   });
 }
 function checklist(markdown) {
@@ -869,8 +881,8 @@ function parseTodoRecords(value) {
     const r = v;
     if (typeof r.id !== "string" || typeof r.title !== "string" || !r.title) return [];
     const status = isStatus(r.status) ? r.status : r.status === "todo" ? "ready" : r.done === true ? "done" : "ready";
-    const createdAt = typeof r.createdAt === "number" ? r.createdAt : 0;
-    const doneAt = status === "done" && typeof r.doneAt === "number" ? r.doneAt : null;
+    const createdAt = typeof r.createdAt === "number" && Number.isFinite(r.createdAt) ? r.createdAt : 0;
+    const doneAt = status === "done" && typeof r.doneAt === "number" && Number.isFinite(r.doneAt) ? r.doneAt : null;
     const wait = storedWait(r.wait);
     const doneBy = status === "done" && typeof r.doneBy === "string" ? r.doneBy.trim().slice(0, DONE_BY_MAX) : "";
     const codeFolder = storedCodeFolder(r.codeFolder);
@@ -893,7 +905,7 @@ function parseTodoRecords(value) {
         parentId: typeof r.parentId === "string" && r.parentId ? r.parentId : null,
         order: typeof r.order === "number" && Number.isFinite(r.order) ? r.order : index,
         createdAt,
-        updatedAt: typeof r.updatedAt === "number" ? r.updatedAt : Math.max(createdAt, doneAt ?? 0),
+        updatedAt: typeof r.updatedAt === "number" && Number.isFinite(r.updatedAt) ? r.updatedAt : Math.max(createdAt, doneAt ?? 0),
         doneAt,
         ...doneBy ? { doneBy } : {},
         ...wait ? { wait } : {},
@@ -1236,7 +1248,7 @@ function cleanCheck(input) {
 
 // src/projects.ts
 var PROJECTS_KEY = "projects";
-var cleanProjectName = (name) => name.replace(/\s+/g, " ").trim();
+var cleanProjectName = (name) => name.replace(UNSAFE, " ").replace(/\s+/g, " ").trim();
 var defaultProjectColor = (name) => tagColor(name.toLowerCase(), {});
 var randomProjectColor = (random = Math.random) => TAG_COLORS[1 + Math.floor(random() * (TAG_COLORS.length - 1))];
 function parseProjects(value) {
@@ -1283,7 +1295,7 @@ var projectRepos = (projects) => new Map(projects.flatMap((p) => p.repo ? [[p.na
 function cleanFolder(input) {
   const folder = tidyFolder(input);
   if (typeof folder !== "string") return folder;
-  return folder.split("/").map((p) => p.replace(/[<>:"|?*]/g, "-")).map((p) => p.replace(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i, "$1-folder$2")).join("/");
+  return folder.split("/").map((p) => p.replace(/[<>:"|?*]/g, "-").replace(/[. ]+$/, "")).map((p) => (p || "folder").replace(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i, "$1-folder$2")).join("/");
 }
 function tidyFolder(input) {
   if (typeof input !== "string") return { error: "folder must be a folder inside the repo, such as agent/todos" };
@@ -1294,16 +1306,16 @@ function tidyFolder(input) {
   if (!folder) return { error: "folder must be a folder inside the repo, such as agent/todos" };
   const parts2 = folder.split("/");
   if (parts2.some((p) => p === "." || p === "..")) return { error: "folder must stay inside the repo" };
-  if (parts2[0].toLowerCase() === ".git") return { error: "folder cannot be inside .git" };
+  if (parts2.some((p) => p.toLowerCase() === ".git")) return { error: "folder cannot be inside .git" };
   if (folder.length > 200 || parts2.length > 8) return { error: "folder is too long: at most 8 levels and 200 characters" };
   return folder;
 }
 var folderOwner = (projects, repo, folder, except) => projects.find(
-  (p) => p !== except && p.name.toLowerCase() !== except?.name.toLowerCase() && p.repo?.toLowerCase() === repo.toLowerCase() && p.folder?.toLowerCase() === folder.toLowerCase()
+  (p) => p !== except && p.name.toLowerCase() !== except?.name.toLowerCase() && p.repo !== null && repoKey(p.repo) === repoKey(repo) && p.folder?.toLowerCase() === folder.toLowerCase()
 );
 var isConnected = (p) => p.repo !== null && p.folder !== null;
 var projectColors = (projects) => Object.fromEntries(projects.map((p) => [p.name.toLowerCase(), p.color]));
-var repoOwner = (projects, repo, except) => projects.find((p) => p !== except && p.repo?.toLowerCase() === repo.toLowerCase());
+var repoOwner = (projects, repo, except) => projects.find((p) => p !== except && p.repo !== null && repoKey(p.repo) === repoKey(repo));
 var renameTodos = (todos, from, to) => todos.map((t) => t.project?.toLowerCase() === from.toLowerCase() ? { ...t, project: to } : t);
 function removeProject(todos, projects, project) {
   const key = project.name.toLowerCase();
@@ -1495,6 +1507,7 @@ function describeLink(href) {
   return { kind: "link", label, short: host };
 }
 function linkChip(href, size) {
+  if (!/^https?:\/\//i.test(href)) return "";
   const info = describeLink(href);
   return `<button class="link-chip" type="button" data-action="link" data-href="${esc(href)}" title="${esc(`${KIND_NAME[info.kind]}: ${href}`)}">${linkIcon(info.kind)}<span>${esc(size === "short" ? info.short : info.label)}</span></button>`;
 }
@@ -1554,13 +1567,13 @@ function inline(text2) {
   const restore = (html) => html.replace(/\u0000(\d+)\u0000/g, (_match, index) => restore(kept[Number(index)]));
   const coded = text2.replace(/\u0000/g, "").replace(/`([^`]+)`/g, (_match, code) => keep(`<code>${esc(code)}</code>`));
   return restore(
-    esc(coded).replace(/!\[[^\][]*\]\((\/?\.dandori\/images\/([\w.-]+))\)/g, (_match, path, file) => keep(`<span class="md-image" title="${path}">Image \xB7 ${file}</span>`)).replace(LINK, (_match, label, href, bare) => {
-      if (label && href) return keep(`<a href="${href}" data-action="link" data-href="${href}">${label}</a>`);
+    esc(coded).replace(/!\[[^\][]*\]\((\/?\.dandori\/images\/((?!\.\.?\))[\w.-]+))\)/g, (_match, path, file) => keep(`<span class="md-image" title="${path}">Image \xB7 ${file}</span>`)).replace(LINK, (_match, label, href, bare) => {
+      if (label && href) return keep(`<a href="${href}" data-action="link" data-href="${href}" title="${href}" rel="noopener noreferrer">${label}</a>`);
       const raw = unesc(bare ?? "");
       const url = esc(raw.slice(0, urlEnd(raw)));
       const tail = esc(raw.slice(urlEnd(raw)));
       const name = esc(describeLink(unesc(url)).label);
-      return keep(`<a href="${url}" data-action="link" data-href="${url}" title="${url}">${name}</a>`) + tail;
+      return keep(`<a href="${url}" data-action="link" data-href="${url}" title="${url}" rel="noopener noreferrer">${name}</a>`) + tail;
     }).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/(^|[^*\w])\*([^*\s][^*]*)\*(?!\w)/g, "$1<em>$2</em>").replace(/_(?<![\p{L}\p{N}_]\p{M}*_)([^_\s][^_]*)_(?![\p{L}\p{M}\p{N}_])/gu, "<em>$1</em>").replace(/~~([^~]+)~~/g, "<del>$1</del>")
   );
 }
@@ -1644,7 +1657,7 @@ function renderMarkdown(markdown, field) {
     const isCheck = CHECK_LINE.test(line3);
     if (isCheck) checkIndex++;
     if (fence2) {
-      if (closesFence(line3, fence2.ticks)) {
+      if (closesFence(line3, fence2.ticks, fence2.char)) {
         out.push(fenced(fence2, i - 1));
         fence2 = null;
       } else {
@@ -1653,11 +1666,11 @@ function renderMarkdown(markdown, field) {
       }
       return;
     }
-    const open = FENCE_OPEN.exec(line3);
+    const open = openFence(line3);
     if (open) {
-      const nested = list2 !== null && open[1].length > 0;
+      const nested = list2 !== null && open.indent > 0;
       if (!nested) closeBlocks();
-      fence2 = { lang: open[3], lines: [], indent: open[1].length, nested, ticks: open[2].length };
+      fence2 = { lang: open.lang, lines: [], indent: open.indent, nested, ticks: open.ticks, char: open.char };
       return;
     }
     if (table) {
@@ -1819,16 +1832,15 @@ function inline2(text2, start, end, mark) {
   return { from: start, to: end, insert, start: start + n, end: start + insert.length - n };
 }
 function fenceAround(lines2, first, last) {
-  let ticks = 0;
-  let open = 0;
+  let active = null;
   for (const [i, line3] of lines2.entries()) {
-    if (!ticks) {
+    if (!active) {
       if (i > first) return null;
-      ticks = FENCE_OPEN.exec(line3)?.[2].length ?? 0;
-      open = i;
-    } else if (closesFence(line3, ticks)) {
-      if (i >= last) return open <= first ? { open, close: i } : null;
-      ticks = 0;
+      const opened = openFence(line3);
+      if (opened) active = { ticks: opened.ticks, char: opened.char, line: i };
+    } else if (closesFence(line3, active.ticks, active.char)) {
+      if (i >= last) return active.line <= first ? { open: active.line, close: i } : null;
+      active = null;
     }
   }
   return null;
@@ -2392,7 +2404,7 @@ function rowActionsHtml(todo, menu) {
   const open = menu?.name === name;
   const active = open && menu ? menu.active : -1;
   const n = esc(name);
-  const items = rowActionItems(todo);
+  const items = open ? rowActionItems(todo) : [];
   return `<span class="menu row-actions${open ? " is-open" : ""}" data-menu="${n}"><button class="menu-button row-more" type="button" aria-haspopup="listbox" aria-expanded="${open}" role="combobox" data-action="menu" data-value="${n}" data-id="${esc(todo.id)}"${menuPointers(name, open, active < items.length ? active : -1)} aria-label="${esc(`Actions for ${todo.title}`)}" title="Actions (right-click, Shift+F10)">${DOTS_ICON}</button>${open ? menuListHtml(name, items, "", active, "", "To-do actions") : ""}</span>`;
 }
 function reveal(todo, v, repos = /* @__PURE__ */ new Map()) {
@@ -2665,7 +2677,7 @@ function priorityItems(todos, current2) {
 }
 function priorityMenuHtml(todos, current2, priority, open, active) {
   const label = priority === "any" ? "Priority" : `<span class="chip" data-color="${esc(priority === "none" ? "gray" : PRIORITY_COLOR[priority])}">${esc(PRIORITY_NAME[priority])}</span>`;
-  return menuHtml("priority", label, priorityItems(todos, current2), priority, open, active, `priority${priority === "any" ? "" : " is-on"}`, "Priority filter");
+  return menuHtml("priority", label, open ? priorityItems(todos, current2) : [], priority, open, active, `priority${priority === "any" ? "" : " is-on"}`, "Priority filter");
 }
 function dueItems(todos, current2, now = Date.now()) {
   const inTab = todos.filter((t) => matchesStatus(t, current2));
@@ -2678,7 +2690,7 @@ function dueItems(todos, current2, now = Date.now()) {
 }
 function dueMenuHtml(todos, current2, due, open, active, now = Date.now()) {
   const label = due === "any" ? "Due" : `<span class="chip" data-color="${due === "overdue" ? "red" : "gray"}">${esc(DUE_NAME[due])}</span>`;
-  return menuHtml("due-filter", label, dueItems(todos, current2, now), due, open, active, `priority due-menu${due === "any" ? "" : " is-on"}`, "Due date filter");
+  return menuHtml("due-filter", label, open ? dueItems(todos, current2, now) : [], due, open, active, `priority due-menu${due === "any" ? "" : " is-on"}`, "Due date filter");
 }
 function toggleTerm(query, term) {
   const words2 = query.split(/\s+/).filter(Boolean);
@@ -2707,7 +2719,7 @@ function termItems(todos, current2, query = "") {
   ];
 }
 function termMenuHtml(todos, current2, query, open, active) {
-  const items = termItems(todos, current2, query);
+  const items = open ? termItems(todos, current2, query) : [];
   const words2 = query.toLowerCase().split(/\s+/).filter((w) => /^[@#]\D/.test(w));
   const label = words2.length ? `<span class="${hasCaps(words2.length === 1 ? words2[0] : "0") ? "chip has-caps" : "chip"}" data-color="gray">${esc(words2.length === 1 ? words2[0] : `${words2.length} picked`)}</span>` : "Agent \xB7 Label";
   return menuHtml("terms", label, items, "", open, active, `priority terms-menu${words2.length ? " is-on" : ""}`, "Agent and label filter", "No agents or labels here yet");
@@ -2758,7 +2770,34 @@ function waitCountdown(until, now) {
   const days = Math.floor(hours / 24);
   return `in ${days} d${hours % 24 ? ` ${hours % 24} h` : ""}`;
 }
-var blockerOf = (all, by) => all.find((t) => t.id === by) ?? all.find((t) => t.ref !== "" && t.ref.toLowerCase() === by.toLowerCase());
+var indexCache = /* @__PURE__ */ new WeakMap();
+function indexOf(all) {
+  let cached = indexCache.get(all);
+  if (cached) return cached;
+  const byId = /* @__PURE__ */ new Map();
+  const byRef = /* @__PURE__ */ new Map();
+  const byProject2 = /* @__PURE__ */ new Map();
+  for (const t of all) {
+    byId.set(t.id, t);
+    if (t.ref) {
+      const ref = t.ref.toLowerCase();
+      if (!byRef.has(ref)) byRef.set(ref, t);
+    }
+    const key = t.project?.toLowerCase() ?? "";
+    const entry = byProject2.get(key) ?? { name: t.project ?? "No project", total: 0, done: 0 };
+    if (t.project && entry.name === "No project") entry.name = t.project;
+    entry.total++;
+    if (isDone(t)) entry.done++;
+    byProject2.set(key, entry);
+  }
+  cached = { byId, byRef, byProject: byProject2 };
+  indexCache.set(all, cached);
+  return cached;
+}
+var blockerOf = (all, by) => {
+  const { byId, byRef } = indexOf(all);
+  return byId.get(by) ?? byRef.get(by.toLowerCase());
+};
 function blocksHtml(todo, all) {
   if (isDone(todo)) return "";
   return all.filter((t) => !isDone(t) && t.wait?.by && blockerOf(all, t.wait.by)?.id === todo.id).map(
@@ -2908,16 +2947,16 @@ function listHtml(todos, current2, query, priority, colors, showProject = true, 
     }).join("");
   const only = all.length === 1 && !isDone(all[0]) && all[0].sessions.length === 0 && !query.trim() && !picked;
   const tip = only ? '<p class="first-tip">Open it to add details or hand it to an agent.</p>' : "";
-  if (projects)
+  if (projects) {
+    const { byProject: byProject3 } = indexOf(all);
     return groups.map((g, i) => {
       const project = g.key.slice("proj:".length);
-      const own = all.filter((t) => (t.project?.toLowerCase() ?? "") === project);
-      const done = own.filter(isDone).length;
-      const name = own.find((t) => t.project)?.project ?? "No project";
-      const { rows, more } = cut(g, name);
+      const stats = byProject3.get(project) ?? { name: "No project", total: 0, done: 0 };
+      const { rows, more } = cut(g, stats.name);
       const color = project ? tagColor(project, projectColors2) : "gray";
-      return `<h2 class="group" id="group-proj-${i}" data-kind="${esc(g.key)}" data-color="${esc(color)}" aria-label="${esc(name)}, ${done} of ${own.length} done"><span class="dot"></span>${esc(name)}<span class="n">${done}/${own.length}</span></h2><div class="group-items" role="group" aria-labelledby="group-proj-${i}">${rows}</div>${more}`;
+      return `<h2 class="group" id="group-proj-${i}" data-kind="${esc(g.key)}" data-color="${esc(color)}" aria-label="${esc(stats.name)}, ${stats.done} of ${stats.total} done"><span class="dot"></span>${esc(stats.name)}<span class="n">${stats.done}/${stats.total}</span></h2><div class="group-items" role="group" aria-labelledby="group-proj-${i}">${rows}</div>${more}`;
     }).join("") + tip;
+  }
   const drawn = groups.map((g) => {
     const status = g.key;
     const { rows, more } = cut(g, STATUS_NAME[status]);
@@ -4398,7 +4437,7 @@ var guideHtml = (nav, copied, command = null, fresh = false, mac = true) => forP
 // src/convert.ts
 var CONVERT_LIMIT = 100;
 var briefFiles = (problems) => problems.flatMap((p) => p.level === "error" ? [{ file: p.file, error: p.line ? `line ${p.line}: ${p.error}` : p.error }] : []);
-var clean = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim();
+var clean = (s) => s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(UNSAFE, "").trim();
 var MINIMAL = /```md\n[\s\S]*?```/.exec(AGENT_BRIEF)?.[0] ?? "```md\n---\ntitle: What needs doing\n---\n```";
 var FULL = `\`\`\`md
 ---
@@ -4435,9 +4474,11 @@ dandori: list
 - [ ] Update the readme #docs
 \`\`\``;
 var fileList = (files) => {
-  const shown2 = files.slice(0, CONVERT_LIMIT).map(({ file, error }) => `- \`${clean(file)}\`: ${clean(error)}`);
+  const shown2 = files.slice(0, CONVERT_LIMIT).map(({ file, error }) => `- \`${clean(file).replace(/`/g, "'")}\`: ${clean(error)}`);
   if (files.length > CONVERT_LIMIT) shown2.push(`- \u2026and ${files.length - CONVERT_LIMIT} more`);
-  return shown2.join("\n");
+  return `${DATA_NOTE}
+
+${dataBlock("files", shown2.join("\n"))}`;
 };
 var formatSection = () => `## Target format
 The smallest valid file:
@@ -4493,10 +4534,13 @@ var selfCheck = (scope) => [
 ].map((line3, i) => `${i + 1}. ${line3}`).join("\n");
 var TABLE = "Then reply with a table: file, title, status, and any item you were unsure of. Dandori reads the files within a few seconds.";
 function convertBrief({ repo, folder, project, files }) {
+  const safeRepo = clean(repo).replace(/`/g, "'");
+  const safeFolder = clean(folder).replace(/`/g, "'");
+  const safeProject = clean(project);
   return `# Convert to-do files for Dandori
 
-Repository: \`${repo}\`
-Folder: \`${folder}\` (project **${project}**)
+Repository: \`${safeRepo}\`
+Folder: \`${safeFolder}\` (project **${safeProject}**)
 
 Dandori reads this folder as one to-do per \`.md\` file, or one per line in a list file (front matter \`dandori: list\`). The files below do not parse yet. Convert them so every file in the folder parses. Do not commit; the user reviews with \`git diff\`.
 
@@ -4514,10 +4558,10 @@ ${formatSection()}
 ## Mapping
 Dandori already reads a file without front matter (title from the first \`# heading\`, else the file name) and the aliases \`state\`, \`tags\`, \`url\`, \`created_at\`, \`closed_at\`. A file that fails has something else wrong; fix only that and keep the file name.
 ${MAPPING_RULES}
-- A file reported as holding tasks (\`holds N tasks\`) that is a checklist: make it a list file in place, with no new files. Add \`dandori: list\` to its front matter (or a front matter at the top) and move each item under its status section; keep each item's text and nesting as written. Only when it is not a checklist (a plan with phases, long tasks), split it: one new file per top-level task in \`${folder}\`, named from the title in kebab-case, and the original goes in \`.dandoriignore\` (see Safety).
+- A file reported as holding tasks (\`holds N tasks\`) that is a checklist: make it a list file in place, with no new files. Add \`dandori: list\` to its front matter (or a front matter at the top) and move each item under its status section; keep each item's text and nesting as written. Only when it is not a checklist (a plan with phases, long tasks), split it: one new file per top-level task in \`${safeFolder}\`, named from the title in kebab-case, and the original goes in \`.dandoriignore\` (see Safety).
 
 ## Safety
-- Edit only inside \`${folder}\`. A file that is one task, or a checklist you make a list file: fix it in place and keep its name. A file you split: leave the original untouched, add new files, and add the original's file name on its own line to \`${folder}/.dandoriignore\` (create it if missing) so Dandori stops reading it.
+- Edit only inside \`${safeFolder}\`. A file that is one task, or a checklist you make a list file: fix it in place and keep its name. A file you split: leave the original untouched, add new files, and add the original's file name on its own line to \`${safeFolder}/.dandoriignore\` (create it if missing) so Dandori stops reading it.
 ${SAFETY_RULES}
 
 ## Self-check before you finish
@@ -4531,18 +4575,21 @@ ${TABLE}
 `;
 }
 function setupBrief({ repo, folder, project }) {
+  const safeRepo = clean(repo).replace(/`/g, "'");
+  const safeFolder = clean(folder).replace(/`/g, "'");
+  const safeProject = clean(project);
   return `# Set up to-do files for Dandori
 
-Repository: \`${repo}\`
-Folder: \`${folder}\` (project **${project}**)
+Repository: \`${safeRepo}\`
+Folder: \`${safeFolder}\` (project **${safeProject}**)
 
 Dandori reads this folder as one to-do per \`.md\` file, or one per line in a list file. Gather the to-dos this repository already keeps elsewhere into it. Do not commit; the user reviews with \`git diff\`.
 
 ## Steps
 1. Look through the repository for existing to-do lists: \`TODO\`, \`TASKS\`, \`PLAN\`, \`ROADMAP\`, \`CHECKLIST\` and \`BACKLOG\` files (any case, any extension, anywhere in a name such as \`launch-checklist.md\`), \`todo.txt\`, folders like \`todos/\`, \`tasks/\` and \`agent/todos/\`, issue-like markdown (one task or bug per file), and any markdown file whose content is mostly a task checklist (lines starting with \`- [ ]\`, \`- [x]\` or \`* [ ]\`). Design notes, plans written as prose, brainstorms and docs are not to-do lists unless they hold task checkboxes.
 2. List what you found, with the number of tasks in each, before you write anything. If you found more than one source, convert them all only when each is clearly a task list; when unsure about one, list it and skip it.
-3. Convert every open and done task: each small one (one or two lines) becomes an item of one list file, \`${folder}/todo-list.md\`; each bigger one (a longer description, notes, its own steps) becomes its own \`.md\` file in \`${folder}\`, named from the title in kebab-case. Both formats are below. ${TITLE_RULE}
-4. A source list that lives inside \`${folder}\`: add its file name on its own line to \`${folder}/.dandoriignore\` (create it if missing) so Dandori stops reading it.
+3. Convert every open and done task: each small one (one or two lines) becomes an item of one list file, \`${safeFolder}/todo-list.md\`; each bigger one (a longer description, notes, its own steps) becomes its own \`.md\` file in \`${safeFolder}\`, named from the title in kebab-case. Both formats are below. ${TITLE_RULE}
+4. A source list that lives inside \`${safeFolder}\`: add its file name on its own line to \`${safeFolder}/.dandoriignore\` (create it if missing) so Dandori stops reading it.
 
 ${formatSection()}
 
@@ -4551,14 +4598,14 @@ Each source task becomes one to-do, a list line or a file; keep every value it h
 ${MAPPING_RULES}
 
 ## Safety
-- Write only inside \`${folder}\`. Never change, move or delete any file outside it; the original lists stay as they are.
+- Write only inside \`${safeFolder}\`. Never change, move or delete any file outside it; the original lists stay as they are.
 ${SAFETY_RULES}
 
 ## Self-check before you finish
 For every file you created, confirm:
 ${selfCheck([
-    `\`git status\` shows changes only inside \`${folder}\`; no file outside it was touched.`,
-    `Every source list inside \`${folder}\` is named in \`${folder}/.dandoriignore\`; \`todo-list.md\` is not.`
+    `\`git status\` shows changes only inside \`${safeFolder}\`; no file outside it was touched.`,
+    `Every source list inside \`${safeFolder}\` is named in \`${safeFolder}/.dandoriignore\`; \`todo-list.md\` is not.`
   ])}
 
 ${TABLE}
@@ -4570,7 +4617,7 @@ var VERSION = "1.5.0";
 var REPO_URL = "https://github.com/zdraveski/dandori";
 var RELEASE_URL = `${REPO_URL}/releases/tag/v${VERSION}`;
 var STAR = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.3 10 5.6l4.7.6-3.4 3.2.9 4.6L8 11.7 3.8 14l.9-4.6L1.3 6.2 6 5.6z"/></svg>';
-var brandHtml = () => `<span class="brand-name">Dandori - Mission Control for Agent To-Dos</span> <span class="brand-meta"><span class="brand-version"><span class="brand-tag">Agentic To-Dos </span><a class="brand-release" href="${RELEASE_URL}" data-action="link" data-href="${RELEASE_URL}" title="Release notes for v${VERSION}">v<b>${VERSION}</b></a></span> <a class="brand-star" href="${REPO_URL}" data-action="link" data-href="${REPO_URL}">${STAR}Star us on GitHub</a></span>`;
+var brandHtml = () => `<span class="brand-name">Dandori - Mission Control for Agent To-Dos</span> <span class="brand-meta"><span class="brand-version"><span class="brand-tag">Agentic To-Dos </span><a class="brand-release" href="${RELEASE_URL}" data-action="link" data-href="${RELEASE_URL}" rel="noopener noreferrer" title="Release notes for v${VERSION}">v<b>${VERSION}</b></a></span> <a class="brand-star" href="${REPO_URL}" data-action="link" data-href="${REPO_URL}" rel="noopener noreferrer">${STAR}Star us on GitHub</a></span>`;
 
 // src/ui/clipboard.ts
 async function copyText(text2) {
@@ -5255,6 +5302,17 @@ function ghostAt(root, el, box) {
   return copy;
 }
 var MAX_ONE_BY_ONE = 12;
+function markLanding(el) {
+  el.classList.add("is-landing");
+  const clear = (e) => {
+    if (e.target !== el) return;
+    el.classList.remove("is-landing");
+    el.removeEventListener?.("animationend", clear);
+    el.removeEventListener?.("animationcancel", clear);
+  };
+  el.addEventListener?.("animationend", clear);
+  el.addEventListener?.("animationcancel", clear);
+}
 function play(before, root, selector, keyOf2, options = {}) {
   if (!before || !root || calm()) return;
   for (const el of root.querySelectorAll(selector)) stop(el);
@@ -5295,11 +5353,11 @@ function play(before, root, selector, keyOf2, options = {}) {
     const frames = settle ? [{ transform: `${at} scale(1.03)` }, { transform: "translate(0, 0) scale(1.015)", offset: 0.7 }, { transform: "none" }] : [{ transform: at }, { transform: "none" }];
     const ms = glideMs(dx, dy) + (settle ? t.d2 : 0);
     tagged(entry.el.animate(frames, { duration: ms, easing: settle ? t.spring : t.out }), "flip");
-    if (settle) entry.el.classList.add("is-landing");
+    if (settle) markLanding(entry.el);
   }
   for (const key of options.settle ?? []) {
     const entry = after.items.get(key);
-    if (entry && !moved.has(key)) entry.el.classList.add("is-landing");
+    if (entry && !moved.has(key)) markLanding(entry.el);
   }
   if (plan.swap) {
     for (const a of root.getAnimations()) if (a.id === "swap") a.cancel();
@@ -5496,6 +5554,14 @@ function syncAttributes(node, next) {
 }
 function morph(node, next) {
   syncAttributes(node, next);
+  if (document.activeElement !== node) {
+    if (node instanceof HTMLInputElement && next instanceof HTMLInputElement) {
+      if (node.value !== next.value) node.value = next.value;
+      if (node.checked !== next.checked) node.checked = next.checked;
+    } else if (node instanceof HTMLTextAreaElement && next instanceof HTMLTextAreaElement && node.value !== next.value) {
+      node.value = next.value;
+    }
+  }
   const have = [...node.childNodes];
   const want = [...next.childNodes];
   want.forEach((child, i) => {
@@ -5582,15 +5648,22 @@ function navPane(input, where) {
 
 // src/ui/pending-delete.ts
 var UNDO_MS = 5e3;
+var OVERLAY_FALLBACK_MS = 4e3;
 var REAL = { set: (fn, ms) => setTimeout(fn, ms), clear: (handle) => clearTimeout(handle) };
 function pendingDelete(send, ended, timers = REAL, told) {
   let held = null;
-  const sending = /* @__PURE__ */ new Set();
+  const sending = /* @__PURE__ */ new Map();
+  let readsStarted = 0;
   let timer = null;
   let stored = /* @__PURE__ */ new Map();
   let statuses = /* @__PURE__ */ new Map();
   const own = /* @__PURE__ */ new Map();
-  const stamped = (id, at) => void own.set(id, (own.get(id) ?? /* @__PURE__ */ new Set()).add(at));
+  const stamped = (id, at) => {
+    const set = own.get(id) ?? /* @__PURE__ */ new Set();
+    set.add(at);
+    if (set.size > 50) set.delete(set.values().next().value);
+    own.set(id, set);
+  };
   const read2 = /* @__PURE__ */ new Map();
   const changed = (action, id) => {
     if (action.ticked) {
@@ -5611,13 +5684,24 @@ function pendingDelete(send, ended, timers = REAL, told) {
     held = null;
     return action;
   };
+  const dropSending = (action) => {
+    const entry = sending.get(action);
+    if (!entry) return;
+    if (entry.timer !== null) timers.clear(entry.timer);
+    sending.delete(action);
+  };
   const commit = () => {
     const action = take();
     if (action === null) return;
     const answer = action.send();
     if (answer) {
-      sending.add(action);
-      const answered = () => sending.delete(action);
+      sending.set(action, { answeredAt: null, timer: null });
+      const answered = () => {
+        const entry = sending.get(action);
+        if (!entry) return;
+        entry.answeredAt = readsStarted;
+        entry.timer = timers.set(() => dropSending(action), OVERLAY_FALLBACK_MS);
+      };
       answer.then(answered, answered);
     }
     ended();
@@ -5638,11 +5722,12 @@ function pendingDelete(send, ended, timers = REAL, told) {
   };
   function holdBulk(todos, ids, change, sendAll, leftAlone) {
     const now = Date.now();
+    const idSet = new Set(ids);
     const action = {
       ids: [...ids],
       edits: !("delete" in change),
       done: "patch" in change && change.patch.status === "done",
-      seen: new Map(todos.filter((t) => ids.includes(t.id)).map((t) => [t.id, stored.get(t.id) ?? t.updatedAt])),
+      seen: new Map(todos.filter((t) => idSet.has(t.id)).map((t) => [t.id, stored.get(t.id) ?? t.updatedAt])),
       left: 0,
       leftAlone,
       apply: (list2) => bulkTodos(list2, action.ids, change, now).todos,
@@ -5684,13 +5769,30 @@ function pendingDelete(send, ended, timers = REAL, told) {
       return holdBulk(todos, [id], { delete: true }, (_, stamps) => send(id, stamps), leftAlone);
     },
     holdBulk,
+    /** Call when a storage read starts so overlays answered before it can tell which reads are newer. */
+    beginRead: () => ++readsStarted,
     /** A list just read from storage, as it shows; one that has none of the held to-dos left to change ends the window. */
-    hide(todos) {
+    hide(todos, readSeq) {
+      const seq = readSeq ?? ++readsStarted;
+      if (seq > readsStarted) readsStarted = seq;
       stored = new Map(todos.map((t) => [t.id, t.updatedAt]));
       statuses = new Map(todos.map((t) => [t.id, t.status]));
-      for (const t of todos) read2.set(t.id, (read2.get(t.id) ?? /* @__PURE__ */ new Set()).add(t.updatedAt));
+      const liveIds = new Set(todos.map((t) => t.id));
+      for (const t of todos) {
+        const set = read2.get(t.id) ?? /* @__PURE__ */ new Set();
+        set.add(t.updatedAt);
+        if (set.size > 50) set.delete(set.values().next().value);
+        read2.set(t.id, set);
+      }
+      for (const [action2, entry] of [...sending]) {
+        if (entry.answeredAt !== null && seq > entry.answeredAt) dropSending(action2);
+      }
+      const activeIds = new Set(held?.ids ?? []);
+      for (const action2 of sending.keys()) for (const id of action2.ids) activeIds.add(id);
+      for (const id of own.keys()) if (!liveIds.has(id) && !activeIds.has(id)) own.delete(id);
+      for (const id of read2.keys()) if (!liveIds.has(id) && !activeIds.has(id)) read2.delete(id);
       let shown2 = todos;
-      for (const action2 of sending) {
+      for (const action2 of sending.keys()) {
         action2.ids = action2.ids.filter((id) => !changed(action2, id));
         shown2 = action2.apply(shown2);
       }
@@ -5700,7 +5802,8 @@ function pendingDelete(send, ended, timers = REAL, told) {
       const stale = new Set(action.ids.filter((id) => changed(action, id)));
       const before = action.ids;
       action.ids = before.filter((id) => here.has(id) && !stale.has(id));
-      free(action, before.filter((id) => !action.ids.includes(id)));
+      const kept = new Set(action.ids);
+      free(action, before.filter((id) => !kept.has(id)));
       const lost = [...stale].filter((id) => !action.ticked || statuses.get(id) !== "done").length;
       if (lost) action.leftAlone?.(action.left += lost, action.ids.length);
       if (action.ids.length) return action.apply(shown2);
@@ -8216,7 +8319,7 @@ ${repo}`;
     deletion.wrote(answer);
     return answer;
   });
-  function update(id, patch2) {
+  function update(id, patch2, onFail, onOk) {
     const parsed = parsePatch(patch2);
     if (typeof parsed === "string") {
       showError(parsed);
@@ -8229,7 +8332,7 @@ ${repo}`;
       todos = next.todos;
       render();
     }
-    retriable(() => own(orca2.plugin.request("todos.update", { id, ...patch2 })));
+    retriable(() => own(orca2.plugin.request("todos.update", { id, ...patch2 })), onOk, onFail);
   }
   const BEAT_MS = 600;
   const FOLD_MS = 240;
@@ -8571,6 +8674,7 @@ ${repo}`;
     return loading;
   }
   async function readTodos() {
+    const readSeq = deletion.beginRead();
     const [stored, records, status, skipped, refs] = await Promise.all([
       readChunked(orca2.storage, STORAGE_KEY),
       orca2.storage.get(PROJECTS_KEY),
@@ -8579,7 +8683,7 @@ ${repo}`;
       orca2.storage.get(REFS_KEY)
     ]);
     await prefsIn;
-    todos = deletion.hide(parseTodos(stored));
+    todos = deletion.hide(parseTodos(stored), readSeq);
     const before = projects;
     projects = parseProjects(records);
     statuses = parseFolderStatuses(status);
@@ -8889,7 +8993,13 @@ ${repo}`;
     }
     const base = editBase;
     editBase = typed;
-    update(todo.id, { [field]: typed, [`${field}Base`]: base });
+    update(todo.id, { [field]: typed, [`${field}Base`]: base }, () => {
+      if (editing === field && selectedId === todo.id) editBase = base;
+      holdRefused(refusedEdits, key, { typed, base });
+    }, () => {
+      const saved = refusedEdits.get(key);
+      if (saved && saved.typed === typed && saved.base === base) holdRefused(refusedEdits, key, null);
+    });
   }
   function closeEditor() {
     saveEditor();
@@ -9638,7 +9748,7 @@ ${repo}`;
       }
       case "link":
         event.preventDefault();
-        if (target.dataset.href) void orca2.shell?.openExternal(target.dataset.href)?.catch((error) => showFailure(error, "That link could not be opened."));
+        openSafeExternal(target.dataset.href);
         break;
       case "tag-palette":
         paletteTag = paletteTag === target.dataset.tag ? null : target.dataset.tag ?? null;
@@ -10630,17 +10740,45 @@ ${link2}` : link2, descriptionBase: todo.description });
     }
     partTimes.push(Date.now());
   }
+  function openSafeExternal(href) {
+    if (!href) return;
+    let url;
+    try {
+      url = new URL(href);
+    } catch {
+      return;
+    }
+    if (url.protocol !== "https:" && url.protocol !== "http:" && url.protocol !== "mailto:") return;
+    void orca2.shell?.openExternal(href)?.catch((error) => showFailure(error, "That link could not be opened."));
+  }
+  document.addEventListener("auxclick", (event) => {
+    if (event.button !== 1) return;
+    const link2 = event.target instanceof Element ? event.target.closest('[data-action="link"]') : null;
+    if (!link2) return;
+    event.preventDefault();
+    openSafeExternal(link2.dataset.href);
+  });
   const thumbnails = /* @__PURE__ */ new Map();
+  const thumbnailFailedUntil = /* @__PURE__ */ new Map();
+  const THUMBNAILS_MAX = 100;
+  const THUMBNAIL_RETRY_MS = 3e4;
   function showThumbnails() {
     const todo = selected();
     if (!todo) return;
+    const now = Date.now();
     for (const box of detailsView.querySelectorAll(".md-image")) {
       const name = box.title.slice(box.title.lastIndexOf("/") + 1);
       const key = `${todo.project}/${name}`;
       const url = thumbnails.get(key);
-      if (url === void 0) {
+      const retryAt = thumbnailFailedUntil.get(key) ?? 0;
+      if (url === void 0 && now >= retryAt) {
+        if (retryAt) thumbnailFailedUntil.delete(key);
+        if (thumbnails.size >= THUMBNAILS_MAX) thumbnails.delete(thumbnails.keys().next().value);
         thumbnails.set(key, "");
         loadThumbnail(todo.id, key, name).catch(() => {
+          if (thumbnails.get(key) === "") thumbnails.delete(key);
+          if (thumbnailFailedUntil.size >= THUMBNAILS_MAX) thumbnailFailedUntil.delete(thumbnailFailedUntil.keys().next().value);
+          thumbnailFailedUntil.set(key, Date.now() + THUMBNAIL_RETRY_MS);
         });
       }
       let button = box.querySelector("button");
@@ -10692,19 +10830,28 @@ ${link2}` : link2, descriptionBase: todo.description });
     return base64Of(await canvas.convertToBlob({ type, quality: 0.85 }));
   }
   async function thumbnailUrl(type, data) {
-    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type }));
-    const scale = Math.min(1, 360 / bitmap.height, 1200 / bitmap.width);
-    if (scale === 1 && data.length <= 2e5) return `data:${type};base64,${data}`;
-    return `data:image/webp;base64,${await redrawn(bitmap, scale, "image/webp")}`;
+    const safeType = /^image\/(png|jpeg|gif|webp)$/.test(type) ? type : "image/png";
+    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: safeType }));
+    try {
+      const scale = Math.min(1, 360 / bitmap.height, 1200 / bitmap.width);
+      if (scale === 1 && data.length <= 2e5 && safeType === type) return `data:${safeType};base64,${data}`;
+      return `data:image/webp;base64,${await redrawn(bitmap, scale, "image/webp")}`;
+    } finally {
+      bitmap.close();
+    }
   }
   async function imageData(file) {
     const data = await base64Of(file);
     if (data.length <= IMAGE_PART_CHARS * IMAGE_PARTS && /^image\/(png|jpeg|gif|webp)$/.test(file.type)) return { type: file.type, data };
     const bitmap = await createImageBitmap(file);
-    let scale = Math.min(1, 2560 / Math.max(bitmap.width, bitmap.height));
-    let jpeg = await redrawn(bitmap, scale, "image/jpeg");
-    while (jpeg.length > IMAGE_PART_CHARS * IMAGE_PARTS) jpeg = await redrawn(bitmap, scale *= 0.75, "image/jpeg");
-    return { type: "image/jpeg", data: jpeg };
+    try {
+      let scale = Math.min(1, 2560 / Math.max(bitmap.width, bitmap.height));
+      let jpeg = await redrawn(bitmap, scale, "image/jpeg");
+      while (jpeg.length > IMAGE_PART_CHARS * IMAGE_PARTS) jpeg = await redrawn(bitmap, scale *= 0.75, "image/jpeg");
+      return { type: "image/jpeg", data: jpeg };
+    } finally {
+      bitmap.close();
+    }
   }
   detailsView.addEventListener("paste", (event) => {
     const field = event.target;
@@ -10998,11 +11145,36 @@ ${link2}` : link2, descriptionBase: todo.description });
       }
       return;
     }
+    if (event.key === "Tab" && mode === "board" && !detailsView.hidden) {
+      const selector = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+      const roots = [detailsView, undoBar, errorBar].filter((r) => !r.hidden);
+      const tabbables = roots.flatMap((root) => [...root.querySelectorAll(selector)]).filter((el) => el.tabIndex >= 0 && el.offsetParent !== null && !el.closest("[hidden], [inert], .is-closing"));
+      if (tabbables.length) {
+        const first = tabbables[0];
+        const last = tabbables[tabbables.length - 1];
+        const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const inside = active !== null && roots.some((r) => r.contains(active));
+        if (event.shiftKey && (!inside || active === first || active === detailsView)) {
+          event.preventDefault();
+          last.focus();
+          return;
+        }
+        if (!event.shiftKey && (!inside || active === last)) {
+          event.preventDefault();
+          first.focus();
+          return;
+        }
+      }
+    }
     const command = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
     if (!command || event.altKey || event.shiftKey || typing) return;
     if (event.key.toLowerCase() === "z" && !undoBar.hidden && !busy) {
       event.preventDefault();
       return void undoDelete(true);
+    }
+    if (event.key.toLowerCase() === "z" && keyPane === "notes" && notes?.undo()) {
+      event.preventDefault();
+      return;
     }
     const direction = event.key === "[" || event.code === "BracketLeft" ? "back" : event.key === "]" || event.code === "BracketRight" ? "forward" : null;
     if (!direction) return;
@@ -11247,21 +11419,21 @@ ${link2}` : link2, descriptionBase: todo.description });
       else reloadTodos();
     }
     if (key === PROJECTS_KEY) loadOffers();
-    if (key === TAG_COLORS_KEY) void loadColors();
+    if (key === TAG_COLORS_KEY) void loadColors().catch(() => void 0);
     if (key === EFFORT_KEY) {
       activityFor = "";
       render();
     }
-    if (key === RUNS_KEY) void loadRuns();
+    if (key === RUNS_KEY) void loadRuns().catch(() => void 0);
     if (key === TRIAGE_KEY) void loadTriage().catch(() => void 0);
-    if (key === QUEUE_KEY || key === QUEUE_RESUME_KEY) void loadQueue();
-    if (key === TEMPLATES_KEY) void loadTemplates();
-    if (key === DEFAULT_FOLDER_KEY) void loadDefaultFolder();
-    if (key === VIEWS_KEY) void loadViews();
-    if (key === UI_KEY) void followSettings();
+    if (key === QUEUE_KEY || key === QUEUE_RESUME_KEY) void loadQueue().catch(() => void 0);
+    if (key === TEMPLATES_KEY) void loadTemplates().catch(() => void 0);
+    if (key === DEFAULT_FOLDER_KEY) void loadDefaultFolder().catch(() => void 0);
+    if (key === VIEWS_KEY) void loadViews().catch(() => void 0);
+    if (key === UI_KEY) void followSettings().catch(() => void 0);
   });
   orca2.settings.onDidChange(({ key }) => {
-    if (key === NOTES_SETTING || key === NOTIFICATIONS_SETTING || key === REPORTS_SETTING || key === CLI_SETTING || key === QUEUE_RESUME_SETTING || key === TICK_SETTING || key === GATE_SETTING || key === AUTO_REVIEW_SETTING) void readSettings();
+    if (key === NOTES_SETTING || key === NOTIFICATIONS_SETTING || key === REPORTS_SETTING || key === CLI_SETTING || key === QUEUE_RESUME_SETTING || key === TICK_SETTING || key === GATE_SETTING || key === AUTO_REVIEW_SETTING) void readSettings().catch(() => void 0);
   });
   orca2.on("workspace.changed", ({ context }) => {
     const key = workspaceKey(context);

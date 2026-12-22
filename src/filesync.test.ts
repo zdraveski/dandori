@@ -1,7 +1,7 @@
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { platform, tmpdir } from 'node:os'
 import { afterEach, assert, test } from 'orca/testing'
-import { inBatches, readText, writeAtomic } from './filesync'
+import { inBatches, insideRoot, readText, saveBeside, writeAtomic } from './filesync'
 
 let dir: string | undefined
 afterEach(async () => {
@@ -85,4 +85,47 @@ test('inBatches runs at most `size` at once and keeps the order', async () => {
   )
   assert.deepEqual(out, [50, 10, 40, 20, 30])
   assert.equal(most, 2)
+})
+
+test('insideRoot rejects .git paths, non-existent .. escapes, and case-variant .GIT under missing roots', async () => {
+  const root = `${await temp()}/repo`
+  await mkdir(`${root}/.git/hooks`, { recursive: true })
+  assert.equal(await insideRoot(root, `${root}/todos/a.md`), true)
+  assert.equal(await insideRoot(root, `${root}/.git/hooks/pre-commit`), false)
+  assert.equal(await insideRoot(root, `${root}/sub/.git/config`), false)
+  assert.equal(await insideRoot(root, `${root}/missing/../../outside.md`), false)
+  assert.equal(await insideRoot(`${dir}/missing`, `${dir}/other/a.md`), false)
+  assert.equal(await insideRoot(`${dir}/missing`, `${dir}/missing/todos/a.md`), true)
+  assert.equal(await insideRoot(`${dir}/missing`, `${dir}/missing/.GIT/hooks/pre-commit`), false)
+})
+
+test('readText refuses a symlink or symlinked parent folder whose target escapes its repository', async () => {
+  const root = `${await temp()}/repo`
+  await mkdir(`${root}/.git`, { recursive: true })
+  const secret = `${dir}/secret.txt`
+  await writeFile(secret, 'top-secret')
+  if (await linked(secret, `${root}/secret.md`)) {
+    await assert.rejects(readText(`${root}/secret.md`), /outside the repository/)
+  }
+  const outsideDir = `${dir}/outside`
+  await mkdir(outsideDir, { recursive: true })
+  await writeFile(`${outsideDir}/config.json`, '{"prefix":"X"}')
+  const dirLinked = await symlink(outsideDir, `${root}/.dandori`, platform() === 'win32' ? 'junction' : 'dir').then(
+    () => true,
+    (error: { code?: string }) => (error.code === 'EPERM' ? false : Promise.reject(error))
+  )
+  if (dirLinked) {
+    await assert.rejects(readText(`${root}/.dandori/config.json`), /outside the repository/)
+  }
+})
+
+test('saveBeside handles uppercase .MD, CRLF equivalence, and unreadable slots without looping', async () => {
+  const root = await temp()
+  const upper = `${root}/A.MD`
+  await writeFile(upper, 'first\r\nline')
+  assert.equal(await saveBeside(upper, 'first\nline'), upper, 'CRLF matches LF')
+  await mkdir(`${root}/A-2.MD`, { recursive: true })
+  const saved = await saveBeside(upper, 'second')
+  assert.equal(saved, `${root}/A-3.MD`, 'skips unreadable dir and advances counter')
+  assert.equal(await readFile(saved, 'utf8'), 'second')
 })

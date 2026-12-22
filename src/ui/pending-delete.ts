@@ -2,6 +2,8 @@
 import { bulkTodos, moveTodo, updateTodo, type BulkChange, type Status, type Todo } from '../model'
 
 export const UNDO_MS = 5000
+/** Fallback ceiling for dropping an answered overlay if a committed no-op triggers no subsequent storage read. */
+export const OVERLAY_FALLBACK_MS = 4000
 
 type Timers = { set: (fn: () => void, ms: number) => unknown; clear: (handle: unknown) => void }
 
@@ -39,15 +41,21 @@ type Told = { held: (ids: string[], tick: boolean) => void; freed: (ids: string[
 /** `send`: tell the worker of a single delete, with the stamps that keep it off a to-do changed meanwhile. `ended`: the window is over, sent or not, without an undo. One action is held at a time. */
 export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unknown> | void, ended: () => void, timers: Timers = REAL, told?: Told) {
   let held: Held | null = null
-  /** Sent and not answered yet: still shown as held, or a list read before the worker saved would undo it on screen. */
-  const sending = new Set<Held>()
+  /** Sent and not answered yet (`answeredAt === null`), or answered at `readsStarted` (kept overlaid until a newer read lands or fallback fires). */
+  const sending = new Map<Held, { answeredAt: number | null; timer: unknown }>()
+  let readsStarted = 0
   let timer: unknown = null
   /** Each to-do's `updatedAt` in the list last read: what the panel draws over it is no evidence of what is stored. */
   let stored = new Map<string, number>()
   let statuses = new Map<string, Status>()
   /** The `updatedAt` values the panel's own changes stamp: finding one of them stored is no change elsewhere. */
   const own = new Map<string, Set<number>>()
-  const stamped = (id: string, at: number): void => void own.set(id, (own.get(id) ?? new Set()).add(at))
+  const stamped = (id: string, at: number): void => {
+    const set = own.get(id) ?? new Set()
+    set.add(at)
+    if (set.size > 50) set.delete(set.values().next().value!)
+    own.set(id, set)
+  }
   /** Every `updatedAt` a list read has held for each to-do: the versions the panel has been given. */
   const read = new Map<string, Set<number>>()
   /** Whether what is stored for `id` is neither what the person saw nor the panel's own writing. */
@@ -73,14 +81,25 @@ export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unkn
     held = null
     return action
   }
+  const dropSending = (action: Held): void => {
+    const entry = sending.get(action)
+    if (!entry) return
+    if (entry.timer !== null) timers.clear(entry.timer)
+    sending.delete(action)
+  }
   /** Sends what is held now: the window ended, another action came, or the page is closing. */
   const commit = (): void => {
     const action = take()
     if (action === null) return
     const answer = action.send()
     if (answer) {
-      sending.add(action)
-      const answered = (): boolean => sending.delete(action)
+      sending.set(action, { answeredAt: null, timer: null })
+      const answered = (): void => {
+        const entry = sending.get(action)
+        if (!entry) return
+        entry.answeredAt = readsStarted
+        entry.timer = timers.set(() => dropSending(action), OVERLAY_FALLBACK_MS)
+      }
       answer.then(answered, answered)
     }
     ended()
@@ -113,11 +132,12 @@ export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unkn
     leftAlone?: Held['leftAlone']
   ): Todo[] {
     const now = Date.now()
+    const idSet = new Set(ids)
     const action: Held = {
       ids: [...ids],
       edits: !('delete' in change),
       done: 'patch' in change && change.patch.status === 'done',
-      seen: new Map(todos.filter((t) => ids.includes(t.id)).map((t) => [t.id, stored.get(t.id) ?? t.updatedAt])),
+      seen: new Map(todos.filter((t) => idSet.has(t.id)).map((t) => [t.id, stored.get(t.id) ?? t.updatedAt])),
       left: 0,
       leftAlone,
       apply: (list) => bulkTodos(list, action.ids, change, now).todos,
@@ -172,13 +192,32 @@ export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unkn
       return holdBulk(todos, [id], { delete: true }, (_, stamps) => send(id, stamps), leftAlone)
     },
     holdBulk,
+    /** Call when a storage read starts so overlays answered before it can tell which reads are newer. */
+    beginRead: (): number => ++readsStarted,
     /** A list just read from storage, as it shows; one that has none of the held to-dos left to change ends the window. */
-    hide(todos: Todo[]): Todo[] {
+    hide(todos: Todo[], readSeq?: number): Todo[] {
+      const seq = readSeq ?? ++readsStarted
+      if (seq > readsStarted) readsStarted = seq
       stored = new Map(todos.map((t) => [t.id, t.updatedAt]))
       statuses = new Map(todos.map((t) => [t.id, t.status]))
-      for (const t of todos) read.set(t.id, (read.get(t.id) ?? new Set()).add(t.updatedAt))
+      const liveIds = new Set(todos.map((t) => t.id))
+      for (const t of todos) {
+        const set = read.get(t.id) ?? new Set()
+        set.add(t.updatedAt)
+        if (set.size > 50) set.delete(set.values().next().value!)
+        read.set(t.id, set)
+      }
+      // Drop answered overlays only once a read started *after* they resolved has landed.
+      for (const [action, entry] of [...sending]) {
+        if (entry.answeredAt !== null && seq > entry.answeredAt) dropSending(action)
+      }
+      // Prune deleted ids no longer referenced by any held or in-flight action.
+      const activeIds = new Set<string>(held?.ids ?? [])
+      for (const action of sending.keys()) for (const id of action.ids) activeIds.add(id)
+      for (const id of own.keys()) if (!liveIds.has(id) && !activeIds.has(id)) own.delete(id)
+      for (const id of read.keys()) if (!liveIds.has(id) && !activeIds.has(id)) read.delete(id)
       let shown = todos
-      for (const action of sending) {
+      for (const action of sending.keys()) {
         action.ids = action.ids.filter((id) => !changed(action, id))
         shown = action.apply(shown)
       }
@@ -188,7 +227,8 @@ export function pendingDelete(send: (id: string, stamps: Stamps) => Promise<unkn
       const stale = new Set(action.ids.filter((id) => changed(action, id)))
       const before = action.ids
       action.ids = before.filter((id) => here.has(id) && !stale.has(id))
-      free(action, before.filter((id) => !action.ids.includes(id)))
+      const kept = new Set(action.ids)
+      free(action, before.filter((id) => !kept.has(id)))
       // A tick someone else already made is nothing to tell of.
       const lost = [...stale].filter((id) => !action.ticked || statuses.get(id) !== 'done').length
       if (lost) action.leftAlone?.((action.left += lost), action.ids.length)

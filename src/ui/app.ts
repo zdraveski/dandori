@@ -2931,7 +2931,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     })
 
   /** Optimistic: shows the change, then sends it. */
-  function update(id: string, patch: Record<string, string | null | string[]>): void {
+  function update(id: string, patch: Record<string, string | null | string[]>, onFail?: () => void, onOk?: () => void): void {
     const parsed = parsePatch(patch)
     if (typeof parsed === 'string') {
       showError(parsed)
@@ -2946,7 +2946,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       todos = next.todos
       render()
     }
-    retriable(() => own(orca.plugin.request('todos.update', { id, ...patch })))
+    retriable(() => own(orca.plugin.request('todos.update', { id, ...patch })), onOk, onFail)
   }
 
   const BEAT_MS = 600
@@ -3372,6 +3372,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
 
   /** The to-dos, the project records, their folder status and skipped edits, which change together. */
   async function readTodos(): Promise<void> {
+    const readSeq = deletion.beginRead()
     const [stored, records, status, skipped, refs] = await Promise.all([
       readChunked(orca.storage, STORAGE_KEY),
       orca.storage.get(PROJECTS_KEY),
@@ -3380,7 +3381,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       orca.storage.get(REFS_KEY)
     ])
     await prefsIn
-    todos = deletion.hide(parseTodos(stored))
+    todos = deletion.hide(parseTodos(stored), readSeq)
     const before = projects
     projects = parseProjects(records)
     statuses = parseFolderStatuses(status)
@@ -3775,7 +3776,15 @@ let menuAt: { name: string; x: number; y: number } | null = null
     }
     const base = editBase
     editBase = typed
-    update(todo.id, { [field]: typed, [`${field}Base`]: base })
+    update(todo.id, { [field]: typed, [`${field}Base`]: base }, () => {
+      // Worker rejected the edit: keep typed text so the reload does not wipe the open editor.
+      if (editing === field && selectedId === todo.id) editBase = base
+      holdRefused(refusedEdits, key, { typed, base })
+    }, () => {
+      // Retry succeeded: drop this attempt's refused draft so reopening later does not load stale text.
+      const saved = refusedEdits.get(key)
+      if (saved && saved.typed === typed && saved.base === base) holdRefused(refusedEdits, key, null)
+    })
   }
 
   function closeEditor(): void {
@@ -4658,7 +4667,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       }
       case 'link':
         event.preventDefault()
-        if (target.dataset.href) void orca.shell?.openExternal(target.dataset.href)?.catch((error: unknown) => showFailure(error, 'That link could not be opened.'))
+        openSafeExternal(target.dataset.href)
         break
       case 'tag-palette':
         paletteTag = paletteTag === target.dataset.tag ? null : (target.dataset.tag ?? null)
@@ -5703,19 +5712,50 @@ let menuAt: { name: string; x: number; y: number } | null = null
     partTimes.push(Date.now())
   }
 
+  /** Opens an external URL only when its scheme is http, https, or mailto. */
+  function openSafeExternal(href: string | undefined): void {
+    if (!href) return
+    let url: URL
+    try {
+      url = new URL(href)
+    } catch {
+      return
+    }
+    if (url.protocol !== 'https:' && url.protocol !== 'http:' && url.protocol !== 'mailto:') return
+    void orca.shell?.openExternal(href)?.catch((error: unknown) => showFailure(error, 'That link could not be opened.'))
+  }
+  document.addEventListener('auxclick', (event) => {
+    if (event.button !== 1) return
+    const link = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-action="link"]') : null
+    if (!link) return
+    event.preventDefault()
+    openSafeExternal(link.dataset.href)
+  })
+
   // A pasted image named in the open to-do becomes a button that opens it in a tab, with a thumbnail once it has come.
   // Watched, not called: every redraw of the details puts the plain name back.
-  const thumbnails = new Map<string, string>() // `project/name` -> data URL, '' while it has not come or cannot be shown
+  const thumbnails = new Map<string, string>() // `project/name` -> data URL, '' while in flight
+  const thumbnailFailedUntil = new Map<string, number>() // cooldown after failure to avoid mutation-driven IPC storms
+  const THUMBNAILS_MAX = 100
+  const THUMBNAIL_RETRY_MS = 30_000
   function showThumbnails(): void {
     const todo = selected()
     if (!todo) return
+    const now = Date.now()
     for (const box of detailsView.querySelectorAll<HTMLElement>('.md-image')) {
       const name = box.title.slice(box.title.lastIndexOf('/') + 1)
       const key = `${todo.project}/${name}`
       const url = thumbnails.get(key)
-      if (url === undefined) {
-        thumbnails.set(key, '') // asked once
-        loadThumbnail(todo.id, key, name).catch(() => {}) // its name stands, and a click says what is wrong
+      const retryAt = thumbnailFailedUntil.get(key) ?? 0
+      if (url === undefined && now >= retryAt) {
+        if (retryAt) thumbnailFailedUntil.delete(key)
+        if (thumbnails.size >= THUMBNAILS_MAX) thumbnails.delete(thumbnails.keys().next().value!)
+        thumbnails.set(key, '') // in flight
+        loadThumbnail(todo.id, key, name).catch(() => {
+          if (thumbnails.get(key) === '') thumbnails.delete(key)
+          if (thumbnailFailedUntil.size >= THUMBNAILS_MAX) thumbnailFailedUntil.delete(thumbnailFailedUntil.keys().next().value!)
+          thumbnailFailedUntil.set(key, Date.now() + THUMBNAIL_RETRY_MS)
+        })
       }
       let button = box.querySelector('button')
       if (!button) {
@@ -5774,11 +5814,16 @@ let menuAt: { name: string; x: number; y: number } | null = null
 
   /** What a thumbnail keeps: a small image as it is, else a small copy, never a whole screenshot. */
   async function thumbnailUrl(type: string, data: string): Promise<string> {
-    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type }))
-    // Twice the height a thumbnail is drawn at (app.css), for a sharp screen.
-    const scale = Math.min(1, 360 / bitmap.height, 1200 / bitmap.width)
-    if (scale === 1 && data.length <= 200_000) return `data:${type};base64,${data}`
-    return `data:image/webp;base64,${await redrawn(bitmap, scale, 'image/webp')}`
+    const safeType = /^image\/(png|jpeg|gif|webp)$/.test(type) ? type : 'image/png'
+    const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: safeType }))
+    try {
+      // Twice the height a thumbnail is drawn at (app.css), for a sharp screen.
+      const scale = Math.min(1, 360 / bitmap.height, 1200 / bitmap.width)
+      if (scale === 1 && data.length <= 200_000 && safeType === type) return `data:${safeType};base64,${data}`
+      return `data:image/webp;base64,${await redrawn(bitmap, scale, 'image/webp')}`
+    } finally {
+      bitmap.close()
+    }
   }
 
   /** Its base64. One too big to send, or of a kind the worker refuses, is drawn again as a JPEG, smaller until it fits. */
@@ -5786,10 +5831,14 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const data = await base64Of(file)
     if (data.length <= IMAGE_PART_CHARS * IMAGE_PARTS && /^image\/(png|jpeg|gif|webp)$/.test(file.type)) return { type: file.type, data }
     const bitmap = await createImageBitmap(file)
-    let scale = Math.min(1, 2560 / Math.max(bitmap.width, bitmap.height))
-    let jpeg = await redrawn(bitmap, scale, 'image/jpeg')
-    while (jpeg.length > IMAGE_PART_CHARS * IMAGE_PARTS) jpeg = await redrawn(bitmap, (scale *= 0.75), 'image/jpeg')
-    return { type: 'image/jpeg', data: jpeg }
+    try {
+      let scale = Math.min(1, 2560 / Math.max(bitmap.width, bitmap.height))
+      let jpeg = await redrawn(bitmap, scale, 'image/jpeg')
+      while (jpeg.length > IMAGE_PART_CHARS * IMAGE_PARTS) jpeg = await redrawn(bitmap, (scale *= 0.75), 'image/jpeg')
+      return { type: 'image/jpeg', data: jpeg }
+    } finally {
+      bitmap.close()
+    }
   }
 
   // Pasting links into the empty field adds them at once.
@@ -6137,6 +6186,30 @@ let menuAt: { name: string; x: number; y: number } | null = null
       }
       return
     }
+    // Keep Tab focus inside the board's modal details drawer (plus its sibling error/undo banners outside main.app).
+    if (event.key === 'Tab' && mode === 'board' && !detailsView.hidden) {
+      const selector = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
+      const roots = [detailsView, undoBar, errorBar].filter((r) => !r.hidden)
+      const tabbables = roots
+        .flatMap((root) => [...root.querySelectorAll<HTMLElement>(selector)])
+        .filter((el) => el.tabIndex >= 0 && el.offsetParent !== null && !el.closest('[hidden], [inert], .is-closing'))
+      if (tabbables.length) {
+        const first = tabbables[0]
+        const last = tabbables[tabbables.length - 1]
+        const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+        const inside = active !== null && roots.some((r) => r.contains(active))
+        if (event.shiftKey && (!inside || active === first || active === detailsView)) {
+          event.preventDefault()
+          last.focus()
+          return
+        }
+        if (!event.shiftKey && (!inside || active === last)) {
+          event.preventDefault()
+          first.focus()
+          return
+        }
+      }
+    }
     // Cmd+[ and Cmd+] (Ctrl elsewhere), as in the browser.
     const command = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
     if (!command || event.altKey || event.shiftKey || typing) return
@@ -6144,6 +6217,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (event.key.toLowerCase() === 'z' && !undoBar.hidden && !busy) {
       event.preventDefault()
       return void undoDelete(true)
+    }
+    if (event.key.toLowerCase() === 'z' && keyPane === 'notes' && notes?.undo()) {
+      event.preventDefault()
+      return
     }
     const direction = event.key === '[' || event.code === 'BracketLeft' ? 'back' : event.key === ']' || event.code === 'BracketRight' ? 'forward' : null
     if (!direction) return
@@ -6444,23 +6521,23 @@ let menuAt: { name: string; x: number; y: number } | null = null
     }
     // A project connected elsewhere is no longer offered.
     if (key === PROJECTS_KEY) loadOffers()
-    if (key === TAG_COLORS_KEY) void loadColors()
+    if (key === TAG_COLORS_KEY) void loadColors().catch(() => undefined)
     // An estimate set in the other view, or a run that ended: neither changes the to-do itself.
     if (key === EFFORT_KEY) {
       activityFor = ''
       render()
     }
-    if (key === RUNS_KEY) void loadRuns()
+    if (key === RUNS_KEY) void loadRuns().catch(() => undefined)
     if (key === TRIAGE_KEY) void loadTriage().catch(() => undefined)
-    if (key === QUEUE_KEY || key === QUEUE_RESUME_KEY) void loadQueue()
-    if (key === TEMPLATES_KEY) void loadTemplates()
+    if (key === QUEUE_KEY || key === QUEUE_RESUME_KEY) void loadQueue().catch(() => undefined)
+    if (key === TEMPLATES_KEY) void loadTemplates().catch(() => undefined)
     // Restore and the other view change the Default folder too.
-    if (key === DEFAULT_FOLDER_KEY) void loadDefaultFolder()
-    if (key === VIEWS_KEY) void loadViews()
-    if (key === UI_KEY) void followSettings()
+    if (key === DEFAULT_FOLDER_KEY) void loadDefaultFolder().catch(() => undefined)
+    if (key === VIEWS_KEY) void loadViews().catch(() => undefined)
+    if (key === UI_KEY) void followSettings().catch(() => undefined)
   })
   orca.settings.onDidChange(({ key }) => {
-    if (key === NOTES_SETTING || key === NOTIFICATIONS_SETTING || key === REPORTS_SETTING || key === CLI_SETTING || key === QUEUE_RESUME_SETTING || key === TICK_SETTING || key === GATE_SETTING || key === AUTO_REVIEW_SETTING) void readSettings()
+    if (key === NOTES_SETTING || key === NOTIFICATIONS_SETTING || key === REPORTS_SETTING || key === CLI_SETTING || key === QUEUE_RESUME_SETTING || key === TICK_SETTING || key === GATE_SETTING || key === AUTO_REVIEW_SETTING) void readSettings().catch(() => undefined)
   })
   // Switching workspaces moves a following list; terminals opened, closed or renamed in the same one do not.
   orca.on('workspace.changed', ({ context }) => {

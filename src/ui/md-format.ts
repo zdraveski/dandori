@@ -1,6 +1,6 @@
 // What a formatting button or key does to a note's markdown: one replacement and the selection after it.
 // Pure, so the editor only applies it (and its own Ctrl+Z still works).
-import { closesFence, FENCE_OPEN, removeChecklistItem } from '../model'
+import { closesFence, openFence, removeChecklistItem } from '../model'
 import { EMPHASIS_UNDERSCORES } from '../notes'
 import { continueList } from './markdown'
 
@@ -107,16 +107,15 @@ function inline(text: string, start: number, end: number, mark: string): Edit {
 
 /** The closed code block that holds the lines `first` to `last`, by its fence lines; null when none does. */
 function fenceAround(lines: readonly string[], first: number, last: number): { open: number; close: number } | null {
-  let ticks = 0
-  let open = 0
+  let active: { ticks: number; char: '`' | '~'; line: number } | null = null
   for (const [i, line] of lines.entries()) {
-    if (!ticks) {
+    if (!active) {
       if (i > first) return null
-      ticks = FENCE_OPEN.exec(line)?.[2].length ?? 0
-      open = i
-    } else if (closesFence(line, ticks)) {
-      if (i >= last) return open <= first ? { open, close: i } : null
-      ticks = 0
+      const opened = openFence(line)
+      if (opened) active = { ticks: opened.ticks, char: opened.char, line: i }
+    } else if (closesFence(line, active.ticks, active.char)) {
+      if (i >= last) return active.line <= first ? { open: active.line, close: i } : null
+      active = null
     }
   }
   return null

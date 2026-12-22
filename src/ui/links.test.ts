@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { describeLink } from './links'
+import { describeLink, linkChip } from './links'
 
 test('GitHub repos, issues, pull requests, commits and files', () => {
   const gh = 'https://github.com/acme/web'
@@ -24,4 +24,10 @@ test('a bad % escape in the path never throws', () => {
   assert.equal(describeLink('https://example.com/sale-100%').kind, 'link')
   assert.equal(describeLink('https://github.com/acme/web%ZZ').kind, 'repo')
   assert.equal(describeLink('https://github.com/acme/ok%20name/x%').label, 'acme/ok name · x%')
+})
+
+test('linkChip rejects non-http(s) URL schemes', () => {
+  assert.equal(linkChip('javascript:alert(1)', 'short'), '')
+  assert.equal(linkChip('file:///etc/passwd', 'full'), '')
+  assert.match(linkChip('https://example.com', 'short'), /data-href="https:\/\/example\.com"/)
 })
