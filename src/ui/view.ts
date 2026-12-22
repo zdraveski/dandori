@@ -438,7 +438,7 @@ export function rowActionsHtml(todo: Todo, menu: OpenMenu): string {
   const open = menu?.name === name
   const active = open && menu ? menu.active : -1
   const n = esc(name)
-  const items = rowActionItems(todo)
+  const items = open ? rowActionItems(todo) : []
   return `<span class="menu row-actions${open ? ' is-open' : ''}" data-menu="${n}"><button class="menu-button row-more" type="button" aria-haspopup="listbox" aria-expanded="${open}" role="combobox" data-action="menu" data-value="${n}" data-id="${esc(todo.id)}"${menuPointers(name, open, active < items.length ? active : -1)} aria-label="${esc(`Actions for ${todo.title}`)}" title="Actions (right-click, Shift+F10)">${DOTS_ICON}</button>${open ? menuListHtml(name, items, '', active, '', 'To-do actions') : ''}</span>`
 }
 
@@ -918,7 +918,7 @@ export function priorityMenuHtml(
     priority === 'any'
       ? 'Priority'
       : `<span class="chip" data-color="${esc(priority === 'none' ? 'gray' : PRIORITY_COLOR[priority])}">${esc(PRIORITY_NAME[priority])}</span>`
-  return menuHtml('priority', label, priorityItems(todos, current), priority, open, active, `priority${priority === 'any' ? '' : ' is-on'}`, 'Priority filter')
+  return menuHtml('priority', label, open ? priorityItems(todos, current) : [], priority, open, active, `priority${priority === 'any' ? '' : ' is-on'}`, 'Priority filter')
 }
 
 /** Counts follow the current tab; a chosen filter shows as its pill. */
@@ -934,7 +934,7 @@ export function dueItems(todos: readonly Todo[], current: Filter, now: number = 
 
 export function dueMenuHtml(todos: readonly Todo[], current: Filter, due: DueFilter, open: boolean, active: number, now: number = Date.now()): string {
   const label = due === 'any' ? 'Due' : `<span class="chip" data-color="${due === 'overdue' ? 'red' : 'gray'}">${esc(DUE_NAME[due])}</span>`
-  return menuHtml('due-filter', label, dueItems(todos, current, now), due, open, active, `priority due-menu${due === 'any' ? '' : ' is-on'}`, 'Due date filter')
+  return menuHtml('due-filter', label, open ? dueItems(todos, current, now) : [], due, open, active, `priority due-menu${due === 'any' ? '' : ' is-on'}`, 'Due date filter')
 }
 
 /** `query` with the search word `term` taken out when it is in it (any case), else added at the end. */
@@ -971,7 +971,7 @@ export function termItems(todos: readonly Todo[], current: Filter, query = ''): 
 
 /** Agent and label: each pick adds its search word, or takes it out again; on while the search holds one. */
 export function termMenuHtml(todos: readonly Todo[], current: Filter, query: string, open: boolean, active: number): string {
-  const items = termItems(todos, current, query)
+  const items = open ? termItems(todos, current, query) : []
   const words = query.toLowerCase().split(/\s+/).filter((w) => /^[@#]\D/.test(w))
   const label = words.length ? `<span class="${hasCaps(words.length === 1 ? words[0] : '0') ? 'chip has-caps' : 'chip'}" data-color="gray">${esc(words.length === 1 ? words[0] : `${words.length} picked`)}</span>` : 'Agent · Label'
   return menuHtml('terms', label, items, '', open, active, `priority terms-menu${words.length ? ' is-on' : ''}`, 'Agent and label filter', 'No agents or labels here yet')
@@ -1044,9 +1044,41 @@ export function waitCountdown(until: string, now: number): string {
   return `in ${days} d${hours % 24 ? ` ${hours % 24} h` : ''}`
 }
 
+type TodoIndex = {
+  byId: Map<string, Todo>
+  byRef: Map<string, Todo>
+  byProject: Map<string, { name: string; total: number; done: number }>
+}
+const indexCache = new WeakMap<readonly Todo[], TodoIndex>()
+function indexOf(all: readonly Todo[]): TodoIndex {
+  let cached = indexCache.get(all)
+  if (cached) return cached
+  const byId = new Map<string, Todo>()
+  const byRef = new Map<string, Todo>()
+  const byProject = new Map<string, { name: string; total: number; done: number }>()
+  for (const t of all) {
+    byId.set(t.id, t)
+    if (t.ref) {
+      const ref = t.ref.toLowerCase()
+      if (!byRef.has(ref)) byRef.set(ref, t)
+    }
+    const key = t.project?.toLowerCase() ?? ''
+    const entry = byProject.get(key) ?? { name: t.project ?? 'No project', total: 0, done: 0 }
+    if (t.project && entry.name === 'No project') entry.name = t.project
+    entry.total++
+    if (isDone(t)) entry.done++
+    byProject.set(key, entry)
+  }
+  cached = { byId, byRef, byProject }
+  indexCache.set(all, cached)
+  return cached
+}
+
 /** The blocker a wait names: its id, else its address. */
-const blockerOf = (all: readonly Todo[], by: string): Todo | undefined =>
-  all.find((t) => t.id === by) ?? all.find((t) => t.ref !== '' && t.ref.toLowerCase() === by.toLowerCase())
+const blockerOf = (all: readonly Todo[], by: string): Todo | undefined => {
+  const { byId, byRef } = indexOf(all)
+  return byId.get(by) ?? byRef.get(by.toLowerCase())
+}
 
 /** The open to-dos waiting on this one, each a link that opens it; empty once it is done. */
 export function blocksHtml(todo: Todo, all: readonly Todo[]): string {
@@ -1274,20 +1306,20 @@ export function listHtml(
   // Under the very first to-do only: a second one, or an agent on it, takes the line away.
   const only = all.length === 1 && !isDone(all[0]) && all[0].sessions.length === 0 && !query.trim() && !picked
   const tip = only ? '<p class="first-tip">Open it to add details or hand it to an agent.</p>' : ''
-  if (projects)
+  if (projects) {
+    const { byProject } = indexOf(all)
     return (
       groups
         .map((g, i) => {
           const project = g.key.slice('proj:'.length)
-          const own = all.filter((t) => (t.project?.toLowerCase() ?? '') === project)
-          const done = own.filter(isDone).length
-          const name = own.find((t) => t.project)?.project ?? 'No project'
-          const { rows, more } = cut(g, name)
+          const stats = byProject.get(project) ?? { name: 'No project', total: 0, done: 0 }
+          const { rows, more } = cut(g, stats.name)
           const color = project ? tagColor(project, projectColors) : 'gray'
-          return `<h2 class="group" id="group-proj-${i}" data-kind="${esc(g.key)}" data-color="${esc(color)}" aria-label="${esc(name)}, ${done} of ${own.length} done"><span class="dot"></span>${esc(name)}<span class="n">${done}/${own.length}</span></h2><div class="group-items" role="group" aria-labelledby="group-proj-${i}">${rows}</div>${more}`
+          return `<h2 class="group" id="group-proj-${i}" data-kind="${esc(g.key)}" data-color="${esc(color)}" aria-label="${esc(stats.name)}, ${stats.done} of ${stats.total} done"><span class="dot"></span>${esc(stats.name)}<span class="n">${stats.done}/${stats.total}</span></h2><div class="group-items" role="group" aria-labelledby="group-proj-${i}">${rows}</div>${more}`
         })
         .join('') + tip
     )
+  }
   const drawn = groups
     .map((g) => {
       const status = g.key as Todo['status']

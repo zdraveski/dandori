@@ -1,13 +1,20 @@
 // The agent-report inbox on disk (see reports.ts). The safe read follows csavur/simple-todo (MIT),
 // src/worker/files.ts (inboxFileAt): move the inbox aside, read that, and read a leftover first next time.
-import { open, rename, rm, type FileHandle } from 'node:fs/promises'
+import { lstat, open, rename, rm, type FileHandle } from 'node:fs/promises'
 import { decodeText } from './reports'
 
 /** The most of an inbox read at once: past it, only the whole lines before it are read, and the rest goes with the file. */
 export const INBOX_READ_MAX = 256 * 1024
 
-/** The first `max` bytes of `path` and whether it holds more; null only when there is no such file, any other error is thrown. */
+/** The first `max` bytes of a regular file at `path` and whether it holds more; null when missing, throws on symlink or non-regular (e.g. directory/FIFO). */
 async function readHead(path: string, max: number): Promise<{ bytes: Uint8Array; more: boolean } | null> {
+  try {
+    const ls = await lstat(path)
+    if (!ls.isFile()) throw new Error('inbox is not a regular file')
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code === 'ENOENT') return null
+    throw error
+  }
   let file: FileHandle
   try {
     file = await open(path, 'r')

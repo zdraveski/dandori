@@ -268,3 +268,11 @@ test('a counter a huge address already spoiled starts over, and to-dos sharing t
   const shared = ['a', 'b'].map((id, i) => todo({ id, ref: 'WEB-9007199254740992', project: 'Web', createdAt: i }))
   assert.deepEqual(refsOf(withRefs(shared, state).todos), { a: 'WEB-1', b: 'WEB-2' })
 })
+
+test('exhausting candidate prefixes still yields a valid uppercase prefix that survives reload', () => {
+  const many = Array.from({ length: 110 }, (_, i) => todo({ id: `t${i}`, project: `日本語 ${i}`, createdAt: i }))
+  const first = withRefs(many, empty)
+  for (const t of first.todos) assert.match(t.ref, /^[A-Z][A-Z0-9]{1,5}-1$/, t.ref)
+  const reloaded = withRefs(first.todos, parseRefState(JSON.parse(JSON.stringify(first.state))))
+  assert.equal(reloaded.changed, false)
+})

@@ -3,6 +3,7 @@ import { isDate } from './due'
 import { isRepeat, nextId } from './repeat'
 import {
   canonicalProject,
+  cutText,
   edgeOrder,
   isDone,
   isoTime,
@@ -12,6 +13,7 @@ import {
   parentProblem,
   parseTodos,
   REF_PATTERN,
+  repoKey,
   WAIT_FOR_MAX,
   DONE_BY_MAX,
   waitProblem,
@@ -212,8 +214,16 @@ export function applyMine(todo: Todo, mine: FileTodo, now: number, fields?: read
 const trimDir = (dir: string): string => dir.replace(/[\\/]+$/, '')
 export const todoPath = (dir: string, ref: string): string => `${trimDir(dir)}/${ref}.md`
 export const todoDir = (dir: string): string => trimDir(dir)
-const dirOf = (path: string): string => path.slice(0, path.lastIndexOf('/'))
-const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
+const slashAt = (path: string): number => Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+const dirOf = (path: string): string => {
+  const i = slashAt(path)
+  return i === -1 ? '' : path.slice(0, i)
+}
+const baseName = (path: string): string => path.slice(slashAt(path) + 1)
+const dirKey = (dir: string): string => {
+  const clean = dir.replace(/\\/g, '/').replace(/\/+$/, '')
+  return /^(?:[a-zA-Z]:|\/\/)/.test(clean) ? clean.toLowerCase() : clean
+}
 
 /** Files Refresh never reads: READMEs and similar, and names starting with `_` or `.`. */
 export const isSkippedFile = (name: string): boolean =>
@@ -344,17 +354,23 @@ function readFlow(raw: string): string[] {
 
 const isNull = (v: string): boolean => v === '' || /^(null|~|none)$/i.test(v)
 
-/** `Date.parse`, but a date alone is local midnight: `Date.parse` reads it as UTC midnight, a day early west of UTC. */
+/** `Date.parse`, but a date alone is local midnight and must be a real calendar date. */
 export const dateMs = (v: string): number => {
-  const ms = Date.parse(v)
-  return /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(ms) ? new Date(`${v}T00:00:00`).getTime() : ms
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return isDate(v) ? new Date(`${v}T00:00:00`).getTime() : Number.NaN
+  return Date.parse(v)
+}
+
+function readStructured(raw: string | undefined): string {
+  const v = (raw ?? '').trim()
+  if (!v) return ''
+  return v.startsWith('"') || v.startsWith("'") ? readScalar(v) : v.replace(/\s+#.*$/, '').trim()
 }
 
 function readDate(raw: string | undefined, name: string): number | string | null {
-  const v = raw === undefined ? '' : readScalar(raw)
+  const v = readStructured(raw)
   if (isNull(v)) return null
   const ms = dateMs(v)
-  return Number.isNaN(ms) ? `${name} is not a date: ${v}` : ms
+  return Number.isNaN(ms) ? `${name} is not a date: ${cutText(v, 80)}` : ms
 }
 
 /**
@@ -549,7 +565,15 @@ function readTodoFile(text: string, name: string | undefined, before: boolean): 
   for (const l of lines.slice(open + 1, end)) {
     const item = /^\s+-\s+(.*)$/s.exec(l) ?? (cur && /^-\s+(.*)$/s.exec(l))
     if (item && cur) {
-      ;(lists[cur.key] ??= []).push(readScalar(LINK_KEY.test(cur.key) ? linkText(item[1]) : item[1]))
+      if (FRONT_KEYS.has(cur.key)) {
+        ;(lists[cur.key] ??= []).push(readScalar(LINK_KEY.test(cur.key) ? linkText(item[1]) : item[1]))
+      } else {
+        try {
+          ;(lists[cur.key] ??= []).push(readScalar(item[1]))
+        } catch {
+          // Unknown key with non-JSON YAML list syntax: keep its lines verbatim in `extra`.
+        }
+      }
       cur.lines.push(l)
       continue
     }
@@ -640,13 +664,13 @@ function readTodoFile(text: string, name: string | undefined, before: boolean): 
   // It is printed by the CLI and typed to agents. Line breaks and tabs stay, as they round-trip; the CLI prints one line.
   title = noControls(title)
   if (!title) return fronted ? 'title is missing' : 'missing frontmatter: the file must start with a --- line'
-  const statusKey = str('status') ? 'status' : 'state'
-  const raw = str(statusKey === 'status' ? 'status' : pick('state')).toLowerCase()
+  const statusKey = readStructured(values.status) ? 'status' : 'state'
+  const raw = readStructured(statusKey === 'status' ? values.status : values[pick('state') ?? '']).toLowerCase()
   const status = !raw ? 'ready' : isStatus(raw) ? raw : Object.hasOwn(STATE_ALIASES, raw) ? STATE_ALIASES[raw] : undefined
-  if (!status) return `${statusKey} must be backlog, ready, doing, review or done, not ${raw}; ${STATE_HELP}`
-  const level = str('priority').toLowerCase()
+  if (!status) return `${statusKey} must be backlog, ready, doing, review or done, not ${cutText(raw, 80)}; ${STATE_HELP}`
+  const level = readStructured(values.priority).toLowerCase()
   const priority: Priority | null = isNull(level) ? null : level === 'medium' ? 'med' : (level as Priority)
-  if (priority !== null && !['high', 'med', 'low'].includes(priority)) return `priority must be high, med, low or empty, not ${level}`
+  if (priority !== null && !['high', 'med', 'low'].includes(priority)) return `priority must be high, med, low or empty, not ${cutText(level, 80)}`
   const createdKey = pick('created', 'created_at', 'date')
   const completedKey = pick('completed', 'closed_at', 'done_at')
   const created = readDate(createdKey && values[createdKey], createdKey ?? 'created')
@@ -1018,8 +1042,8 @@ export const isHeld = (rec: SyncRecord): boolean => rec.left === true && rec.raw
 
 /** The recorded file of to-do `id` in `dir`, if any; a held file is not one. */
 export function pathOf(synced: Synced, id: string, dir: string): string | undefined {
-  const d = trimDir(dir)
-  return Object.keys(synced).find((path) => synced[path].id === id && dirOf(path) === d && !isHeld(synced[path]))
+  const d = dirKey(dir)
+  return Object.keys(synced).find((path) => synced[path].id === id && dirKey(dirOf(path)) === d && !isHeld(synced[path]))
 }
 
 /** `pathOf` for many lookups: one walk of the records, the first of an id in a folder winning. */
@@ -1027,10 +1051,10 @@ export function pathIndex(synced: Synced): (id: string, dir: string) => string |
   const paths = new Map<string, string>()
   for (const path of Object.keys(synced)) {
     if (isHeld(synced[path])) continue
-    const entry = `${synced[path].id}\n${dirOf(path)}`
+    const entry = `${synced[path].id}\n${dirKey(dirOf(path))}`
     if (!paths.has(entry)) paths.set(entry, path)
   }
-  return (id, dir) => paths.get(`${id}\n${trimDir(dir)}`)
+  return (id, dir) => paths.get(`${id}\n${dirKey(dir)}`)
 }
 
 /**
@@ -1132,7 +1156,10 @@ export type Checkout = { project: string; path: string; branch: string | null; p
 
 const byRepo = (checkouts: readonly Checkout[]): Map<string, Checkout[]> => {
   const map = new Map<string, Checkout[]>()
-  for (const c of checkouts) map.set(c.project.toLowerCase(), [...(map.get(c.project.toLowerCase()) ?? []), c])
+  for (const c of checkouts) {
+    const key = repoKey(c.project)
+    map.set(key, [...(map.get(key) ?? []), c])
+  }
   return map
 }
 
@@ -1141,7 +1168,7 @@ export function resolveFolders(projects: readonly Project[], checkouts: readonly
   const map = new Map<string, { name: string; root: string; dir: string }>()
   for (const p of projects) {
     if (!isConnected(p)) continue
-    const root = pickFolder(repos.get(p.repo.toLowerCase()) ?? [])
+    const root = pickFolder(repos.get(repoKey(p.repo)) ?? [])
     if (root) map.set(p.name.toLowerCase(), { name: p.name, root, dir: `${trimDir(root)}/${p.folder}` })
   }
   return map
@@ -1154,11 +1181,11 @@ export function resolveFolders(projects: readonly Project[], checkouts: readonly
  */
 export function migrateToFolders(projects: readonly Project[], synced: Synced, checkouts: readonly Checkout[]): Project[] {
   const repos = byRepo(checkouts)
-  const linked = new Set(projects.flatMap((p) => (p.repo ? [p.repo.toLowerCase()] : [])))
+  const linked = new Set(projects.flatMap((p) => (p.repo ? [repoKey(p.repo)] : [])))
   const recorded = new Set(Object.values(synced).map((r) => r.project))
   /** The old rules: the repo each project's files lived in, as `workspace.list` names it. */
   const legacyRepo = (p: Project): string | null => {
-    const repo = p.repo?.toLowerCase() ?? (linked.has(p.name.toLowerCase()) ? null : p.name.toLowerCase())
+    const repo = p.repo ? repoKey(p.repo) : linked.has(p.name.toLowerCase()) ? null : p.name.toLowerCase()
     const list = repo ? repos.get(repo) : undefined
     return list && pickFolder(list) ? (p.repo ?? list[0].project) : null
   }

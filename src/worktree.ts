@@ -82,18 +82,29 @@ export function worktreeTarget(projects: readonly OrcaProject[] | null, from: Wo
   return { project }
 }
 
-/** Forward slashes, no trailing one; Windows paths (a drive or a share) in any case. */
-const comparablePath = (path: string): string => {
-  const slashed = path.replace(/\\/g, '/').replace(/\/+$/, '')
-  return /^(?:[a-zA-Z]:|\/\/)/.test(slashed) ? slashed.toLowerCase() : slashed
+/** Normalized path with `.` and `..` resolved, forward slashes, no trailing one; Windows paths compared case-insensitively. */
+function normalizePath(path: string): { display: string; key: string } {
+  const win = /^(?:[a-zA-Z]:|[\\/]{2}[^\\/])/.test(path)
+  const slashed = path.replace(/\\/g, '/')
+  const drive = /^[a-zA-Z]:/.test(slashed)
+  const share = win && !drive
+  const parts: string[] = []
+  for (const part of slashed.slice(drive ? 2 : 0).split('/')) {
+    if (!part || part === '.') continue
+    if (part !== '..') parts.push(part)
+    else if (parts.length > (share ? 2 : 0)) parts.pop()
+  }
+  const display = `${drive ? slashed.slice(0, 2) : ''}${share ? '//' : '/'}${parts.join('/')}`
+  return { display, key: win ? display.toLowerCase() : display }
 }
 
 /** `path` relative to `root`, with forward slashes, when it is a folder inside it; null when it is `root` or outside. */
 export function subfolderOf(root: string, path: string): string | null {
-  const r = comparablePath(root)
-  const p = comparablePath(path)
-  if (p === r || !p.startsWith(`${r}/`)) return null
-  return path.replace(/\\/g, '/').replace(/\/+$/, '').slice(r.length + 1) || null
+  const r = normalizePath(root)
+  const p = normalizePath(path)
+  const prefix = r.key.endsWith('/') ? r.key : `${r.key}/`
+  if (p.key === r.key || !p.key.startsWith(prefix)) return null
+  return p.display.slice(prefix.length) || null
 }
 
 /** The first line of a prompt in a new worktree whose code is in a folder below its root. */

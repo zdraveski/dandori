@@ -9,10 +9,11 @@ export type CodeFolder = { path: string; from: CodeFolderFrom }
 
 export const CODE_FOLDER_MAX = 400
 
-const ABSOLUTE = /^(?:[a-zA-Z]:[\\/]|\/|\\\\[^\\])/
+const ABSOLUTE = /^(?:[a-zA-Z]:[\\/]|\/(?!\/)|\\\\[^\\/]+[\\/][^\\/]|\/\/[^\\/]+[\\/][^\\/])/
 const ROOT = /^(?:[a-zA-Z]:[\\/]|\/)$/
 /** A drive (`C:`) or a share (`\\\\server` or `//server`): Windows rules, any case. */
 const WINDOWS = /^(?:[a-zA-Z]:|[\\/]{2}[^\\/])/
+const WSL_SHARE = /^\/\/wsl(?:\.localhost|\$)\/[^/]+/i
 
 /** A full path without its last slash (a drive root keeps it); null when empty, which clears it; or why it cannot be used. */
 export function cleanCodeFolder(input: unknown): string | null | { error: string } {
@@ -28,7 +29,8 @@ export function cleanCodeFolder(input: unknown): string | null | { error: string
     return { error: 'codeFolder must not contain " < > | ? * or a colon after the drive' }
   }
   if (ROOT.test(path)) return path
-  const trimmed = path.replace(/[\\/]+$/, '') || path
+  if (/^\/+$/.test(path)) return '/'
+  const trimmed = path.replace(/[\\/]+$/, '') || '/'
   // A drive keeps its slash: `C:` alone names the folder last used on it.
   return /^[a-zA-Z]:$/.test(trimmed) ? `${trimmed}${path[2]}` : trimmed
 }
@@ -55,7 +57,10 @@ const comparable = (path: string): string => {
     else if (parts.length > (share ? 2 : 0)) parts.pop() // never above the root, nor above a share's \\server\share
   }
   const normal = `${drive ? slashed.slice(0, 2) : ''}${share ? '//' : '/'}${parts.join('/')}`
-  return windows ? normal.toLowerCase() : normal
+  if (!windows) return normal
+  // WSL mounts a case-sensitive Linux filesystem under `//wsl.localhost/<distro>/...`: fold only the share prefix.
+  const wsl = WSL_SHARE.exec(normal)
+  return wsl ? `${wsl[0].toLowerCase()}${normal.slice(wsl[0].length)}` : normal.toLowerCase()
 }
 
 /** The project named `name`, in any case. */

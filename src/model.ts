@@ -160,9 +160,15 @@ export function isoTime(text: string): string | null {
   const t = text.trim()
   const m = ISO_TIME.exec(t)
   if (!m) return null
-  const day = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
+  const year = Number(m[1])
+  if (year < 1000) return null
+  const day = new Date(Date.UTC(year, Number(m[2]) - 1, Number(m[3])))
   if (day.getUTCMonth() !== Number(m[2]) - 1 || day.getUTCDate() !== Number(m[3])) return null
-  if (t.length === 10) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toISOString()
+  if (t.length === 10) return new Date(year, Number(m[2]) - 1, Number(m[3])).toISOString()
+  // Reject 24:xx rollover that Date.parse accepts in V8.
+  const hour = Number(t.slice(11, 13))
+  const minute = Number(t.slice(14, 16))
+  if (hour > 23 || minute > 59) return null
   const ms = Date.parse(t)
   return Number.isNaN(ms) ? null : new Date(ms).toISOString()
 }
@@ -1027,7 +1033,7 @@ const PRIORITY_LABEL: Record<Priority, string> = { high: 'High', med: 'Medium', 
 export const noControls = (text: string): string => text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '')
 
 export const asPaste = (text: string): string =>
-  `\x1b[200~${text.replace(/\r\n?|\n/g, '\r').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '')}\x1b[201~`
+  `\x1b[200~${text.replace(/\r\n?|\n/g, '\r').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '')}\x1b[201~`
 
 /** Typed before the to-do pasted into a running agent: the agent reads a line outside the paste as the user's own ask, so it starts the work instead of asking what the paste is for. */
 export const SEND_LEAD = 'Work on this to-do: '
@@ -1405,26 +1411,28 @@ export const CHECK_LINE = /^(\s*[-*+]\s+)\[( |x|X)\](?=\s|$)/
 
 /** A code fence opens on this line (group 1: indent; group 2: the backtick run; group 3: language) and closes on `closesFence`; the markdown renderer and `fencedLines` share both. As in CommonMark, the info string after the opener has no backtick, and a closing fence has no info string. */
 // Each lookahead stops a part from handing characters on to the next one: without them a long line that fails backtracks quadratically.
-export const FENCE_OPEN = /^([ \t]*)(`{3,})[ \t]*(?![ \t])([\w+#.-]*)(?![\w+#.-])[^`]*$/
-/** A closing fence candidate (group 1: the backtick run). */
-export const FENCE_CLOSE = /^\s*(`{3,})\s*$/
+export const FENCE_OPEN = /^([ \t]*)(`{3,}|~{3,})[ \t]*(?![ \t])([\w+#.-]*)(?![\w+#.-])(.*)$/
+/** A closing fence candidate (group 1: the fence run). */
+export const FENCE_CLOSE = /^\s*(`{3,}|~{3,})\s*$/
 
-/** Whether this line closes a fence opened with `ticks` backticks: a bare run of at least as many (so a shorter run inside it is code text). */
-export function closesFence(line: string, ticks: number): boolean {
+/** Whether this line closes a fence opened with `ticks` of `char`: a bare run of at least as many. */
+export function closesFence(line: string, ticks: number, char: '`' | '~' = '`'): boolean {
   const run = FENCE_CLOSE.exec(line)
-  return run !== null && run[1].length >= ticks
+  return run !== null && run[1][0] === char && run[1].length >= ticks
 }
 
 /** For each line, whether it is a fence marker or inside one (an unclosed fence runs to the end): such lines render as code. */
 export function fencedLines(lines: readonly string[]): boolean[] {
-  let ticks = 0
+  let open: { ticks: number; char: '`' | '~' } | null = null
   return lines.map((line) => {
-    if (ticks) {
-      if (closesFence(line, ticks)) ticks = 0
+    if (open) {
+      if (closesFence(line, open.ticks, open.char)) open = null
       return true
     }
-    ticks = FENCE_OPEN.exec(line)?.[2].length ?? 0
-    return ticks > 0
+    const match = FENCE_OPEN.exec(line)
+    if (!match || (match[2][0] === '`' && match[4].includes('`'))) return false
+    open = { ticks: match[2].length, char: match[2][0] as '`' | '~' }
+    return true
   })
 }
 
@@ -1621,8 +1629,8 @@ function parseTodoRecords(value: unknown[]): Todo[] {
     if (typeof r.id !== 'string' || typeof r.title !== 'string' || !r.title) return []
     // Legacy: `todo` is now `ready`; `done: true` predates statuses.
     const status: Status = isStatus(r.status) ? r.status : r.status === 'todo' ? 'ready' : r.done === true ? 'done' : 'ready'
-    const createdAt = typeof r.createdAt === 'number' ? r.createdAt : 0
-    const doneAt = status === 'done' && typeof r.doneAt === 'number' ? r.doneAt : null
+    const createdAt = typeof r.createdAt === 'number' && Number.isFinite(r.createdAt) ? r.createdAt : 0
+    const doneAt = status === 'done' && typeof r.doneAt === 'number' && Number.isFinite(r.doneAt) ? r.doneAt : null
     const wait = storedWait(r.wait)
     const doneBy = status === 'done' && typeof r.doneBy === 'string' ? r.doneBy.trim().slice(0, DONE_BY_MAX) : ''
     const codeFolder = storedCodeFolder(r.codeFolder)
@@ -1647,7 +1655,7 @@ function parseTodoRecords(value: unknown[]): Todo[] {
         parentId: typeof r.parentId === 'string' && r.parentId ? r.parentId : null,
         order: typeof r.order === 'number' && Number.isFinite(r.order) ? r.order : index,
         createdAt,
-        updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : Math.max(createdAt, doneAt ?? 0),
+        updatedAt: typeof r.updatedAt === 'number' && Number.isFinite(r.updatedAt) ? r.updatedAt : Math.max(createdAt, doneAt ?? 0),
         doneAt,
         ...(doneBy ? { doneBy } : {}),
         ...(wait ? { wait } : {}),

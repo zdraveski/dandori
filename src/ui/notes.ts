@@ -1,6 +1,6 @@
 // The Notes pane under the panel's to-dos: reads storage, writes through the worker's notes.* requests.
 import { toggleChecklistItem } from '../model'
-import { clampSplit, handTitle, isMarkdownFile, NEW_NOTE_KEY, NOTES_KEY, NOTES_SETTING, NOTES_UI_KEY, parseNotesUi, pinnedFirst, readNotes, setPinned, TITLE_MAX, titleOf, updateNote, type Note, type NotesUi } from '../notes'
+import { clampSplit, handTitle, isMarkdownFile, NEW_NOTE_KEY, NOTE_BYTES, NOTES_KEY, NOTES_SETTING, NOTES_UI_KEY, parseNotesUi, pinnedFirst, readNotes, setPinned, TITLE_MAX, titleOf, updateNote, type Note, type NotesUi } from '../notes'
 import { createAnnouncer } from './announcer'
 import { statsLine } from './notes-count'
 import { createSearchIndex, foundText } from './notes-search'
@@ -63,6 +63,8 @@ export type NotesNav = {
   close: () => boolean
   /** `/`: the notes' search box takes the keys; false when it is not shown. */
   search: () => boolean
+  /** Ctrl/Cmd+Z: restores a note waiting in the Undo window; false when none is. */
+  undo: () => boolean
 }
 
 function element<T extends HTMLElement>(id: string): T {
@@ -696,6 +698,7 @@ export function startNotes(): NotesNav {
         const titling = editing?.id === kept.id && document.activeElement === editing.title
         if (editing?.id === kept.id) {
           clearTimeout(editing.timer)
+          clearTimeout(editing.statsTimer)
           editing = null
         }
         notes = [outcome.note, ...notes.filter((n) => n.id !== outcome.note.id)]
@@ -721,6 +724,7 @@ export function startNotes(): NotesNav {
     drafts.take(id)
     if (editing?.id === id) {
       clearTimeout(editing.timer)
+      clearTimeout(editing.statsTimer)
       editing = null
     }
     render()
@@ -865,6 +869,15 @@ export function startNotes(): NotesNav {
     void run(orca.plugin.request('notes.remove', { id: note.id }))
   }
 
+  const armRemovalTimer = (): void => {
+    if (!removing) return
+    clearTimeout(removing.timer)
+    removing.timer = setTimeout(() => {
+      commitRemoval()
+      render()
+    }, UNDO_MS)
+  }
+
   /** The note folds away, the bars come back, and a toast offers Undo; the note is only removed once that passes. */
   async function remove(note: Note): Promise<void> {
     if (leaving) return
@@ -873,6 +886,10 @@ export function startNotes(): NotesNav {
     // as the newest save of the note, so the draft held for Undo is decided by that answer, never by older text.
     closeEditor()
     drafts.hold(note.id)
+    commitRemoval()
+    // Register removal before the fade so pagehide never drops the delete and Undo captures the right history.
+    const prevHistory = history
+    removing = { note, history: prevHistory, timer: 0 }
     const reduce = reducedMotion.matches
     const frames = reduce
       ? [{ opacity: 1 }, { opacity: 0 }]
@@ -885,13 +902,9 @@ export function startNotes(): NotesNav {
       ?.animate(frames, { duration: reduce ? 150 : 260, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', fill: 'forwards' })
       .finished.catch(() => undefined)
     leaving = false
-    commitRemoval()
-    const timer = setTimeout(() => {
-      commitRemoval()
-      render()
-    }, UNDO_MS)
-    removing = { note, history, timer }
-    const pruned = prune(history, exists)
+    if (removing?.note.id !== note.id) return
+    armRemovalTimer()
+    const pruned = prune(prevHistory, exists)
     navigate(currentId(pruned) ? push(pruned, LIST) : pruned, 'back')
     say(undoHtml(), UNDO_MS)
   }
@@ -962,12 +975,18 @@ export function startNotes(): NotesNav {
     const markdown = all.filter((f) => isMarkdownFile(f.name, f.type))
     if (markdown.length < all.length) say('<span class="notes-undo-text">Only .md files open as notes.</span>', 3000)
     for (const file of markdown) {
+      if (file.size > NOTE_BYTES) {
+        say(`<span class="notes-undo-text">${esc(file.name)} is too big for a note (over ${Math.round(NOTE_BYTES / 1024)} KB).</span>`, 6000)
+        continue
+      }
       const reader = new FileReader()
       reader.onload = () => void add(String(reader.result ?? ''), file.name)
       reader.onerror = () => say(`<span class="notes-undo-text">Could not read ${esc(file.name)}.</span>`, 4000)
       reader.readAsText(file)
     }
   }
+
+  let sendLoads = 0
 
   const flashCopied = (button: HTMLElement, ok: boolean): void => flashCopiedButton(button, ok, COPIED)
 
@@ -1029,12 +1048,16 @@ export function startNotes(): NotesNav {
           render()
           if (at !== null) drop(at)
         }
+        const loadToken = ++sendLoads
+        const targetId = note.id
         void context.running().then(
           (list) => {
+            if (loadToken !== sendLoads || sendOpen !== targetId) return
             running = list
             redraw()
           },
           (error: unknown) => {
+            if (loadToken !== sendLoads || sendOpen !== targetId) return
             running = []
             redraw()
             say(`<span class="notes-undo-text">${esc(error instanceof Error ? error.message : 'Could not list the running agents.')}</span>`, 6000)
@@ -1246,6 +1269,31 @@ export function startNotes(): NotesNav {
     if (document.hasFocus()) closeEditor()
     else save()
   })
+  // If keyboard focus moved from the editor to a header button and then left the Notes pane completely, close and flush.
+  pane.addEventListener('focusout', (event) => {
+    if (!editing) return
+    if (event.relatedTarget instanceof Node && pane.contains(event.relatedTarget)) return
+    if (document.hasFocus()) closeEditor()
+    else save()
+  })
+
+  // Pause the Notes Undo window while focused or hovered so keyboard/SR users do not lose the note mid-interaction.
+  const pauseRemoval = (): void => {
+    if (!removing) return
+    clearTimeout(removing.timer)
+    clearTimeout(barTimer)
+  }
+  const resumeRemoval = (): void => {
+    if (!removing || bar.hidden) return
+    if (bar.matches(':hover') || (document.activeElement && bar.contains(document.activeElement))) return
+    armRemovalTimer()
+    clearTimeout(barTimer)
+    barTimer = setTimeout(hideBar, UNDO_MS)
+  }
+  bar.addEventListener('focusin', pauseRemoval)
+  bar.addEventListener('focusout', resumeRemoval)
+  bar.addEventListener('pointerenter', pauseRemoval)
+  bar.addEventListener('pointerleave', resumeRemoval)
 
   // Pasting markdown into the pane (not into the editor) makes a note of it.
   pane.addEventListener('paste', (event) => {
@@ -1321,9 +1369,19 @@ export function startNotes(): NotesNav {
   })
   divider.addEventListener('dblclick', () => setSplit(0.5, true))
   divider.addEventListener('keydown', (event) => {
-    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
-    event.preventDefault()
-    setSplit(ui.split + (event.key === 'ArrowUp' ? 0.05 : -0.05), true)
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      event.preventDefault()
+      setSplit(ui.split + (event.key === 'ArrowUp' ? 0.05 : -0.05), true)
+    } else if (event.key === 'Enter') {
+      event.preventDefault()
+      setSplit(0.5, true)
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      setSplit(1, true)
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      setSplit(0, true)
+    }
   })
 
   // The page goes: what was typed in the last SAVE_MS is sent now. An editor left empty is only saved, not taken for closed.
@@ -1386,6 +1444,11 @@ export function startNotes(): NotesNav {
     search: () => {
       if (!enabled || searchRow.hidden) return false
       searchBox.focus()
+      return true
+    },
+    undo: () => {
+      if (!removing) return false
+      undo()
       return true
     }
   }

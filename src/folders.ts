@@ -29,12 +29,12 @@ export const skipDir = (name: string): boolean => (name.startsWith('.') ? !KEPT_
 const TODO_NAME = /^(todos?|tasks?|issues?|tickets?|backlog)$/i
 const MAX_SUGGESTIONS = 8
 
-const FRONT = /^---\r?\n/
+const FRONT = /^\uFEFF?---\r?\n/
 const TASK_KEYS = new Set(['status', 'state', 'priority', 'labels', 'tags', 'id', 'ref'])
 
 /** True when the front matter has a key only to-dos carry; `title`/`date`/`author` alone make a document. */
 function hasTaskKey(text: string): boolean {
-  const lines = text.split(/\r?\n/)
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/)
   for (let i = 1; i < lines.length && !/^(---|\.\.\.)\s*$/.test(lines[i]); i++) {
     const key = /^([A-Za-z_][\w-]*)\s*:/.exec(lines[i])
     if (key && TASK_KEYS.has(key[1].toLowerCase())) return true

@@ -1,4 +1,5 @@
 import { AGENT_BRIEF } from './ui/guide'
+import { DATA_NOTE, dataBlock, UNSAFE } from './untrusted'
 
 export type ConvertInput = { repo: string; folder: string; project: string; files: { file: string; error: string }[] }
 
@@ -10,7 +11,7 @@ export const briefFiles = (problems: readonly { file: string; error: string; lev
   problems.flatMap((p) => (p.level === 'error' ? [{ file: p.file, error: p.line ? `line ${p.line}: ${p.error}` : p.error }] : []))
 
 // eslint-disable-next-line no-control-regex
-const clean = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim()
+const clean = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(UNSAFE, '').trim()
 
 // The smallest valid file, as the guide shows it; the rest of the guide is about hand-offs.
 const MINIMAL = /```md\n[\s\S]*?```/.exec(AGENT_BRIEF)?.[0] ?? '```md\n---\ntitle: What needs doing\n---\n```'
@@ -53,9 +54,9 @@ dandori: list
 \`\`\``
 
 const fileList = (files: ConvertInput['files']): string => {
-  const shown = files.slice(0, CONVERT_LIMIT).map(({ file, error }) => `- \`${clean(file)}\`: ${clean(error)}`)
+  const shown = files.slice(0, CONVERT_LIMIT).map(({ file, error }) => `- \`${clean(file).replace(/`/g, "'")}\`: ${clean(error)}`)
   if (files.length > CONVERT_LIMIT) shown.push(`- …and ${files.length - CONVERT_LIMIT} more`)
-  return shown.join('\n')
+  return `${DATA_NOTE}\n\n${dataBlock('files', shown.join('\n'))}`
 }
 
 const formatSection = (): string => `## Target format
@@ -126,10 +127,13 @@ const TABLE = 'Then reply with a table: file, title, status, and any item you we
 
 /** The self-contained brief an agent follows to make every file in a connected folder parse. */
 export function convertBrief({ repo, folder, project, files }: ConvertInput): string {
+  const safeRepo = clean(repo)
+  const safeFolder = clean(folder)
+  const safeProject = clean(project)
   return `# Convert to-do files for Dandori
 
-Repository: \`${repo}\`
-Folder: \`${folder}\` (project **${project}**)
+Repository: \`${safeRepo}\`
+Folder: \`${safeFolder}\` (project **${safeProject}**)
 
 Dandori reads this folder as one to-do per \`.md\` file, or one per line in a list file (front matter \`dandori: list\`). The files below do not parse yet. Convert them so every file in the folder parses. Do not commit; the user reviews with \`git diff\`.
 
@@ -166,10 +170,13 @@ ${TABLE}
 
 /** The self-contained brief an agent follows to gather a repo's existing to-do lists into a newly connected folder. */
 export function setupBrief({ repo, folder, project }: { repo: string; folder: string; project: string }): string {
+  const safeRepo = clean(repo)
+  const safeFolder = clean(folder)
+  const safeProject = clean(project)
   return `# Set up to-do files for Dandori
 
-Repository: \`${repo}\`
-Folder: \`${folder}\` (project **${project}**)
+Repository: \`${safeRepo}\`
+Folder: \`${safeFolder}\` (project **${safeProject}**)
 
 Dandori reads this folder as one to-do per \`.md\` file, or one per line in a list file. Gather the to-dos this repository already keeps elsewhere into it. Do not commit; the user reviews with \`git diff\`.
 

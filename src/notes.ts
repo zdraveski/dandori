@@ -192,7 +192,9 @@ const isNote = (n: unknown): n is Note => {
     typeof r.body === 'string' &&
     (r.source === null || typeof r.source === 'string') &&
     typeof r.createdAt === 'number' &&
-    typeof r.updatedAt === 'number'
+    Number.isFinite(r.createdAt) &&
+    typeof r.updatedAt === 'number' &&
+    Number.isFinite(r.updatedAt)
   )
 }
 

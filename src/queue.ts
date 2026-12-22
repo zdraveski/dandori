@@ -49,6 +49,9 @@ export function createQueue(deps: QueueDeps) {
   let shown: number | null = null
   /** It resumed by itself once: not again until you press Start. */
   let spent = false
+  /** Incremented on each Start so a stale failed launch from before a restart never decrements the new run's counter. */
+  let runGen = 0
+  let lastWritten = ''
 
   const persist = async (): Promise<void> => {
     // Your Pause or Start, another reason, or nothing left to start: it no longer resumes.
@@ -59,7 +62,10 @@ export function createQueue(deps: QueueDeps) {
       await deps.writeResume(at)
       shown = at
     }
+    const serialized = JSON.stringify(queue)
+    if (serialized === lastWritten) return
     await deps.write(queue)
+    lastWritten = serialized
   }
   const resumeOn = (): Promise<boolean> => deps.resumeOn().catch(() => false)
   const tell = (body: string): void => {
@@ -96,6 +102,7 @@ export function createQueue(deps: QueueDeps) {
       return result
     })
   const turnOn = (limit: unknown): void => {
+    runGen++
     queue = { ...queue, on: true, why: null, started: 0, limit: queueLimit(limit) }
     spent = false
   }
@@ -227,6 +234,7 @@ export function createQueue(deps: QueueDeps) {
         return picked
       })
       if (!next) return
+      const gen = runGen
       // Only the launch is caught: a write that fails after it must not read as "no agent started".
       let agent: Awaited<ReturnType<QueueDeps['launch']>>
       try {
@@ -237,8 +245,8 @@ export function createQueue(deps: QueueDeps) {
           const kept = queue.active.some((a) => a.id === next.item.id)
           free(next.item.id)
           // Deleted while it started: nothing to try again, and the others go on. Its worktree may be there all the same.
-          // It never started, so it is not counted.
-          queue = { ...queue, started: queue.started - 1 }
+          // It never started, so it is not counted (only within the same Start generation).
+          if (gen === runGen) queue = { ...queue, started: Math.max(0, queue.started - 1) }
           if (!(await deps.load()).some((t) => t.id === next.item.id)) return tell(`${nameOf(next.todo)} was deleted while its agent was starting: check for its worktree`)
           // Back at the front: Start tries it again.
           queue = { ...queue, items: kept ? [next.item, ...queue.items] : queue.items }

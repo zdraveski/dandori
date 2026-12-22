@@ -89,8 +89,9 @@ export function describeLink(href: string): LinkInfo {
   return { kind: 'link', label, short: host }
 }
 
-/** A chip that opens `href` in the browser. */
+/** A chip that opens `href` in the browser; ignores non-http(s) URLs. */
 export function linkChip(href: string, size: 'short' | 'full'): string {
+  if (!/^https?:\/\//i.test(href)) return ''
   const info = describeLink(href)
   return `<button class="link-chip" type="button" data-action="link" data-href="${esc(href)}" title="${esc(`${KIND_NAME[info.kind]}: ${href}`)}">${linkIcon(info.kind)}<span>${esc(size === 'short' ? info.short : info.label)}</span></button>`
 }

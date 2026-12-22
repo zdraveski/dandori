@@ -1,4 +1,5 @@
 // List files, pure side: many to-dos as one checklist file, read into items and patched line by line.
+import { isDate } from './due'
 import { cleanTag, normalizeLink, parseQuickAdd, REF_PATTERN, STATUSES, type Priority, type Status } from './model'
 import { LEGACY_LIST_KEY } from './legacy'
 import { dateMs, serializeTodo } from './todofile'
@@ -140,7 +141,7 @@ const FIELD_WORD = /^([a-z][a-z0-9_-]*):(\S+)$/
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 /** One word of a line; a `waiting_for:` or `done_by:` value in quotes is one word, spaces and all. */
 const WORD = /(?<!\S)(?:was_)?(?:waiting_for|done_by):"(?:\\.|[^"\\])*"(?!\S)|\S+/g
-const QUOTED_WORD = /^((?:was_)?(?:waiting_for|done_by)):(".*")$/
+const QUOTED_WORD = /^((?:was_)?(?:waiting_for|done_by)):("(?:\\.|[^"\\])*")$/
 /** Front-matter keys Dandori reads; such `key:value` words stay in the title. */
 const FRONT_KEYS = new Set(['id', 'ref', 'parent', 'title', 'status', 'priority', 'labels', 'links', 'created', 'updated', 'completed'])
 /** Keys the single-file reader also takes as dates: a word such as `date:friday` is title text, not a field. */
@@ -183,8 +184,8 @@ function readWords(
     const quick = parseQuickAdd(word)
     const field = FIELD_WORD.exec(word)
     const state = STATUS_WORD.exec(word)?.[1]
-    if (field && field[1] === 'done' && DATE.test(field[2])) done = field[2]
-    else if (field && field[1] === 'created' && DATE.test(field[2])) created = field[2]
+    if (field && field[1] === 'done' && isDate(field[2])) done = field[2]
+    else if (field && field[1] === 'created' && isDate(field[2])) created = field[2]
     else if (quick.links.length) {
       if (!links.includes(quick.links[0])) links.push(quick.links[0])
     } else if (field && isField(field[1], field[2])) extra.push(`${field[1]}: ${field[2]}`)
@@ -434,7 +435,7 @@ const fieldWords = (extra: string): string[] =>
   extra.split('\n').flatMap((l) => {
     const m = /^([a-z][a-z0-9_-]*):[ \t]*(\S+|".*")[ \t]*$/.exec(l)
     // On a line `done:` with a date is the day the item was done, not a field.
-    if (!m || !isField(m[1], m[2]) || (m[1] === 'done' && DATE.test(m[2]))) return []
+    if (!m || !isField(m[1], m[2]) || (m[1] === 'done' && isDate(m[2]))) return []
     const word = `${m[1]}:${m[2]}`
     return /\s/.test(m[2]) && !QUOTED_WORD.test(word) ? [] : [word]
   })

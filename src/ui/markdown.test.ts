@@ -42,7 +42,7 @@ test('inline marks and links; only http(s) and mailto links, everything escaped'
   assert.equal(inline('snake_case_name and 2*3*4'), 'snake_case_name and 2*3*4')
   assert.equal(
     inline('See https://github.com/acme/web/pull/7, and _x_'),
-    'See <a href="https://github.com/acme/web/pull/7" data-action="link" data-href="https://github.com/acme/web/pull/7" title="https://github.com/acme/web/pull/7">acme/web#7</a>, and <em>x</em>'
+    'See <a href="https://github.com/acme/web/pull/7" data-action="link" data-href="https://github.com/acme/web/pull/7" title="https://github.com/acme/web/pull/7" rel="noopener noreferrer">acme/web#7</a>, and <em>x</em>'
   )
   assert.match(inline('https://x.dev/a_b_c'), /data-href="https:\/\/x.dev\/a_b_c"/, 'underscores in a URL are not emphasis')
 })
@@ -279,4 +279,12 @@ test('a code-fence line that does not open one stays quick', () => {
   assert.equal(checklist(`\`\`\`${' '.repeat(100_000)}\``).total, 0)
   assert.deepEqual(fencedLines(['``` c++ title', '- [ ] in code', '```', 'out']), [true, true, true, false])
   assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`)
+})
+
+test('tilde fences, link hover titles/rel, and safe image names', () => {
+  assert.deepEqual(fencedLines(['~~~', '- [ ] in tilde', '~~~', 'out']), [true, true, true, false])
+  assert.equal(checklist('~~~\n- [ ] in code\n~~~\n- [ ] real').total, 1)
+  assert.match(renderMarkdown('~~~\n- [ ] in code\n~~~', 'note'), /<pre data-line="1"><code>- \[ \] in code<\/code><\/pre>/)
+  assert.match(inline('[docs](https://evil.example)'), /title="https:\/\/evil\.example" rel="noopener noreferrer"/)
+  assert.ok(!inline('![x](/.dandori/images/..)').includes('md-image'))
 })

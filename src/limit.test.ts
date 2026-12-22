@@ -38,3 +38,9 @@ test('parseStopped reads Claude Code model, extra usage and spend limits as usag
   assert.deepEqual(parseStopped(["You're out of extra usage · resets 3pm"], NOW), { limit: true, resetsAt: at(15, 15) })
   for (const line of ['API Error: you have reached your connection limit', "Error: we've run out of extra memory", 'The function reached its recursion limit', "You've reached the limit of this test"]) assert.deepEqual(parseStopped([line], NOW), { limit: false }, line)
 })
+
+test('parseStopped strips ANSI escape codes and rejects impossible calendar dates', () => {
+  assert.deepEqual(parseStopped(["\u001b[31mYou've hit your session limit\u001b[0m · resets \u001b[1m3pm\u001b[0m"], NOW), { limit: true, resetsAt: at(15, 15) })
+  assert.deepEqual(parseStopped(["You've hit your weekly limit · resets Feb 31, 3pm"], NOW), { limit: true })
+  assert.deepEqual(parseStopped(["You've hit your weekly limit · resets Jan 0, 3pm"], NOW), { limit: true })
+})

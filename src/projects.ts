@@ -1,5 +1,6 @@
 // Projects as records: each to-do names its project; a project also has a colour and may link a repo and connect a folder in it.
-import { cutText, isDone, isTagColor, PROJECT_MAX,TAG_COLORS, tagColor, type TagColor, type Todo } from './model'
+import { cutText, isDone, isTagColor, PROJECT_MAX, repoKey, TAG_COLORS, tagColor, type TagColor, type Todo } from './model'
+import { UNSAFE } from './untrusted'
 import { cleanCheck } from './check-command'
 import { storedCodeFolder } from './codefolder'
 import type { FolderStatus } from './todofile'
@@ -15,7 +16,7 @@ export type Project = { name: string; color: TagColor; repo: string | null; fold
 /** `sync`: the connected folder's last status, null when not connected. `codeFolderFound`: with a code folder, whether the worker sees it; absent when it did not answer in time. */
 export type ProjectInfo = Project & { open: number; total: number; sync: FolderStatus | null; codeFolderFound?: boolean }
 
-export const cleanProjectName = (name: string): string => name.replace(/\s+/g, ' ').trim()
+export const cleanProjectName = (name: string): string => name.replace(UNSAFE, ' ').replace(/\s+/g, ' ').trim()
 
 /** The colour a project showed before it was a record: stable, from its name. */
 export const defaultProjectColor = (name: string): TagColor => tagColor(name.toLowerCase(), {})
@@ -112,7 +113,11 @@ export function cleanFolder(input: unknown): string | { error: string } {
   const folder = tidyFolder(input)
   if (typeof folder !== 'string') return folder
   // Characters and names Windows cannot create are made safe, not refused.
-  return folder.split('/').map((p) => p.replace(/[<>:"|?*]/g, '-')).map((p) => p.replace(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i, '$1-folder$2')).join('/')
+  return folder
+    .split('/')
+    .map((p) => p.replace(/[<>:"|?*]/g, '-').replace(/[. ]+$/, ''))
+    .map((p) => (p || 'folder').replace(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i, '$1-folder$2'))
+    .join('/')
 }
 
 /**
@@ -124,12 +129,12 @@ export function tidyFolder(input: unknown): string | { error: string } {
   if (typeof input !== 'string') return { error: 'folder must be a folder inside the repo, such as agent/todos' }
   if (/[\u0000-\u001f\u007f]/.test(input)) return { error: 'folder must not contain control characters' }
   const raw = input.trim().replace(/\\/g, '/')
-  if (raw.startsWith('/') || raw.startsWith('~') || /^[a-zA-Z]:\//.test(raw)) return { error: 'folder must be relative to the repo' }
+  if (raw.startsWith('/') || raw.startsWith('~') || /^[a-zA-Z]:/.test(raw)) return { error: 'folder must be relative to the repo' }
   const folder = raw.replace(/\/{2,}/g, '/').replace(/^(\.\/)+/, '').replace(/\/+$/, '')
   if (!folder) return { error: 'folder must be a folder inside the repo, such as agent/todos' }
   const parts = folder.split('/')
   if (parts.some((p) => p === '.' || p === '..')) return { error: 'folder must stay inside the repo' }
-  if (parts[0].toLowerCase() === '.git') return { error: 'folder cannot be inside .git' }
+  if (parts.some((p) => p.toLowerCase() === '.git')) return { error: 'folder cannot be inside .git' }
   if (folder.length > 200 || parts.length > 8) return { error: 'folder is too long: at most 8 levels and 200 characters' }
   return folder
 }
@@ -140,7 +145,8 @@ export const folderOwner = (projects: readonly Project[], repo: string, folder: 
     (p) =>
       p !== except &&
       p.name.toLowerCase() !== except?.name.toLowerCase() &&
-      p.repo?.toLowerCase() === repo.toLowerCase() &&
+      p.repo !== null &&
+      repoKey(p.repo) === repoKey(repo) &&
       p.folder?.toLowerCase() === folder.toLowerCase()
   )
 
@@ -152,7 +158,7 @@ export const projectColors = (projects: readonly Project[]): Record<string, TagC
 
 /** The other project already linked to `repo`, if any. */
 export const repoOwner = (projects: readonly Project[], repo: string, except?: Project): Project | undefined =>
-  projects.find((p) => p !== except && p.repo?.toLowerCase() === repo.toLowerCase())
+  projects.find((p) => p !== except && p.repo !== null && repoKey(p.repo) === repoKey(repo))
 
 /** A renamed project's to-dos follow it and keep their refs. */
 export const renameTodos = (todos: readonly Todo[], from: string, to: string): Todo[] =>

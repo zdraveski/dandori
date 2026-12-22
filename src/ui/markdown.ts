@@ -34,14 +34,14 @@ export function inline(text: string): string {
   return restore(
     esc(coded)
       // A pasted image (see `todos.attach`): its name, as the panel cannot show a file of the repo.
-      .replace(/!\[[^\][]*\]\((\/?\.dandori\/images\/([\w.-]+))\)/g, (_match, path: string, file: string) => keep(`<span class="md-image" title="${path}">Image · ${file}</span>`))
+      .replace(/!\[[^\][]*\]\((\/?\.dandori\/images\/((?!\.\.?\))[\w.-]+))\)/g, (_match, path: string, file: string) => keep(`<span class="md-image" title="${path}">Image · ${file}</span>`))
       .replace(LINK,(_match, label: string | undefined, href: string | undefined, bare: string | undefined) => {
-        if (label && href) return keep(`<a href="${href}" data-action="link" data-href="${href}">${label}</a>`)
+        if (label && href) return keep(`<a href="${href}" data-action="link" data-href="${href}" title="${href}" rel="noopener noreferrer">${label}</a>`)
         const raw = unesc(bare ?? '')
         const url = esc(raw.slice(0, urlEnd(raw)))
         const tail = esc(raw.slice(urlEnd(raw)))
         const name = esc(describeLink(unesc(url)).label)
-        return keep(`<a href="${url}" data-action="link" data-href="${url}" title="${url}">${name}</a>`) + tail
+        return keep(`<a href="${url}" data-action="link" data-href="${url}" title="${url}" rel="noopener noreferrer">${name}</a>`) + tail
       })
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
       .replace(/(^|[^*\w])\*([^*\s][^*]*)\*(?!\w)/g, '$1<em>$2</em>')
@@ -106,7 +106,7 @@ export function renderMarkdown(markdown: string, field: TextField | 'note'): str
   let paragraphEnd = 0
   let quote: string[] = []
   let quoteEnd = 0
-  let fence: { lang: string; lines: string[]; indent: number; nested: boolean; ticks: number } | null = null
+  let fence: { lang: string; lines: string[]; indent: number; nested: boolean; ticks: number; char: '`' | '~' } | null = null
   let table: { aligns: string[]; rows: string[] } | null = null
   let checkIndex = -1
 
@@ -165,7 +165,7 @@ export function renderMarkdown(markdown: string, field: TextField | 'note'): str
     const isCheck = CHECK_LINE.test(line)
     if (isCheck) checkIndex++
     if (fence) {
-      if (closesFence(line, fence.ticks)) {
+      if (closesFence(line, fence.ticks, fence.char)) {
         out.push(fenced(fence, i - 1))
         fence = null
       } else {
@@ -175,11 +175,11 @@ export function renderMarkdown(markdown: string, field: TextField | 'note'): str
       return
     }
     const open = FENCE_OPEN.exec(line)
-    if (open) {
+    if (open && !(open[2][0] === '`' && open[4].includes('`'))) {
       // An indented fence right under a list item stays in the list; its lines drop the item's indentation, up to the opener's.
       const nested = list !== null && open[1].length > 0
       if (!nested) closeBlocks()
-      fence = { lang: open[3], lines: [], indent: open[1].length, nested, ticks: open[2].length }
+      fence = { lang: open[3], lines: [], indent: open[1].length, nested, ticks: open[2].length, char: open[2][0] as '`' | '~' }
       return
     }
     if (table) {

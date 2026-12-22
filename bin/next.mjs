@@ -15,9 +15,14 @@ export function isoTime(text) {
   const t = text.trim()
   const m = ISO_TIME.exec(t)
   if (!m) return null
-  const day = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
+  const year = Number(m[1])
+  if (year < 1000) return null
+  const day = new Date(Date.UTC(year, Number(m[2]) - 1, Number(m[3])))
   if (day.getUTCMonth() !== Number(m[2]) - 1 || day.getUTCDate() !== Number(m[3])) return null
-  if (t.length === 10) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toISOString()
+  if (t.length === 10) return new Date(year, Number(m[2]) - 1, Number(m[3])).toISOString()
+  const hour = Number(t.slice(11, 13))
+  const minute = Number(t.slice(14, 16))
+  if (hour > 23 || minute > 59) return null
   const ms = Date.parse(t)
   return Number.isNaN(ms) ? null : new Date(ms).toISOString()
 }

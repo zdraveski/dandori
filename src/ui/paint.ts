@@ -42,6 +42,14 @@ function syncAttributes(node: Element, next: Element): void {
 /** Brings `node` in line with `next` in place, so its elements keep their state and transitions. */
 function morph(node: Element, next: Element): void {
   syncAttributes(node, next)
+  if (document.activeElement !== node) {
+    if (node instanceof HTMLInputElement && next instanceof HTMLInputElement) {
+      if (node.value !== next.value) node.value = next.value
+      if (node.checked !== next.checked) node.checked = next.checked
+    } else if (node instanceof HTMLTextAreaElement && next instanceof HTMLTextAreaElement && node.value !== next.value) {
+      node.value = next.value
+    }
+  }
   const have = [...node.childNodes]
   const want = [...next.childNodes]
   want.forEach((child, i) => {
