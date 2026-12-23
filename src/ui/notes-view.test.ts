@@ -13,13 +13,13 @@ test('notes are bars with created and edited dates; the note just left stays hig
   assert.match(html, /<button class="note-row is-on"[^>]*data-id="b" title="b.md">[^]*>Created [^<·]+ · Edited 2h ago<\/span>/)
   assert.match(noteMetaHtml(b, 3 * HOUR), /title="Created [^"]+&#10;Edited [^"]+"|title="Created [^"]+\nEdited [^"]+"/, 'exact times on hover')
   assert.match(notesListHtml([], null, 0), /notes-empty[^]*data-note-action="new"/)
-  assert.match(notesHeadHtml(3, true), /aria-expanded="false" title="Show notes"[\s\S]*notes-count">3</)
-  assert.match(notesHeadHtml(0, false), /aria-expanded="true" title="Hide notes"[\s\S]*notes-count" hidden>0</, 'the count is kept, hidden, to update in place')
+  assert.match(notesHeadHtml(3, true), /aria-expanded="false" title="Show scratchpad"[\s\S]*notes-count">3</)
+  assert.match(notesHeadHtml(0, false), /aria-expanded="true" title="Hide scratchpad"[\s\S]*notes-count" hidden>0</, 'the count is kept, hidden, to update in place')
 })
 
 test('an open note: back to the notes, Copy and Delete as labelled buttons, its dates, then the markdown', () => {
   const html = noteViewHtml(makeNote({ body: '# T\n```js\nx\n```', source: 'n.md' }, 'a', 1), 1)
-  assert.match(html, /^<article class="note-view notes-page" data-id="a"><div class="note-nav"><button class="back" type="button" data-note-action="back"[^>]*><svg[^]*<\/svg>Notes<\/button>/)
+  assert.match(html, /^<article class="note-view notes-page" data-id="a"><div class="note-nav"><button class="back" type="button" data-note-action="back"[^>]*><svg[^]*<\/svg>Scratchpad<\/button>/)
   assert.match(html, /data-note-action="copy"[^>]*><svg[^]*<\/svg><span>Copy<\/span>/)
   assert.match(html, /data-note-action="delete"[^>]*><svg[^]*<\/svg><span>Delete<\/span>/)
   assert.match(html, /<p class="note-dates"><span class="note-meta"[^>]*>Created [^<]+<\/span> · <span class="note-source">n.md<\/span><\/p>/)
@@ -102,7 +102,7 @@ test('a search marks its matches in the title and the snippet; user text is esca
 
 test('the Notes pane markup: a labelled search box, the polite status, and CSS for marks, the pinned word and forced colours', async () => {
   const page = await file('src/ui/panel.html')
-  assert.match(page, /<input id="notes-search" type="search"[^>]*aria-label="Search notes"/)
+  assert.match(page, /<input id="notes-search" type="search"[^>]*aria-label="Search scratchpad"/)
   assert.match(page, /<p id="announce" class="sr-only" role="status" aria-live="polite">/)
   assert.ok(page.indexOf('id="notes-head"') < page.indexOf('id="notes-search-row"') && page.indexOf('id="notes-search-row"') < page.indexOf('id="notes-body"'), 'the box sits above the list')
   const css = await file('src/ui/app.css')

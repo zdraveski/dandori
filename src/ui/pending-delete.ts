@@ -1,7 +1,7 @@
 // A delete, a bulk edit or a tick to Done, held back until its Undo window ends: only then is the worker told.
 import { bulkTodos, moveTodo, updateTodo, type BulkChange, type Status, type Todo } from '../model'
 
-export const UNDO_MS = 5000
+export const UNDO_MS = 8000
 /** Fallback ceiling for dropping an answered overlay if a committed no-op triggers no subsequent storage read. */
 export const OVERLAY_FALLBACK_MS = 4000
 

@@ -51,7 +51,8 @@ export function viewItems(views: readonly SavedView[], now: ViewFilters, applied
 export function viewsMenuHtml(views: readonly SavedView[], now: ViewFilters, applied: string, noTab: boolean, open: boolean, active: number): string {
   const on = viewInEffect(views, now, applied, noTab)
   const label = on ? `Views: ${on.name}` : 'Views'
-  return menuHtml('views', ICON, viewItems(views, now, applied, noTab), on ? `view:${on.id}` : '', open, active, `views-menu${on ? ' is-on' : ''}`, label, '', label)
+  const trigger = `${ICON}<span class="views-label">${esc(on ? on.name : 'Views')}</span>`
+  return menuHtml('views', trigger, viewItems(views, now, applied, noTab), on ? `view:${on.id}` : '', open, active, `views-menu${on ? ' is-on' : ''}`, label, '', label)
 }
 
 const close = (label: string): string => `<button class="text-btn" type="button" data-action="view-note-close">${label}</button>`

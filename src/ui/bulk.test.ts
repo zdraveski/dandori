@@ -52,7 +52,8 @@ test('app: bulk sends and the runner messages go in parts; Clear done counts and
   const bridge = app.slice(app.indexOf('const PARTED'), app.indexOf('const SWIPE_IDLE_MS'))
   for (const type of ['todos.bulk', 'runs.deleting', 'runs.kept', 'runs.ticking', 'runs.unticked']) assert.ok(bridge.includes(`'${type}'`), type)
   assert.match(bridge, /PARTED\.has\(type\) \? sendInParts\(args\[1\][^\n]*\(part\) => send\(type, part\)\) : send\(\.\.\.args\)/)
-  assert.match(app, /footHtml\(\{ done: clearable\(inScope, query, narrow\(\)\)\.length/)
+  assert.match(app, /doneRows = filter === 'done' \|\| filter === 'all' \? clearable\(inScope, query, narrow\(\)\) : \[\]/)
+  assert.match(app, /footHtml\(\{\s*done: doneRows\.length/)
   assert.match(app.slice(app.indexOf("case 'clear-confirm':"), app.indexOf("case 'delete-none':")), /clearable\(scoped\(\), query, narrow\(\)\)/)
 })
 

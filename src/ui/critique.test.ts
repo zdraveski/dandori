@@ -25,10 +25,10 @@ test('the summary bar’s wrapper is not the board drawer, which is fixed over t
   assert.match(html, /^<div class="below">/)
 })
 
-test('focusing the composer in a narrow panel moves nothing: the syntax hint lies over the line above, out of the pointer’s way', async () => {
+test('focusing the composer in a narrow panel moves nothing: the syntax hint floats below the input, never over the header', async () => {
   const narrow = block(await source('app.css'), '@media (max-width: 440px)')
   const hint = /\.composer \.hint \{([^}]*)\}/.exec(narrow)?.[1] ?? ''
-  for (const need of [/position: absolute;/, /bottom: calc\(100% \+ 4px\);/, /pointer-events: none;/]) assert.match(hint, need)
+  for (const need of [/position: absolute;/, /top: calc\(100% \+ 4px\);/, /pointer-events: none;/]) assert.match(hint, need)
   assert.ok(!/flex-wrap: wrap|height: auto/.test(/\.composer \{([^}]*)\}/.exec(narrow)?.[1] ?? ''), 'the composer keeps one height')
 })
 
@@ -37,7 +37,7 @@ test('Clear done is held for Undo, as every other delete is, and its question sa
   const confirm = /case 'clear-confirm': \{[^]*?break\n {6}\}/.exec(app)?.[0] ?? ''
   assert.match(confirm, /holdMany\(ids, \{ delete: true \}, event\.detail === 0\)/)
   assert.ok(!confirm.includes('todos.clearDone'), 'nothing is sent before the Undo window ends')
-  assert.match(await source('view.ts'), /Delete \$\{v\.done\} done \$\{v\.done === 1 \? 'to-do' : 'to-dos'\}\? You can undo it\./)
+  assert.match(await source('view.ts'), /Delete \$\{v\.done\} done \$\{v\.done === 1 \? 'to-do' : 'to-dos'\}\$\{fileNote\(v\.doneFiles\)\}\? You can undo it\./)
 })
 
 test('the composer hint names the due date too', async () => {
@@ -59,8 +59,11 @@ test('the sections under the list are one bar that says only what is there, clos
   ]
   const working = { asked: NOW, since: { t1: NOW - 60_000, t3: NOW - 45 * 60_000 } }
   const html = drawerHtml(idle, todos, null, todos, { tools: {}, stale: new Set<string>(), working }, NOW, () => false, false)
-  const bar = /<button class="sum-bar"[^>]*aria-expanded="false" aria-controls="sum-body">([^]*?)<\/button>/.exec(html)?.[1] ?? ''
-  assert.equal(bar.replace(/<svg[^]*?<\/svg>/g, '').replace(/<[^>]+>/g, ''), '1 needs you · 1 stuck · 1 working · 1 done today')
+  const bar = /<button class="sum-bar[^"]*"[^>]*aria-expanded="false" aria-controls="sum-body">([^]*?)<\/button>/.exec(html)?.[1] ?? ''
+  assert.equal(bar.replace(/<span class="sum-cue">[^<]*<\/span>/g, '').replace(/<svg[^]*?<\/svg>/g, '').replace(/<[^>]+>/g, ''), '1 needs you · 1 stuck · 1 working · 1 done today')
+  assert.match(html, /class="sum-cue">Show<\/span>/)
+  assert.match(html, /class="sum-bar has-alert"/)
+  assert.match(html, /class="sum-needs is-stuck"><svg/)
   assert.match(html, /<div class="sum-body" id="sum-body" hidden>.*data-key="agents".*data-key="today"/s)
   assert.match(drawerHtml(idle, todos, null, todos, { tools: {}, stale: new Set<string>() }, NOW, () => false, true), /aria-expanded="true"[^]*<div class="sum-body" id="sum-body">/)
   assert.equal(drawerHtml(idle, [], null, [], { tools: {}, stale: new Set<string>() }, NOW, () => false, false), '', 'nothing to say: no bar')
@@ -96,10 +99,10 @@ test('an agent’s state is said in words on a row’s chip, and one working too
   assert.match(listHtml([stuck], 'active', '', 'any', {}, true, new Map(), {}, false, [stuck], null, NOW, null, new Map(), null, since(34 * 60_000)), /stuck 34m/)
 })
 
-test('a narrow row is two lines: the title, then ref, due, agent and project at their own widths, cut at the end', async () => {
+test('a narrow row wraps chips cleanly without clipping labels mid-pill', async () => {
   const rows = block(await source('app.css'), '@container (min-width: 251px) and (max-width: 440px)')
   assert.match(rows, /\.row \.title-text \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/)
-  assert.match(rows, /flex-wrap: nowrap;\s*overflow: hidden;/)
+  assert.match(rows, /flex-wrap: wrap;\s*row-gap: 3px;\s*overflow: visible;/)
   const order = ['.meta-ref', '.title-chips .due', '.title-chips .session-chip', '.title-chips .project'].map((s) => Number(new RegExp(`\\.row ${s.replace(/\./g, '\\.')} \\{[^}]*order: (-\\d)`).exec(rows)?.[1]))
   assert.deepEqual(order, [-4, -3, -2, -1])
   assert.match(rows, /\.row \.title-chips > \*,\s+\.row \.title-chips \.title-meta > \* \{[^}]*flex: none;/)

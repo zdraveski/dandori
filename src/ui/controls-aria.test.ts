@@ -24,8 +24,8 @@ test('app: arrows, Home and End move along a radio group and choose; the setting
   assert.match(app, /case 'set-theme':\s*keepFocus\(target,/)
 })
 
-test('the notes divider says where it stands', async () => {
-  assert.deepEqual(splitAria(0.351), { 'aria-valuemin': '15', 'aria-valuemax': '85', 'aria-valuenow': '35', 'aria-valuetext': 'Notes 35%' })
+test('the scratchpad divider says where it stands', async () => {
+  assert.deepEqual(splitAria(0.351), { 'aria-valuemin': '15', 'aria-valuemax': '85', 'aria-valuenow': '35', 'aria-valuetext': 'Scratchpad 35%' })
   const notes = await readFile('src/ui/notes.ts', 'utf8')
   assert.equal(notes.match(/showSplit\(/g)?.length, 2, 'on render and on every move')
 })

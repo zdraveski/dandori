@@ -134,7 +134,7 @@ const CHECKS = {
   },
   'keys-undo': {
     title: 'Undo pressed by keyboard leaves focus on something shown, also when the to-do has no row in view',
-    ui: { filter: 'active' },
+    ui: { filter: 'done' },
     run: async (t) => {
       await t.focus('[data-action="clear"]')
       await t.key('Enter')
@@ -144,6 +144,7 @@ const CHECKS = {
       await t.key('Enter')
       ok(/title.* open /.test(await t.focused()), `after undoing Clear done, focus is on ${await t.focused()}`)
       // Un-ticked, it is not in the Done tab.
+      await t.click('#tab-active')
       await t.click('#list .row[data-drag-id="web-3"] .status-icon')
       await t.click('#tab-done')
       await t.focus('[data-undo-delete]')
@@ -1055,7 +1056,11 @@ const CHECKS = {
         demo.changed('todos')
       })
       await t.waitFor(() => !document.querySelector('#list [data-drag-id="web-1"]'))
+      const openFilters = async () => {
+        if (await t.call(() => !!document.querySelector('.filter-toggle') && !document.querySelector('.filter-tray.is-open'))) await t.click('[data-action="filters-toggle"]')
+      }
       const hint = async (menu, value) => {
+        await openFilters()
         await t.click(`[data-menu="${menu}"] .menu-button`, `[data-menu="${menu}"] [data-action="menu-pick"][data-value="${value}"]`)
         const said = await t.call((m, v) => document.querySelector(`[data-menu="${m}"] [data-action="menu-pick"][data-value="${v}"]`).textContent.match(/\d+$/)?.[0], menu, value)
         await t.key('Escape')
@@ -1073,6 +1078,7 @@ const CHECKS = {
     ui: { filter: 'needs' },
     run: async (t) => {
       await sleep(600)
+      if (await t.call(() => !!document.querySelector('.filter-toggle') && !document.querySelector('.filter-tray.is-open'))) await t.click('[data-action="filters-toggle"]')
       await t.click('[data-menu="priority"] .menu-button', '[data-menu="priority"] [data-value="med"]')
       const med = await t.text('[data-menu="priority"] [data-action="menu-pick"][data-value="med"]')
       ok(/\D1$/.test(med), `the Priority menu says ${med}`)
@@ -1286,7 +1292,7 @@ const CHECKS = {
         await t.open(url, [width, 800], 1)
         await t.waitFor(() => !!document.querySelector('[data-action="expand"]'))
         const [shown, tops, right] = await t.call(() => {
-          const boxes = [...document.querySelectorAll('.head-actions button')].map((b) => b.getBoundingClientRect())
+          const boxes = [...document.querySelectorAll('.head-actions button')].map((b) => b.getBoundingClientRect()).filter((r) => r.width > 0)
           return [boxes.filter((r) => r.width >= 24).length, [...new Set(boxes.map((r) => Math.round(r.top)))], Math.max(...boxes.map((r) => r.right))]
         })
         ok(shown >= 4 && tops.length === 1 && right <= width, `${width}px: ${shown} buttons, rows ${tops}, right edge ${right}`)
@@ -1366,6 +1372,10 @@ const CHECKS = {
       }, to)
       const titleTop = (sel) => t.call((s) => Math.round(document.querySelector(s).getBoundingClientRect().top), sel)
       const page = async (value, sel) => {
+        while (await t.call(() => !document.querySelector('#details-view').hidden)) {
+          await t.press('Escape', 27)
+          await sleep(200)
+        }
         await t.click('[data-menu="more"] .menu-button', `[data-action="menu-pick"][data-value="${value}"]`)
         await t.click(`[data-action="menu-pick"][data-value="${value}"]`, sel)
         await sleep(300)
@@ -1515,6 +1525,7 @@ const CHECKS = {
         demo.storage.todos = demo.storage.todos.map((x) => (x.id === 'doc-1' ? { ...x, wait: { until: new Date(Date.now() + 86_400_000).toISOString() } } : x))
         demo.changed('todos')
       })
+      if (await t.call(() => !!document.querySelector('.filter-toggle') && !document.querySelector('.filter-tray.is-open'))) await t.click('[data-action="filters-toggle"]')
       await t.click('[data-menu="priority"] .menu-button', '[data-menu="priority"] [data-value="high"]')
       await t.click('[data-menu="priority"] [data-value="high"]')
       await t.click('[data-action="show-snoozed"]')
@@ -1552,6 +1563,10 @@ const CHECKS = {
     before: FAST_CLOCK,
     run: async (t) => {
       const page = async (value, sel) => {
+        while (await t.call(() => !document.querySelector('#details-view').hidden)) {
+          await t.press('Escape', 27)
+          await sleep(200)
+        }
         await t.click('[data-menu="more"] .menu-button', `[data-action="menu-pick"][data-value="${value}"]`)
         await t.click(`[data-action="menu-pick"][data-value="${value}"]`, sel)
       }
@@ -1652,7 +1667,7 @@ const CHECKS = {
       // Left alone, the tick is sent and the bar leaves by itself.
       await t.openTodo('web-3')
       await t.click('#d-status [data-value="done"]')
-      await sleep(5600)
+      await sleep(8600)
       ok(!(await bar()), 'the bar stayed after its time')
       ok((await written()).join() === 'todos.update', `then sent: ${(await written()).join() || 'nothing'}`)
     }
@@ -1796,7 +1811,7 @@ const CHECKS = {
       await t.press('Escape', 27)
       await t.openTodo('web-3')
       await t.waitFor(() => document.querySelector('#d-estimate').value === '1h')
-      ok((await t.text('#d-spent')).startsWith('Agent time'), `read again, it says ${await t.text('#d-spent')}`)
+      ok(/^(Previous )?Agent time/i.test(await t.text('#d-spent')), `read again, it says ${await t.text('#d-spent')}`)
     }
   },
   'keys-estimate-escape': {

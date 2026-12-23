@@ -1509,7 +1509,8 @@ function describeLink(href) {
 function linkChip(href, size) {
   if (!/^https?:\/\//i.test(href)) return "";
   const info = describeLink(href);
-  return `<button class="link-chip" type="button" data-action="link" data-href="${esc(href)}" title="${esc(`${KIND_NAME[info.kind]}: ${href}`)}">${linkIcon(info.kind)}<span>${esc(size === "short" ? info.short : info.label)}</span></button>`;
+  const text2 = size === "short" ? info.short : info.label;
+  return `<button class="link-chip" type="button" data-action="link" data-href="${esc(href)}" aria-label="${esc(`Open ${KIND_NAME[info.kind].toLowerCase()}: ${text2}`)}" title="${esc(`${KIND_NAME[info.kind]}: ${href}`)}">${linkIcon(info.kind)}<span>${esc(text2)}</span></button>`;
 }
 
 // src/ui/points.ts
@@ -2093,6 +2094,13 @@ var CONFIG_FILES = [CONFIG_FILE, LEGACY_CONFIG_FILE];
 var isConfigFile = (file) => CONFIG_FILES.includes(file);
 var DEFAULT_FOLDER_KEY = "folders.default";
 
+// src/ui/brand.ts
+var VERSION = "1.5.1";
+var REPO_URL = "https://github.com/zdraveski/dandori";
+var RELEASE_URL = `${REPO_URL}/releases/tag/v${VERSION}`;
+var STAR = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.3 10 5.6l4.7.6-3.4 3.2.9 4.6L8 11.7 3.8 14l.9-4.6L1.3 6.2 6 5.6z"/></svg>';
+var brandFooterHtml = () => `<div class="brand-footer"><span class="brand-version">Dandori <a class="brand-release" href="${RELEASE_URL}" data-action="link" data-href="${RELEASE_URL}" rel="noopener noreferrer" title="Release notes for v${VERSION}">v<b>${VERSION}</b></a></span><a class="brand-star" href="${REPO_URL}" data-action="link" data-href="${REPO_URL}" rel="noopener noreferrer">${STAR}Star us on GitHub</a></div>`;
+
 // src/ui/icons.ts
 var icon16 = (paths, className = "") => `<svg${className ? ` class="${className}"` : ""} viewBox="0 0 16 16" aria-hidden="true">${paths}</svg>`;
 var line = (d) => icon16(`<path d="${d}"/>`);
@@ -2133,7 +2141,10 @@ var MARK = {
   manage: line("M8 2.5 13.5 5 8 7.5 2.5 5zM2.5 8 8 10.5 13.5 8M2.5 11 8 13.5 13.5 11"),
   waitUntil: line("M4.5 2.5h7M4.5 13.5h7M5.5 2.5v1.8L8 8l2.5-3.7V2.5M5.5 13.5v-1.8L8 8l2.5 3.7v1.8"),
   waitBy: line("M2.5 3h5v4h-5zM8.5 9h5v4h-5zM5 7v4h3.5"),
-  waitFor: icon16('<circle cx="8" cy="5" r="2.5"/><path d="M3 13.5c.5-2.6 2.5-4 5-4s4.5 1.4 5 4"/>')
+  waitFor: icon16('<circle cx="8" cy="5" r="2.5"/><path d="M3 13.5c.5-2.6 2.5-4 5-4s4.5 1.4 5 4"/>'),
+  filter: line("M2.5 4h11M4.5 8h7M6.5 12h3"),
+  help: icon16('<circle cx="8" cy="8" r="6"/><path d="M6.3 6.2a1.8 1.8 0 0 1 3.4.6c0 1.2-1.7 1.5-1.7 2.6M8 11.8h.01"/>'),
+  keys: icon16('<rect x="2" y="4" width="12" height="8" rx="1.5"/><path d="M4.5 6.5h1M7.5 6.5h1M10.5 6.5h1M5 9.5h6"/>')
 };
 
 // src/ui/connect-folder.ts
@@ -2281,7 +2292,12 @@ function canNest(todos, id, parentId) {
   if (!child || !parent || id === parentId) return false;
   return parent.parentId === null && child.parentId !== parentId && childrenOf(todos, id).length === 0;
 }
-var labelsHtml = (todo, colors) => todo.tags.length ? `<span class="labels">${todo.tags.map((t) => labelHtml(t, colors)).join("")}</span>` : "";
+var labelsHtml = (todo, colors, max = Infinity) => {
+  if (!todo.tags.length) return "";
+  const shown2 = todo.tags.slice(0, max);
+  const rest = todo.tags.slice(max);
+  return `<span class="labels">${shown2.map((t) => labelHtml(t, colors)).join("")}${rest.length ? `<span class="label-more" title="${esc(rest.join(", "))}">+${rest.length}</span>` : ""}</span>`;
+};
 function linksHtml(todo, max) {
   if (todo.links.length === 0) return "";
   const shown2 = todo.links.slice(0, max).map((href) => linkChip(href, "short")).join("");
@@ -2335,13 +2351,14 @@ function sessionChip(todo, live = NO_CHIPS, now = Date.now()) {
   const word = s.stopped ? null : chipWord(s, live, now);
   const stuck = word?.startsWith("stuck") ?? false;
   const title = gone ? `${agentName(s.agent)}'s terminal in ${whereOf(s)} is gone: it was closed, or Orca restarted. Start an agent again from the details.` : `${agentName(s.agent)}: ${stuck ? `${state}, ${word}` : state} in ${whereOf(s)}. Click to open.`;
-  return `<button class="session-chip" type="button" data-action="session-open" data-id="${esc(todo.id)}" data-key="${esc(sessionKey(s))}" title="${esc(title)}" aria-label="${esc(`Open ${agentName(s.agent)} session in ${whereOf(s)}${gone ? ", agent gone" : `, ${state}`}${stuck ? `, ${word}` : ""}`)}"${s.state === "working" && !s.stopped && !gone ? " data-working" : ""}>${agentDot(gone ? { ...s, state: null } : s)}<span class="session-agent">${esc(agentName(s.agent))}</span><span class="session-where${stuck ? " is-long" : gone ? " is-gone" : word || s.stopped ? "" : " is-name"}">\xB7 ${esc(s.stopped ? state : word ?? s.workspace)}</span></button>`;
+  const mark = stuck ? `<span class="stuck-icon" aria-hidden="true">${WARN_ICON}</span>` : agentDot(gone ? { ...s, state: null } : s);
+  return `<button class="session-chip${stuck ? " is-stuck" : ""}" type="button" data-action="session-open" data-id="${esc(todo.id)}" data-key="${esc(sessionKey(s))}" title="${esc(title)}" aria-label="${esc(`Open ${agentName(s.agent)} session in ${whereOf(s)}${gone ? ", agent gone" : `, ${state}`}${stuck ? `, ${word}` : ""}`)}"${s.state === "working" && !s.stopped && !gone && !stuck ? " data-working" : ""}>${mark}<span class="session-agent">${esc(agentName(s.agent))}</span><span class="session-where${stuck ? " is-long" : gone ? " is-gone" : word || s.stopped ? "" : " is-name"}">\xB7 ${esc(s.stopped ? state : word ?? s.workspace)}</span></button>`;
 }
 function rowHtml(todo, colors, showProject, leaving, projectColors2, family, child = false, wait = "", menu = null, now = Date.now(), live) {
   const id = esc(todo.id);
   const project = showProject && todo.project ? projectChip(todo.project, projectColors2) : "";
   const quiet = family.subs.total ? "" : quietHtml(todo, now, live?.stale);
-  const meta = quiet + dueHtml(todo, now) + project + labelsHtml(todo, colors) + progressHtml(todo);
+  const meta = quiet + dueHtml(todo, now) + project + labelsHtml(todo, colors, 2) + progressHtml(todo);
   const metaId = `meta-${id}`;
   const up = child || !family.parent ? "" : `<span class="sr-only">Sub-issue of </span>${parentLabelHtml(family.parent)}`;
   const line3 = up + meta;
@@ -2375,7 +2392,7 @@ function rowPriorityHtml(todo, menu) {
   const active = open && menu ? menu.active : -1;
   const level = esc(PRIORITY_NAME[todo.priority ?? "none"]);
   const n = esc(name);
-  return `<span class="menu prio" data-menu="${n}"><button class="menu-button" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="${open}" data-action="menu" data-value="${n}" data-id="${esc(todo.id)}"${menuPointers(name, open, active)} aria-label="Priority ${level}, change" title="Priority: ${level} (click to change)"${isDone(todo) ? " disabled" : ""}>${priorityChip(todo.priority)}</button>${open ? menuListHtml(name, rowPriorityItems(), todo.priority ?? "none", active) : ""}</span>`;
+  return `<span class="menu prio${open ? " is-open" : ""}" data-menu="${n}"><button class="menu-button" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="${open}" data-action="menu" data-value="${n}" data-id="${esc(todo.id)}"${menuPointers(name, open, active)} aria-label="Priority ${level}, change" title="Priority: ${level} (click to change)"${isDone(todo) ? " disabled" : ""}>${priorityChip(todo.priority)}</button>${open ? menuListHtml(name, rowPriorityItems(), todo.priority ?? "none", active) : ""}</span>`;
 }
 var rowActionsMenu = (id) => `row:${id}`;
 function rowActionItems(todo, now = Date.now()) {
@@ -2405,7 +2422,7 @@ function rowActionsHtml(todo, menu) {
   const active = open && menu ? menu.active : -1;
   const n = esc(name);
   const items = open ? rowActionItems(todo) : [];
-  return `<span class="menu row-actions${open ? " is-open" : ""}" data-menu="${n}"><button class="menu-button row-more" type="button" aria-haspopup="listbox" aria-expanded="${open}" role="combobox" data-action="menu" data-value="${n}" data-id="${esc(todo.id)}"${menuPointers(name, open, active < items.length ? active : -1)} aria-label="${esc(`Actions for ${todo.title}`)}" title="Actions (right-click, Shift+F10)">${DOTS_ICON}</button>${open ? menuListHtml(name, items, "", active, "", "To-do actions") : ""}</span>`;
+  return `<span class="menu row-actions${open ? " is-open" : ""}" data-menu="${n}"><button class="menu-button row-more" type="button" aria-haspopup="menu" aria-expanded="${open}" data-action="menu" data-value="${n}" data-id="${esc(todo.id)}"${open ? ` aria-controls="${menuId(name)}-list"` : ""} aria-label="${esc(`Actions for ${todo.title}`)}" title="Actions (right-click, Shift+F10)">${DOTS_ICON}</button>${open ? menuListHtml(name, items, "", active, "", "To-do actions", "", "menu") : ""}</span>`;
 }
 function reveal(todo, v, repos = /* @__PURE__ */ new Map()) {
   const change = {};
@@ -2436,15 +2453,20 @@ var SUMMARY_ORDER = ["done", "review", "doing", "ready", "backlog"];
 function summaryHtml(todos) {
   const n = counts(todos);
   const present = SUMMARY_ORDER.filter((s) => n[s] > 0);
-  const segments = present.map((s) => `<span class="seg" data-status="${s}" data-n="${n[s]}"></span>`).join("");
+  const segments = present.map((s) => `<span class="seg" data-status="${s}" data-n="${n[s]}" title="${n[s]} ${esc(STATUS_NAME[s].toLowerCase())}"></span>`).join("");
   const percent = n.all ? Math.floor(n.done / n.all * 100) : 0;
   const text2 = n.all ? `${n.done} of ${n.all} done \xB7 ${percent}%` : "Nothing to do yet";
+  const breakdown = present.filter((s) => s !== "done").map((s) => `${n[s]} ${STATUS_NAME[s].toLowerCase()}`).join(", ");
+  const valueText = `${n.done} of ${n.all} done${breakdown ? ` (${breakdown})` : ""}`;
   const legend = present.map(
-    (s) => `<span class="legend-item" data-status="${s}" title="${n[s]} ${STATUS_NAME[s].toLowerCase()}"><span class="legend-dot" aria-hidden="true"></span>${n[s]}<span class="legend-name"> ${s}</span></span>`
+    (s) => `<span class="legend-item" data-status="${s}" title="${n[s]} ${STATUS_NAME[s].toLowerCase()}"><span class="legend-dot" aria-hidden="true"></span>${n[s]}<span class="legend-name"> ${esc(STATUS_NAME[s].toLowerCase())}</span></span>`
   ).join("");
   return `<div class="summary">
-  <div class="bar" role="progressbar" aria-label="Done" aria-valuemin="0" aria-valuemax="${n.all}" aria-valuenow="${n.done}" aria-valuetext="${n.done} of ${n.all} done">${segments}</div>
-  <p class="summary-line"><span>${text2}</span>${legend ? `<span class="legend">${legend}</span>` : ""}</p>
+  <div class="summary-top">
+    <div class="bar" role="progressbar" aria-label="Done" aria-valuemin="0" aria-valuemax="${n.all}" aria-valuenow="${n.done}" aria-valuetext="${esc(valueText)}">${segments}</div>
+    <span class="summary-count">${text2}</span>
+  </div>
+  ${legend ? `<p class="summary-line"><span class="legend">${legend}</span></p>` : ""}
 </div>`;
 }
 var HEAD_MENU = "more";
@@ -2454,33 +2476,43 @@ var headItems = (appearance, refresh = "off") => [
   { value: "calendar", label: "Calendar", mark: MARK.week, title: "Due dates by month" },
   { value: "connect", label: "Connect a folder", mark: MARK.folderPlus },
   { value: "theme", label: appearance === "light" ? "Match Orca theme" : "Always light", mark: appearance === "light" ? MARK.contrast : MARK.sun },
-  { value: "guide", label: "Guide", mark: MARK.book, divider: true },
+  { value: "shortcuts", label: "Keyboard shortcuts", hint: "?", mark: MARK.keys, divider: true },
+  { value: "guide", label: "Guide", mark: MARK.book },
   { value: "settings", label: "Settings", mark: MARK.sliders }
 ];
 function headerHtml(todos, appearance, searching, title = "<h1>To-dos</h1>", layout = null, refresh = "off", page = null, expand = false, menu = null) {
   const open = menu?.name === HEAD_MENU;
-  const more = menuHtml(HEAD_MENU, DOTS_ICON, headItems(appearance, refresh), "", open, open ? menu.active : -1, `head-more${page === null ? "" : " is-on"}${refresh === "busy" ? " is-busy" : ""}`, "More", "", "More");
+  const more = menuHtml(HEAD_MENU, DOTS_ICON, headItems(appearance, refresh), "", open, open ? menu.active : -1, `head-more${page === null ? "" : " is-on"}${refresh === "busy" ? " is-busy" : ""}`, "More", "", "More", brandFooterHtml(), "menu");
   const next = layout === "list" ? "board" : "list";
   const toggleLabel = next === "board" ? "Board view" : "List view";
   const toggle = layout === null ? "" : `
-  <button class="icon-btn" type="button" data-action="layout" data-value="${next}" aria-label="${toggleLabel}" title="${toggleLabel}">${next === "board" ? BOARD_ICON : LIST_ICON}</button>`;
+  <button class="icon-btn head-toggle" type="button" data-action="layout" data-value="${next}" aria-label="${toggleLabel}" title="${toggleLabel}">${next === "board" ? BOARD_ICON : LIST_ICON}<span class="head-btn-label">${next === "board" ? "Board" : "List"}</span></button>`;
   const large = expand ? `
   <button class="icon-btn expand-btn" type="button" data-action="expand" aria-label="Open large" title="Open large">${EXPAND_ICON}</button>` : "";
+  const help = `
+  <button class="icon-btn help-btn${page === "guide" ? " is-on" : ""}" type="button" data-action="shortcuts" aria-label="Keyboard shortcuts and guide" title="Shortcuts (?)">${MARK.help}</button>`;
   return `<div class="head-text">${title}</div>
 <div class="head-actions">${toggle}${large}
-  <button class="icon-btn${searching ? " is-on" : ""}" type="button" data-action="search" aria-label="Search" title="Search (/)"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg></button>
+  <button class="icon-btn head-search${searching ? " is-on" : ""}" type="button" data-action="search" aria-label="Search" title="Search (/)"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg><span class="head-btn-label">Search</span></button>${help}
   ${more}
 </div>
 ${summaryHtml(todos)}`;
 }
 function tabsHtml(todos, current2, stale = /* @__PURE__ */ new Set()) {
   const n = counts(withoutStale(todos, stale));
-  const tabs = n.needs > 0 || current2 === "needs" ? ["active", "needs", "waiting", "backlog", "done", "all"] : ["active", "waiting", "backlog", "done", "all"];
+  const tabs = [
+    "active",
+    ...n.needs > 0 || current2 === "needs" ? ["needs"] : [],
+    ...n.waiting > 0 || current2 === "waiting" ? ["waiting"] : [],
+    "backlog",
+    "done",
+    "all"
+  ];
   return tabs.map(
     (f) => `<button class="tab${f === "needs" ? " tab-needs" : ""}" type="button" role="tab" id="tab-${f}" aria-controls="list" tabindex="${f === current2 ? 0 : -1}" aria-selected="${f === current2}" data-action="filter" data-value="${f}">${FILTER_NAME[f]}<span class="n">${n[f]}</span></button>`
   ).join("");
 }
-var FILTER_NAME = { active: "Active", needs: "Needs you", waiting: "Waiting", backlog: "Backlog", done: "Done", all: "All" };
+var FILTER_NAME = { active: "Active", needs: "Needs you", waiting: "On hold", backlog: "Backlog", done: "Done", all: "All" };
 var SECTION_ROWS = 3;
 var CARET = icon16('<path d="m5 6.5 3 3 3-3"/>');
 function sectionHtml(key, title, rows, shut, more = null) {
@@ -2643,19 +2675,26 @@ function drawerHtml(queue, all, resumeAt, inScope, agents, now, isShut, open) {
   if (!sections) return "";
   const rows = agentsNow(inScope, agents.tools, agents.stale);
   const loose = agents.loose ?? [];
-  const needs = rows.filter((r) => r.needsYou).length + loose.filter((a) => a.state !== "working").length;
+  const linkedNeeds = rows.filter((r) => r.needsYou).length;
+  const looseNeeds = loose.filter((a) => a.state !== "working").length;
+  const needs = linkedNeeds + looseNeeds;
   const stuck = rows.filter((r) => !r.needsYou && (workingFor(r.session, agents.working ?? NO_READING, now) ?? 0) >= WORKING_LONG_MS).length;
-  const working = rows.filter((r) => !r.needsYou).length + loose.filter((a) => a.state === "working").length - stuck;
-  const part = (count2, word, className = "") => count2 ? `<span${className && ` class="${className}"`}>${count2} ${word}</span>` : "";
+  const linkedWorking = rows.filter((r) => !r.needsYou).length - stuck;
+  const looseWorking = loose.filter((a) => a.state === "working").length;
+  const working = linkedWorking + looseWorking;
+  const unlinkedOnly = rows.length === 0;
+  const part = (count2, word, className = "", icon2 = "") => count2 ? `<span${className && ` class="${className}"`}>${icon2}${count2} ${word}</span>` : "";
+  const needsWord = unlinkedOnly ? needs === 1 ? "Orca agent needs you" : "Orca agents need you" : needs === 1 ? "needs you" : "need you";
+  const workingWord = unlinkedOnly ? working === 1 ? "Orca agent working" : "Orca agents working" : "working";
   const said = [
-    part(needs, needs === 1 ? "needs you" : "need you", "sum-needs"),
-    part(stuck, "stuck", "sum-needs"),
-    part(working, "working"),
+    part(needs, needsWord, "sum-needs"),
+    part(stuck, "stuck", "sum-needs is-stuck", WARN_ICON),
+    part(working, workingWord),
     part(queue.items.length, "queued"),
     !queue.on && queue.why ? "<span>queue paused</span>" : "",
     part(doneToday(inScope, now).length, "done today")
   ].filter(Boolean);
-  return `<div class="below"><button class="sum-bar" type="button" data-action="drawer" aria-expanded="${open}" aria-controls="sum-body"><span class="sum-said">${said.join(" \xB7 ") || "Queue"}</span>${CARET}</button><div class="sum-body" id="sum-body"${open ? "" : " hidden"}>${sections}</div></div>`;
+  return `<div class="below"><button class="sum-bar${needs || stuck ? " has-alert" : ""}" type="button" data-action="drawer" aria-expanded="${open}" aria-controls="sum-body"><span class="sum-said">${said.join(" \xB7 ") || "Queue"}</span><span class="sum-cue">${open ? "Hide" : "Show"}</span>${CARET}</button><div class="sum-body" id="sum-body"${open ? "" : " hidden"}>${sections}</div></div>`;
 }
 var DUE_NAME = { any: "Any due date", overdue: "Overdue", today: "Due today", week: "Next 7 days" };
 function filterNoteHtml(shown2, total, priority, due = "any") {
@@ -2738,7 +2777,7 @@ function sortMenuHtml(sort, open, active, group) {
   return menuHtml("sort", label, sortItems(group), sort, open, active, `priority${picked ? " is-on" : ""}`, "Sort");
 }
 var WAIT_KINDS = ["until", "by", "for"];
-var WAIT_GROUP_NAME = { until: "Snoozed", by: "After another task", for: "Needs a person" };
+var WAIT_GROUP_NAME = { until: "Snoozed", by: "After another to-do", for: "Needs a person" };
 var waitKind = (wait) => wait.for ? "for" : wait.by ? "by" : "until";
 var WAIT_MARK = { until: MARK.waitUntil, by: MARK.waitBy, for: MARK.waitFor };
 function waitGroups(todos) {
@@ -2913,12 +2952,17 @@ function listHtml(todos, current2, query, priority, colors, showProject = true, 
     if (current2 === "backlog") return empty("Backlog is empty", "Ideas and later work wait here until they are ready.", offer);
     if (current2 === "waiting") return empty("Nothing is waiting", "To-dos that wait on someone, another to-do or a time show up here.", offer);
     if (current2 === "needs") return empty("Nothing needs you", "To-dos whose agent waits for your answer, or that came back to review with a Needs you line, show up here.");
-    if (all.length === 0)
-      return empty(
-        "No to-dos yet",
-        "Type one above and press Enter. Open it to hand it to a coding agent.",
-        `${offer}<p class="empty-hint">Try \u201CFix login #auth !high +web\u201D.</p><p class="empty-hint">Your agent can add to-dos too: the Guide ends with instructions to copy for it.</p><p class="empty-actions">${GUIDE_LINK}${offer ? "" : '<button class="link-btn" type="button" data-action="connect">Connect a repo folder</button>'}</p>`
-      );
+    if (all.length === 0) {
+      const samples = ["Fix login #auth !high", "Review API docs !med", "Ship dark mode +web due:friday"];
+      const pills = samples.map((s) => `<button class="starter-pill" type="button" data-action="starter-sample" data-value="${esc(s)}">+ ${esc(s)}</button>`).join("");
+      return `<div class="empty starter">
+  <p class="empty-title">No to-dos yet</p>
+  <ol class="starter-steps"><li><strong>Add a to-do</strong> above, or pick a sample below and press Enter</li><li><strong>Open it</strong> to add context or a checklist</li><li><strong>Start an agent</strong> in any workspace when ready</li></ol>
+  <p class="starter-syntax"><code>#label</code> \xB7 <code>!priority</code> \xB7 <code>+project</code> \xB7 <code>due:day</code></p>
+  <div class="starter-samples" role="group" aria-label="Sample to-dos">${pills}</div>
+  ${offer}<p class="empty-actions"><button class="link-btn" type="button" data-action="copy-brief">Copy agent instructions</button>${GUIDE_LINK}${offer ? "" : '<button class="link-btn" type="button" data-action="connect">Connect a repo folder</button>'}</p>
+</div>`;
+    }
     return empty(todos.length ? "All clear" : "No to-dos yet", "Add one above \u2014 try \u201CFix login #auth !high +project\u201D.", offer);
   }
   const byId = new Map(todos.map((t) => [t.id, t]));
@@ -2979,24 +3023,35 @@ function nextStep(todo) {
   if (isDone(todo)) return "";
   return [todo.description, todo.notes].flatMap(checklistItems).find((i) => !i.done && i.text)?.text ?? "";
 }
-function cardHtml(todo, colors, showProject, leaving, projectColors2, family, wait, now, live = NO_CHIPS, menu = null) {
+function cardHtml(todo, colors, showProject, leaving, projectColors2, family, wait, now, live = NO_CHIPS, menu = null, picked = null) {
   const id = esc(todo.id);
+  if (picked) {
+    const isPicked = picked.has(todo.id);
+    const meta2 = [
+      todo.priority ? priorityChip(todo.priority) : "",
+      dueHtml(todo, now),
+      showProject && todo.project ? projectChip(todo.project, projectColors2) : "",
+      labelsHtml(todo, colors, 2),
+      refHtml(todo, "card-ref")
+    ].join("");
+    return `<article class="card is-picking${isPicked ? " is-picked" : ""}${isDone(todo) ? " is-done" : ""}" data-drag-id="${id}"><button class="pick-row pick-card" type="button" role="checkbox" aria-checked="${isPicked}" data-action="pick" data-id="${id}" aria-labelledby="pick-card-title-${id}" aria-describedby="pick-card-meta-${id}"><span class="pick-box" aria-hidden="true">${PICK_TICK}</span><span class="pick-body"><span class="card-title" id="pick-card-title-${id}">${esc(todo.title)}</span><span class="card-meta" id="pick-card-meta-${id}"><span class="sr-only">${esc(STATUS_NAME[todo.status])}</span>${meta2}</span></span></button></article>`;
+  }
   const ask = askText(todo, live);
   const next = nextStep(todo);
-  const lines2 = (ask ? `<p class="card-ask" id="card-ask-${id}" title="${esc(ask)}">${esc(ask)}</p>` : "") + (next ? `<p class="card-next" id="card-next-${id}" title="${esc(next)}">Next: ${esc(next)}</p>` : "");
+  const lines2 = (ask ? `<p class="card-ask" id="card-ask-${id}" title="${esc(ask)}">${WARN_ICON}<span>${esc(ask)}</span></p>` : "") + (next ? `<p class="card-next" id="card-next-${id}" title="${esc(next)}">Next: ${esc(next)}</p>` : "");
   const meta = [
-    todo.priority ? priorityChip(todo.priority) : "",
+    todo.priority ? rowPriorityHtml(todo, menu) : "",
     dueHtml(todo, now),
     parentLabelHtml(family.parent),
     showProject && todo.project ? projectChip(todo.project, projectColors2) : "",
-    labelsHtml(todo, colors)
+    labelsHtml(todo, colors, 2)
   ].join("");
   const quiet = family.subs.total ? "" : quietHtml(todo, now, live.stale);
-  const foot = [quiet, progressHtml(todo), subChipHtml(family.subs), linksHtml(todo, 2), sessionChip(todo, live, now)].join("");
+  const foot = [refHtml(todo, "card-ref"), quiet, progressHtml(todo), subChipHtml(family.subs), linksHtml(todo, 2), sessionChip(todo, live, now)].join("");
   const described = [wait ? `card-wait-${id}` : "", ask ? `card-ask-${id}` : "", next ? `card-next-${id}` : "", meta ? `card-meta-${id}` : "", foot ? `card-foot-${id}` : ""].filter(Boolean).join(" ");
   const status = `${isWaiting(todo) ? "Waiting, " : ""}${STATUS_NAME[todo.status]}`;
-  return `<article class="card${isDone(todo) ? " is-done" : ""}${leaving}" draggable="true" data-drag-id="${id}" data-action="open" data-id="${id}" tabindex="0" aria-labelledby="card-title-${id} card-status-${id}"${described ? ` aria-describedby="${described}"` : ""}>
-  <div class="card-head">${statusIcon(todo)}<p class="card-title" id="card-title-${id}"><span>${esc(todo.title)}</span></p>${refHtml(todo, "card-ref")}${rowActionsHtml(todo, menu)}</div>${wait.replace('class="row-wait"', `class="row-wait" id="card-wait-${id}"`)}${lines2}${meta ? `<div class="card-meta" id="card-meta-${id}">${meta}</div>` : ""}${foot ? `<div class="card-foot" id="card-foot-${id}">${foot}</div>` : ""}<span class="sr-only" id="card-status-${id}">, ${esc(status)}</span>
+  return `<article class="card${isDone(todo) ? " is-done" : ""}${leaving}" draggable="true" data-drag-id="${id}">
+  <div class="card-head">${statusIcon(todo)}<button class="card-open" type="button" data-action="open" data-id="${id}" aria-labelledby="card-title-${id} card-status-${id}"${described ? ` aria-describedby="${described}"` : ""}><span class="card-title" id="card-title-${id}"><span>${esc(todo.title)}</span></span></button>${rowActionsHtml(todo, menu)}</div>${wait.replace('class="row-wait"', `class="row-wait" id="card-wait-${id}"`)}${lines2}${meta ? `<div class="card-meta" id="card-meta-${id}">${meta}</div>` : ""}${foot ? `<div class="card-foot" id="card-foot-${id}">${foot}</div>` : ""}<span class="sr-only" id="card-status-${id}">, ${esc(status)}</span>
 </article>`;
 }
 function boardGroups(todos, query, priority, leaving = /* @__PURE__ */ new Map()) {
@@ -3013,17 +3068,18 @@ function boardHintHtml(todos, query, priority, everything = todos.length) {
   const text2 = q ? `Nothing matches \u201C${q}\u201D.` : snoozed === 1 ? "1 to-do here is snoozed. It comes back by itself, and a search shows it." : snoozed ? `${snoozed} to-dos here are snoozed. They come back by themselves, and a search shows them.` : "No to-dos match this filter. Clear it to see the rest.";
   return `<span>${esc(text2)}</span>`;
 }
-function boardHtml(todos, query, priority, colors, showProject = true, leaving = /* @__PURE__ */ new Map(), projectColors2 = {}, all = todos, now = Date.now(), limits = /* @__PURE__ */ new Map(), live, menu = null) {
+function boardHtml(todos, query, priority, colors, showProject = true, leaving = /* @__PURE__ */ new Map(), projectColors2 = {}, all = todos, now = Date.now(), limits = /* @__PURE__ */ new Map(), live, menu = null, picked = null, clearingDone = false) {
   const byId = new Map(todos.map((t) => [t.id, t]));
   return boardGroups(todos, query, priority, leaving).map(({ key, items }) => {
     const status = key.slice("col-".length);
     const end = cutAt(items, limits.get(key) ?? PAGE_ROWS);
     const cards = items.slice(0, end).map(({ t }) => {
       const real = byId.get(t.id) ?? t;
-      return cardHtml(real, colors, showProject, leaveClass(leaving, t.id, real !== t), projectColors2, familyOf(all, real), waitLineHtml(real, all, now), now, live, menu);
+      return cardHtml(real, colors, showProject, leaveClass(leaving, t.id, real !== t), projectColors2, familyOf(all, real), waitLineHtml(real, all, now), now, live, menu, picked);
     });
+    const clearDone = status === "done" && items.length > 0 && !picked ? clearingDone ? `<span class="column-clear-confirm"><span class="sr-only">Delete ${items.length} done to-dos? You can undo it.</span><button class="text-btn" type="button" data-action="clear-cancel">Cancel</button><button class="text-btn danger" type="button" data-action="clear-confirm">Delete ${items.length}</button></span>` : `<button class="text-btn column-clear" type="button" data-action="clear">Clear done</button>` : "";
     return `<section class="column" aria-labelledby="column-${esc(status)}">
-  <h2 class="column-head" id="column-${esc(status)}" data-color="${esc(STATUS_COLOR[status])}" aria-label="${esc(STATUS_NAME[status])}, ${countName(items.length)}"><span class="dot"></span>${esc(STATUS_NAME[status])}<span class="n">${items.length}</span></h2>
+  <div class="column-top"><h2 class="column-head" id="column-${esc(status)}" data-color="${esc(STATUS_COLOR[status])}" aria-label="${esc(STATUS_NAME[status])}, ${countName(items.length)}"><span class="dot"></span>${esc(STATUS_NAME[status])}<span class="n">${items.length}</span></h2>${clearDone}</div>
   <div class="column-items" data-drop-status="${esc(status)}">${cards.join("") || (all.length ? '<p class="column-empty">Drop here</p>' : "")}</div>${end < items.length ? moreHtml(key, items.length - end, STATUS_NAME[status]) : ""}
 </section>`;
   }).join("");
@@ -3132,9 +3188,10 @@ var listName = (name) => {
   const word = name.startsWith("prio:") ? "priority" : name === "wait-by" ? "after" : name.split(":")[0].replace(/-/g, " ");
   return word.charAt(0).toUpperCase() + word.slice(1);
 };
-function menuListHtml(name, items, current2, active, empty2 = "", label = listName(name)) {
+function menuListHtml(name, items, current2, active, empty2 = "", label = listName(name), footer = "", kind = "listbox") {
   let group;
   const marked = items.some((i) => i.mark);
+  const isMenu = kind === "menu";
   const rows = items.map((item, i) => {
     const heading = item.group && item.group !== group ? `<div class="menu-group" role="presentation">${esc(item.group)}</div>` : "";
     group = item.group;
@@ -3143,25 +3200,36 @@ function menuListHtml(name, items, current2, active, empty2 = "", label = listNa
     const hint = item.hint ? `<span class="menu-hint">${esc(item.hint)}</span>` : "";
     const divider = item.divider && i > 0 ? '<div class="menu-sep" role="presentation"></div>' : "";
     const title = item.title ? ` title="${esc(item.title)}"` : "";
-    return `${heading}${divider}<button class="menu-item${i === active ? " is-active" : ""}${item.danger ? " is-danger" : ""}" type="button" role="option" id="${menuOptionId(name, i)}" tabindex="-1" aria-selected="${on}" data-action="menu-pick" data-menu="${esc(name)}" data-value="${esc(item.value)}"${title}><span class="menu-tick">${on ? TICK_ICON : ""}</span>${mark}<span class="menu-label">${esc(item.label)}</span>${hint}</button>`;
+    const role = isMenu ? item.on !== void 0 ? "menuitemcheckbox" : "menuitem" : "option";
+    const state = isMenu ? item.on !== void 0 ? ` aria-checked="${item.on}"` : "" : ` aria-selected="${on}"`;
+    return `${heading}${divider}<button class="menu-item${i === active ? " is-active" : ""}${item.danger ? " is-danger" : ""}" type="button" role="${role}" id="${menuOptionId(name, i)}" tabindex="-1"${state} data-action="menu-pick" data-menu="${esc(name)}" data-value="${esc(item.value)}"${title}><span class="menu-tick">${on ? TICK_ICON : ""}</span>${mark}<span class="menu-label">${esc(item.label)}</span>${hint}</button>`;
   });
-  const list2 = `class="menu-list" id="${menuId(name)}-list" role="listbox" aria-label="${esc(label)}" tabindex="-1"`;
-  if (rows.length === 0 && empty2) return `<div ${list2}><div class="menu-empty">${esc(empty2)}</div></div>`;
-  return `<div ${list2}>${rows.join("")}</div>`;
+  const list2 = `class="menu-list" id="${menuId(name)}-list" role="${isMenu ? "menu" : "listbox"}" aria-label="${esc(label)}" tabindex="-1"`;
+  const foot = footer ? `<div class="menu-foot" role="presentation">${footer}</div>` : "";
+  if (rows.length === 0 && empty2) return `<div ${list2}><div class="menu-empty">${esc(empty2)}</div>${foot}</div>`;
+  return `<div ${list2}>${rows.join("")}${foot}</div>`;
 }
-function menuHtml(name, labelHtml2, items, current2, open, active, className = "", ariaLabel = "", empty2 = "", title = "") {
+function menuHtml(name, labelHtml2, items, current2, open, active, className = "", ariaLabel = "", empty2 = "", title = "", footer = "", kind = "listbox") {
   const n = esc(name);
   const aria = `${ariaLabel ? ` aria-label="${esc(ariaLabel)}"` : ""}${title ? ` title="${esc(title)}"` : ""}`;
-  return `<div class="menu${className ? ` ${className}` : ""}" data-menu="${n}"><button class="menu-button" type="button" data-action="menu" data-value="${n}" aria-haspopup="listbox" aria-expanded="${open}" role="combobox"${menuPointers(name, open, active < items.length ? active : -1)}${aria}><span class="menu-button-label">${labelHtml2}</span>${CHEVRON_ICON}</button>${open ? menuListHtml(name, items, current2, active, empty2, ariaLabel || listName(name)) : ""}</div>`;
+  const isMenu = kind === "menu";
+  const triggerAria = isMenu ? `aria-haspopup="menu" aria-expanded="${open}"${open ? ` aria-controls="${menuId(name)}-list"` : ""}` : `aria-haspopup="listbox" aria-expanded="${open}" role="combobox"${menuPointers(name, open, active < items.length ? active : -1)}`;
+  return `<div class="menu${className ? ` ${className}` : ""}" data-menu="${n}"><button class="menu-button" type="button" data-action="menu" data-value="${n}" ${triggerAria}${aria}><span class="menu-button-label">${labelHtml2}</span>${CHEVRON_ICON}</button>${open ? menuListHtml(name, items, current2, active, empty2, ariaLabel || listName(name), footer, kind) : ""}</div>`;
+}
+function filterTriggerHtml(priority, due, query, expanded) {
+  const terms = query.toLowerCase().split(/\s+/).filter((w) => /^[@#]\D/.test(w)).length;
+  const count2 = (priority !== "any" ? 1 : 0) + (due !== "any" ? 1 : 0) + terms;
+  return `<button class="menu-button filter-toggle${count2 ? " is-on" : ""}" type="button" data-action="filters-toggle" aria-expanded="${expanded}" aria-label="${count2 ? `Filters (${count2} active)` : "Filters"}">${MARK.filter}<span>Filter</span>${count2 ? `<span class="filter-count">${count2}</span>` : ""}</button>`;
 }
 function footHtml(v) {
   const none = v.none ?? 0;
+  const fileNote = (n) => n ? ` (including ${n} connected .md ${n === 1 ? "file" : "files"})` : "";
   if (v.clearing && v.done > 0) {
-    return `<span class="confirm-text">Delete ${v.done} done ${v.done === 1 ? "to-do" : "to-dos"}? You can undo it.</span>
+    return `<span class="confirm-text">Delete ${v.done} done ${v.done === 1 ? "to-do" : "to-dos"}${fileNote(v.doneFiles)}? You can undo it.</span>
 <span class="confirm-actions"><button class="text-btn" type="button" data-action="clear-cancel">Cancel</button><button class="text-btn danger" type="button" data-action="clear-confirm">Delete</button></span>`;
   }
   if (v.confirmingNone && none > 0) {
-    return `<span class="confirm-text">Delete all ${none} ${none === 1 ? "to-do" : "to-dos"}?</span>
+    return `<span class="confirm-text">Delete all ${none} ${none === 1 ? "to-do" : "to-dos"}${fileNote(v.noneFiles)}?</span>
 <span class="confirm-actions"><button class="text-btn" type="button" data-action="delete-none-cancel">Cancel</button><button class="text-btn danger" type="button" data-action="delete-none-confirm">Delete</button></span>`;
   }
   const counts2 = [];
@@ -3187,7 +3255,8 @@ var FOLDER_FROM = {
   project: "From its project",
   repo: "From its project\u2019s repository"
 };
-var codeFolderPlaceholder = (inherited) => inherited && inherited.from !== "todo" ? `${FOLDER_FROM[inherited.from]}: ${shortPath(inherited.path)}` : "Where its code is, such as C:\\Code\\web";
+var isNonWindowsBrowser = () => typeof navigator !== "undefined" && /Mac|Linux|X11/i.test(navigator.platform || "") && !/Win/i.test(navigator.platform || "");
+var codeFolderPlaceholder = (inherited, win = !isNonWindowsBrowser()) => inherited && inherited.from !== "todo" ? `${FOLDER_FROM[inherited.from]}: ${shortPath(inherited.path)}` : `Where its code is, such as ${win ? "C:\\Code\\web" : "~/code/web"}`;
 function shortPath(path) {
   const sep = path.includes("\\") ? "\\" : "/";
   const parts2 = path.split(/[\\/]/);
@@ -3207,7 +3276,8 @@ function dueTip(word, now) {
 function detailsHtml(todo, mode, from = null) {
   const nav = mode === "panel" ? detailsBackHtml(from) : '<button class="icon-btn close" type="button" data-action="close" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>';
   const headingTag = mode === "board" ? "h1" : "h2";
-  return `<div class="d-nav">${nav}<span id="d-ref" class="d-ref"></span><span id="d-step" class="d-step" role="group" aria-label="Step through the list"></span></div>
+  const navBar = mode === "board" ? `<div class="d-nav"><span id="d-ref" class="d-ref"></span><span id="d-saved" class="d-saved" aria-live="polite"></span><span id="d-step" class="d-step" role="group" aria-label="Step through the list"></span><span class="d-nav-sep" aria-hidden="true"></span>${nav}</div>` : `<div class="d-nav">${nav}<span id="d-saved" class="d-saved" aria-live="polite"></span><span id="d-ref" class="d-ref"></span><span id="d-step" class="d-step" role="group" aria-label="Step through the list"></span></div>`;
+  return `${navBar}
 <${headingTag} id="d-heading" class="sr-only">${esc(todo.title || "To-do details")}</${headingTag}>
 <textarea id="d-title" class="d-title" aria-label="Title" maxlength="300" rows="1" spellcheck="false">${esc(todo.title)}</textarea>
 <div id="d-sync" class="d-sync"></div>
@@ -3271,11 +3341,14 @@ function activityHtml(entries, now, failed = false) {
     return `<li><span class="activity-what">${esc(e.what)}${e.by ? ` <span class="activity-by">by ${esc(e.by)}</span>` : ""}</span><time class="activity-at" datetime="${when.toISOString()}" title="${esc(when.toLocaleString())}">${ago(e.at, now)}</time></li>`;
   }).join("");
 }
-function spentText(spentMs, estimateMinutes) {
+function spentHtml(spentMs, estimateMinutes, hasSession = true) {
   if (!(spentMs > 0)) return "";
   const minutes = Math.round(spentMs / 6e4);
   const time2 = minutes < 1 ? "under 1m" : minutesText(minutes);
-  return `Agent time ${time2}${estimateMinutes && minutes > estimateMinutes ? `, over the ${minutesText(estimateMinutes)} estimate` : ""}`;
+  const prefix = hasSession ? "Agent time" : "Previous agent time";
+  const over = Boolean(estimateMinutes && minutes > estimateMinutes);
+  const text2 = `${prefix} ${time2}${over ? `, over the ${minutesText(estimateMinutes)} estimate` : ""}`;
+  return over ? `<span class="effort-over">${WARN_ICON}${esc(text2)}</span>` : esc(text2);
 }
 function detailsStatusHtml(todo) {
   return STATUSES.map((s) => {
@@ -3305,7 +3378,7 @@ function waitNote(todo) {
   const wait = todo.wait;
   if (!wait) return "";
   const end = wait.for ? "you clear it" : wait.by && wait.until ? "that to-do is done and the time has passed" : wait.by ? "that to-do is done" : "that time";
-  return `Listed under Waiting until ${end}.`;
+  return `Listed under On hold until ${end}.`;
 }
 function markdownViewHtml(field, markdown, promote = false) {
   const prompt = field === "description" ? "Add a description\u2026" : "Add notes\u2026";
@@ -3318,7 +3391,7 @@ function markdownViewHtml(field, markdown, promote = false) {
     (_, item, index) => `${item}<button class="promote" type="button" data-action="promote-item" data-field="${field}" data-index="${index}" aria-label="Turn into sub-issue" title="Turn into sub-issue">${SUB_ICON}</button></li>`
   ) : html;
   const name = field === "description" ? "description" : "notes";
-  return `<div class="md" data-dblclick="edit-field" data-field="${field}" title="Double-click to edit">${body}</div><button class="md-edit" type="button" data-action="edit-field" data-field="${field}" aria-label="Edit ${name}" title="Edit">${PENCIL_ICON}</button>`;
+  return `<div class="md" data-click-edit="edit-field" data-dblclick="edit-field" data-field="${field}" title="Click to edit">${body}</div><button class="md-edit" type="button" data-action="edit-field" data-field="${field}" aria-label="Edit ${name}" title="Edit">${PENCIL_ICON}</button>`;
 }
 var SUB_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3v5.5a2 2 0 0 0 2 2h6.5M10 8l2.5 2.5L10 13"/></svg>';
 function subIssuesHtml(todo, children) {
@@ -3401,16 +3474,25 @@ function settingsHtml(s, nav) {
   ).join("");
   const agents = s.agents ?? AGENTS;
   const open = s.agentsOpen === true;
-  const picks = ALL_AGENTS.map((a) => {
+  const agentFilter = s.agentFilter ?? "";
+  const q = agentFilter.trim().toLowerCase();
+  const matchesAgent = (a) => !q || AGENT_NAMES[a].toLowerCase().includes(q) || a.toLowerCase().includes(q);
+  const chipOf = (a) => {
     const on = agents.includes(a);
     return `<button class="pick-chip" type="button" data-action="toggle-agent" data-value="${a}" aria-pressed="${on}"${on && agents.length === 1 ? ' aria-disabled="true"' : ""}>${esc(AGENT_NAMES[a])}</button>`;
-  }).join("");
+  };
+  const commonSet = new Set(AGENTS);
+  const commonList = ALL_AGENTS.filter((a) => (commonSet.has(a) || agents.includes(a)) && matchesAgent(a));
+  const commonPicks = commonList.map(chipOf).join("");
+  const otherAgents = ALL_AGENTS.filter((a) => !commonSet.has(a) && !agents.includes(a) && matchesAgent(a));
+  const otherPicks = otherAgents.map(chipOf).join("");
+  const noAgentMatch = q.length > 0 && commonList.length === 0 && otherAgents.length === 0;
   return `${nav}
 <h1 class="page-title" tabindex="-1">Settings</h1>
 <div class="settings">
   <h2 class="settings-head">General</h2>
   <div class="setting">
-    <span class="setting-text"><span class="setting-name" id="s-notes">Notes pane</span><span class="setting-hint">Quick notes and .md files under the to-dos.</span></span>
+    <span class="setting-text"><span class="setting-name" id="s-notes">Scratchpad pane</span><span class="setting-hint">Quick markdown scratchpad and .md files under the to-dos.</span></span>
     <button class="switch" type="button" role="switch" aria-checked="${s.notes}" aria-labelledby="s-notes" data-action="set-notes"><span class="switch-knob"></span></button>
   </div>
   <div class="setting">
@@ -3451,7 +3533,7 @@ ${dependentRow("review", "Review by another agent", "Starts a second agent witho
     <span class="setting-text"><span class="setting-name">Agents to show</span><span class="setting-hint">In the Start, Reviewer and Retry menus.</span></span>
     <span class="setting-value">${agents.length}${NEXT_ICON}</span>
   </button>${open ? `
-  <div class="agent-picks" role="group" aria-label="Agents to show"><p class="setting-hint">Tick the ones you have installed. Orca can start all of these.</p>${picks}</div>` : ""}
+  <div class="agent-picks" role="group" aria-label="Agents to show"><p class="setting-hint">Tick the ones you have installed. Orca can start all of these.</p><input id="s-agent-filter" class="setting-input agent-filter" type="search" value="${esc(agentFilter)}" placeholder="Filter ${ALL_AGENTS.length} agents\u2026" aria-label="Filter agents" autocomplete="off" />${noAgentMatch ? `<p class="agent-filter-empty" role="status">No agents match \u201C${esc(agentFilter.trim())}\u201D.</p>` : `${commonPicks ? `<div class="agent-picks-common">${commonPicks}</div>` : ""}${otherAgents.length ? `<details class="agents-more"${q ? " open" : ""}><summary>More agents (${otherAgents.length})</summary><div class="agent-picks-more">${otherPicks}</div></details>` : ""}`}</div>` : ""}
   <h2 class="settings-head">Look</h2>
   <div class="setting">
     <span class="setting-text"><span class="setting-name" id="s-theme">Theme</span><span class="setting-hint">Follow Orca, or always light.</span></span>
@@ -3463,7 +3545,8 @@ ${dependentRow("review", "Review by another agent", "Starts a second agent witho
   </div>
   <h2 class="settings-head">Data</h2>
 ${dataRows(s.data ?? {})}
-</div>`;
+</div>
+${brandFooterHtml()}`;
 }
 var projectsPageHtml = (nav) => `${nav}
 <div class="page-head"><h1 class="page-title" tabindex="-1">Projects</h1><button class="text-btn page-action" type="button" data-action="connect">${MARK.folderPlus}Connect folder</button></div>
@@ -3528,7 +3611,8 @@ ${p.file}`));
   const text2 = `${files.size === 1 ? `${problems[0].file}: ` : ""}${problemCounts(problems).join(" \xB7 ")}`;
   const rows = problems.map((p) => `${problemWhere(p)} \u2014 ${messageText(p.error)}`);
   const toggle = `<button class="link-btn problems-show" type="button" data-action="problems-show" aria-expanded="${open}">${open ? "Hide" : "Show"}</button>`;
-  const head = `<div class="problems-head"><span class="problems-text" title="${esc(rows.join("\n"))}">${esc(text2)}</span><span class="offers-sep" aria-hidden="true">\xB7</span>${toggle}</div>`;
+  const reload = open ? `<span class="offers-sep" aria-hidden="true">\xB7</span><button class="link-btn problems-reload" type="button" data-action="refresh">Reload</button>` : "";
+  const head = `<div class="problems-head">${WARN_ICON}<span class="problems-text" title="${esc(rows.join("\n"))}">${esc(text2)}</span><span class="offers-sep" aria-hidden="true">\xB7</span>${toggle}${reload}</div>`;
   if (!open) return `<div class="problems" role="status">${head}</div>`;
   const list2 = problems.map((p) => {
     const where = problemWhere(p);
@@ -3794,7 +3878,7 @@ function projectRowsHtml(v) {
     const repo = isConnected(p) ? `<span class="proj-repo" title="${esc(`${repoLabel(p.repo)}/${p.folder}`)}">${esc(p.folder)}</span>` : p.repo ? `<span class="proj-repo" title="${esc(p.repo)}">${esc(repoLabel(p.repo))}</span>` : '<span class="proj-repo is-none">\u2014</span>';
     const menuName = projectMenu(p.name);
     const m = v.menu?.name === menuName ? v.menu : null;
-    const more = menuHtml(menuName, DOTS_ICON, m?.items ?? [], m?.current ?? "", m !== null, m?.active ?? -1, "proj-more", `${p.name}: rename, prefix, colour, repository, folder, delete`, m?.empty ?? "");
+    const more = menuHtml(menuName, DOTS_ICON, m?.items ?? [], m?.current ?? "", m !== null, m?.active ?? -1, "proj-more", `${p.name}: rename, prefix, colour, repository, folder, delete`, m?.empty ?? "", "", "", "menu");
     const palette = v.palette === key ? paletteHtml(p.name, p.color, "project-color") : "";
     const status = projectStatusHtml(p, v.problems === key ? v.convert ?? null : null, v.importing?.name === key ? v.importing.view : null);
     const hint = p.repo ? `Code folder: uses ${repoLabel(p.repo)}\u2019s folder` : "Code folder, such as C:\\Code\\web";
@@ -3923,7 +4007,7 @@ function detailsSessionsHtml(todo, p, now) {
     const agent = esc(agentName(s.agent));
     const gone = isGone(s, p.stale);
     return `<li class="session">${agentDot(gone ? { ...s, state: null } : s)}<span class="session-text"><span class="session-head"><span class="session-agent">${agent}</span><span class="session-state"${gone ? ' title="Its terminal was closed, or Orca restarted."' : ""}>${gone ? "Agent gone" : esc(sessionStateName(s, now))}</span></span><span class="session-sub"><span>${esc(s.workspace)}</span>${s.branch && s.branch !== s.workspace ? `<span> \xB7 ${esc(s.branch)}</span>` : ""}<span class="session-ago"> \xB7 ${ago(s.at, now)}</span></span></span><button class="text-btn session-open" type="button" data-action="session-open" data-id="${id}" data-key="${key}">Open</button>${canStop(todo, s, p.stale) ? `<button class="text-btn session-open" type="button" data-action="stop-ask" data-id="${id}" data-key="${key}" title="Closes its terminal">Stop</button>` : ""}<button class="label-x" type="button" data-action="session-unlink" data-id="${id}" data-key="${key}" aria-label="Unlink the ${agent} session" title="Unlink">${X_ICON}</button></li>`;
-  }).join("")}</ul><button class="text-btn session-checks" type="button" data-action="session-checks" data-id="${id}" data-key="${esc(sessionKey(todo.sessions[0]))}" title="Shows ${esc(whereOf(todo.sessions[0]))}, then toggles Orca\u2019s Checks panel: an open one closes">Show or hide checks</button>` : todo.doneBy || isDone(todo) ? "" : `<p class="agent-empty">No agent on this yet.${p.intro ? " Start opens a new agent session with this to-do as its prompt; nothing runs until you press it. Copy for agent, under Actions, puts the to-do on your clipboard instead." : ""}</p>`;
+  }).join("")}</ul><button class="text-btn session-checks" type="button" data-action="session-checks" data-id="${id}" data-key="${esc(sessionKey(todo.sessions[0]))}" title="Shows ${esc(whereOf(todo.sessions[0]))}, then toggles Orca\u2019s Checks panel: an open one closes">Show or hide checks</button>` : todo.doneBy || isDone(todo) ? "" : `<p class="agent-empty">${p.hasHistory ? "No active agent linked." : "No agent on this yet."}${p.intro ? " Start opens a new agent session with this to-do as its prompt; nothing runs until you press it. Copy for agent, under Actions, puts the to-do on your clipboard instead." : ""}</p>`;
   const asked = todo.sessions.find((s) => sessionKey(s) === p.stopAsked && canStop(todo, s, p.stale));
   const stopAsk = asked ? `<div class="agent-run is-confirm" role="group" aria-labelledby="stop-warn"><span class="confirm-text" id="stop-warn">${esc(`Stop ${agentName(asked.agent)}? Its terminal closes. Files it changed stay as they are.`)}</span><span class="confirm-actions"><button class="text-btn" type="button" data-action="stop-cancel" data-id="${id}">Cancel</button><button class="text-btn" type="button" data-action="stop-confirm" data-id="${id}" data-key="${esc(sessionKey(asked))}">${esc(`Stop ${agentName(asked.agent)}`)}</button></span></div>` : "";
   return `${latestReportHtml(todo)}${sessions}${stopAsk}${retryHtml(id, p.retry, p.menu?.name === "retry-agent", p.menu?.name === "retry-agent" ? p.menu.active : -1, p.agents)}`;
@@ -3940,18 +4024,20 @@ function detailsStartHtml(todo, p, now) {
   const worktreeTitle = wt ? wt.reason ?? `Start in a new branch and worktree of ${wt.project ?? "the project"}, from its default branch` : "";
   const worktreeBox = wt ? `<button class="text-btn agent-worktree" type="button" role="checkbox" aria-checked="${fresh}" data-action="worktree-toggle" data-id="${id}"${wt.reason ? ' aria-disabled="true" aria-describedby="wt-why"' : ""} title="${esc(worktreeTitle)}">${fresh ? CHECK_BOX_ON : CHECK_BOX_OFF}New worktree</button>${wt.reason ? `<span class="agent-worktree-why" id="wt-why">${esc(wt.reason)}</span>` : ""}` : "";
   const place = fresh ? `<span class="agent-in">in a new worktree of</span><span class="agent-worktree-project">${esc(wt?.project ?? "")}</span>` : `<span class="agent-in">in</span>${menuHtml("workspace", workspaceLabel, items, p.workspaceId ?? "", open("workspace"), active("workspace"), "workspace-pick", "Workspace", p.workspaces === null ? "Loading\u2026" : "No workspaces open in Orca", workspace ? workspaceWhole(workspace) : "")}`;
-  const start = `<div class="agent-start">${menuHtml("agent", esc(agentName(p.agent)), agentItems(p.agents), p.agent, open("agent"), active("agent"), "agent-pick", "Agent")}${place}</div>${worktreeBox ? `<div class="agent-worktree-row">${worktreeBox}</div>` : ""}`;
+  const rv = p.review?.reviewer;
+  const reviewing = todo.status === "review" && !!p.review?.reports && !fresh && !!workspace;
+  const agentPicker = reviewing && rv ? menuHtml("reviewer", esc(agentName(rv.agent)), reviewerItems(rv.agent, p.agents), rv.agent, open("reviewer"), active("reviewer"), "agent-pick", "Reviewing agent") : menuHtml("agent", esc(agentName(p.agent)), agentItems(p.agents), p.agent, open("agent"), active("agent"), "agent-pick", "Agent");
+  const start = `<div class="agent-start">${agentPicker}${place}</div>${worktreeBox ? `<div class="agent-worktree-row">${worktreeBox}</div>` : ""}`;
   const nowhere = !fresh && p.workspaces !== null && p.workspaces.length === 0;
   const unpicked = !fresh && !workspace && p.workspaces !== null && p.workspaces.length > 0;
   const nowhereWhy = nowhere ? `<p class="agent-split-why" id="start-why">No workspace is open in Orca. Open one to start an agent here${canWorktree(wt) ? ", tick New worktree," : ""} or use Copy for agent.</p>` : unpicked ? `<p class="agent-split-why" id="start-why">Pick a workspace above${canWorktree(wt) ? ", or tick New worktree," : ""} to start an agent.</p>` : "";
-  const startButton = `<button class="${p.replying ? "split-btn" : "start-btn"}" type="button" data-action="session-start" data-id="${id}"${nowhere || unpicked ? ' aria-describedby="start-why"' : ""}${p.starting || !workspace && !fresh ? " disabled" : ""}>${PLAY_ICON}${p.starting ? "Starting\u2026" : fresh ? "Start in new worktree" : "Start in new session"}</button>`;
-  const rv = p.review?.reviewer;
-  const reviewing = todo.status === "review" && !!p.review?.reports && !fresh && !!workspace;
+  const primaryButton = reviewing && rv ? `<button class="${p.replying ? "split-btn" : "start-btn"} reviewer-go" type="button" data-action="session-review" data-id="${id}"${p.review?.busy ? " disabled" : ""}>${MARK.review}${p.review?.busy ? "Reviewing\u2026" : `Review with ${esc(agentName(rv.agent))}`}</button>` : `<button class="${p.replying ? "split-btn" : "start-btn"}" type="button" data-action="session-start" data-id="${id}"${nowhere || unpicked ? ' aria-describedby="start-why"' : ""}${p.starting || !workspace && !fresh ? " disabled" : ""}>${PLAY_ICON}${p.starting ? "Starting\u2026" : fresh ? "Start in new worktree" : "Start in new session"}</button>`;
   const freshWhy = fresh && [p.split, p.flesh, p.triage].some((q) => q?.reports) ? '<p class="agent-split-why">Untick New worktree to split, review, flesh out, triage or run steps with an agent.</p>' : "";
-  const reviewer = reviewing && rv ? `<div class="agent-reviewer"><span class="agent-reviewer-line" id="reviewer-line">${esc(rv.line)}</span>${menuHtml("reviewer", esc(agentName(rv.agent)), reviewerItems(rv.agent, p.agents), rv.agent, open("reviewer"), active("reviewer"), "agent-pick", "Reviewing agent")}</div>` : "";
+  const rvLabel = rv ? rv.line.replace(new RegExp(`^Reviewer:\\s*${agentName(rv.agent).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\.?\\s*)?`, "i"), "").trim() : "";
+  const reviewer = reviewing && rv && rvLabel ? `<p class="agent-reviewer-line" id="reviewer-line">Reviewer <span class="muted">${esc(rvLabel)}</span></p>` : "";
   const suggested = suggestionsHtml(todo.id, p.triage?.suggestions ?? []);
   const runLines = runHtml(id, p, fresh);
-  const more = menuHtml("agent-actions", "Actions", agentActionItems(todo, p), "", open("agent-actions"), active("agent-actions"), "agent-more", "Agent actions");
+  const more = menuHtml("agent-actions", "Actions", agentActionItems(todo, p), "", open("agent-actions"), active("agent-actions"), "agent-more", "Agent actions", "", "", "", "menu");
   const link2 = open("link-session") ? menuHtml("link-session", `${LINK_ICON}Link a past session`, recentItems(todo, p.recent ?? [], now), "", true, active("link-session"), "link-pick", "Link a past session", p.recent === null ? "Loading\u2026" : "No past sessions here") : "";
   const send = open("send-session") || p.sending ? menuHtml("send-session", `${SEND_ICON}${p.sending ? "Sending\u2026" : "Send to running agent"}`, runningItems(p.running ?? []), "", open("send-session"), active("send-session"), "send-pick", "Send to a running agent", p.running === null ? "Loading\u2026" : "No agents running") : "";
   const copy = p.copied ? copyButton("copy-handoff", "text-btn copy-handoff", "Copy the to-do for an agent", `${COPY}Copy for agent`, p.copied) : "";
@@ -3962,16 +4048,18 @@ function detailsStartHtml(todo, p, now) {
   const a = p.after;
   const afterBox = a ? `<button class="text-btn agent-worktree" type="button" role="checkbox" aria-checked="${a.on}" data-action="queue-after" data-id="${id}"${a.on ? ' data-value="off"' : ""} title="${esc(!a.reports ? "Turn on Agent reports in Settings" : `Ticked by you or an agent\u2019s report, ${a.ref} queues this for an agent in a new worktree`)}"${a.on || a.reports ? "" : " disabled"}>${a.on ? CHECK_BOX_ON : CHECK_BOX_OFF}Start when ${esc(a.ref)} is done</button>` : "";
   if (isDone(todo)) return `<div class="agent-actions">${more}</div>${handoff}${note}`;
-  return `${start}${afterBox ? `<div class="agent-worktree-row">${afterBox}</div>` : ""}<div class="agent-actions">${startButton}${more}</div>${nowhereWhy}${freshWhy}${reviewer}${suggested}${runLines}${where}${missing}${handoff}${note}`;
+  return `${start}${afterBox ? `<div class="agent-worktree-row">${afterBox}</div>` : ""}<div class="agent-actions">${primaryButton}${more}</div>${nowhereWhy}${freshWhy}${reviewer}${suggested}${runLines}${where}${missing}${handoff}${note}`;
 }
 function agentActionItems(todo, p) {
   const fresh = startsWorktree(p.worktree);
   const here = !fresh && !!p.workspaces?.some((w) => w.id === p.workspaceId);
   const ask = (value, label, mark, q) => q && q.reports && !q.busy && here ? [{ value, label, mark }] : [];
   const run = p.run;
+  const reviewPrimary = todo.status === "review" && !!p.review?.reports && !!p.review?.reviewer && here;
   const items = [
+    ...reviewPrimary && !p.starting ? [{ value: "session-start", label: "Start in new session", mark: PLAY_ICON }] : [],
     ...ask("session-split", "Split with agent", MARK.split, p.split),
-    ...ask("session-review", "Review with agent", MARK.review, todo.status === "review" ? p.review : void 0),
+    ...ask("session-review", "Review with agent", MARK.review, todo.status === "review" && !reviewPrimary ? p.review : void 0),
     ...ask("session-flesh", "Flesh out with agent", MARK.flesh, p.flesh),
     ...ask("session-triage", "Triage with agent", MARK.triage, p.triage),
     ...ask("run-ask", "Run steps", MARK.steps, run && run.open && run.view?.state !== "on" && !run.confirming ? run : void 0),
@@ -4016,7 +4104,8 @@ function viewItems(views, now, applied, noTab) {
 function viewsMenuHtml(views, now, applied, noTab, open, active) {
   const on = viewInEffect(views, now, applied, noTab);
   const label = on ? `Views: ${on.name}` : "Views";
-  return menuHtml("views", ICON2, viewItems(views, now, applied, noTab), on ? `view:${on.id}` : "", open, active, `views-menu${on ? " is-on" : ""}`, label, "", label);
+  const trigger = `${ICON2}<span class="views-label">${esc(on ? on.name : "Views")}</span>`;
+  return menuHtml("views", trigger, viewItems(views, now, applied, noTab), on ? `view:${on.id}` : "", open, active, `views-menu${on ? " is-on" : ""}`, label, "", label);
 }
 var close = (label) => `<button class="text-btn" type="button" data-action="view-note-close">${label}</button>`;
 function viewNoteHtml(note) {
@@ -4186,8 +4275,11 @@ var CONTENT = [
     title: "Keys and gestures",
     nav: "Keys",
     keys: [
+      { group: "Navigate", keys: ["\u2191 / \u2193", "j / k"], text: "Move between visible to-dos." },
+      { group: "Navigate", keys: ["\u2190 / \u2192"], text: "Move between columns on the board." },
       { group: "Find and add", keys: ["/"], text: "Search the to-dos, or the notes while you are in them." },
       { group: "Find and add", keys: ["n"], text: "Add a new to-do." },
+      { group: "Find and add", keys: ["?"], text: "Show or hide the keyboard shortcuts reference." },
       { group: "Focused or open to-do", keys: ["s"], text: "Change its status." },
       { group: "Focused or open to-do", keys: ["p"], text: "Change its priority." },
       { group: "Focused or open to-do", keys: ["\u2325\u2191", "\u2325\u2193"], text: "Move the focused to-do up or down one place in its group or column. In an open to-do, go to the previous or next one." },
@@ -4434,7 +4526,39 @@ function guideJump(find, id, still) {
 var forPlatform = (html, mac) => mac ? html : html.replace(/⌘(⇧?)/g, (_, shift) => shift ? "Ctrl+Shift+" : "Ctrl+").replaceAll("\u2325", "Alt+");
 var guideHtml = (nav, copied, command = null, fresh = false, mac = true) => forPlatform(`${nav}
 <h1 class="page-title" tabindex="-1">Guide</h1>
-<div class="guide"><div class="guide-slot">${fresh ? firstHtml() : ""}</div>${tocHtml()}${setupHtml(copied)}${GUIDE_SECTIONS.map((s) => sectionHtml2(s, copied, command)).join("")}</div>`, mac);
+<div class="guide"><div class="guide-slot">${fresh ? firstHtml() : ""}</div>${tocHtml()}${setupHtml(copied)}${GUIDE_SECTIONS.map((s) => sectionHtml2(s, copied, command)).join("")}${brandFooterHtml()}</div>`, mac);
+function shortcutsDialogHtml(mac) {
+  const rows = [
+    ["Navigate", ["\u2191 / \u2193", "j / k"], "Move between to-dos"],
+    ["Navigate", ["\u2190 / \u2192"], "Move between columns on the board"],
+    ["Navigate", ["\u2325\u2191", "\u2325\u2193"], "Reorder to-do, or step through details"],
+    ["Navigate", ["\u2318[", "\u2318]"], "Back and forward"],
+    ["Find & add", ["/"], "Search to-dos (or notes when focused)"],
+    ["Find & add", ["n"], "Add a new to-do"],
+    ["To-do actions", ["s"], "Change status"],
+    ["To-do actions", ["p"], "Change priority"],
+    ["To-do actions", ["x"], "Select to-do for bulk actions"],
+    ["To-do actions", ["Shift+Space"], "Select range while selecting"],
+    ["To-do actions", ["\u2318A"], "Select all shown while selecting"],
+    ["To-do actions", ["Shift+F10"], "Open to-do actions menu"],
+    ["Anywhere in Orca", ["\u2318\u21E7X"], "Go to the agent that needs you"],
+    ["Anywhere in Orca", ["\u2318\u21E7P"], "Reload to-dos from connected folders"],
+    ["General", ["\u2318Z"], "Undo last delete, bulk edit or done tick"],
+    ["General", ["Esc"], "Close details, menu or selection"],
+    ["General", ["?"], "Show or hide this shortcut reference"]
+  ];
+  const groups = /* @__PURE__ */ new Map();
+  for (const [group, keys, text2] of rows) groups.set(group, [...groups.get(group) ?? [], { keys, text: text2 }]);
+  const body = [...groups].map(
+    ([group, items]) => `<h2 class="keys-group">${esc(group)}</h2><ul class="keys-list">${items.map(
+      (i) => `<li><span class="keys-desc">${esc(i.text)}</span><span class="keys-combo">${i.keys.map((k) => `<kbd>${esc(k)}</kbd>`).join(" ")}</span></li>`
+    ).join("")}</ul>`
+  ).join("");
+  return forPlatform(
+    `<div class="modal-head"><h1 id="keys-dialog-title">Keyboard shortcuts</h1><form method="dialog"><button class="icon-btn" value="close" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></form></div><div class="keys-body">${body}</div><div class="modal-foot"><button class="text-btn" type="button" data-action="keys-open-guide">Open full Guide</button><form method="dialog"><button class="text-btn" value="close" autofocus>Close</button></form></div>`,
+    mac
+  );
+}
 
 // src/convert.ts
 var CONVERT_LIMIT = 100;
@@ -4613,13 +4737,6 @@ ${selfCheck([
 ${TABLE}
 `;
 }
-
-// src/ui/brand.ts
-var VERSION = "1.5.1";
-var REPO_URL = "https://github.com/zdraveski/dandori";
-var RELEASE_URL = `${REPO_URL}/releases/tag/v${VERSION}`;
-var STAR = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.3 10 5.6l4.7.6-3.4 3.2.9 4.6L8 11.7 3.8 14l.9-4.6L1.3 6.2 6 5.6z"/></svg>';
-var brandHtml = () => `<span class="brand-name">Dandori - Mission Control for Agent To-Dos</span> <span class="brand-meta"><span class="brand-version"><span class="brand-tag">Agentic To-Dos </span><a class="brand-release" href="${RELEASE_URL}" data-action="link" data-href="${RELEASE_URL}" rel="noopener noreferrer" title="Release notes for v${VERSION}">v<b>${VERSION}</b></a></span> <a class="brand-star" href="${REPO_URL}" data-action="link" data-href="${REPO_URL}" rel="noopener noreferrer">${STAR}Star us on GitHub</a></span>`;
 
 // src/ui/clipboard.ts
 async function copyText(text2) {
@@ -4885,7 +5002,7 @@ function showView(parts2, shown2, modal) {
   parts2.view.setAttribute("aria-label", viewName(shown2 ?? "details"));
   if (modal && parts2.under) parts2.under.inert = shown2 !== null;
 }
-var FIRST_TODO = "#list .row .title, #board .card";
+var FIRST_TODO = "#list .row .title, #board .card .card-open, #board .card";
 function viewFocus(page) {
   const origins = /* @__PURE__ */ new Map();
   return (from, to, section, redraw, backStep = false) => {
@@ -5002,14 +5119,16 @@ function waitByHtml(todo, todos) {
 // src/ui/failure.ts
 var WORDED = /* @__PURE__ */ new Set(["invalid_params", "action_failed", "conflict"]);
 var sentence2 = (text2) => `${text2.charAt(0).toUpperCase()}${text2.slice(1)}${/[.!?…]$/.test(text2) ? "" : "."}`;
+var DISMISS = '<button class="icon-btn error-dismiss" type="button" data-action="error-dismiss" aria-label="Dismiss error" title="Dismiss"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>';
 function failureHtml(error, fallback, again) {
   const raw = error instanceof Error ? error.message : "";
   const code = error?.code;
   const worded = raw !== "" && typeof code === "string" && WORDED.has(code);
   const retry = again && code !== "invalid_params" && code !== "conflict" ? '<button class="text-btn" type="button" data-action="retry">Retry</button>' : "";
   const details = !worded && raw ? `<details><summary>Details</summary>${esc(raw)}</details>` : "";
-  return `<span>${esc(worded ? sentence2(raw) : fallback)}</span>${retry}${details}`;
+  return `<div class="error-body"><span>${esc(worded ? sentence2(raw) : fallback)}</span>${retry}${details}</div>${DISMISS}`;
 }
+var errorBannerHtml = (message) => `<div class="error-body"><span>${esc(message)}</span></div>${DISMISS}`;
 
 // src/ui/reorder.ts
 function keyMove(slots, id, zone, step, find) {
@@ -5649,7 +5768,7 @@ function navPane(input, where) {
 }
 
 // src/ui/pending-delete.ts
-var UNDO_MS = 5e3;
+var UNDO_MS = 8e3;
 var OVERLAY_FALLBACK_MS = 4e3;
 var REAL = { set: (fn, ms) => setTimeout(fn, ms), clear: (handle) => clearTimeout(handle) };
 function pendingDelete(send, ended, timers = REAL, told) {
@@ -6373,7 +6492,6 @@ function startApp(mode, notes) {
   let settle = () => {
   };
   const orca2 = sendingAfter(() => settle());
-  element("#brand").innerHTML = brandHtml();
   const head = element("#head");
   const errorBar = element("#error");
   let failed = null;
@@ -6388,8 +6506,25 @@ function startApp(mode, notes) {
   const addNote = element("#add-note");
   const board = element("#board");
   const boardHint = element("#board-hint");
+  const boardProblems = document.querySelector("#board-problems");
   const undoBar = element("#todo-undo");
   const undoButton = undoBar.querySelector("[data-undo-delete]");
+  const confirmDialog = document.querySelector("#confirm-dialog");
+  const keysDialog = document.querySelector("#keys-dialog");
+  let filtersOpen = false;
+  if (keysDialog && !("closedBy" in HTMLDialogElement.prototype)) {
+    const outside = (e, d) => {
+      const r = d.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    let pressedOutside = false;
+    keysDialog.addEventListener("pointerdown", (e) => {
+      pressedOutside = outside(e, keysDialog);
+    });
+    keysDialog.addEventListener("pointerup", (e) => {
+      if (pressedOutside && outside(e, keysDialog)) keysDialog.close();
+    });
+  }
   const listView = document.querySelector("#list-view");
   const tabs = document.querySelector("#tabs");
   const list2 = document.querySelector("#list");
@@ -6458,6 +6593,7 @@ function startApp(mode, notes) {
   let splittingId = null;
   let reviewingId = null;
   let agentsOpen = false;
+  let agentFilter = "";
   const reviewPicks = /* @__PURE__ */ new Map();
   const retryPicks = /* @__PURE__ */ new Map();
   let retryingId = null;
@@ -6614,7 +6750,13 @@ function startApp(mode, notes) {
     const builder = builderOf(todo.sessions);
     const pick3 = reviewPicks.get(todo.id);
     if (pick3) return { choice: chosenReviewer(builder, pick3), chosen: true };
-    return { choice: suggestReviewer({ builder, picked: ui.agentPicked ? ui.agent : null, seen: agentsSeen() }), chosen: false };
+    const seen = agentsSeen();
+    const suggested = suggestReviewer({ builder, picked: ui.agentPicked ? ui.agent : null, seen });
+    if (!builder && suggested.agent === ui.agent) {
+      const alt = seen.find((a) => a !== ui.agent) ?? (ui.agents ?? AGENTS).find((a) => a !== ui.agent);
+      if (alt) return { choice: { agent: alt, builder: null, differs: false, source: seen.includes(alt) ? "seen" : "picker" }, chosen: false };
+    }
+    return { choice: suggested, chosen: false };
   }
   function retryOf(todo) {
     if (!workspaceList) return null;
@@ -6852,15 +6994,18 @@ function startApp(mode, notes) {
     const nextTitle = shownPage ? pageTitles[shownPage] : todo ? `${todo.ref ? `${todo.ref}: ` : ""}${todo.title} \u2014 Dandori` : baseTitle;
     if (document.title !== nextTitle) document.title = nextTitle;
     showView({ view: detailsView, scrim, under: app }, shownPage ?? (todo ? "details" : null), mode === "board");
-    if (picked && (shownPage || todo || asBoard)) endPicks();
+    if (picked && (shownPage || todo)) endPicks();
     if (shownPage) renderPage(shownPage);
     else if (todo) renderDetails(todo);
     const marks = projectColors(projects);
     const filter = listFilter();
     const priorityActive = menu?.name === "priority" ? menu.active : null;
     const dueActive = menu?.name === "due-filter" ? menu.active : null;
-    const narrowing = bareScope(inScope, priority, due) ? "" : dueMenuHtml(inMenus(inScope), filter, due, dueActive !== null, dueActive ?? -1) + priorityMenuHtml(inMenus(inScope), filter, priority, priorityActive !== null, priorityActive ?? -1) + termMenuHtml(inTab(inScope), filter, query, menu?.name === "terms", menu?.name === "terms" ? menu.active : -1) + sortMenuHtml(ui.sort, menu?.name === "sort", menu?.name === "sort" ? menu.active : -1, listGrouping());
-    paint(priorityMenu, narrowing + viewsMenuHtml(views, viewNow(), appliedView, asBoard, menu?.name === "views", menu?.name === "views" ? menu.active : -1));
+    const filterMenus = bareScope(inScope, priority, due) ? "" : `${filterTriggerHtml(priority, due, query, filtersOpen)}<span class="filter-tray${filtersOpen ? " is-open" : ""}">${dueMenuHtml(inMenus(inScope), filter, due, dueActive !== null, dueActive ?? -1)}${priorityMenuHtml(inMenus(inScope), filter, priority, priorityActive !== null, priorityActive ?? -1)}${termMenuHtml(inTab(inScope), filter, query, menu?.name === "terms", menu?.name === "terms" ? menu.active : -1)}</span>${sortMenuHtml(ui.sort, menu?.name === "sort", menu?.name === "sort" ? menu.active : -1, listGrouping())}`;
+    const toolbar = listView?.querySelector(".toolbar") ?? null;
+    const emptyCanvas = todos.length === 0 && !query.trim() && priority === "any" && due === "any" && !picked;
+    if (toolbar) toolbar.hidden = emptyCanvas;
+    paint(priorityMenu, emptyCanvas ? "" : filterMenus + viewsMenuHtml(views, viewNow(), appliedView, asBoard, menu?.name === "views", menu?.name === "views" ? menu.active : -1));
     const said = viewNoteHtml(viewNote);
     paint(viewNoteBox, said);
     viewNoteBox.hidden = said === "";
@@ -6882,10 +7027,21 @@ function startApp(mode, notes) {
     paint(boardHint, hint);
     boardHint.hidden = hint === "";
     if (asBoard) {
+      if (boardProblems) {
+        const problems = problemsBarHtml(scopedProblems(scope), problemsShown);
+        paint(boardProblems, problems);
+        boardProblems.hidden = problems === "";
+      }
       const focusedCard = document.activeElement?.closest("#board [data-drag-id]:not(.is-leaving)")?.dataset.dragId;
       if (focusedCard) uncap(focusedCard);
-      paintHeld(board, (l) => boardHtml(inScope, query, narrow(), colors, showProject, l, marks, todos, Date.now(), limits, chips(), menu));
+      const focusedPick = document.activeElement?.closest('#board [data-action="pick"]')?.dataset.id;
+      paintHeld(board, (l) => boardHtml(inScope, query, narrow(), colors, showProject, l, marks, todos, Date.now(), limits, chips(), menu, picked, confirmingClear));
+      if (focusedPick && picked && document.activeElement === document.body) focusPick(focusedPick);
       if (document.visibilityState === "visible" && boardWorking() && (needsRead(inScope.flatMap((t) => isDone(t) ? [] : t.sessions), liveAsked, Date.now()) || Date.now() - liveAsked > CLOCK_MS)) readLive();
+      drawPicks();
+      drawSections(inScope);
+    } else if (boardProblems) {
+      boardProblems.hidden = true;
     }
     if (listView && tabs && list2 && foot) {
       listView.hidden = mode === "panel" ? !detailsView.hidden : asBoard;
@@ -6904,7 +7060,18 @@ function startApp(mode, notes) {
       if (unoffered) arrive(list2.querySelector(".offers"));
       if (focusedPick && picked && document.activeElement === document.body) focusPick(focusedPick);
       drawPicks();
-      const footer = asBoard ? "" : footHtml({ done: clearable(inScope, query, narrow()).length, clearing: confirmingClear, none: scope === "none" ? inScope.length : 0, confirmingNone: confirmingDeleteAll, snoozed: filter === "waiting" || filter === "done" || query.trim() ? 0 : counts(inScope).snoozed });
+      const doneRows = filter === "done" || filter === "all" ? clearable(inScope, query, narrow()) : [];
+      const connectedCount = (list3) => list3.filter((t) => Boolean(t.project && projects.some((p) => p.name.toLowerCase() === t.project.toLowerCase() && isConnected(p)))).length;
+      const noneRows = scope === "none" ? inScope : [];
+      const footer = asBoard ? "" : footHtml({
+        done: doneRows.length,
+        doneFiles: connectedCount(doneRows),
+        clearing: confirmingClear,
+        none: noneRows.length,
+        noneFiles: connectedCount(noneRows),
+        confirmingNone: confirmingDeleteAll,
+        snoozed: filter === "waiting" || filter === "done" || query.trim() ? 0 : counts(inScope).snoozed
+      });
       paint(foot, footer);
       foot.hidden = footer === "";
       drawSections(inScope);
@@ -6913,7 +7080,8 @@ function startApp(mode, notes) {
     followDrag();
     placeMenu();
   }
-  const shownPicks = () => [...list2?.querySelectorAll('[data-action="pick"]') ?? []].flatMap((el) => el.closest('[inert], [aria-hidden="true"]') ? [] : el.dataset.id ?? []);
+  const pickRoot = () => layoutNow() === "board" ? board : list2;
+  const shownPicks = () => [...pickRoot()?.querySelectorAll('[data-action="pick"]') ?? []].flatMap((el) => el.closest('[inert], [aria-hidden="true"]') ? [] : el.dataset.id ?? []);
   function drawPicks() {
     const shown2 = new Set(picked ? shownPicks() : []);
     if (picked) {
@@ -6925,7 +7093,8 @@ function startApp(mode, notes) {
         if (pickDateRow) pickDateRow.hidden = true;
       }
     }
-    if (pickStart) pickStart.hidden = picked !== null || layoutNow() === "board" || !list2?.querySelector("[data-drag-id]");
+    const root = pickRoot();
+    if (pickStart) pickStart.hidden = picked !== null || !root?.querySelector("[data-drag-id]");
     if (pickBox) pickBox.hidden = picked === null;
     if (pickBar) paint(pickBar, picked ? pickBarHtml(picked.size, shown2.size, menu, todos, projects, pickNote) : "");
   }
@@ -6936,9 +7105,8 @@ function startApp(mode, notes) {
     if (menu?.name.startsWith("pick:")) menu = null;
     if (pickDateRow) pickDateRow.hidden = true;
   }
-  const focusPick = (id) => list2?.querySelector(`[data-action="pick"][data-id="${CSS.escape(id)}"]`)?.focus();
+  const focusPick = (id) => pickRoot()?.querySelector(`[data-action="pick"][data-id="${CSS.escape(id)}"]`)?.focus();
   function startPicking(id = null) {
-    if (mode !== "panel" || layoutNow() === "board") return;
     for (const held2 of [...leaving.keys()]) release(held2);
     menu = null;
     pickNote = "";
@@ -6950,10 +7118,10 @@ function startApp(mode, notes) {
     announce(`Selecting to-dos. ${picked?.size ?? 0} selected. Press Escape to leave.`);
   }
   function leavePicking() {
-    const at = document.activeElement?.closest("#list [data-drag-id]")?.dataset.dragId;
+    const at = document.activeElement?.closest("#list [data-drag-id], #board [data-drag-id]")?.dataset.dragId;
     endPicks();
     render();
-    ((at ? itemOf(at)?.querySelector(".title") : null) ?? pickStart)?.focus();
+    ((at ? itemOf(at)?.querySelector(".title, .card-open") : null) ?? pickStart)?.focus();
     announce("Selection ended.");
   }
   function pick2(id, range) {
@@ -6983,9 +7151,12 @@ function startApp(mode, notes) {
     if (leaving.size > 0 && drawn.get(el) === html(new Map([...leaving].map(([id, e]) => [id, { ...e, held: false, gone: false }])))) return;
     paint(el, html(leaving));
   }
+  const boardShut = /* @__PURE__ */ new Set();
+  const isSectionShut = (key) => sections ? sections.isShut(key) : boardShut.has(key);
   function drawSections(inScope = scoped()) {
-    if (!sectionsBox || !sections || !listView || listView.hidden) return;
-    const html = layoutNow() === "board" ? queueHtml(queue, todos, sections.isShut, resumeAt) : drawerHtml(queue, todos, resumeAt, inScope, { tools: liveTools.now(), stale: stale(), working, loose: looseAgents(listed, todos, scopeNow(), projects, Date.now()) }, Date.now(), sections.isShut, ui.drawer === true);
+    if (!sectionsBox) return;
+    if (mode === "panel" && (!listView || listView.hidden)) return;
+    const html = drawerHtml(queue, todos, resumeAt, inScope, { tools: liveTools.now(), stale: stale(), working, loose: looseAgents(listed, todos, scopeNow(), projects, Date.now()) }, Date.now(), isSectionShut, ui.drawer === true);
     const before = drawn.get(sectionsBox);
     if (before !== void 0 && before !== html && controlsOf(before) === controlsOf(html)) {
       morphTo(sectionsBox, html);
@@ -6997,7 +7168,7 @@ function startApp(mode, notes) {
     const holding = linkedSessions(todos).flatMap((s) => s.terminalId ?? []);
     if (held.some((id) => !holding.includes(id))) liveDirty = true;
     held = holding;
-    if (layoutNow() !== "board" && document.visibilityState === "visible" && (liveDirty || behind || needsRead(inScope.flatMap((t) => isDone(t) ? [] : t.sessions), liveAsked, Date.now()))) readLive();
+    if (document.visibilityState === "visible" && (liveDirty || behind || needsRead(inScope.flatMap((t) => isDone(t) ? [] : t.sessions), liveAsked, Date.now()))) readLive();
   }
   const underSections = waitWhileOver(() => [sectionsBox, foot].some((el) => el?.matches(":hover")));
   for (const el of [sectionsBox, foot]) {
@@ -7071,7 +7242,7 @@ function startApp(mode, notes) {
     if (kind === "settings" || kind === "guide" || kind === "connect" || kind === "report" || kind === "calendar") {
       const typing = detailsView.querySelector("#c-new, #c-folder, #s-folder, #s-restore");
       if (!fresh && typing && document.activeElement === typing) return;
-      const html = kind === "guide" ? guideHtml(nav, copied?.what === "brief" ? copied.result : null, cliEnabled ? cliCommand : null, todos.length === 0, isMac) : kind === "calendar" ? calendarHtml({ ...calendar, todos: scoped(scopeNow()), now: Date.now(), scope: scopeLabel(todos, scopeNow(), projects) }, nav) : kind === "report" ? reportHtml({ ...reportView(reportDrawn = Date.now()), copied: copied?.what === "report" ? copied.result : null }, nav) : kind === "connect" ? connectHtml(nav) : settingsHtml({ notes: notesEnabled, notify: notifyEnabled, reports: reportsEnabled, resume: resumeEnabled, tick: tickEnabled, gate: gateEnabled, review: reviewEnabled, data: dataView, cli: cliEnabled, cliCommand, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder, folderError: badFolders.get("default"), agents: ui.agents, agentsOpen }, nav);
+      const html = kind === "guide" ? guideHtml(nav, copied?.what === "brief" ? copied.result : null, cliEnabled ? cliCommand : null, todos.length === 0, isMac) : kind === "calendar" ? calendarHtml({ ...calendar, todos: scoped(scopeNow()), now: Date.now(), scope: scopeLabel(todos, scopeNow(), projects) }, nav) : kind === "report" ? reportHtml({ ...reportView(reportDrawn = Date.now()), copied: copied?.what === "report" ? copied.result : null }, nav) : kind === "connect" ? connectHtml(nav) : settingsHtml({ notes: notesEnabled, notify: notifyEnabled, reports: reportsEnabled, resume: resumeEnabled, tick: tickEnabled, gate: gateEnabled, review: reviewEnabled, data: dataView, cli: cliEnabled, cliCommand, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder, folderError: badFolders.get("default"), agents: ui.agents, agentsOpen, agentFilter }, nav);
       if (fresh) {
         detailsView.innerHTML = html;
       } else if (drawn.get(detailsView) !== html) {
@@ -7188,6 +7359,7 @@ ${repo}`;
       stopAsked: confirmingStop?.id === todo.id ? confirmingStop.key : null,
       replying: !!target && (target.state === "waiting" || target.state === "blocked" || needsYou(todo)),
       intro,
+      hasHistory: activityLog?.id === todo.id && (activityLog.spent ?? 0) > 0,
       // As while the list loads: Start waits until the to-do's folder says where.
       workspaces: folderPending() ? null : workspaceList?.workspaces ?? null,
       workspaceId: startWorkspace(),
@@ -7321,7 +7493,7 @@ ${repo}`;
     const estimateError = element("#d-estimate-error", detailsView);
     estimateError.textContent = badEstimate?.why ?? "";
     estimateError.hidden = !badEstimate;
-    element("#d-spent", detailsView).textContent = effort?.failed ? "The estimate and agent time could not be read." : spentText(effort?.spent ?? 0, effort?.estimate ?? null);
+    paint(element("#d-spent", detailsView), effort?.failed ? esc("The estimate and agent time could not be read.") : spentHtml(effort?.spent ?? 0, effort?.estimate ?? null, todo.sessions.length > 0));
     const parent = parentOf(todos, todo);
     const children = childrenOf(todos, todo.id);
     const blocks = blocksHtml(todo, todos);
@@ -7359,6 +7531,7 @@ ${repo}`;
     row.dataset.todo = todo.id;
     const field = element("#d-due", detailsView);
     if (document.activeElement !== field) showStored(field, todo.due ?? "");
+    field.classList.toggle("is-empty", !field.value);
     element("#d-due-clear", detailsView).hidden = !todo.due;
     for (const pick3 of row.querySelectorAll(".due-pick")) pick3.title = dueTip(pick3.dataset.value ?? "", Date.now());
   }
@@ -8269,7 +8442,7 @@ ${repo}`;
     openFailed = false;
     failed = null;
     retry = null;
-    paintError(message === null ? null : esc(message));
+    paintError(message === null ? null : errorBannerHtml(message));
   }
   function showFailure(error, fallback, again = null) {
     openFailed = false;
@@ -8327,6 +8500,20 @@ ${repo}`;
     deletion.wrote(answer);
     return answer;
   });
+  let savedTimer;
+  function flashSaved() {
+    const el = detailsView.querySelector("#d-saved");
+    if (!el || detailsView.hidden || page() !== null) return;
+    clearTimeout(savedTimer);
+    el.textContent = "Saved";
+    el.classList.add("is-shown");
+    savedTimer = setTimeout(() => {
+      el.classList.remove("is-shown");
+      savedTimer = setTimeout(() => {
+        if (!el.classList.contains("is-shown")) el.textContent = "";
+      }, 200);
+    }, 1500);
+  }
   function update(id, patch2, onFail, onOk) {
     const parsed = parsePatch(patch2);
     if (typeof parsed === "string") {
@@ -8340,7 +8527,10 @@ ${repo}`;
       todos = next.todos;
       render();
     }
-    retriable(() => own(orca2.plugin.request("todos.update", { id, ...patch2 })), onOk, onFail);
+    retriable(() => own(orca2.plugin.request("todos.update", { id, ...patch2 })), () => {
+      if (selectedId === id) flashSaved();
+      onOk?.();
+    }, onFail);
   }
   const BEAT_MS = 600;
   const FOLD_MS = 240;
@@ -8517,7 +8707,49 @@ ${repo}`;
     }
     undoBar.hidden = true;
   }
-  function deleteTodo(todo, byKey) {
+  function confirmDeleteModal(title, body, confirmLabel, onConfirm) {
+    if (!confirmDialog || typeof confirmDialog.showModal !== "function") return onConfirm();
+    confirmDialog.innerHTML = `<div class="modal-head"><h1 id="confirm-title">${esc(title)}</h1></div><p class="modal-body">${esc(body)}</p><form method="dialog" class="modal-foot"><button class="text-btn" value="cancel" autofocus>Cancel</button><button class="text-btn danger" value="delete">${esc(confirmLabel)}</button></form>`;
+    confirmDialog.returnValue = "";
+    confirmDialog.addEventListener(
+      "close",
+      () => {
+        const picked2 = confirmDialog.returnValue;
+        confirmDialog.returnValue = "";
+        if (picked2 === "delete") onConfirm();
+      },
+      { once: true }
+    );
+    confirmDialog.showModal();
+  }
+  function riskyDeleteCopy(list3) {
+    const gone = stale();
+    const activeAgents = list3.reduce(
+      (n, t) => n + t.sessions.filter((s) => !s.stopped && agentRunning(s) && !(s.terminalId && gone.has(s.terminalId))).length,
+      0
+    );
+    const subCount = list3.reduce((n, t) => n + childrenOf(todos, t.id).length, 0);
+    const fileCount = list3.filter((t) => {
+      const p = t.project ? projects.find((r) => r.name.toLowerCase() === t.project?.toLowerCase()) : void 0;
+      return Boolean(p && isConnected(p));
+    }).length;
+    if (list3.length <= 1 && activeAgents === 0 && subCount === 0 && fileCount === 0) return null;
+    const reasons = [];
+    if (activeAgents > 0) reasons.push(`${activeAgents} running ${activeAgents === 1 ? "agent is" : "agents are"} linked`);
+    if (subCount > 0) reasons.push(`${subCount} ${subCount === 1 ? "sub-issue" : "sub-issues"} will become top-level`);
+    if (fileCount > 0) reasons.push(`${fileCount === 1 ? "its .md file" : `${fileCount} .md files`} in the connected repo will be removed`);
+    const title = list3.length === 1 ? `Delete \u201C${list3[0].title}\u201D?` : `Delete ${list3.length} to-dos?`;
+    const detail = reasons.length ? `${reasons.join("; ")}. ` : "";
+    return { title, body: `${detail}You can still undo for 8 seconds after confirming.`, label: list3.length === 1 ? "Delete to-do" : `Delete ${list3.length}` };
+  }
+  function openKeysDialog() {
+    if (!keysDialog || typeof keysDialog.showModal !== "function") return openPage("guide", "keys");
+    if (keysDialog.open) return keysDialog.close();
+    keysDialog.innerHTML = shortcutsDialogHtml(isMac);
+    keysDialog.returnValue = "";
+    keysDialog.showModal();
+  }
+  function commitDeleteTodo(todo, byKey) {
     release(todo.id);
     const before = history;
     todos = deletion.hold(todos, todo.id, () => showError(KEPT));
@@ -8528,6 +8760,11 @@ ${repo}`;
     undoBar.hidden = false;
     if (byKey) undoButton?.focus();
     announce(`Deleted ${todo.title}. Undo is available.`);
+  }
+  function deleteTodo(todo, byKey) {
+    const risk = riskyDeleteCopy([todo]);
+    if (risk) return confirmDeleteModal(risk.title, risk.body, risk.label, () => commitDeleteTodo(todo, byKey));
+    commitDeleteTodo(todo, byKey);
   }
   function tickDone(id, place = null, said) {
     const todo = findTodo(id);
@@ -8600,6 +8837,11 @@ ${repo}`;
       announce("Nothing to change.");
       return;
     }
+    if ("delete" in change) {
+      const targets = ids.map((id) => findTodo(id)).filter((t) => Boolean(t));
+      const risk = riskyDeleteCopy(targets);
+      if (risk) return confirmDeleteModal(risk.title, risk.body, risk.label, () => holdMany(ids, change, byKey));
+    }
     holdMany(ids, change, byKey);
   }
   function holdMany(ids, change, byKey) {
@@ -8670,9 +8912,26 @@ ${repo}`;
     }
   });
   undoButton?.addEventListener("click", (event) => void undoDelete(event.detail === 0));
-  undoBar.addEventListener("focusin", () => deletion.pause());
+  let undoFocused = false;
+  let undoHovered = false;
+  const syncUndoPause = () => undoFocused || undoHovered ? deletion.pause() : deletion.resume();
+  undoBar.addEventListener("focusin", () => {
+    undoFocused = true;
+    syncUndoPause();
+  });
   undoBar.addEventListener("focusout", (event) => {
-    if (!(event.relatedTarget instanceof Node && undoBar.contains(event.relatedTarget))) deletion.resume();
+    if (!(event.relatedTarget instanceof Node && undoBar.contains(event.relatedTarget))) {
+      undoFocused = false;
+      syncUndoPause();
+    }
+  });
+  undoBar.addEventListener("pointerenter", () => {
+    undoHovered = true;
+    syncUndoPause();
+  });
+  undoBar.addEventListener("pointerleave", () => {
+    undoHovered = false;
+    syncUndoPause();
   });
   addEventListener("pagehide", () => deletion.commit());
   let loading = Promise.resolve();
@@ -9222,6 +9481,10 @@ ${repo}`;
     if (name.startsWith("proj:")) return pickProject(name, value);
     if (name === CONVERT_MENU) return sendConvert(value);
     if (name === "agent-actions") return pickAgentAction(value);
+    if (name === HEAD_MENU && value === "shortcuts") {
+      render();
+      return openKeysDialog();
+    }
     if (name === HEAD_MENU && (value === "guide" || value === "connect" || value === "report" || value === "calendar" || value === "settings")) return openPage(value);
     if (name === HEAD_MENU && value === "refresh") {
       refresh();
@@ -9438,7 +9701,7 @@ ${repo}`;
     else if (kind === "delete") return deleteTodo(todo, byKey);
     render();
     focusTrigger(rowActionsMenu(id));
-    if (!document.activeElement || document.activeElement === document.body) (document.querySelector(board.hidden ? "#list .title" : "#board .card") ?? addInput).focus();
+    if (!document.activeElement || document.activeElement === document.body) (document.querySelector(board.hidden ? "#list .title" : "#board .card .card-open, #board .card") ?? addInput).focus();
   }
   function snoozeRow(todo, mode2) {
     if (todo.wait?.for !== void 0 || todo.wait?.by !== void 0) return;
@@ -9499,7 +9762,10 @@ ${repo}`;
     setRowPriority(id, value);
     render();
     focusTrigger(rowPriorityMenu(id));
-    if (!document.activeElement || document.activeElement === document.body) (document.querySelector("#list .title") ?? addInput).focus();
+    if (!document.activeElement || document.activeElement === document.body) {
+      const fallback = board.hidden ? document.querySelector("#list .title") : document.querySelector(`#board .card[data-drag-id="${CSS.escape(id)}"] .card-open, #board .card .card-open`);
+      (fallback ?? addInput).focus();
+    }
   }
   function menuKey(event) {
     const m = menu;
@@ -9527,7 +9793,10 @@ ${repo}`;
     event.preventDefault();
     menu = { name: m.name, active };
     render();
-    document.querySelector(".menu-list:not(.is-closing) .menu-item.is-active")?.scrollIntoView({ block: "nearest" });
+    const list3 = document.querySelector(".menu-list:not(.is-closing)");
+    const item = list3?.querySelector(".menu-item.is-active");
+    if (list3?.getAttribute("role") === "menu") item?.focus({ preventScroll: true });
+    item?.scrollIntoView({ block: "nearest" });
     return true;
   }
   document.addEventListener("mousedown", (event) => {
@@ -9598,9 +9867,9 @@ ${repo}`;
       render();
     }
     if (!picked && (event.shiftKey || (isMac ? event.metaKey : event.ctrlKey)) && event.target instanceof Element) {
-      const id = event.target.closest("#list [data-drag-id]")?.dataset.dragId;
+      const id = event.target.closest("#list [data-drag-id], #board [data-drag-id]")?.dataset.dragId;
       const control = event.target.closest("[data-action], a, .menu");
-      if (id && mode === "panel" && (!control || control.getAttribute("data-action") === "open")) {
+      if (id && (!control || control.getAttribute("data-action") === "open")) {
         event.preventDefault();
         startPicking(id);
         return;
@@ -9611,6 +9880,12 @@ ${repo}`;
       const box = lineBox(event.target);
       if (box) {
         if (event.detail < 2) waitWordTick(box);
+        return;
+      }
+      const md = event.target.closest('[data-click-edit="edit-field"]');
+      if (md && selected() && !event.target.closest("a, button, pre, code")) {
+        const lineAt = event.target.closest("[data-line]")?.dataset.line;
+        openField(md.dataset.field, lineAt === void 0 ? null : Number(lineAt));
         return;
       }
     }
@@ -9686,6 +9961,7 @@ ${repo}`;
         keepFocus(target, () => {
           departing(".agent-picks", () => {
             agentsOpen = !agentsOpen;
+            if (!agentsOpen) agentFilter = "";
             render();
           });
           if (agentsOpen) arrive(detailsView.querySelector(".agent-picks"));
@@ -9722,7 +9998,38 @@ ${repo}`;
         limits.set(key, (limits.get(key) ?? PAGE_ROWS) + PAGE_ROWS);
         render();
         const first = rows().find((r) => inGroup.has(r.dataset.dragId ?? "") && !before.has(r.dataset.dragId));
-        (first?.querySelector(".title") ?? first)?.focus();
+        (first?.querySelector(".title, .card-open") ?? first)?.focus();
+        break;
+      }
+      case "error-dismiss":
+        showError(null);
+        break;
+      case "undo-dismiss": {
+        undoHovered = false;
+        undoFocused = false;
+        deletion.resume();
+        hideUndo();
+        const targetEl = !detailsView.hidden ? detailsView.querySelector('#d-title, [data-action="close"]') ?? detailsView : document.querySelector(!board.hidden ? "#board .card .card-open" : "#list .row .title") ?? addInput;
+        targetEl.focus();
+        break;
+      }
+      case "filters-toggle":
+        filtersOpen = !filtersOpen;
+        render();
+        break;
+      case "shortcuts":
+        openKeysDialog();
+        break;
+      case "keys-open-guide":
+        keysDialog?.close();
+        openPage("guide");
+        break;
+      case "starter-sample": {
+        if (!value) break;
+        addInput.value = value;
+        addInput.focus();
+        addInput.setSelectionRange(value.length, value.length);
+        announce(`Filled composer with ${value}. Press Enter to add.`);
         break;
       }
       case "show-added":
@@ -9791,9 +10098,16 @@ ${repo}`;
       case "filter":
         saveUi({ filter: parseUi({ filter: value }).filter });
         break;
-      case "section-fold":
-        sections?.toggle(target.dataset.key ?? "");
+      case "section-fold": {
+        const key = target.dataset.key ?? "";
+        if (sections) sections.toggle(key);
+        else if (key) {
+          if (boardShut.has(key)) boardShut.delete(key);
+          else boardShut.add(key);
+          drawSections();
+        }
         break;
+      }
       case "drawer":
         saveUi({ drawer: ui.drawer !== true });
         break;
@@ -9803,12 +10117,22 @@ ${repo}`;
         saveUi({ filter: "waiting" });
         document.querySelector("#tab-waiting")?.focus();
         break;
-      case "clear":
+      case "clear": {
+        const doneList = clearable(scoped(), query, narrow());
+        const hasConnected = doneList.some((t) => Boolean(t.project && projects.some((p) => p.name.toLowerCase() === t.project.toLowerCase() && isConnected(p))));
+        if (layoutNow() === "board" && hasConnected) {
+          const risk = riskyDeleteCopy(doneList);
+          if (risk) {
+            confirmDeleteModal(risk.title, risk.body, risk.label, () => holdMany(doneList.map((t) => t.id), { delete: true }, event.detail === 0));
+            break;
+          }
+        }
         confirmingDeleteAll = false;
         confirmingClear = true;
         render();
         document.querySelector('[data-action="clear-cancel"]')?.focus();
         break;
+      }
       case "clear-cancel":
         cancelClear();
         break;
@@ -10467,6 +10791,16 @@ ${repo}`;
   detailsView.addEventListener("keydown", (event) => {
     if (event.isComposing) return;
     const field = event.target;
+    if (field instanceof HTMLInputElement && field.id === "s-agent-filter") {
+      if (event.key === "Escape" && field.value) {
+        event.preventDefault();
+        event.stopPropagation();
+        agentFilter = "";
+        field.value = "";
+        render();
+      }
+      return;
+    }
     if (field instanceof HTMLInputElement && field.classList.contains("proj-prefix-input")) {
       if (event.key === "Enter" && !event.isComposing) {
         event.preventDefault();
@@ -10884,6 +11218,11 @@ ${link2}` : link2, descriptionBase: todo.description });
       render();
       return;
     }
+    if (field instanceof HTMLInputElement && field.id === "s-agent-filter") {
+      agentFilter = field.value;
+      render();
+      return;
+    }
     if (field instanceof HTMLInputElement && field.classList.contains("proj-prefix-input")) {
       const upper = field.value.toUpperCase();
       if (field.value !== upper) field.value = upper;
@@ -10947,6 +11286,7 @@ ${link2}` : link2, descriptionBase: todo.description });
       if (document.hasFocus()) saveWaitUntil(field);
       return;
     }
+    if (field instanceof HTMLInputElement && field.id === "s-agent-filter") return;
     if (field instanceof HTMLInputElement && field.classList.contains("proj-prefix-input")) {
       if (!document.hasFocus() || !prefixing) return;
       const p = projects.find((r) => r.name === field.dataset.tag);
@@ -11030,7 +11370,7 @@ ${link2}` : link2, descriptionBase: todo.description });
       retriable(() => own(orca2.plugin.request("todos.move", { id, status: move2.status, beforeId: move2.beforeId })));
     }
     const again = document.querySelector(`${region} [data-drag-id="${CSS.escape(id)}"]`);
-    const focus = mark ? again?.querySelector(focusSelector(mark) ?? ".title") ?? again?.querySelector(".title") : again;
+    const focus = mark ? again?.querySelector(focusSelector(mark) ?? ".title, .card-open") ?? again?.querySelector(".title, .card-open") : again?.querySelector(".card-open") ?? again;
     if (focus && document.activeElement !== focus) focus.focus();
     if (!ticks) announce(key.said);
     return true;
@@ -11101,9 +11441,48 @@ ${link2}` : link2, descriptionBase: todo.description });
       addInput.focus();
       return;
     }
+    if (event.key === "?" && !typing && !menu && !confirmDialog?.open && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      openKeysDialog();
+      return;
+    }
+    if (!typing && !menu && !page() && detailsView.hidden && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !confirmDialog?.open && !keysDialog?.open && keyPane !== "notes") {
+      const k = event.key;
+      const dir = k === "ArrowDown" || k === "j" ? 1 : k === "ArrowUp" || k === "k" ? -1 : 0;
+      if (dir !== 0) {
+        const inBoard = !board.hidden;
+        const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const inItems = Boolean(active?.closest(inBoard ? "#board" : "#list"));
+        if (inItems || k === "j" || k === "k") {
+          const itemSel = inBoard ? picked ? "#board .pick-card" : "#board .card .card-open" : picked ? "#list .pick-row" : "#list .row .title";
+          const scopeRoot = inBoard && active?.closest(".column-items") ? active.closest(".column-items") : inBoard ? board : list2;
+          const items = [...scopeRoot?.querySelectorAll(itemSel) ?? []].filter((el) => el.offsetParent !== null);
+          if (items.length) {
+            event.preventDefault();
+            const cur = active ? items.findIndex((el) => el === active || el.closest("[data-drag-id]") === active.closest("[data-drag-id]")) : -1;
+            const next = cur < 0 ? dir > 0 ? 0 : items.length - 1 : (cur + dir + items.length) % items.length;
+            items[next]?.focus();
+            return;
+          }
+        }
+      } else if (!board.hidden && (k === "ArrowLeft" || k === "ArrowRight")) {
+        const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const col = active?.closest("#board .column");
+        if (col) {
+          const cols = [...board.querySelectorAll(".column")].filter((c) => c.querySelector(".card-open, .pick-card"));
+          const at = cols.indexOf(col);
+          if (at >= 0 && cols.length > 1) {
+            event.preventDefault();
+            const nextCol = cols[(at + (k === "ArrowRight" ? 1 : -1) + cols.length) % cols.length];
+            nextCol?.querySelector(picked ? ".pick-card" : ".card .card-open")?.focus();
+            return;
+          }
+        }
+      }
+    }
     if (letter === "select") {
-      const id = event.target instanceof Element ? event.target.closest("#list [data-drag-id]")?.dataset.dragId : void 0;
-      if (id && mode === "panel") {
+      const id = event.target instanceof Element ? event.target.closest("#list [data-drag-id], #board [data-drag-id]")?.dataset.dragId : void 0;
+      if (id) {
         event.preventDefault();
         if (picked) pick2(id, false);
         else startPicking(id);
@@ -11539,11 +11918,10 @@ ${link2}` : link2, descriptionBase: todo.description });
     void loadQueue();
     void loadTemplates();
     void loadViews();
-    if (mode === "panel") watchAgents();
-    else watchTools();
+    watchAgents();
     loadOffers();
     void loadDefaultFolder();
-    if (mode === "panel" && fieldsOf(await orca2.plugin.request("guide.firstRun").catch(() => null)).show === true) openPage("guide");
+    if (mode === "panel") void orca2.plugin.request("guide.firstRun").catch(() => null);
   }
   start().catch((error) => showFailure(error, prefsLost ? "Could not load the settings." : "Could not load the to-dos."));
 }

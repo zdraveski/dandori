@@ -64,7 +64,7 @@ test('a sub-issue row names its parent on the meta line; a card leads with its p
   const list = listHtml([kid], 'active', '', 'any', {}, false, new Map(), {}, false, [parent, kid])
   assert.match(list, /<span class="title-meta" id="meta-k"><span class="sr-only">Sub-issue of <\/span><span class="parent-label"/)
   assert.ok(!list.includes('class="row-kin"'))
-  assert.match(boardHtml([kid], '', 'any', {}), /<div class="card-meta" id="card-meta-k"><span class="chip" data-color=/)
+  assert.match(boardHtml([kid], '', 'any', {}), /<div class="card-meta" id="card-meta-k"><span class="menu prio" data-menu="prio:k"><button[^>]*><span class="chip" data-color=/)
 })
 
 test('an empty project says it has no to-dos, and offers no filters', () => {

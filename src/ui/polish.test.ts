@@ -43,10 +43,9 @@ test('a row’s link chip has a divider only when a ref follows it', async () =>
   assert.equal(css.split('border-inline-end').length, 2)
 })
 
-test('in To-do details the quick replies fill their rows and bordered controls share the text’s edge', async () => {
+test('in To-do details the quick replies fill their rows and bordered controls share the left value edge', async () => {
   const css = (await readFile('src/ui/app.css', 'utf8')).replace(/\r/g, '')
   assert.ok(css.includes('.d-reply-chips > .reply-chip {\n  flex: 1 1 auto;\n  justify-content: center;\n  border: 1px solid var(--border);\n}'))
-  const wide = css.slice(css.indexOf('@container (min-width: 310px) {\n  .props .labels-edit'))
-  for (const rule of ['.props .labels-edit .labels {'])
-    assert.ok(wide.slice(0, wide.indexOf('\n}\n')).includes(rule), rule)
+  assert.ok(css.includes('.props .project-edit {\n  align-items: center;\n  gap: 0;\n  height: 26px;\n  min-height: 26px;\n  margin: 2px 0;\n  border: 1px solid var(--border);'))
+  assert.ok(!css.includes('.props .labels-edit .labels {\n    max-width: calc(100% - 8px);\n    margin-left: 8px;'))
 })

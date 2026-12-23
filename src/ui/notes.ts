@@ -40,7 +40,7 @@ import {
 import type { Direction } from './swipe'
 import { patiently } from './startup'
 
-const UNDO_MS = 5000
+const UNDO_MS = 8000
 const SAVE_MS = 400
 /** The word count and the title's hint follow typing this long after the last key. */
 const STATS_MS = 500
@@ -1141,6 +1141,11 @@ export function startNotes(): NotesNav {
       }
       case 'undo':
         undo()
+        break
+      case 'undo-dismiss':
+        clearTimeout(barTimer)
+        hideBar()
+        ;(body.querySelector<HTMLElement>('.note-row, [data-note-action="back"]') ?? toggle).focus()
         break
       case 'retry':
         void retry()

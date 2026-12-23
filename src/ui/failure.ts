@@ -6,6 +6,8 @@ const WORDED = new Set(['invalid_params', 'action_failed', 'conflict'])
 
 const sentence = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?…]$/.test(text) ? '' : '.'}`
 
+const DISMISS = '<button class="icon-btn error-dismiss" type="button" data-action="error-dismiss" aria-label="Dismiss error" title="Dismiss"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>'
+
 /** `fallback`: the plain sentence for a failure with no worded message; `again`: the request can be sent twice without harm. */
 export function failureHtml(error: unknown, fallback: string, again: boolean): string {
   const raw = error instanceof Error ? error.message : ''
@@ -14,5 +16,8 @@ export function failureHtml(error: unknown, fallback: string, again: boolean): s
   // Input the worker refused is refused again.
   const retry = again && code !== 'invalid_params' && code !== 'conflict' ? '<button class="text-btn" type="button" data-action="retry">Retry</button>' : ''
   const details = !worded && raw ? `<details><summary>Details</summary>${esc(raw)}</details>` : ''
-  return `<span>${esc(worded ? sentence(raw) : fallback)}</span>${retry}${details}`
+  return `<div class="error-body"><span>${esc(worded ? sentence(raw) : fallback)}</span>${retry}${details}</div>${DISMISS}`
 }
+
+/** Plain message wrapped with the same dismiss control as a request failure. */
+export const errorBannerHtml = (message: string): string => `<div class="error-body"><span>${esc(message)}</span></div>${DISMISS}`

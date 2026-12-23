@@ -156,12 +156,12 @@ test('a board card has the row menu, and says what its agent asks and the next c
   const asked = todo({ id: 'a', status: 'review', sessions: [session], notes: 'Needs you: which <db>?', description: '- [x] one\n- [ ] two' })
   const html = boardHtml([asked], '', 'any', {})
   assert.match(html, /data-action="menu" data-value="row:a"/)
-  assert.match(html, /<p class="card-ask"[^>]*>Needs you: which &lt;db&gt;\?<\/p>/)
+  assert.match(html, /<p class="card-ask"[^>]*><svg[^>]*>.*<\/svg><span>Needs you: which &lt;db&gt;\?<\/span><\/p>/)
   assert.match(html, />Next: two<\/p>/)
   assert.match(html, /aria-describedby="card-ask-a card-next-a /)
   const live = { working: { asked: 0, since: {} }, stale: new Set<string>(), tools: { t: 'Bash' } }
   const blocked = boardHtml([todo({ id: 'b', sessions: [session] })], '', 'any', {}, true, new Map(), {}, [], 0, new Map(), live)
-  assert.match(blocked, />Asks to run Bash<\/p>/)
+  assert.match(blocked, />Asks to run Bash<\/span><\/p>/)
   const done = boardHtml([todo({ id: 'c', status: 'done', description: '- [ ] left' })], '', 'any', {})
   assert.ok(!/card-next|card-ask/.test(done))
 })
@@ -201,7 +201,7 @@ test('the status icon is a checkbox per status, on rows and on cards', () => {
   assert.match(rows, /data-status="doing" aria-label="doing, In progress" title="In progress: click to mark done"/)
   const board = boardHtml(list, '', 'any', {})
   assert.deepEqual(states(board), ['backlog:false', 'ready:false', 'doing:mixed', 'review:mixed', 'done:true'])
-  assert.match(board, /<div class="card-head"><button class="status-icon"[^>]*data-action="toggle" data-id="doing">.*<\/button><p class="card-title" id="card-title-doing"><span>doing<\/span><\/p>/)
+  assert.match(board, /<div class="card-head"><button class="status-icon"[^>]*data-action="toggle" data-id="doing">.*<\/button><button class="card-open" type="button" data-action="open" data-id="doing"[^>]*><span class="card-title" id="card-title-doing"><span>doing<\/span><\/span><\/button>/)
 })
 
 test('a to-do ticked done a moment ago stays where it was, drawn done, until it is let go', () => {
@@ -260,7 +260,7 @@ test('a label with a capital or a digit is centred on its capitals; a lowercase 
 test('the board has a drop column per status with draggable cards that open details', () => {
   const html = boardHtml([todo({ id: 'a', status: 'doing', title: 'Card' }), todo({ id: 'b' })], '', 'any', {})
   assert.deepEqual(dropZones(html), ['backlog', 'ready', 'doing', 'review', 'done'])
-  assert.match(html, /class="card" draggable="true" data-drag-id="a" data-action="open" data-id="a"/)
+  assert.match(html, /class="card" draggable="true" data-drag-id="a"[\s\S]*class="card-open" type="button" data-action="open" data-id="a"/)
   assert.match(html, /In progress<span class="n">1<\/span>/)
   assert.match(html, /Drop here/)
 })
@@ -269,7 +269,7 @@ test('details: status and priority pills, description, notes, labels, palette an
   const t = todo({ id: 'a', status: 'doing', priority: 'low', tags: ['auth'] })
   const page = detailsHtml(t, 'panel')
   assert.ok(actions(page).includes('delete'))
-  assert.match(page, /<div class="d-nav"><button class="back" type="button" data-action="close"[^>]*><svg[^>]*>.*<\/svg>To-dos<\/button><span id="d-ref" class="d-ref"><\/span><span id="d-step" class="d-step"[^>]*><\/span><\/div>/)
+  assert.match(page, /<div class="d-nav"><button class="back" type="button" data-action="close"[^>]*><svg[^>]*>.*<\/svg>To-dos<\/button><span id="d-saved" class="d-saved" aria-live="polite"><\/span><span id="d-ref" class="d-ref"><\/span><span id="d-step" class="d-step"[^>]*><\/span><\/div>/)
   assert.ok(page.indexOf('id="d-description"') < page.indexOf('id="d-notes"'), 'notes sit below')
   assert.match(detailsStatusHtml(t), /aria-checked="true" tabindex="0" data-color="yellow" data-action="set-status" data-value="doing">In progress/)
   assert.match(detailsPriorityHtml(t), /aria-checked="true" tabindex="0" data-color="blue"[^>]*>Low</)
@@ -285,7 +285,7 @@ test('an empty description or notes field invites editing; a filled one renders 
   const html = markdownViewHtml('description', '- [ ] step')
   assert.match(html, /data-action="check-item" data-field="description" data-index="0"/)
   // A single click on filled text opens nothing; a double-click or the pencil does.
-  assert.match(html, /<div class="md" data-dblclick="edit-field" data-field="description" title="Double-click to edit">/)
+  assert.match(html, /<div class="md" data-click-edit="edit-field" data-dblclick="edit-field" data-field="description" title="Click to edit">/)
   assert.match(html, /<button class="md-edit" type="button" data-action="edit-field" data-field="description" aria-label="Edit description" title="Edit">/)
   assert.equal(html.match(/data-action="edit-field"/g)?.length, 1, 'only the pencil opens the editor on a click')
 })
@@ -325,8 +325,9 @@ test('the tabs, header and footer agree; a priority filter only narrows the list
   assert.match(headerHtml(list, 'light', false), /1 of 3 done · 33%/)
   assert.match(
     tabsHtml(list, 'active'),
-    /Active<span class="n">2<\/span>.*Waiting<span class="n">0<\/span>.*Backlog<span class="n">0<\/span>.*Done<span class="n">1<\/span>.*All<span class="n">3<\/span>/s
+    /Active<span class="n">2<\/span>.*Backlog<span class="n">0<\/span>.*Done<span class="n">1<\/span>.*All<span class="n">3<\/span>/s
   )
+  assert.ok(!tabsHtml(list, 'active').includes('On hold'), 'empty On hold tab stays hidden until needed')
   assert.deepEqual(
     priorityItems(list, 'active').map((o) => [o.value, o.label, o.hint]),
     [
@@ -368,11 +369,12 @@ test('the header shows progress: a bar split by status, n of m done and a legend
   const html = headerHtml(list, 'light', false)
   const segments = [...html.matchAll(/class="seg" data-status="([a-z]+)" data-n="(\d+)"/g)].map((m) => `${m[1]}:${m[2]}`)
   assert.deepEqual(segments, ['done:2', 'review:1', 'doing:1', 'ready:1'], 'status order, empty statuses left out')
-  assert.match(html, /role="progressbar" aria-label="Done" aria-valuemin="0" aria-valuemax="5" aria-valuenow="2" aria-valuetext="2 of 5 done"/)
-  assert.match(html, /<span>2 of 5 done · 40%<\/span>/)
+  assert.match(html, /role="progressbar" aria-label="Done" aria-valuemin="0" aria-valuemax="5" aria-valuenow="2" aria-valuetext="2 of 5 done \(1 in review, 1 in progress, 1 ready\)"/)
+  assert.match(html, /<span class="summary-count">2 of 5 done · 40%<\/span>/)
   const legend = [...html.matchAll(/class="legend-item" data-status="([a-z]+)" title="(\d+) [^"]+"/g)].map((m) => `${m[1]}:${m[2]}`)
   assert.deepEqual(legend, segments)
-  assert.match(html, /<span class="legend-name"> review<\/span>/)
+  assert.match(html, /<span class="legend-name"> in review<\/span>/)
+  assert.match(html, /<span class="legend-name"> in progress<\/span>/)
   assert.ok(!/high|low|med/.test(html), 'no priority counts')
   const empty = headerHtml([], 'light', false)
   assert.match(empty, /aria-valuemax="0" aria-valuenow="0" aria-valuetext="0 of 0 done"><\/div>/, 'an empty bar')
@@ -699,9 +701,9 @@ test('details: Send to running agent lists running agents with their state and p
 test('refs: muted on rows and cards, a copy chip in the details', () => {
   const t = todo({ id: 'a', ref: 'WEB-12', title: 'Fix login' })
   assert.match(listHtml([t], 'active', '', 'any', {}), /<\/div><span class="row-ref">WEB-12<\/span>\n  <span class="menu prio"/)
-  assert.match(boardHtml([t], '', 'any', {}), /<p class="card-title" id="card-title-[^"]+"><span>Fix login<\/span><\/p><span class="card-ref">WEB-12<\/span><span class="menu row-actions"/)
+  assert.match(boardHtml([t], '', 'any', {}), /<span class="card-title" id="card-title-[^"]+"><span>Fix login<\/span><\/span><\/button><span class="menu row-actions"[\s\S]*<div class="card-foot"[^>]*><span class="card-ref">WEB-12<\/span>/)
   assert.ok(!listHtml([todo({})], 'active', '', 'any', {}).includes('row-ref'), 'no ref yet, nothing shown')
-  assert.match(detailsHtml(t, 'panel'), /<div class="d-nav"><button class="back"[^]*<\/button><span id="d-ref" class="d-ref"><\/span><span id="d-step" class="d-step"[^>]*><\/span><\/div>/)
+  assert.match(detailsHtml(t, 'panel'), /<div class="d-nav"><button class="back"[^]*<\/button><span id="d-saved" class="d-saved" aria-live="polite"><\/span><span id="d-ref" class="d-ref"><\/span><span id="d-step" class="d-step"[^>]*><\/span><\/div>/)
   assert.match(refChipHtml('WEB-12', null), /^<button class="ref-chip copy-btn" type="button" data-action="copy-ref" title="Copy WEB-12" aria-label="Copy WEB-12"><span class="copy-idle">WEB-12<\/span><span class="copy-done" aria-hidden="true">/)
   assert.match(refChipHtml('WEB-12', 'ok'), /class="ref-chip copy-btn is-copied"/)
   assert.equal(refChipHtml('', null), '')
@@ -742,11 +744,12 @@ test('the focus menu lists workspaces with linked to-dos and names the focused o
 
 test('the header keeps a More menu for the rest, lit while a page of its own is open', () => {
   const html = headerHtml([], 'light', false)
-  assert.match(html, /<div class="menu head-more" data-menu="more"><button class="menu-button" type="button" data-action="menu" data-value="more" aria-haspopup="listbox" aria-expanded="false" role="combobox" aria-label="More" title="More">/)
+  assert.match(html, /<div class="menu head-more" data-menu="more"><button class="menu-button" type="button" data-action="menu" data-value="more" aria-haspopup="menu" aria-expanded="false" aria-label="More" title="More">/)
   assert.ok(!/data-action="(theme|connect)"/.test(html), 'they are menu items now')
   assert.ok(!/data-action="(guide|settings)"/.test(html), 'menu items too')
   const open = headerHtml([], 'light', false, '<h1>x</h1>', null, 'off', null, false, { name: 'more', active: 0 })
-  assert.deepEqual([...open.matchAll(/data-action="menu-pick" data-menu="more" data-value="(\w+)"/g)].map((m) => m[1]), ['report', 'calendar', 'connect', 'theme', 'guide', 'settings'])
+  assert.deepEqual([...open.matchAll(/data-action="menu-pick" data-menu="more" data-value="(\w+)"/g)].map((m) => m[1]), ['report', 'calendar', 'connect', 'theme', 'shortcuts', 'guide', 'settings'])
+  assert.match(open, /class="menu-foot"[^]*Star us on GitHub/)
   assert.match(open, /Connect a folder[^]*Match Orca theme[^]*Guide[^]*Settings/)
   assert.match(headerHtml([], 'auto', false, '<h1>x</h1>', null, 'off', null, false, { name: 'more', active: 0 }), /Always light/)
   for (const page of ['connect', 'report'] as const) assert.match(headerHtml([], 'light', false, '<h1>x</h1>', null, 'off', page), /class="menu head-more is-on"/)
@@ -755,7 +758,7 @@ test('the header keeps a More menu for the rest, lit while a page of its own is 
 
 test('settings: one row each with a hint and its control; a page goes back to the list or to Settings', () => {
   const html = settingsHtml({ notes: false, projects: 3 }, pageNavHtml('panel', null))
-  assert.deepEqual(actions(html), ['close', 'set-notes', 'set-notify', 'open-projects', 'guide', 'set-reports', 'set-tick', 'set-gate', 'set-review', 'set-resume', 'set-cli', 'agents-fold', 'set-theme', 'set-theme', 'set-subs', 'set-subs', 'data-export', 'restore-fold'])
+  assert.deepEqual(actions(html), ['close', 'set-notes', 'set-notify', 'open-projects', 'guide', 'set-reports', 'set-tick', 'set-gate', 'set-review', 'set-resume', 'set-cli', 'agents-fold', 'set-theme', 'set-theme', 'set-subs', 'set-subs', 'data-export', 'restore-fold', 'link', 'link'])
   assert.match(html, /Notifications<\/span><span class="setting-hint">[^<]+<\/span><\/span>\n    <button class="switch"[^>]*role="switch" aria-checked="true"[^>]*data-action="set-notify"/, 'on by default')
   assert.match(settingsHtml({ notes: true, notify: false, projects: 0 }, ''), /aria-checked="false" aria-labelledby="s-notify"/)
   assert.match(html, /Agent reports<\/span><span class="setting-hint">[^<]+<\/span><\/span>\n    <button class="switch"[^>]*role="switch" aria-checked="true"[^>]*data-action="set-reports"/, 'on by default')
@@ -768,7 +771,7 @@ test('settings: one row each with a hint and its control; a page goes back to th
   assert.match(html, /aria-checked="true" tabindex="0" data-action="set-theme" data-value="auto">Match Orca<.*aria-checked="false" tabindex="-1" data-action="set-theme" data-value="light">Light</s)
   const light = settingsHtml({ notes: false, projects: 0, appearance: 'light' }, '')
   assert.match(light, /aria-checked="false" tabindex="-1" data-action="set-theme" data-value="auto">.*aria-checked="true" tabindex="0" data-action="set-theme" data-value="light">/s)
-  assert.match(html, /Notes pane<\/span><span class="setting-hint">[^<]+<\/span><\/span>\n    <button class="switch"[^>]*role="switch" aria-checked="false"/)
+  assert.match(html, /Scratchpad pane<\/span><span class="setting-hint">[^<]+<\/span><\/span>\n    <button class="switch"[^>]*role="switch" aria-checked="false"/)
   assert.ok(!html.includes('Storage'), 'no Storage setting')
   assert.match(html, /Names, colours, repos and folders\./)
   assert.match(html, /<span class="setting-value">3<svg/)
@@ -966,10 +969,11 @@ test('connect page: a failed scan shows its message and Retry, not Scanning…',
   assert.match(html, /data-action="connect-go" disabled>/)
 })
 
-test('header: four controls, Open large among them', () => {
+test('header: five controls including Open large and Shortcuts/Help', () => {
   const html = headerHtml([], 'light', false, '<h1>x</h1>', 'list', 'idle', null, true)
-  assert.equal([...html.matchAll(/<button class="(icon-btn|menu-button)/g)].length, 4)
+  assert.equal([...html.matchAll(/<button class="(icon-btn|menu-button)/g)].length, 5)
   assert.match(html, /class="icon-btn expand-btn" type="button" data-action="expand"/)
+  assert.match(html, /class="icon-btn help-btn" type="button" data-action="shortcuts"/)
 })
 
 test('connect page: no project and no repo name means Choose a project and no Connect', () => {
@@ -1405,7 +1409,7 @@ test('waits group by the part that holds longest: a person, then another task, t
     waitGroups(list).map((g) => [g.name, g.items.map((t) => t.id)]),
     [
       ['Snoozed', ['soon', 'late']],
-      ['After another task', ['after']],
+      ['After another to-do', ['after']],
       ['Needs a person', ['who']]
     ]
   )
@@ -1440,12 +1444,12 @@ test('the Waiting tab groups its rows under their kind, with no status drop zone
   const html = listHtml(list, 'waiting', '', 'any', {}, true, new Map(), {}, false, list, null, NOW)
   assert.deepEqual([...html.matchAll(/<h2 class="group wait-group"[^>]*><span class="wait-mark"><svg.*?<\/svg><\/span>([^<]+)<span class="n">(\d+)/g)].map((m) => `${m[1]} ${m[2]}`), [
     'Snoozed 1',
-    'After another task 1',
+    'After another to-do 1',
     'Needs a person 1'
   ])
   assert.deepEqual(dropZones(html), [])
   assert.deepEqual([...html.matchAll(/data-drag-id="([^"]+)"/g)].map((m) => m[1]), ['t', 'b', 'f'])
-  assert.match(tabsHtml(list, 'waiting'), /aria-selected="true" data-action="filter" data-value="waiting">Waiting<span class="n">3</)
+  assert.match(tabsHtml(list, 'waiting'), /aria-selected="true" data-action="filter" data-value="waiting">On hold<span class="n">3</)
   assert.match(listHtml([todo({})], 'waiting', '', 'any', {}), /Nothing is waiting/)
 })
 
@@ -1827,7 +1831,9 @@ test('focus menu: one repo spelled two ways is listed once; two repos of one nam
 test('the review line and picker show beside Review, and the chips sit in the reply box', () => {
   const t = todo({ status: 'review' })
   const on = detailsAgentHtml(t, panel({ review: { reports: true, busy: false, reviewer: { agent: 'codex', line: 'Reviewer: Codex (different from the builder, Claude)' } } }), 0)
-  assert.match(on, /id="reviewer-line">Reviewer: Codex \(different from the builder, Claude\)</)
+  assert.match(on, /id="reviewer-line">Reviewer <span class="muted">\(different from the builder, Claude\)<\/span><\/p>/)
+  assert.match(on, /class="start-btn reviewer-go" type="button" data-action="session-review"/)
+  assert.match(on, /Review with Codex<\/button>/)
   assert.match(on, /data-menu="agent-actions"/)
   assert.match(on, /data-menu="reviewer"/)
   assert.match(on, /aria-label="Reviewing agent"/)

@@ -73,8 +73,8 @@ export type FocusPage<E extends Focusable> = {
   opened(section: string | null): E
 }
 
-/** The first to-do: a row's title in the list, a card on the board. */
-export const FIRST_TODO = '#list .row .title, #board .card'
+/** The first to-do: a row's title in the list, a card's title button on the board. */
+export const FIRST_TODO = '#list .row .title, #board .card .card-open, #board .card'
 
 /**
  * Moves focus with the views (`from`, `to`: `list`, a page, or `details:<id>`). Each call notes where focus is in the view left, runs
