@@ -4573,7 +4573,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     render()
     const list = document.querySelector<HTMLElement>('.menu-list:not(.is-closing)')
     const item = list?.querySelector<HTMLElement>('.menu-item.is-active')
-    if (list?.getAttribute('role') === 'menu') item?.focus({ preventScroll: true })
+    if (item?.getAttribute('role')?.startsWith('menuitem')) item.focus({ preventScroll: true })
     item?.scrollIntoView({ block: 'nearest' })
     return true
   }

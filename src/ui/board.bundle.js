@@ -9815,7 +9815,7 @@ ${repo}`;
     render();
     const list3 = document.querySelector(".menu-list:not(.is-closing)");
     const item = list3?.querySelector(".menu-item.is-active");
-    if (list3?.getAttribute("role") === "menu") item?.focus({ preventScroll: true });
+    if (item?.getAttribute("role")?.startsWith("menuitem")) item.focus({ preventScroll: true });
     item?.scrollIntoView({ block: "nearest" });
     return true;
   }

@@ -2044,9 +2044,11 @@ CHECKS['ux-modals-and-undo'] = {
     })
     await t.waitFor(() => !!document.querySelector('.row[data-drag-id="doc-1"]'))
 
-    // 3. Pressing Enter on a link in More's footer does not trigger items[0] (Standup report).
+    // 3. ArrowDown in More focuses the menuitem, and Enter on a footer link does not trigger items[0] (Standup report).
     await t.click('.head-more .menu-button', '.head-more .menu-list')
     await t.key('ArrowDown')
+    const focusedItem = await t.call(() => document.activeElement?.matches('.head-more .menu-item.is-active') ?? false)
+    ok(focusedItem, 'ArrowDown in More did not focus the active menuitem')
     await t.call(() => document.querySelector('.head-more .menu-foot a')?.focus())
     await t.key('Enter')
     await sleep(150)
@@ -2081,6 +2083,17 @@ CHECKS['ux-board-priority-and-modal'] = {
     await t.waitFor(() => !document.querySelector('#confirm-dialog').open)
     const restored = await t.call(() => document.activeElement?.closest('.card')?.dataset.dragId === 'web-2' && document.activeElement?.classList.contains('row-more'))
     ok(restored, 'focus did not return to web-2 row-more on Cancel')
+
+    // 3. With the board drawer open, Tab moves inside #confirm-dialog instead of being trapped by the drawer.
+    await t.click('.card[data-drag-id="web-2"] .card-open', '#d-title')
+    await t.click('.d-foot [data-action="delete"]', '#confirm-dialog[open]')
+    await t.key('Tab')
+    const inConfirm = await t.call(() => document.activeElement?.closest('#confirm-dialog')?.id === 'confirm-dialog' && document.activeElement?.getAttribute('value') === 'delete')
+    ok(inConfirm, 'Tab inside confirm-dialog over open board drawer did not reach Delete button')
+    await t.key('Escape')
+    await t.waitFor(() => !document.querySelector('#confirm-dialog').open)
+    const drawerStillOpen = await t.call(() => !document.querySelector('#details-view').hidden)
+    ok(drawerStillOpen, 'Escape in confirm-dialog closed the board drawer underneath')
   }
 }
 

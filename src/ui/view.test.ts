@@ -90,6 +90,7 @@ import {
   waitGroups,
   waitParts,
   waitWhen,
+  codeFolderExample,
   codeFolderPlaceholder,
   shortPath,
   type AgentPanel,
@@ -1720,7 +1721,7 @@ test('projects page: each project has a Code folder field with a hint, and a war
   assert.match(projectsPageHtml(''), /<p class="page-hint">Code folder: where a project’s code is on this computer\. Agents you start on its to-dos work there\.<\/p>/)
   const base = { name: 'Web', color: 'blue' as const, repo: null, folder: null, createdAt: 0, open: 0, total: 0, sync: null }
   const rows = (p: object): string => projectRowsHtml({ projects: [{ ...base, ...p }], menu: null, renaming: null, palette: null, confirming: null })
-  assert.match(rows({}), /<div class="proj-code"><input class="proj-path" data-tag="Web" value="" placeholder="Code folder, such as C:\\Code\\web" aria-label="Web: code folder" autocomplete="off" spellcheck="false" maxlength="400" \/><\/div>/)
+  assert.ok(rows({}).includes(`<div class="proj-code"><input class="proj-path" data-tag="Web" value="" placeholder="Code folder, such as ${codeFolderExample()}" aria-label="Web: code folder" autocomplete="off" spellcheck="false" maxlength="400" /></div>`))
   assert.match(rows({ repo: 'acme/web' }), /placeholder="Code folder: uses acme\/web’s folder"/)
   assert.match(rows({ codeFolder: 'C:\\Code\\web', codeFolderFound: true }), /value="C:\\Code\\web"[^>]*\/><\/div>(?!<p class="proj-warn")/)
   assert.match(rows({ codeFolder: 'Q:\\gone', codeFolderFound: false }), /<p class="proj-warn">This folder is not on this computer\. Check the path\.<\/p>/)
