@@ -10,6 +10,7 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| [1.6.0](#160---2026-12-23) | 2026-12-23 | ✨ Mission-control UX overhaul: Board parity, native confirm/shortcut modals, Scratchpad collapse, ARIA & contrast polish |
 | [1.5.1](#151---2026-12-23) | 2026-12-23 | 🐛 69 fixes: safer repo sync, atomic agent/queue locks, accessible UI & scalable `rem` type |
 | [1.5.0](#150---2026-12-22) | 2026-12-22 | ⏰ Snooze, 📅 Calendar, 🕒 Activity and time per to-do, 🖼️ pasted screenshots, 🐛 over 100 fixes |
 | [1.4.0](#140---2026-12-20) | 2026-12-20 | ⏹️ Stop a running agent, ⚡ faster panel and board, 🎨 pills and rows line up |
@@ -40,7 +41,9 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 | [0.2.0](#020---2026-12-03) | 2026-12-03 | 🗂️ Manage projects, Settings |
 | [0.1.0](#010---2026-12-03) | 2026-12-03 | 🎉 First version |
 
-## [Unreleased]
+## [1.6.0] - 2026-12-23
+
+Mission-control UX overhaul across the sidebar panel and Kanban board: reclaimed vertical space, elevated stuck-agent and overrun alerts, full Board parity, keyboard navigation and `?` shortcuts, native delete confirmation dialogs, and accessibility/contrast polish.
 
 ### ✨ New
 
