@@ -4779,7 +4779,7 @@ ${TABLE}
 }
 
 // src/ui/brand.ts
-var VERSION = "1.5.0";
+var VERSION = "1.5.1";
 var REPO_URL = "https://github.com/zdraveski/dandori";
 var RELEASE_URL = `${REPO_URL}/releases/tag/v${VERSION}`;
 var STAR = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.3 10 5.6l4.7.6-3.4 3.2.9 4.6L8 11.7 3.8 14l.9-4.6L1.3 6.2 6 5.6z"/></svg>';

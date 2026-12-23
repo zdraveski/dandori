@@ -10,6 +10,7 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| [1.5.1](#151---2026-12-23) | 2026-12-23 | 🐛 69 fixes: safer repo sync, atomic agent/queue locks, accessible UI & scalable `rem` type |
 | [1.5.0](#150---2026-12-22) | 2026-12-22 | ⏰ Snooze, 📅 Calendar, 🕒 Activity and time per to-do, 🖼️ pasted screenshots, 🐛 over 100 fixes |
 | [1.4.0](#140---2026-12-20) | 2026-12-20 | ⏹️ Stop a running agent, ⚡ faster panel and board, 🎨 pills and rows line up |
 | [1.3.0](#130---2026-12-20) | 2026-12-20 | 🐛 120 fixes: safer files and folders, one agent per to-do, keys and focus |
@@ -39,7 +40,9 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 | [0.2.0](#020---2026-12-03) | 2026-12-03 | 🗂️ Manage projects, Settings |
 | [0.1.0](#010---2026-12-03) | 2026-12-03 | 🎉 First version |
 
-## [Unreleased]
+## [1.5.1] - 2026-12-23
+
+69 fixes and polish across repository file safety, worker and queue concurrency, accessibility, scalable typography, and editor responsiveness.
 
 ### 🐛 Fixed
 
