@@ -3206,7 +3206,9 @@ function dueTip(word, now) {
 }
 function detailsHtml(todo, mode, from = null) {
   const nav = mode === "panel" ? detailsBackHtml(from) : '<button class="icon-btn close" type="button" data-action="close" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>';
+  const headingTag = mode === "board" ? "h1" : "h2";
   return `<div class="d-nav">${nav}<span id="d-ref" class="d-ref"></span><span id="d-step" class="d-step" role="group" aria-label="Step through the list"></span></div>
+<${headingTag} id="d-heading" class="sr-only">${esc(todo.title || "To-do details")}</${headingTag}>
 <textarea id="d-title" class="d-title" aria-label="Title" maxlength="300" rows="1" spellcheck="false">${esc(todo.title)}</textarea>
 <div id="d-sync" class="d-sync"></div>
 <div id="d-description" class="md-field" data-field="description"></div>
@@ -6833,11 +6835,22 @@ function startApp(mode, notes) {
     const scopeActive = menu?.name === "scope" ? menu.active : null;
     const refresh2 = refreshOf(projects, refreshing);
     const shownPage = page();
-    const scopeHtml = scopePickerHtml(todos, scope, scopeActive !== null, scopeActive ?? -1, projects, ui.follow);
+    const scopeHtml = `<h1 class="head-heading">${scopePickerHtml(todos, scope, scopeActive !== null, scopeActive ?? -1, projects, ui.follow)}</h1>`;
     const lit = shownPage === "guide" || shownPage === "connect" || shownPage === "report" || shownPage === "calendar" ? shownPage : shownPage ? "settings" : null;
     paint(head, headerHtml(inScope, ui.appearance, searching, scopeHtml, layoutNow(), refresh2, lit, mode === "panel", menu));
     searchRow.hidden = !searching;
     const todo = selected();
+    const baseTitle = mode === "board" ? "Dandori \u2014 To-dos Board" : "Dandori \u2014 Mission Control";
+    const pageTitles = {
+      settings: "Settings \u2014 Dandori",
+      projects: "Projects \u2014 Dandori",
+      guide: "Guide \u2014 Dandori",
+      connect: "Connect a folder \u2014 Dandori",
+      report: "Standup report \u2014 Dandori",
+      calendar: "Calendar \u2014 Dandori"
+    };
+    const nextTitle = shownPage ? pageTitles[shownPage] : todo ? `${todo.ref ? `${todo.ref}: ` : ""}${todo.title} \u2014 Dandori` : baseTitle;
+    if (document.title !== nextTitle) document.title = nextTitle;
     showView({ view: detailsView, scrim, under: app }, shownPage ?? (todo ? "details" : null), mode === "board");
     if (picked && (shownPage || todo || asBoard)) endPicks();
     if (shownPage) renderPage(shownPage);
@@ -7219,6 +7232,8 @@ ${repo}`;
       if (back2) back2.outerHTML = detailsBackHtml(fromReport);
     }
     const title = element("#d-title", detailsView);
+    const heading = detailsView.querySelector("#d-heading");
+    if (heading && heading.textContent !== (todo.title || "To-do details")) heading.textContent = todo.title || "To-do details";
     paint(element("#d-ref", detailsView), refChipHtml(todo.ref, copied?.what === "ref" ? copied.result : null));
     void fileFor(todo).then((file2) => {
       if (selectedId !== todo.id || shownFile?.id === todo.id && shownFile.file?.path === file2?.path && shownFile.file?.list === file2?.list) return;
@@ -7469,6 +7484,7 @@ ${repo}`;
     const box = element(`#d-${field}`, detailsView);
     if (editing !== field) {
       paint(box, markdownViewHtml(field, todo[field], todo.parentId === null));
+      showThumbnails();
       return;
     }
     const open = box.querySelector("textarea");
@@ -7503,14 +7519,8 @@ ${repo}`;
   function autosize(area) {
     const scrolled = [];
     for (let el = area.parentElement; el; el = el.parentElement) if (el.scrollTop) scrolled.push([el, el.scrollTop]);
-    const current2 = area.style.height;
     area.style.height = "auto";
-    const target = `${area.scrollHeight}px`;
-    if (current2 && current2 !== target) {
-      area.style.height = current2;
-      void area.offsetHeight;
-    }
-    area.style.height = target;
+    area.style.height = `${area.scrollHeight}px`;
     for (const [el, top2] of scrolled) el.scrollTop = top2;
   }
   function folderPending() {
@@ -10798,7 +10808,6 @@ ${link2}` : link2, descriptionBase: todo.description });
       }
     }
   }
-  new MutationObserver(showThumbnails).observe(detailsView, { childList: true, subtree: true });
   async function loadThumbnail(id, key, name) {
     let data = "";
     let type = "";
@@ -11190,7 +11199,7 @@ ${link2}` : link2, descriptionBase: todo.description });
   const swipeHint = document.createElement("div");
   swipeHint.className = "swipe";
   swipeHint.setAttribute("aria-hidden", "true");
-  swipeHint.innerHTML = '<span class="swipe-dot"><svg viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></span>';
+  swipeHint.innerHTML = '<span class="swipe-dot"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></span>';
   document.body.append(swipeHint);
   let swipe = startSwipe();
   let swipeNav = todosNav;

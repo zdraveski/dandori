@@ -1152,11 +1152,22 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const scopeActive = menu?.name === 'scope' ? menu.active : null
     const refresh = refreshOf(projects, refreshing)
     const shownPage = page()
-    const scopeHtml = scopePickerHtml(todos, scope, scopeActive !== null, scopeActive ?? -1, projects, ui.follow)
+    const scopeHtml = `<h1 class="head-heading">${scopePickerHtml(todos, scope, scopeActive !== null, scopeActive ?? -1, projects, ui.follow)}</h1>`
     const lit = shownPage === 'guide' || shownPage === 'connect' || shownPage === 'report' || shownPage === 'calendar' ? shownPage : shownPage ? 'settings' : null
     paint(head, headerHtml(inScope, ui.appearance, searching, scopeHtml, layoutNow(), refresh, lit, mode === 'panel', menu))
     searchRow.hidden = !searching
     const todo = selected()
+    const baseTitle = mode === 'board' ? 'Dandori — To-dos Board' : 'Dandori — Mission Control'
+    const pageTitles: Record<Page, string> = {
+      settings: 'Settings — Dandori',
+      projects: 'Projects — Dandori',
+      guide: 'Guide — Dandori',
+      connect: 'Connect a folder — Dandori',
+      report: 'Standup report — Dandori',
+      calendar: 'Calendar — Dandori'
+    }
+    const nextTitle = shownPage ? pageTitles[shownPage] : todo ? `${todo.ref ? `${todo.ref}: ` : ''}${todo.title} — Dandori` : baseTitle
+    if (document.title !== nextTitle) document.title = nextTitle
     // The board's drawer is a modal dialog: the board under it takes no focus, clicks or screen reader reading while it is open.
     showView({ view: detailsView, scrim, under: app }, shownPage ?? (todo ? 'details' : null), mode === 'board')
     // Selection is the list's: a page, the details or the board ends it.
@@ -1634,6 +1645,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
       if (back) back.outerHTML = detailsBackHtml(fromReport)
     }
     const title = element<HTMLTextAreaElement>('#d-title', detailsView)
+    const heading = detailsView.querySelector<HTMLElement>('#d-heading')
+    if (heading && heading.textContent !== (todo.title || 'To-do details')) heading.textContent = todo.title || 'To-do details'
     paint(element('#d-ref', detailsView), refChipHtml(todo.ref, copied?.what === 'ref' ? copied.result : null))
     // Ready before a click on Copy for agent; the File row shows once it is known.
     void fileFor(todo).then((file) => {
@@ -1922,6 +1935,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const box = element(`#d-${field}`, detailsView)
     if (editing !== field) {
       paint(box, markdownViewHtml(field, todo[field], todo.parentId === null))
+      showThumbnails()
       return
     }
     const open = box.querySelector('textarea')
@@ -1962,14 +1976,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
   function autosize(area: HTMLTextAreaElement): void {
     const scrolled: [Element, number][] = []
     for (let el = area.parentElement; el; el = el.parentElement) if (el.scrollTop) scrolled.push([el, el.scrollTop])
-    const current = area.style.height
     area.style.height = 'auto'
-    const target = `${area.scrollHeight}px`
-    if (current && current !== target) {
-      area.style.height = current
-      void area.offsetHeight // commit the old height for the transition
-    }
-    area.style.height = target
+    area.style.height = `${area.scrollHeight}px`
     for (const [el, top] of scrolled) el.scrollTop = top
   }
 
@@ -5774,7 +5782,6 @@ let menuAt: { name: string; x: number; y: number } | null = null
       }
     }
   }
-  new MutationObserver(showThumbnails).observe(detailsView, { childList: true, subtree: true })
 
   async function loadThumbnail(id: string, key: string, name: string): Promise<void> {
     let data = ''
@@ -6240,7 +6247,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
   const swipeHint = document.createElement('div')
   swipeHint.className = 'swipe'
   swipeHint.setAttribute('aria-hidden', 'true')
-  swipeHint.innerHTML = '<span class="swipe-dot"><svg viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></span>'
+  swipeHint.innerHTML = '<span class="swipe-dot"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></span>'
   document.body.append(swipeHint)
   let swipe = startSwipe()
   /** The pane a swipe drives, fixed when it starts. */

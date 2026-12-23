@@ -1691,7 +1691,9 @@ export function detailsHtml(todo: Todo, mode: 'panel' | 'board', from: DetailsFr
     mode === 'panel'
       ? detailsBackHtml(from)
       : '<button class="icon-btn close" type="button" data-action="close" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>'
+  const headingTag = mode === 'board' ? 'h1' : 'h2'
   return `<div class="d-nav">${nav}<span id="d-ref" class="d-ref"></span><span id="d-step" class="d-step" role="group" aria-label="Step through the list"></span></div>
+<${headingTag} id="d-heading" class="sr-only">${esc(todo.title || 'To-do details')}</${headingTag}>
 <textarea id="d-title" class="d-title" aria-label="Title" maxlength="300" rows="1" spellcheck="false">${esc(todo.title)}</textarea>
 <div id="d-sync" class="d-sync"></div>
 <div id="d-description" class="md-field" data-field="description"></div>
