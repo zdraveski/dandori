@@ -47,7 +47,7 @@ test('css: prompt and reply fields, forced colours, long notes and the agent chi
   assert.match(css.slice(css.indexOf('@media (forced-colors: active)')), /\.menu-item\.is-active \{\s*outline: 2px solid Highlight/)
   assert.ok(!/\.send-note \{[^}]*max-height/.test(css), 'a long error shows whole')
   assert.match(css, /\.send-note\.is-leaving \{\s*height: 0;/)
-  assert.match(css, /\n\.ag-chip \{[^}]*font-size: 11px/)
+  assert.match(css, /\n\.ag-chip \{[^}]*font-size: (11px|0\.6875rem)/)
 })
 
 test('app: the reply button names the agent, every menu scrolls into view, and a send note is announced once', async () => {

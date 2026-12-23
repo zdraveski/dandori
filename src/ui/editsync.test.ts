@@ -72,7 +72,7 @@ test('app: an open editor and a focused title follow a change made elsewhere unl
   assert.match(field, /syncEditor\(\{ typed: open\.value, base: editBase \}, todo\[field\]\)/, 'the open editor follows the stored text')
   assert.match(field, /if \(open\.value !== synced\.typed\) \{[\s\S]*?open\.value = synced\.typed/, 'and shows it')
   assert.match(field, /editBase = synced\.base/, 'and remembers what it now matches')
-  assert.match(field, /editBase = todo\[field\]\s*\/\/ Start from the rendered height/, 'a fresh editor matches the stored text it opens with')
+  assert.match(field, /editBase = todo\[field\]\s*\/\/ A text the save refused/, 'a fresh editor matches the stored text it opens with')
   const details = part(app, 'if (document.activeElement !== title) {', 'autosize(title)')
   assert.match(details, /syncEditor\(\{ typed: title\.value, base: titleBase \}, todo\.title\)/, 'the focused title follows a rename made elsewhere')
   assert.match(details, /titleBase = synced\.base/, 'and remembers what it now matches')

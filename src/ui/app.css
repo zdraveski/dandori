@@ -15,6 +15,7 @@
   --accent: #5e6ad2;
   /* Text in the accent colour (links, today's number): a shade darker, so it holds 4.5:1 on the notes and on a hovered row too. */
   --accent-ink: #5560c8;
+  --on-accent: #ffffff;
   --ring: rgba(94, 106, 210, 0.22);
   /* A search match in the notes: its tint and the text on it. */
   --mark: color-mix(in srgb, var(--accent) 28%, transparent);
@@ -27,11 +28,23 @@
   --waiting: #e0762f;
   --waiting-ink: #9a4a0f;
   --review: #7c5cd6;
+  --ready: #5b8bea;
   --success: #3d8a57;
   --column: #f6f6f8;
   --card: #ffffff;
   --card-shadow: 0 1px 2px rgba(16, 17, 20, 0.03);
   --card-hover: #ffffff;
+  --scrim: rgba(15, 16, 20, 0.12);
+  --shadow-menu: 0 1px 3px rgba(16, 17, 20, 0.06), 0 8px 24px rgba(16, 17, 20, 0.12);
+  --shadow-drawer: -16px 0 40px rgba(16, 17, 20, 0.1);
+  --shadow-float: 0 8px 24px rgba(16, 17, 20, 0.16);
+  --shadow-toast: 0 4px 14px rgba(16, 17, 20, 0.16);
+  --shadow-dot: 0 2px 8px rgba(16, 17, 20, 0.1);
+  --shadow-knob: 0 1px 2px rgba(16, 17, 20, 0.2);
+  --shadow-seg: 0 1px 2px rgba(16, 17, 20, 0.1);
+  --toast-hover: rgba(127, 127, 127, 0.25);
+  --seg-bg: var(--active);
+  --seg-thumb: var(--bg);
   /* The Notes pane's own surface (a shade off --bg, near --column), with fills that still read on it. */
   --notes-bg: #f7f7f9;
   --notes-hover: #eeeef2;
@@ -57,6 +70,7 @@
   --ease-spring: cubic-bezier(0.2, 0.8, 0.2, 1);
   /* A lifted item's shadow: a dragged card, a row on its way to Done. */
   --lift-shadow: 0 12px 28px -8px rgba(16, 17, 20, 0.28), 0 2px 6px rgba(16, 17, 20, 0.08);
+  --font-mono: var(--orca-font-mono, ui-monospace, 'SF Mono', Menlo, monospace);
   color-scheme: light;
 }
 
@@ -111,6 +125,15 @@ html.dark[data-appearance='auto'] {
   --card: color-mix(in srgb, var(--text) 4%, var(--bg));
   --card-shadow: none;
   --card-hover: color-mix(in srgb, var(--text) 7%, var(--bg));
+  --scrim: rgba(1, 4, 9, 0.45);
+  --shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-drawer: -16px 0 40px rgba(1, 4, 9, 0.55);
+  --shadow-float: 0 8px 24px rgba(1, 4, 9, 0.55);
+  --shadow-toast: 0 4px 14px rgba(1, 4, 9, 0.5);
+  --shadow-dot: 0 2px 8px rgba(1, 4, 9, 0.4);
+  --shadow-seg: none;
+  --seg-bg: color-mix(in srgb, var(--text) 5%, transparent);
+  --seg-thumb: color-mix(in srgb, var(--text) 10%, transparent);
   --notes-bg: color-mix(in srgb, var(--text) 4%, var(--bg));
   --notes-hover: color-mix(in srgb, var(--text) 10%, var(--bg));
   --notes-active: color-mix(in srgb, var(--text) 16%, var(--bg));
@@ -139,7 +162,7 @@ body {
 
 body {
   color: var(--text);
-  font: 13px/1.45 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
+  font: 0.8125rem/1.45 var(--orca-font-sans, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif);
   letter-spacing: -0.003em;
   -webkit-font-smoothing: antialiased;
 }
@@ -213,7 +236,7 @@ svg {
   margin: -8px 0 12px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--border);
-  font-size: 11px;
+  font-size: 0.6875rem;
   line-height: 1.4;
   color: var(--text-3);
 }
@@ -252,7 +275,7 @@ body.mode-board .brand-tag {
 
 .brand-tag {
   color: var(--text);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
 }
 
@@ -340,7 +363,7 @@ body.mode-board .brand-tag {
 
 .head h1 {
   margin: 0;
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 600;
   letter-spacing: -0.012em;
 }
@@ -405,7 +428,7 @@ body.mode-board .brand-tag {
 [data-status='done'] { --s: var(--done); }
 [data-status='review'] { --s: var(--review); }
 [data-status='doing'] { --s: var(--doing); }
-[data-status='ready'] { --s: #5b8bea; }
+[data-status='ready'] { --s: var(--ready); }
 [data-status='backlog'] { --s: var(--box); }
 
 .summary-line {
@@ -415,7 +438,7 @@ body.mode-board .brand-tag {
   gap: 2px 12px;
   margin: 6px 0 0;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -477,7 +500,7 @@ body.mode-board .brand-tag {
   border-radius: var(--radius);
   background: var(--danger-soft);
   color: var(--danger);
-  font-size: 12px;
+  font-size: 0.75rem;
   overflow-wrap: anywhere;
 }
 
@@ -545,7 +568,7 @@ input[type='search']::-webkit-search-cancel-button {
 }
 
 .hint {
-  font: 11px/1 ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 0.6875rem/1 var(--font-mono);
   color: var(--text-3);
   opacity: 0;
   transition: opacity var(--dur-1);
@@ -612,7 +635,7 @@ input[type='search']::-webkit-search-cancel-button {
   padding: 0 8px;
   border-radius: var(--radius);
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   font-weight: 500;
 }
 
@@ -661,12 +684,13 @@ input[type='search']::-webkit-search-cancel-button {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-width: 24px;
   max-width: 180px;
   height: 26px;
   padding: 0 6px 0 8px;
   border-radius: var(--radius);
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   white-space: nowrap;
 }
 
@@ -705,10 +729,8 @@ input[type='search']::-webkit-search-cancel-button {
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--bg);
-  box-shadow:
-    0 1px 3px rgba(16, 17, 20, 0.06),
-    0 8px 24px rgba(16, 17, 20, 0.12);
-  font-size: 13px;
+  box-shadow: var(--shadow-menu);
+  font-size: 0.8125rem;
   font-weight: 400;
   letter-spacing: -0.003em;
   /* Grows from the trigger; paint.ts plays the entrance and exit. */
@@ -721,7 +743,6 @@ input[type='search']::-webkit-search-cancel-button {
 
 html.dark[data-appearance='auto'] .menu-list {
   border-color: var(--border-strong);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 
 .priority .menu-list {
@@ -792,7 +813,7 @@ html.dark[data-appearance='auto'] .menu-list {
 .menu-group {
   padding: 8px 8px 4px;
   color: var(--text-3);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 500;
 }
 
@@ -909,7 +930,7 @@ html.dark[data-appearance='auto'] .menu-list {
 
 .menu-hint {
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -988,7 +1009,7 @@ html.dark[data-appearance='auto'] .menu-list {
   margin-right: 6px;
   border: 1.5px solid var(--box);
   border-radius: 4.5px;
-  color: #fff;
+  color: var(--on-accent);
   transition:
     background var(--dur-1),
     border-color var(--dur-1);
@@ -1118,7 +1139,7 @@ html.dark[data-appearance='auto'] .menu-list {
 
 .status-icon[data-status='done'] .s-tick,
 .status-mark[data-status='done'] .s-tick {
-  stroke: #fff;
+  stroke: var(--on-accent);
   stroke-dashoffset: 0;
 }
 
@@ -1170,7 +1191,7 @@ html.dark[data-appearance='auto'] .menu-list {
   padding: 0 0 7px 26px;
   overflow: hidden;
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   line-height: 16px;
   white-space: nowrap;
   cursor: pointer;
@@ -1209,7 +1230,7 @@ html.dark[data-appearance='auto'] .menu-list {
   line-height: 1;
   text-box: trim-both cap alphabetic;
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1262,7 +1283,7 @@ html.dark[data-appearance='auto'] .menu-list {
 }
 
 .quiet-mark {
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   font-variant-numeric: tabular-nums;
   flex: none;
   height: 20px;
@@ -1279,7 +1300,7 @@ html.dark[data-appearance='auto'] .menu-list {
   align-items: center;
   gap: 4px;
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1327,7 +1348,7 @@ html.dark[data-appearance='auto'] .menu-list {
   margin: 0;
   padding: 0 8px; /* its text level with the fields' text */
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 /*
@@ -1501,7 +1522,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   border: 1px solid var(--border-strong);
   border-radius: 999px;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
   line-height: 1;
   /* The line is cut to the small letters (a label is always lowercase), so they sit in the middle of the pill at any zoom. */
   text-box: trim-both ex alphabetic;
@@ -1567,7 +1588,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   border-radius: 999px;
   background: var(--c-bg);
   color: var(--c-fg);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   font-weight: 500;
   line-height: 1;
   text-box: trim-both cap alphabetic;
@@ -1622,7 +1643,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 
 .chip-none {
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .prio .menu-button:hover:not(:disabled) .chip-none {
@@ -1640,7 +1661,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   margin: 0;
   padding: 12px 8px 4px;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 500;
 }
 
@@ -1670,7 +1691,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   align-items: center;
   gap: 5px;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
   white-space: nowrap;
 }
 
@@ -1751,7 +1772,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   max-width: 240px;
   margin-left: -8px;
   color: var(--text);
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 600;
   letter-spacing: -0.012em;
 }
@@ -1809,7 +1830,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 .empty-hint {
   margin: 4px 0 0;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 /* First run: the empty list's two ways on, the line under the very first to-do, the way down to its agent. */
@@ -1819,7 +1840,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   justify-content: center;
   gap: 4px 16px;
   margin: 12px 0 0;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .empty-actions .link-btn {
@@ -1829,7 +1850,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 .first-tip {
   margin: 10px 8px 0;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 
@@ -1843,7 +1864,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px solid var(--border);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .foot .muted {
@@ -1877,7 +1898,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .text-btn:hover {
@@ -1914,7 +1935,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 
 .pick-count {
   margin: 0 auto 0 0;
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
 }
 
@@ -1945,12 +1966,12 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 .pick-date {
   gap: 6px;
   margin-top: 6px;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .pick-date input {
   height: 24px;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .row.is-picking {
@@ -2046,7 +2067,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   font-weight: 500;
 }
 
@@ -2072,7 +2093,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   overflow: hidden;
   background: none;
   color: var(--text);
-  font-size: 19px;
+  font-size: 1.1875rem;
   font-weight: 600;
   line-height: 1.3;
   letter-spacing: -0.018em;
@@ -2097,7 +2118,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 
 .prop-name {
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: 0.7813rem;
 }
 
 .prop-value {
@@ -2122,7 +2143,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 .chips .chip {
   height: 24px;
   padding: 0 10px;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .chip.is-off {
@@ -2223,7 +2244,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   padding: 0 2px;
   border: 0;
   background: none;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
 }
 
 .palette {
@@ -2370,11 +2391,11 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 }
 
 .md-h1 {
-  font-size: 15px;
+  font-size: 0.9375rem;
 }
 
 .md-h2 {
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 
 /* Each written line is an entry of its own; a dense one of a to-do's notes shows as points (points.ts). */
@@ -2482,7 +2503,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 .md pre {
   border-radius: 4px;
   background: var(--hover);
-  font: 12px/1.5 ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 0.75rem/1.5 var(--font-mono);
 }
 
 .md code {
@@ -2539,10 +2560,6 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 
   .scrim:not([hidden]) {
     animation: fade-in var(--dur-3) var(--ease-out);
-  }
-
-  .md-editor {
-    transition: height var(--dur-2) var(--ease-out);
   }
 
   .check svg {
@@ -2938,7 +2955,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 .d-section {
   margin: 0 0 6px;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 500;
 }
 
@@ -3179,7 +3196,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   border-radius: var(--radius);
   background: var(--hover);
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .filter-note strong {
@@ -3201,7 +3218,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   padding: 0 4px;
   margin: 0 0 8px;
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   font-weight: 600;
 }
 
@@ -3225,7 +3242,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   border: 1px dashed var(--border-strong);
   border-radius: 8px;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
   text-align: center;
 }
 
@@ -3281,7 +3298,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  font-size: 13.5px;
+  font-size: 0.8438rem;
   font-weight: 500;
   line-height: 20px;
   letter-spacing: -0.006em;
@@ -3348,7 +3365,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 1;
-  font-size: 12px;
+  font-size: 0.75rem;
   line-height: 16px;
   overflow-wrap: anywhere;
   color: var(--text-3);
@@ -3429,7 +3446,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   position: fixed;
   inset: 0;
   z-index: 9;
-  background: rgba(15, 16, 20, 0.12);
+  background: var(--scrim);
 }
 
 .drawer {
@@ -3443,7 +3460,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   overflow: auto;
   border-left: 1px solid var(--border);
   background: var(--bg);
-  box-shadow: -16px 0 40px rgba(16, 17, 20, 0.1);
+  box-shadow: var(--shadow-drawer);
 }
 
 /* The board's error sits outside the app (the open drawer makes the app inert), so it floats: bottom centre, clear of the header and
@@ -3460,7 +3477,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   max-width: calc(100% - 40px);
   margin: 0 auto;
   background: linear-gradient(var(--danger-soft), var(--danger-soft)), var(--bg);
-  box-shadow: 0 8px 24px rgba(16, 17, 20, 0.16);
+  box-shadow: var(--shadow-float);
 }
 
 /* Its Retry and Details take clicks all the same. */
@@ -3486,7 +3503,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   height: 20px;
   border-radius: 4px;
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   white-space: nowrap;
 }
 
@@ -3512,7 +3529,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 
 .links .more {
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
 }
 
 /* One link chip per row, kept whole; the title shrinks first, and the chip itself goes on a narrow list. */
@@ -3623,7 +3640,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   height: 20px;
   border-radius: 4px;
   color: var(--text-2);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
@@ -3741,13 +3758,13 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 
 .session-head .session-agent {
   color: var(--text);
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 500;
 }
 
 .session-state {
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
   white-space: nowrap;
 }
 
@@ -3756,7 +3773,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   display: flex;
   min-width: 0;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
   white-space: pre;
 }
 
@@ -3810,7 +3827,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   margin: 0;
   padding: 3px 0;
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: 0.7813rem;
 }
 
 .agent-start {
@@ -3823,7 +3840,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 
 .agent-in {
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: 0.7813rem;
 }
 
 .agent-start .menu-button {
@@ -3846,7 +3863,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   min-width: 0;
   overflow: hidden;
   color: var(--text);
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -3862,7 +3879,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 .agent-worktree-why {
   min-width: 0;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .agent-worktree[aria-disabled='true'] {
@@ -3949,7 +3966,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   border-radius: var(--radius);
   background: var(--accent);
   color: var(--bg);
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   font-weight: 500;
 }
 
@@ -3996,7 +4013,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   padding: 0 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   font-weight: 500;
 }
 
@@ -4012,7 +4029,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 
 .agent-split-why {
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 /* Triage with agent: what it suggested, one row each, applied only on Accept. */
@@ -4020,13 +4037,13 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
 }
 
 .agent-suggest-head {
   margin: 0;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .suggest-list {
@@ -4131,7 +4148,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   min-width: 0;
   overflow: hidden;
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -4139,7 +4156,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 .note-send-empty {
   margin: 0;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 /* Run steps under the agent actions: the confirm, then the step it is on with Stop. */
@@ -4148,7 +4165,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
 }
 
 .agent-run .confirm-text {
@@ -4170,14 +4187,14 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 .menu-empty {
   padding: 6px 8px;
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: 0.7813rem;
 }
 
 /* A to-do's address: small, muted monospace, never louder than its title. */
 .row-ref,
 .card-ref,
 .ref-chip .copy-idle {
-  font: 11px/1 ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 0.6875rem/1 var(--font-mono);
   letter-spacing: 0;
   white-space: nowrap;
 }
@@ -4274,7 +4291,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   right: calc(100% + 8px);
   gap: 4px;
   color: var(--success);
-  font-size: 12px;
+  font-size: 0.75rem;
   white-space: nowrap;
   pointer-events: none;
 }
@@ -4352,7 +4369,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 
 .agent-handoff .copy-handoff {
   height: 26px;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   white-space: nowrap;
 }
 
@@ -4373,7 +4390,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   margin: -2px 0 0;
   overflow: hidden;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
   transition: opacity var(--dur-2) var(--ease-out);
 }
 
@@ -4422,7 +4439,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   .tab {
     gap: 3px;
     padding: 0 4px;
-    font-size: 12px;
+    font-size: 0.75rem;
   }
 
   /* The five tabs keep a line to themselves; Select and the menus share the next. */
@@ -4490,7 +4507,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   border: 1px solid var(--border-strong);
   border-radius: 50%;
   background: var(--card);
-  box-shadow: 0 2px 8px rgba(16, 17, 20, 0.1);
+  box-shadow: var(--shadow-dot);
   color: var(--text-2);
   transition:
     color var(--dur-2),
@@ -4520,7 +4537,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 .swipe.is-snap .swipe-dot {
   border-color: var(--accent);
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -4771,7 +4788,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   border-top: 1px solid var(--border);
   background: var(--bg);
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 500;
   text-align: left;
 }
@@ -4808,7 +4825,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 
 .d-prompt summary {
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .d-activity {
@@ -4817,7 +4834,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 
 .d-activity summary {
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .activity-list {
@@ -4826,7 +4843,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   margin: 8px 0 0;
   padding: 0;
   list-style: none;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .activity-list li {
@@ -4860,7 +4877,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   background: var(--bg);
   color: var(--text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
 }
 
 .d-prompt textarea:focus,
@@ -4890,7 +4907,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 .d-prompt p {
   margin: 0 0 4px;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .d-prompt-row {
@@ -4955,13 +4972,13 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   gap: 6px;
   min-width: 0;
   padding: 4px 0;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .queue-head h2 {
   margin: 0;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 500;
 }
 
@@ -5017,7 +5034,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   width: 100%;
   padding: 8px 0 4px;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 500;
   text-align: left;
 }
@@ -5072,7 +5089,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   min-height: 24px;
   padding: 2px 0 4px;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 button.sec-more:hover {
@@ -5089,7 +5106,7 @@ button.sec-more:hover {
   min-height: 24px;
   padding: 3px 0;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
   text-align: left;
 }
 
@@ -5152,7 +5169,7 @@ button.sec-more:hover {
   min-height: 24px;
   padding: 3px 0;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
   text-align: left;
 }
 
@@ -5163,7 +5180,7 @@ button.sec-more:hover {
 .ag-chip {
   padding: 0 5px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 500;
   line-height: 16px;
   white-space: nowrap;
@@ -5200,7 +5217,7 @@ button.sec-more:hover {
 .ag-work {
   grid-column: 2 / -1;
   color: var(--text-3);
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -5212,7 +5229,7 @@ button.sec-more:hover {
 .ag-tool {
   grid-column: 2 / -1;
   color: var(--text-3);
-  font-size: 11px;
+  font-size: 0.6875rem;
 }
 
 /* Not on a to-do: the agent's row, then its button. */
@@ -5229,7 +5246,7 @@ button.sec-more:hover {
   border: 1px solid var(--text-3);
   border-radius: 6px;
   color: var(--text-2);
-  font-size: 11px;
+  font-size: 0.6875rem;
   white-space: nowrap;
 }
 
@@ -5342,7 +5359,7 @@ body.has-notes .split-top {
   padding: 0 8px 0 2px;
   border-radius: var(--radius);
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
 }
 
@@ -5407,7 +5424,7 @@ body.has-notes .split-top {
 }
 
 .format-bar .notes-btn {
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .format-bar svg {
@@ -5440,7 +5457,7 @@ body.has-notes .split-top {
   border: 1px solid var(--border);
   border-radius: 999px;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .pick-chip:hover {
@@ -5523,7 +5540,7 @@ body.has-notes .split-top {
   border: 1px solid currentcolor;
   border-radius: 4px;
   color: var(--text-2);
-  font-size: 10.5px;
+  font-size: 0.6875rem;
   line-height: 1;
   align-content: center;
   text-box: trim-both cap alphabetic;
@@ -5534,7 +5551,7 @@ body.has-notes .split-top {
   display: -webkit-box;
   overflow: hidden;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
   line-height: 1.4;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
@@ -5595,14 +5612,14 @@ body.has-notes .split-top {
 }
 
 .note-row-title {
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 500;
   line-height: 1.35;
 }
 
 .note-meta {
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   line-height: 1.35;
 }
 
@@ -5645,7 +5662,7 @@ body.has-notes .split-top {
   margin: 0 0 8px;
   overflow: hidden;
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5653,7 +5670,7 @@ body.has-notes .split-top {
 
 .note-title {
   margin: 0 0 4px;
-  font-size: 16px;
+  font-size: 1rem;
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
@@ -5670,7 +5687,7 @@ body.has-notes .split-top {
   background: var(--hover);
   color: var(--text);
   font: inherit;
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 600;
 }
 
@@ -5682,7 +5699,7 @@ body.has-notes .split-top {
 .note-stats {
   margin: 8px 0 0;
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   line-height: 1.35;
 }
 
@@ -5700,7 +5717,7 @@ body.has-notes .split-top {
   max-width: calc(68ch + 12px);
   margin: 0 -6px;
   padding: 4px 6px;
-  font-size: 13.5px;
+  font-size: 0.8438rem;
   line-height: 1.6;
 }
 
@@ -5738,21 +5755,21 @@ body.has-notes .split-top {
 
 .note-md .md-h1 {
   margin: 4px 0 8px;
-  font-size: 19px;
+  font-size: 1.1875rem;
   line-height: 1.3;
   letter-spacing: -0.012em;
 }
 
 .note-md .md-h2 {
   margin: 16px 0 4px;
-  font-size: 15px;
+  font-size: 0.9375rem;
   line-height: 1.35;
 }
 
 .note-md .md-h3 {
   margin: 12px 0 4px;
   color: var(--text-2);
-  font-size: 13.5px;
+  font-size: 0.8438rem;
 }
 
 .note-md > .md-h:first-child {
@@ -5791,7 +5808,7 @@ body.has-notes .split-top {
 
 .md-lang {
   color: var(--text-3);
-  font-size: 10.5px;
+  font-size: 0.6875rem;
 }
 
 .md-copy {
@@ -5835,7 +5852,7 @@ body.has-notes .split-top {
 
 .md-table table {
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
 }
 
 .md-table th,
@@ -5862,7 +5879,7 @@ body.has-notes .split-top {
 .notes-empty {
   margin: 4px 0;
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -5900,8 +5917,8 @@ body.has-notes .split-top {
   border-radius: 8px;
   background: var(--text);
   color: var(--bg);
-  font-size: 12px;
-  box-shadow: 0 4px 14px rgba(16, 17, 20, 0.16);
+  font-size: 0.75rem;
+  box-shadow: var(--shadow-toast);
 }
 
 .notes-undo-text {
@@ -5925,7 +5942,7 @@ body.has-notes .split-top {
 }
 
 .notes-undo button:hover {
-  background: rgba(127, 127, 127, 0.25);
+  background: var(--toast-hover);
 }
 
 /* A note that could not be saved: stays until a save works, with the draft kept in the editor above it. */
@@ -5939,7 +5956,7 @@ body.has-notes .split-top {
   border-radius: 8px;
   background: var(--text);
   color: var(--bg);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .notes-alert[hidden] {
@@ -5963,7 +5980,7 @@ body.has-notes .split-top {
 }
 
 .notes-alert button:hover {
-  background: rgba(127, 127, 127, 0.25);
+  background: var(--toast-hover);
 }
 
 /* Retry or Save as new note while one runs: it does nothing until it answers. */
@@ -5976,7 +5993,7 @@ body.has-notes .split-top {
 .notes-limit {
   margin-top: 4px;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .notes-limit:empty {
@@ -6057,7 +6074,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 .report-period {
   flex: 1;
   margin: 0;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   font-weight: 600;
   text-align: center;
 }
@@ -6072,7 +6089,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 .cal-head {
   padding: 4px 0;
   color: var(--text-3);
-  font-size: 11px;
+  font-size: 0.6875rem;
   text-align: center;
 }
 
@@ -6088,7 +6105,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   background: none;
   color: var(--text);
   font: inherit;
-  font-size: 12px;
+  font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
@@ -6137,7 +6154,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 .report-empty {
   margin: 0;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .report-list {
@@ -6156,7 +6173,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   overflow-wrap: anywhere;
   gap: 6px;
   margin: 8px 0 2px;
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 600;
 }
 
@@ -6181,7 +6198,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 
 .page-title {
   margin: 14px 0 8px;
-  font-size: 17px;
+  font-size: 1.0625rem;
   font-weight: 600;
   letter-spacing: -0.015em;
 }
@@ -6232,14 +6249,14 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 
 .setting-hint {
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .settings-head {
   margin: 0;
   padding: 16px 6px 2px;
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -6289,7 +6306,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   /* A path's double spaces are part of it, in a copy too. */
   white-space: pre-wrap;
   color: var(--text-2);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   overflow-wrap: anywhere;
   user-select: all;
 }
@@ -6304,7 +6321,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   align-items: center;
   gap: 4px;
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -6341,7 +6358,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   height: 14px;
   border-radius: 999px;
   background: var(--bg);
-  box-shadow: 0 1px 2px rgba(16, 17, 20, 0.2);
+  box-shadow: var(--shadow-knob);
 }
 
 .switch[aria-checked='true'] .switch-knob {
@@ -6356,7 +6373,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   grid-template-columns: 1fr 1fr;
   padding: 2px;
   border-radius: 7px;
-  background: var(--active);
+  background: var(--seg-bg);
 }
 
 .segmented::before {
@@ -6366,22 +6383,13 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   left: 2px;
   width: calc(50% - 2px);
   border-radius: 5px;
-  background: var(--bg);
-  box-shadow: 0 1px 2px rgba(16, 17, 20, 0.1);
+  background: var(--seg-thumb);
+  box-shadow: var(--shadow-seg);
   content: '';
 }
 
 .segmented[data-value='files']::before {
   transform: translateX(100%);
-}
-
-html.dark[data-appearance='auto'] .segmented {
-  background: rgba(255, 255, 255, 0.05);
-}
-
-html.dark[data-appearance='auto'] .segmented::before {
-  background: rgba(255, 255, 255, 0.1);
-  box-shadow: none;
 }
 
 .segment {
@@ -6390,7 +6398,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   padding: 0 12px;
   border-radius: 5px;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 500;
 }
 
@@ -6434,7 +6442,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   max-width: 40%;
   overflow: hidden;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -6442,7 +6450,7 @@ html.dark[data-appearance='auto'] .segmented::before {
 .proj-n {
   min-width: 16px;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
@@ -6515,7 +6523,7 @@ html.dark[data-appearance='auto'] .segmented::before {
 .proj-row.is-confirm .confirm-text {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
 }
 
 /* A connected project's quiet status line; files to convert open into a list with Send and Copy. */
@@ -6524,7 +6532,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   margin: -4px 6px 4px 28px;
   overflow: hidden;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -6539,7 +6547,7 @@ html.dark[data-appearance='auto'] .segmented::before {
 .proj-prefix-tag {
   flex: 0 0 auto;
   color: var(--text-3);
-  font: 11px/1 ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 0.6875rem/1 var(--font-mono);
   letter-spacing: 0.02em;
 }
 
@@ -6550,7 +6558,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   min-width: 0;
   margin: -2px 6px 2px 28px;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .proj-prefix-input {
@@ -6579,7 +6587,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   margin: 0 6px 6px 28px;
   overflow: hidden;
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -6588,7 +6596,7 @@ html.dark[data-appearance='auto'] .segmented::before {
 .proj-prefix-error {
   margin: 0 6px 6px 28px;
   color: var(--danger);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -6755,7 +6763,7 @@ html.dark[data-appearance='auto'] .segmented::before {
 .guide {
   max-width: 640px;
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
@@ -6774,7 +6782,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   border: 1px solid var(--border-strong);
   border-radius: 999px;
   color: var(--text);
-  font-size: 12px;
+  font-size: 0.75rem;
   white-space: nowrap;
 }
 
@@ -6815,7 +6823,7 @@ html.dark[data-appearance='auto'] .segmented::before {
 .guide-first-h {
   margin: 0;
   color: var(--text);
-  font-size: 13.5px;
+  font-size: 0.8438rem;
   font-weight: 600;
 }
 
@@ -6849,7 +6857,7 @@ html.dark[data-appearance='auto'] .segmented::before {
 .guide-h {
   margin: 0;
   color: var(--text);
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 600;
   letter-spacing: -0.012em;
 }
@@ -6860,7 +6868,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   padding: 0 6px;
   border-radius: var(--radius);
   color: var(--text-3);
-  font-size: 11px;
+  font-size: 0.6875rem;
 }
 
 .guide-up:hover {
@@ -6871,7 +6879,7 @@ html.dark[data-appearance='auto'] .segmented::before {
 .guide-sub {
   margin: 12px 0 2px;
   color: var(--text-3);
-  font-size: 10.5px;
+  font-size: 0.6875rem;
   letter-spacing: 0.05em;
   text-transform: uppercase;
   font-weight: 600;
@@ -6902,7 +6910,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   border-radius: 999px;
   background: var(--hover);
   color: var(--text);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   white-space: nowrap;
 }
 
@@ -6956,7 +6964,7 @@ html.dark[data-appearance='auto'] .segmented::before {
 
 .guide code,
 .guide kbd {
-  font: 11.5px/1.4 ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 0.7188rem/1.4 var(--font-mono);
 }
 
 .guide :not(pre) > code {
@@ -7119,7 +7127,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   border-radius: var(--radius);
   background: var(--hover);
   color: var(--text);
-  font: 12px/1.55 ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 0.75rem/1.55 var(--font-mono);
   white-space: pre-wrap;
 }
 
@@ -7147,7 +7155,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   justify-content: space-between;
   padding: 4px 4px 4px 10px;
   color: var(--text-3);
-  font: 11px/1 ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 0.6875rem/1 var(--font-mono);
 }
 
 .guide-brief .guide-fold {
@@ -7164,7 +7172,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   margin: 0;
   padding: 6px 0 8px;
   background: none;
-  font-size: 11.5px;
+  font-size: 0.7188rem;
 }
 
 .guide-brief .guide-copy:hover {
@@ -7201,12 +7209,12 @@ html.dark[data-appearance='auto'] .segmented::before {
 .connect-lead {
   margin: 0 0 10px;
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   line-height: 1.5;
 }
 
 .connect-lead code {
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .connect-step {
@@ -7264,7 +7272,7 @@ html.dark[data-appearance='auto'] .segmented::before {
 .connect-result {
   margin: 4px 0 6px;
   color: var(--text);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 
 .empty-connect .link-btn {
@@ -7288,7 +7296,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   background: var(--bg);
   box-shadow: 0 6px 0 var(--bg); /* no sliver of a row under it */
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 /* The list's bottom fade would take the bar with it; a focused row scrolls clear of it. */
@@ -7317,7 +7325,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   padding: 0;
   border-radius: var(--radius);
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .offers-dismiss:hover {
@@ -7331,7 +7339,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   margin: 2px 0 8px;
   padding: 0 4px 0 8px;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .problems-head {
@@ -7418,7 +7426,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   display: grid;
   gap: 4px;
   margin: -4px 0 8px;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .d-sync:empty {
@@ -7481,7 +7489,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   padding: 0 3px;
   border-radius: 4px;
   background: var(--hover);
-  font: 11px/1.4 ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 0.6875rem/1.4 var(--font-mono);
   white-space: pre;
 }
 
@@ -7507,7 +7515,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
 }
 
 .setting-input::placeholder {
@@ -7527,7 +7535,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   min-width: 0;
   overflow: hidden;
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   text-overflow: ellipsis;
   white-space: nowrap;
   direction: rtl;
@@ -7567,7 +7575,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   gap: 2px 14px;
   min-width: 0;
   padding-bottom: 6px;
-  font-size: 12.5px;
+  font-size: 0.7813rem;
 }
 
 .convert-list {
@@ -7585,7 +7593,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   line-height: 1;
   text-box: trim-both cap alphabetic;
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -7611,7 +7619,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   max-width: 9em;
   overflow: hidden;
   color: var(--text-3);
-  font: 11px/20px ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 0.6875rem/20px var(--font-mono);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -7772,7 +7780,7 @@ html.dark[data-appearance='auto'] .segmented::before {
 .parent-ref {
   flex: none;
   color: var(--text-3);
-  font: 11px/1 ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 0.6875rem/1 var(--font-mono);
 }
 
 .parent-title {
@@ -7817,7 +7825,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   flex: none;
   width: 34px;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .wait-edit .error {
@@ -7828,7 +7836,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   margin: 2px 0;
   padding: 0 8px; /* its text level with the fields' text */
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .wait-clear {
@@ -7934,7 +7942,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   margin-left: -4px;
   padding: 0 4px;
   border-radius: var(--radius);
-  font-size: 12.5px;
+  font-size: 0.7813rem;
   text-overflow: ellipsis;
 }
 
@@ -7948,7 +7956,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   gap: 4px;
   margin: -2px 0 0;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
   white-space: nowrap;
 }
 
@@ -7978,7 +7986,7 @@ html.dark[data-appearance='auto'] .segmented::before {
 .proj-check-label {
   flex: none;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .proj-path {
@@ -7991,7 +7999,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   border-radius: var(--radius);
   background: transparent;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
   text-overflow: ellipsis;
 }
 
@@ -8007,13 +8015,13 @@ html.dark[data-appearance='auto'] .segmented::before {
 .proj-warn {
   margin: -4px 0 6px 28px;
   color: var(--danger, var(--text-2));
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .page-hint {
   margin: 12px 8px 0;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 /*
@@ -8628,7 +8636,7 @@ html.dark[data-appearance='auto'] .segmented::before {
 .props .agent-reviewer {
   flex-wrap: nowrap;
   margin: 0;
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .props .agent-reviewer-line {
@@ -8869,7 +8877,7 @@ html.dark[data-appearance='auto'] .segmented::before {
 .d-more summary {
   min-height: 24px;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
   line-height: 24px;
   cursor: pointer;
 }
@@ -8940,7 +8948,7 @@ html.dark[data-appearance='auto'] .segmented::before {
 .meta-ref {
   flex: none;
   color: var(--text-3);
-  font: 11px/1 ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 0.6875rem/1 var(--font-mono);
 }
 
 /* The Agent section, under the description: its name over its controls, and its menus over the fields below. */
@@ -8969,7 +8977,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   padding: 6px 8px;
   border-radius: var(--radius);
   background: color-mix(in srgb, var(--report) 7%, transparent);
-  font-size: 12.5px;
+  font-size: 0.7813rem;
 }
 
 .agent-report.is-needs,
@@ -8995,7 +9003,7 @@ html.dark[data-appearance='auto'] .segmented::before {
 
 .agent-report-head {
   color: var(--text-2);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   font-weight: 600;
 }
 
@@ -9023,7 +9031,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   gap: 8px;
   margin: 2px 0 8px;
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: 0.7188rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -9121,7 +9129,7 @@ html.dark[data-appearance='auto'] .segmented::before {
 .d-step-at {
   margin-right: 2px;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -9142,7 +9150,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   padding: 0 6px;
   border-radius: var(--radius);
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 
 .due-pick:hover {
@@ -9209,4 +9217,35 @@ html.dark[data-appearance='auto'] .segmented::before {
 /* The details editor's format bar sits over the textarea, as in notes. */
 .md-field > .format-bar {
   margin: 0 0 4px;
+}
+
+/* Skip offscreen paint/layout on long note lists (rows host absolute menus, so .row cannot clip paint). */
+.note-line {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
+}
+
+/* Paint containment on .note-line clips outward focus rings; draw them inside the button edge. */
+.note-line :focus-visible {
+  outline-offset: -2px;
+}
+
+/* Touchscreens get larger hit targets without changing desktop pointer density. */
+@media (pointer: coarse) {
+  .icon-btn,
+  .notes-btn,
+  .status-icon {
+    min-width: 36px;
+    min-height: 36px;
+  }
+
+  .menu-button,
+  .tab,
+  .chip,
+  .text-btn,
+  .pick-chip,
+  .due-pick,
+  .segment {
+    min-height: 36px;
+  }
 }

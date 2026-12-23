@@ -72,6 +72,9 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 - 📝 Closing the panel mid-delete still removes a deleted note after its Undo window, navigating away during the delete fade does not pull you back, and note search stays responsive.
 - ⌨️ `Cmd+Z` / `Ctrl+Z` undoes a deleted note on the Notes page, and board drawer `Tab` navigation stays inside the open drawer (including visible error and Undo banners) while skipping non-tabbable menu items.
 - ♿ Menu focus, live status announcements, drag-and-drop landing glows, and contrast on the panel and board are cleaned up and no longer leak animation listeners.
+- ♿ Added page `<title>` elements (updated per view), `<h1>` headings on the main list, board, and modal details drawer, `aria-hidden` on the swipe-back arrow, and ≥ 24px menu triggers plus larger touch targets on coarse-pointer screens.
+- 🎨 Switched UI font sizes to scalable `rem` units (11px minimum), adopted Orca's host sans and monospace font variables, and moved stray colors and shadows into theme tokens.
+- 📝 Removed per-keystroke height reflows in markdown editors, replaced the full-details thumbnail observer with targeted updates, and added `content-visibility: auto` on note lists.
 
 ## [1.5.0] - 2026-12-22
 
