@@ -65,7 +65,7 @@ test('app: the button shows 100 more and focuses the first new row; hidden rows 
   assert.match(part('function showAdded('), /uncap\(todo\.id\)/)
   assert.match(part('async function undoDelete('), /uncap\(id\)/)
   assert.match(part('function showNext('), /uncap\(backRow\)/)
-  assert.match(part('function draw(', 6000), /#list \[data-drag-id\]:not\(\.is-leaving\)/)
+  assert.match(part('function draw(', 8000), /#list \[data-drag-id\]:not\(\.is-leaving\)/)
   // Keyboard and drag moves read the whole group, hidden rows too.
   assert.match(part('function reorderKey('), /groupSlots\(/)
   assert.match(part('function dropped(', 2600), /groupSlots\([\s\S]*uncap\(id\)/)

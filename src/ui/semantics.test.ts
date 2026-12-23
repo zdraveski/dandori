@@ -30,12 +30,12 @@ const two = [todo({ id: 'a', status: 'doing', title: 'Wire it', updatedAt: Date.
 test('the status tabs name the list they show; only the chosen one is in the tab order', () => {
   const html = tabsHtml(two, 'backlog')
   const tabs = [...html.matchAll(/<button class="tab"[^>]*>/g)].map((m) => m[0])
-  assert.equal(tabs.length, 5)
+  assert.equal(tabs.length, 4, 'empty On hold tab is hidden until non-empty or selected')
   for (const t of tabs) {
     assert.ok(/role="tab"/.test(t) && /aria-controls="list"/.test(t) && /id="tab-\w+"/.test(t), t)
   }
   assert.ok(/id="tab-backlog"[^>]*tabindex="0"[^>]*aria-selected="true"/.test(html), 'the chosen tab is tabbable and selected')
-  assert.equal([...html.matchAll(/tabindex="-1"[^>]*aria-selected="false"/g)].length, 4)
+  assert.equal([...html.matchAll(/tabindex="-1"[^>]*aria-selected="false"/g)].length, 3)
 })
 
 test('a group heading is a real heading whose name holds its count, and it labels its items', () => {
@@ -49,16 +49,18 @@ test('a group heading is a real heading whose name holds its count, and it label
 
 test('a board column is a region named by its heading, with the count', () => {
   const html = boardHtml(two, '', 'any', {})
-  assert.match(html, /<section class="column" aria-labelledby="column-ready">\s*<h2 class="column-head" id="column-ready" data-color="[^"]+" aria-label="Ready, 2 to-dos">/)
-  assert.match(html, /aria-labelledby="column-backlog">\s*<h2 class="column-head" id="column-backlog"[^>]*aria-label="Backlog, 0 to-dos">/)
+  assert.match(html, /<section class="column" aria-labelledby="column-ready">\s*<div class="column-top"><h2 class="column-head" id="column-ready" data-color="[^"]+" aria-label="Ready, 2 to-dos">/)
+  assert.match(html, /aria-labelledby="column-backlog">\s*<div class="column-top"><h2 class="column-head" id="column-backlog"[^>]*aria-label="Backlog, 0 to-dos">/)
 })
 
-test('a card is named by its title, then its status; project, priority, labels and progress are its description', () => {
+test('a card opens from a sibling title button (no nested interactive controls), named by title then status', () => {
   const html = boardHtml(two, '', 'any', {})
-  assert.match(html, /<article class="card"[^>]*data-id="b" tabindex="0" aria-labelledby="card-title-b card-status-b">/)
-  assert.match(html, /data-id="a" tabindex="0" aria-labelledby="card-title-a card-status-a">/)
+  assert.match(html, /<article class="card" draggable="true" data-drag-id="b">/)
+  assert.ok(!/<article[^>]*tabindex=/.test(html), 'article is not interactive: no nested buttons')
+  assert.match(html, /<button class="card-open" type="button" data-action="open" data-id="b" aria-labelledby="card-title-b card-status-b">/)
+  assert.match(html, /<button class="card-open" type="button" data-action="open" data-id="a" aria-labelledby="card-title-a card-status-a">/)
   assert.ok(!/<article[^>]*aria-label=/.test(html), 'the card name is built from its parts, not a flat label')
-  assert.match(html, /<p class="card-title" id="card-title-b"><span>Write docs<\/span><\/p>/)
+  assert.match(html, /<span class="card-title" id="card-title-b"><span>Write docs<\/span><\/span>/)
   assert.match(html, /<span class="sr-only" id="card-status-b">, Ready<\/span>/)
   assert.match(html, /<span class="sr-only" id="card-status-a">, In progress<\/span>/)
   const odd = boardHtml([todo({ title: 'Say "hi" <b>' })], '', 'any', {})
@@ -70,10 +72,10 @@ test('a waiting card says it waits; the meta and foot lines are described, and o
   assert.ok(!/aria-describedby/.test(plain), 'nothing to describe: no description')
   const rich = boardHtml([todo({ id: 'w', title: 'Hold on', priority: 'high', tags: ['api'], project: 'proj', wait: { for: 'Sam' } })], '', 'any', {})
   assert.match(rich, /<span class="sr-only" id="card-status-w">, Waiting, Ready<\/span>/)
-  assert.match(rich, /data-id="w" tabindex="0" aria-labelledby="card-title-w card-status-w" aria-describedby="card-wait-w card-meta-w">/)
+  assert.match(rich, /class="card-open" type="button" data-action="open" data-id="w" aria-labelledby="card-title-w card-status-w" aria-describedby="card-wait-w card-meta-w">/)
   assert.match(rich, /<div class="card-meta" id="card-meta-w">/)
   const foot = boardHtml([todo({ id: 'f', notes: '- [x] a\n- [ ] b' })], '', 'any', {})
-  assert.match(foot, /data-id="f" tabindex="0" aria-labelledby="card-title-f card-status-f" aria-describedby="card-next-f card-foot-f">/)
+  assert.match(foot, /class="card-open" type="button" data-action="open" data-id="f" aria-labelledby="card-title-f card-status-f" aria-describedby="card-next-f card-foot-f">/)
   assert.match(foot, /<div class="card-foot" id="card-foot-f">/)
 })
 
@@ -163,17 +165,11 @@ test("a row's hover chips (project, labels, checklist count) rise above the stre
   assert.ok(/closest\('\.title-box'\)/.test(app) && /button\.title\[data-action="open"\]/.test(app), 'a click inside the title box with no action of its own opens that row')
 })
 
-// There is no DOM harness for app.ts, so this reads the source; the real keys were sent to Edge by hand (see the commit).
-test('a board card opens on Enter and on Space, Space only on the card itself, and a card keeps no button role', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
-  const at = app.indexOf("event.target.matches('.card')")
-  assert.ok(at > 0, 'no card key handler')
-  const handler = app.slice(app.lastIndexOf('\n    if (', at), app.indexOf('openDetails(id)', at))
-  assert.ok(/event\.key === ' '/.test(handler), 'Space is handled')
-  assert.ok(/!typing/.test(handler), 'not while typing')
-  assert.ok(/event\.target\.matches\('\.card'\)/.test(handler), 'only when the target is the card, not a button or menu inside it')
-  assert.ok(/if \(event\.key === ' '\) event\.preventDefault\(\)/.test(handler), 'Space does not scroll the board')
+test('a board card opens via its native .card-open button and keeps no interactive role on <article>', async () => {
   const view = await readFile('src/ui/view.ts', 'utf8')
   const tag = /<article class="card[^>]*>/.exec(view)?.[0] ?? ''
-  assert.ok(tag.length > 0 && !/role=/.test(tag), 'the card is not given a role (it holds buttons)')
+  assert.ok(tag.length > 0 && !/role=|tabindex=/.test(tag), 'the card is not given a role or tabindex (it holds buttons)')
+  assert.match(view, /<button class="card-open" type="button" data-action="open"/)
+  const app = await readFile('src/ui/app.ts', 'utf8')
+  assert.ok(!app.includes("event.target.matches('.card')"), 'no dead key handler on non-focusable <article class="card">')
 })

@@ -1,5 +1,6 @@
 // The Guide page: what Dandori does, in short sections, and instructions to hand an agent.
 import { STATUSES, STATUS_NAME } from '../model'
+import { brandFooterHtml } from './brand'
 import { esc } from './html'
 import { inline } from './markdown'
 import { BOARD_ICON, COPY, copyButton, EXPAND_ICON, type Copied } from './view'
@@ -178,8 +179,11 @@ const CONTENT: readonly Content[] = [
     title: 'Keys and gestures',
     nav: 'Keys',
     keys: [
+      { group: 'Navigate', keys: ['↑ / ↓', 'j / k'], text: 'Move between visible to-dos.' },
+      { group: 'Navigate', keys: ['← / →'], text: 'Move between columns on the board.' },
       { group: 'Find and add', keys: ['/'], text: 'Search the to-dos, or the notes while you are in them.' },
       { group: 'Find and add', keys: ['n'], text: 'Add a new to-do.' },
+      { group: 'Find and add', keys: ['?'], text: 'Show or hide the keyboard shortcuts reference.' },
       { group: 'Focused or open to-do', keys: ['s'], text: 'Change its status.' },
       { group: 'Focused or open to-do', keys: ['p'], text: 'Change its priority.' },
       { group: 'Focused or open to-do', keys: ['⌥↑', '⌥↓'], text: 'Move the focused to-do up or down one place in its group or column. In an open to-do, go to the previous or next one.' },
@@ -469,4 +473,44 @@ const forPlatform = (html: string, mac: boolean): string =>
 
 /** `nav`: the page's way out (pageNavHtml); `copied`: the instructions' Copy feedback; `command`: the CLI's, while Agent CLI is on; `fresh`: no to-do yet. */
 export const guideHtml = (nav: string, copied: Copied, command: string | null = null, fresh = false, mac = true): string =>
-  forPlatform(`${nav}\n<h1 class="page-title" tabindex="-1">Guide</h1>\n<div class="guide"><div class="guide-slot">${fresh ? firstHtml() : ''}</div>${tocHtml()}${setupHtml(copied)}${GUIDE_SECTIONS.map((s) => sectionHtml(s, copied, command)).join('')}</div>`, mac)
+  forPlatform(`${nav}\n<h1 class="page-title" tabindex="-1">Guide</h1>\n<div class="guide"><div class="guide-slot">${fresh ? firstHtml() : ''}</div>${tocHtml()}${setupHtml(copied)}${GUIDE_SECTIONS.map((s) => sectionHtml(s, copied, command)).join('')}${brandFooterHtml()}</div>`, mac)
+
+/** Quick keyboard shortcut cheatsheet rendered inside the native `<dialog id="keys-dialog">`. */
+export function shortcutsDialogHtml(mac: boolean): string {
+  const rows: readonly [group: string, keys: readonly string[], text: string][] = [
+    ['Navigate', ['↑ / ↓', 'j / k'], 'Move between to-dos'],
+    ['Navigate', ['← / →'], 'Move between columns on the board'],
+    ['Navigate', ['⌥↑', '⌥↓'], 'Reorder to-do, or step through details'],
+    ['Navigate', ['⌘[', '⌘]'], 'Back and forward'],
+    ['Find & add', ['/'], 'Search to-dos (or notes when focused)'],
+    ['Find & add', ['n'], 'Add a new to-do'],
+    ['To-do actions', ['s'], 'Change status'],
+    ['To-do actions', ['p'], 'Change priority'],
+    ['To-do actions', ['x'], 'Select to-do for bulk actions'],
+    ['To-do actions', ['Shift+Space'], 'Select range while selecting'],
+    ['To-do actions', ['⌘A'], 'Select all shown while selecting'],
+    ['To-do actions', ['Shift+F10'], 'Open to-do actions menu'],
+    ['Anywhere in Orca', ['⌘⇧X'], 'Go to the agent that needs you'],
+    ['Anywhere in Orca', ['⌘⇧P'], 'Reload to-dos from connected folders'],
+    ['General', ['⌘Z'], 'Undo last delete, bulk edit or done tick'],
+    ['General', ['Esc'], 'Close details, menu or selection'],
+    ['General', ['?'], 'Show or hide this shortcut reference']
+  ]
+  const groups = new Map<string, { keys: readonly string[]; text: string }[]>()
+  for (const [group, keys, text] of rows) groups.set(group, [...(groups.get(group) ?? []), { keys, text }])
+  const body = [...groups]
+    .map(
+      ([group, items]) =>
+        `<h2 class="keys-group">${esc(group)}</h2><ul class="keys-list">${items
+          .map(
+            (i) =>
+              `<li><span class="keys-desc">${esc(i.text)}</span><span class="keys-combo">${i.keys.map((k) => `<kbd>${esc(k)}</kbd>`).join(' ')}</span></li>`
+          )
+          .join('')}</ul>`
+    )
+    .join('')
+  return forPlatform(
+    `<div class="modal-head"><h1 id="keys-dialog-title">Keyboard shortcuts</h1><form method="dialog"><button class="icon-btn" value="close" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></form></div><div class="keys-body">${body}</div><div class="modal-foot"><button class="text-btn" type="button" data-action="keys-open-guide">Open full Guide</button><form method="dialog"><button class="text-btn" value="close" autofocus>Close</button></form></div>`,
+    mac
+  )
+}

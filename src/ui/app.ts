@@ -7,6 +7,7 @@ import {
   IMAGE_PARTS,
   bulkChanges,
   type BulkChange,
+  agentRunning,
   childrenOf,
   handoffText,
   todoMarkdown,
@@ -92,12 +93,11 @@ import {
 import { parseRefState, REFS_KEY, type RefState } from '../refs'
 import { CONFLICTS_KEY, FOLDER_STATUS_KEY, parseConflicts, parseFolderStatuses, TODO_DIR, type Conflict, type FolderStatuses, type RefreshSummary } from '../todofile'
 import { coalesceReload, readChunked } from '../store'
-import { brandHtml } from './brand'
 import { copyText } from './clipboard'
 import { periodLabel, periodOf, reportHtml, reportMarkdown, type Span } from './report'
 import { calendarHtml, dayName, monthName, monthOf, shiftMonth } from './calendar'
 import { focusAfterMake, looseAgents, madeNote, NO_LISTED, parseLoose, type Listed } from './loose'
-import { agentBrief, guideHtml, guideJump } from './guide'
+import { agentBrief, guideHtml, guideJump, shortcutsDialogHtml } from './guide'
 import { lineBox, lineEndOffset } from './markdown'
 import {
   agentItems,
@@ -172,6 +172,7 @@ import {
   paletteHtml,
   parseTagInput,
   filterNoteHtml,
+  filterTriggerHtml,
   menuId,
   menuListHtml,
   menuOptionId,
@@ -219,7 +220,7 @@ import {
   refreshProblemText,
   subIssuesHtml,
   activityHtml,
-  spentText,
+  spentHtml,
   blocksHtml,
   tabsHtml,
   workspaceItems,
@@ -247,7 +248,7 @@ import { letterKey, slashSearch } from './keys'
 import { FOCUS_FALLBACKS, focusClass, focusSelector, holdFocus, inMenu, leaveField, refocusOr, showView, VIEW_FALLBACKS, viewFocus, type FocusMark } from './focus'
 import { holdRefused, openEdit, syncEditor, typedEdit, type EditState } from './editsync'
 import { blockerItems, editWait, localInput, waitByHtml, waitRefusal, type WaitChange } from './wait-edit'
-import { failureHtml } from './failure'
+import { errorBannerHtml, failureHtml } from './failure'
 import { esc } from './markdown'
 import { dragMove, grabbed, keyMove } from './reorder'
 import type { NotesNav } from './notes'
@@ -494,7 +495,6 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** Sends a held bulk edit now; set once the holding starts. */
   let settle = (): void => {}
   const orca = sendingAfter(() => settle())
-  element('#brand').innerHTML = brandHtml()
   const head = element('#head')
   const errorBar = element('#error')
   /** The failure the bar shows, and what its Retry button sends again. */
@@ -510,8 +510,27 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   const addNote = element('#add-note')
   const board = element('#board')
   const boardHint = element('#board-hint')
+  const boardProblems = document.querySelector<HTMLElement>('#board-problems')
   const undoBar = element('#todo-undo')
   const undoButton = undoBar.querySelector<HTMLButtonElement>('[data-undo-delete]')
+  const confirmDialog = document.querySelector<HTMLDialogElement>('#confirm-dialog')
+  const keysDialog = document.querySelector<HTMLDialogElement>('#keys-dialog')
+  /** Whether the narrow-screen collapsible filter tray is open. */
+  let filtersOpen = false
+  // Light-dismiss fallback for browsers without native <dialog closedby="any">.
+  if (keysDialog && !('closedBy' in HTMLDialogElement.prototype)) {
+    const outside = (e: PointerEvent, d: HTMLDialogElement): boolean => {
+      const r = d.getBoundingClientRect()
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom
+    }
+    let pressedOutside = false
+    keysDialog.addEventListener('pointerdown', (e) => {
+      pressedOutside = outside(e, keysDialog)
+    })
+    keysDialog.addEventListener('pointerup', (e) => {
+      if (pressedOutside && outside(e, keysDialog)) keysDialog.close()
+    })
+  }
   // Panel only.
   const listView = document.querySelector<HTMLElement>('#list-view')
   const tabs = document.querySelector<HTMLElement>('#tabs')
@@ -616,6 +635,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
   /** The reviewer the user picked, by to-do id, in memory only (gone when the panel reloads); a to-do without one: the suggestion. */
   /** Settings: whether the list of agents to show is open. */
   let agentsOpen = false
+  let agentFilter = ''
   const reviewPicks = new Map<string, string>()
   /** The agent the user picked to retry a to-do with, by to-do id, in memory only; none: the plan's default. */
   const retryPicks = new Map<string, string>()
@@ -865,12 +885,18 @@ let menuAt: { name: string; x: number; y: number } | null = null
     ;(item?.querySelector<HTMLElement>('.title') ?? item ?? addInput).focus()
   }
 
-  /** The agent to review `todo`: the user's pick, else another agent than its builder, among the agents seen in sessions. */
+  /** The agent to review `todo`: the user's pick, else another agent than its builder (or another seen/enabled agent when no builder is recorded). */
   function reviewerOf(todo: Todo): { choice: AgentChoice; chosen: boolean } {
     const builder = builderOf(todo.sessions)
     const pick = reviewPicks.get(todo.id)
     if (pick) return { choice: chosenReviewer(builder, pick), chosen: true }
-    return { choice: suggestReviewer({ builder, picked: ui.agentPicked ? ui.agent : null, seen: agentsSeen() }), chosen: false }
+    const seen = agentsSeen()
+    const suggested = suggestReviewer({ builder, picked: ui.agentPicked ? ui.agent : null, seen })
+    if (!builder && suggested.agent === ui.agent) {
+      const alt = seen.find((a) => a !== ui.agent) ?? (ui.agents ?? AGENTS).find((a) => a !== ui.agent)
+      if (alt) return { choice: { agent: alt, builder: null, differs: false, source: seen.includes(alt) ? 'seen' : 'picker' }, chosen: false }
+    }
+    return { choice: suggested, chosen: false }
   }
 
   /** What Retry with another agent would do on `todo`: null unless its newest session is stopped and it is not Done (or the workspace list has not loaded). */
@@ -1170,16 +1196,21 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (document.title !== nextTitle) document.title = nextTitle
     // The board's drawer is a modal dialog: the board under it takes no focus, clicks or screen reader reading while it is open.
     showView({ view: detailsView, scrim, under: app }, shownPage ?? (todo ? 'details' : null), mode === 'board')
-    // Selection is the list's: a page, the details or the board ends it.
-    if (picked && (shownPage || todo || asBoard)) endPicks()
+    // Selection works in both list and board views; opening a page or details ends it.
+    if (picked && (shownPage || todo)) endPicks()
     if (shownPage) renderPage(shownPage)
     else if (todo) renderDetails(todo)
     const marks = projectColors(projects)
     const filter = listFilter()
     const priorityActive = menu?.name === 'priority' ? menu.active : null
     const dueActive = menu?.name === 'due-filter' ? menu.active : null
-    const narrowing = bareScope(inScope, priority, due) ? '' : dueMenuHtml(inMenus(inScope), filter, due, dueActive !== null, dueActive ?? -1) + priorityMenuHtml(inMenus(inScope), filter, priority, priorityActive !== null, priorityActive ?? -1) + termMenuHtml(inTab(inScope), filter, query, menu?.name === 'terms', menu?.name === 'terms' ? menu.active : -1) + sortMenuHtml(ui.sort, menu?.name === 'sort', menu?.name === 'sort' ? menu.active : -1, listGrouping())
-    paint(priorityMenu, narrowing + viewsMenuHtml(views, viewNow(), appliedView, asBoard, menu?.name === 'views', menu?.name === 'views' ? menu.active : -1))
+    const filterMenus = bareScope(inScope, priority, due)
+      ? ''
+      : `${filterTriggerHtml(priority, due, query, filtersOpen)}<span class="filter-tray${filtersOpen ? ' is-open' : ''}">${dueMenuHtml(inMenus(inScope), filter, due, dueActive !== null, dueActive ?? -1)}${priorityMenuHtml(inMenus(inScope), filter, priority, priorityActive !== null, priorityActive ?? -1)}${termMenuHtml(inTab(inScope), filter, query, menu?.name === 'terms', menu?.name === 'terms' ? menu.active : -1)}</span>${sortMenuHtml(ui.sort, menu?.name === 'sort', menu?.name === 'sort' ? menu.active : -1, listGrouping())}`
+    const toolbar = listView?.querySelector<HTMLElement>('.toolbar') ?? null
+    const emptyCanvas = todos.length === 0 && !query.trim() && priority === 'any' && due === 'any' && !picked
+    if (toolbar) toolbar.hidden = emptyCanvas
+    paint(priorityMenu, emptyCanvas ? '' : filterMenus + viewsMenuHtml(views, viewNow(), appliedView, asBoard, menu?.name === 'views', menu?.name === 'views' ? menu.active : -1))
     const said = viewNoteHtml(viewNote)
     paint(viewNoteBox, said)
     viewNoteBox.hidden = said === ''
@@ -1203,12 +1234,23 @@ let menuAt: { name: string; x: number; y: number } | null = null
     paint(boardHint, hint)
     boardHint.hidden = hint === ''
     if (asBoard) {
+      if (boardProblems) {
+        const problems = problemsBarHtml(scopedProblems(scope), problemsShown)
+        paint(boardProblems, problems)
+        boardProblems.hidden = problems === ''
+      }
       // A focused card an edit or a sync pushed past its column's limit stays drawn.
       const focusedCard = document.activeElement?.closest<HTMLElement>('#board [data-drag-id]:not(.is-leaving)')?.dataset.dragId
       if (focusedCard) uncap(focusedCard)
-      paintHeld(board, (l) => boardHtml(inScope, query, narrow(), colors, showProject, l, marks, todos, Date.now(), limits, chips(), menu))
-      // The board draws no sections, which is where the list asks: it reads for its own working agents.
+      const focusedPick = document.activeElement?.closest<HTMLElement>('#board [data-action="pick"]')?.dataset.id
+      paintHeld(board, (l) => boardHtml(inScope, query, narrow(), colors, showProject, l, marks, todos, Date.now(), limits, chips(), menu, picked, confirmingClear))
+      if (focusedPick && picked && document.activeElement === document.body) focusPick(focusedPick)
+      // Keep the Board's live agents & queue summary current.
       if (document.visibilityState === 'visible' && boardWorking() && (needsRead(inScope.flatMap((t) => (isDone(t) ? [] : t.sessions)), liveAsked, Date.now()) || Date.now() - liveAsked > CLOCK_MS)) readLive()
+      drawPicks()
+      drawSections(inScope)
+    } else if (boardProblems) {
+      boardProblems.hidden = true
     }
     if (listView && tabs && list && foot) {
       // The panel swaps the list for the details; the board tab's details are a drawer over it.
@@ -1232,20 +1274,35 @@ let menuAt: { name: string; x: number; y: number } | null = null
       paintHeld(list, (l) => problemsBarHtml(scopedProblems(scope), problemsShown) + listHtml(inScope, ui.filter, query, narrow(), colors, showProject, l, marks, ui.subs === 'parent', todos, offer, undefined, asBoard ? null : menu, limits, picked, chips(), byProject()) + offersBarHtml(offers, offersBusy))
       if (unoffered) arrive(list.querySelector('.offers'))
       if (focusedPick && picked && document.activeElement === document.body) focusPick(focusedPick)
-      drawPicks()
-      const footer = asBoard ? '' : footHtml({ done: clearable(inScope, query, narrow()).length, clearing: confirmingClear, none: scope === 'none' ? inScope.length : 0, confirmingNone: confirmingDeleteAll, snoozed: filter === 'waiting' || filter === 'done' || query.trim() ? 0 : counts(inScope).snoozed })
+      if (!asBoard) drawPicks()
+      const doneRows = filter === 'done' || filter === 'all' ? clearable(inScope, query, narrow()) : []
+      const connectedCount = (list: readonly Todo[]): number =>
+        list.filter((t) => Boolean(t.project && projects.some((p) => p.name.toLowerCase() === t.project!.toLowerCase() && isConnected(p)))).length
+      const noneRows = scope === 'none' ? inScope : []
+      const footer = asBoard
+        ? ''
+        : footHtml({
+            done: doneRows.length,
+            doneFiles: connectedCount(doneRows),
+            clearing: confirmingClear,
+            none: noneRows.length,
+            noneFiles: connectedCount(noneRows),
+            confirmingNone: confirmingDeleteAll,
+            snoozed: filter === 'waiting' || filter === 'done' || query.trim() ? 0 : counts(inScope).snoozed
+          })
       paint(foot, footer)
       foot.hidden = footer === ''
-      drawSections(inScope)
+      if (!asBoard) drawSections(inScope)
     }
     markHeld()
     followDrag()
     placeMenu()
   }
 
-  /** The ids of the rows the list draws while selecting, top to bottom: all a selection can hold. */
+  /** The ids of the rows or cards currently drawn while selecting, top to bottom: all a selection can hold. */
+  const pickRoot = (): HTMLElement | null => (layoutNow() === 'board' ? board : list)
   const shownPicks = (): string[] =>
-    [...(list?.querySelectorAll<HTMLElement>('[data-action="pick"]') ?? [])].flatMap((el) => (el.closest('[inert], [aria-hidden="true"]') ? [] : (el.dataset.id ?? [])))
+    [...(pickRoot()?.querySelectorAll<HTMLElement>('[data-action="pick"]') ?? [])].flatMap((el) => (el.closest('[inert], [aria-hidden="true"]') ? [] : (el.dataset.id ?? [])))
 
   /** Drops what is no longer drawn (filtered or searched away, past "Show more", deleted), then draws the Select button and the bar. */
   function drawPicks(): void {
@@ -1259,7 +1316,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
         if (pickDateRow) pickDateRow.hidden = true
       }
     }
-    if (pickStart) pickStart.hidden = picked !== null || layoutNow() === 'board' || !list?.querySelector('[data-drag-id]')
+    const root = pickRoot()
+    if (pickStart) pickStart.hidden = picked !== null || !root?.querySelector('[data-drag-id]')
     if (pickBox) pickBox.hidden = picked === null
     if (pickBar) paint(pickBar, picked ? pickBarHtml(picked.size, shown.size, menu, todos, projects, pickNote) : '')
   }
@@ -1273,11 +1331,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (pickDateRow) pickDateRow.hidden = true
   }
 
-  const focusPick = (id: string): void => list?.querySelector<HTMLElement>(`[data-action="pick"][data-id="${CSS.escape(id)}"]`)?.focus()
+  const focusPick = (id: string): void => pickRoot()?.querySelector<HTMLElement>(`[data-action="pick"][data-id="${CSS.escape(id)}"]`)?.focus()
 
-  /** Enters selection, with `id` picked when it was asked for on a row. */
+  /** Enters selection, with `id` picked when it was asked for on a row or card. */
   function startPicking(id: string | null = null): void {
-    if (mode !== 'panel' || layoutNow() === 'board') return
     for (const held of [...leaving.keys()]) release(held)
     menu = null
     pickNote = ''
@@ -1290,10 +1347,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
   }
 
   function leavePicking(): void {
-    const at = document.activeElement?.closest<HTMLElement>('#list [data-drag-id]')?.dataset.dragId
+    const at = document.activeElement?.closest<HTMLElement>('#list [data-drag-id], #board [data-drag-id]')?.dataset.dragId
     endPicks()
     render()
-    ;((at ? itemOf(at)?.querySelector<HTMLElement>('.title') : null) ?? pickStart)?.focus()
+    ;((at ? itemOf(at)?.querySelector<HTMLElement>('.title, .card-open') : null) ?? pickStart)?.focus()
     announce('Selection ended.')
   }
 
@@ -1335,14 +1392,13 @@ let menuAt: { name: string; x: number; y: number } | null = null
     paint(el, html(leaving))
   }
 
-  /** The pinned sections, top to bottom Agents now then Done today, each empty when it has nothing to show; none on the board. */
+  /** The pinned sections (Agents now, Not on a to-do, Queue, Done today), rendered on both panel and board views. */
+  const boardShut = new Set<string>()
+  const isSectionShut = (key: string): boolean => (sections ? sections.isShut(key) : boardShut.has(key))
   function drawSections(inScope: readonly Todo[] = scoped()): void {
-    if (!sectionsBox || !sections || !listView || listView.hidden) return
-    // The queue is shown on the board too: it is where Start and Pause are.
-    const html =
-      layoutNow() === 'board'
-        ? queueHtml(queue, todos, sections.isShut, resumeAt)
-        : drawerHtml(queue, todos, resumeAt, inScope, { tools: liveTools.now(), stale: stale(), working, loose: looseAgents(listed, todos, scopeNow(), projects, Date.now()) }, Date.now(), sections.isShut, ui.drawer === true)
+    if (!sectionsBox) return
+    if (mode === 'panel' && (!listView || listView.hidden)) return
+    const html = drawerHtml(queue, todos, resumeAt, inScope, { tools: liveTools.now(), stale: stale(), working, loose: looseAgents(listed, todos, scopeNow(), projects, Date.now()) }, Date.now(), isSectionShut, ui.drawer === true)
     // The same controls, new times: morphed in place, so a focused row is not rebuilt under the keyboard.
     const before = drawn.get(sectionsBox)
     if (before !== undefined && before !== html && controlsOf(before) === controlsOf(html)) {
@@ -1357,7 +1413,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const holding = linkedSessions(todos).flatMap((s) => s.terminalId ?? [])
     if (held.some((id) => !holding.includes(id))) liveDirty = true
     held = holding
-    if (layoutNow() !== 'board' && document.visibilityState === 'visible' && (liveDirty || behind || needsRead(inScope.flatMap((t) => (isDone(t) ? [] : t.sessions)), liveAsked, Date.now()))) readLive()
+    if (document.visibilityState === 'visible' && (liveDirty || behind || needsRead(inScope.flatMap((t) => (isDone(t) ? [] : t.sessions)), liveAsked, Date.now()))) readLive()
   }
 
   /** An answer that arrives while the pointer is over the sections or footer waits: its rows would move what is under it. */
@@ -1462,7 +1518,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
             ? reportHtml({ ...reportView((reportDrawn = Date.now())), copied: copied?.what === 'report' ? copied.result : null }, nav)
             : kind === 'connect'
             ? connectHtml(nav)
-            : settingsHtml({ notes: notesEnabled, notify: notifyEnabled, reports: reportsEnabled, resume: resumeEnabled, tick: tickEnabled, gate: gateEnabled, review: reviewEnabled, data: dataView, cli: cliEnabled, cliCommand, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder, folderError: badFolders.get('default'), agents: ui.agents, agentsOpen }, nav)
+            : settingsHtml({ notes: notesEnabled, notify: notifyEnabled, reports: reportsEnabled, resume: resumeEnabled, tick: tickEnabled, gate: gateEnabled, review: reviewEnabled, data: dataView, cli: cliEnabled, cliCommand, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder, folderError: badFolders.get('default'), agents: ui.agents, agentsOpen, agentFilter }, nav)
       if (fresh) {
         detailsView.innerHTML = html
       } else if (drawn.get(detailsView) !== html) {
@@ -1595,6 +1651,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       stopAsked: confirmingStop?.id === todo.id ? confirmingStop.key : null,
       replying: !!target && (target.state === 'waiting' || target.state === 'blocked' || needsYou(todo)),
       intro,
+      hasHistory: activityLog?.id === todo.id && (activityLog.spent ?? 0) > 0,
       // As while the list loads: Start waits until the to-do's folder says where.
       workspaces: folderPending() ? null : workspaceList?.workspaces ?? null,
       workspaceId: startWorkspace(),
@@ -1742,7 +1799,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const estimateError = element('#d-estimate-error', detailsView)
     estimateError.textContent = badEstimate?.why ?? ''
     estimateError.hidden = !badEstimate
-    element('#d-spent', detailsView).textContent = effort?.failed ? 'The estimate and agent time could not be read.' : spentText(effort?.spent ?? 0, effort?.estimate ?? null)
+    paint(element('#d-spent', detailsView), effort?.failed ? esc('The estimate and agent time could not be read.') : spentHtml(effort?.spent ?? 0, effort?.estimate ?? null, todo.sessions.length > 0))
     const parent = parentOf(todos, todo)
     const children = childrenOf(todos, todo.id)
     const blocks = blocksHtml(todo, todos)
@@ -1783,6 +1840,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     row.dataset.todo = todo.id
     const field = element<HTMLInputElement>('#d-due', detailsView)
     if (document.activeElement !== field) showStored(field, todo.due ?? '')
+    field.classList.toggle('is-empty', !field.value)
     element('#d-due-clear', detailsView).hidden = !todo.due
     for (const pick of row.querySelectorAll<HTMLButtonElement>('.due-pick')) pick.title = dueTip(pick.dataset.value ?? '', Date.now())
   }
@@ -2859,7 +2917,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     openFailed = false
     failed = null
     retry = null
-    paintError(message === null ? null : esc(message))
+    paintError(message === null ? null : errorBannerHtml(message))
   }
 
   /** A failed request: a plain sentence (failure.ts), with Retry when `again` is safe to send. */
@@ -2935,6 +2993,22 @@ let menuAt: { name: string; x: number; y: number } | null = null
       return answer
     })
 
+  /** Brief quiet autosave whisper in Details `.d-nav` after a successful field save. */
+  let savedTimer: ReturnType<typeof setTimeout> | undefined
+  function flashSaved(): void {
+    const el = detailsView.querySelector<HTMLElement>('#d-saved')
+    if (!el || detailsView.hidden || page() !== null) return
+    clearTimeout(savedTimer)
+    el.textContent = 'Saved'
+    el.classList.add('is-shown')
+    savedTimer = setTimeout(() => {
+      el.classList.remove('is-shown')
+      savedTimer = setTimeout(() => {
+        if (!el.classList.contains('is-shown')) el.textContent = ''
+      }, 200)
+    }, 1500)
+  }
+
   /** Optimistic: shows the change, then sends it. */
   function update(id: string, patch: Record<string, string | null | string[]>, onFail?: () => void, onOk?: () => void): void {
     const parsed = parsePatch(patch)
@@ -2951,7 +3025,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
       todos = next.todos
       render()
     }
-    retriable(() => own(orca.plugin.request('todos.update', { id, ...patch })), onOk, onFail)
+    retriable(() => own(orca.plugin.request('todos.update', { id, ...patch })), () => {
+      if (selectedId === id) flashSaved()
+      onOk?.()
+    }, onFail)
   }
 
   const BEAT_MS = 600
@@ -3153,9 +3230,14 @@ let menuAt: { name: string; x: number; y: number } | null = null
   const undoText = undoBar.querySelector<HTMLElement>('.notes-undo-text')
   /** What Undo says once it has undone the held action. */
   let undone = 'Delete undone.'
+  // Time to reach Undo: the window waits while focus or the pointer is on the bar.
+  let undoFocused = false
+  let undoHovered = false
 
   /** The to-do toast sinks and fades as it goes, as the notes one does. It is fixed, which `exitGhost` cannot place. */
   function hideUndo(): void {
+    undoFocused = false
+    undoHovered = false
     if (undoBar.hidden) return
     if (!calm()) {
       const t = tokens()
@@ -3172,7 +3254,59 @@ let menuAt: { name: string; x: number; y: number } | null = null
     undoBar.hidden = true
   }
 
-  function deleteTodo(todo: Todo, byKey: boolean): void {
+  /** Opens the native confirmation `<dialog>` for destructive deletes; safe Cancel receives `autofocus`. */
+  function confirmDeleteModal(title: string, body: string, confirmLabel: string, onConfirm: () => void): void {
+    if (!confirmDialog || typeof confirmDialog.showModal !== 'function') return onConfirm()
+    if (confirmDialog.open) return
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const openerMenu = opener?.closest<HTMLElement>('.menu[data-menu]')?.dataset.menu ?? null
+    confirmDialog.innerHTML = `<div class="modal-head"><h1 id="confirm-title">${esc(title)}</h1></div><p class="modal-body">${esc(body)}</p><form method="dialog" class="modal-foot"><button class="text-btn" value="cancel" autofocus>Cancel</button><button class="text-btn danger" value="delete">${esc(confirmLabel)}</button></form>`
+    confirmDialog.returnValue = ''
+    confirmDialog.addEventListener(
+      'close',
+      () => {
+        const picked = confirmDialog.returnValue
+        confirmDialog.returnValue = ''
+        if (picked === 'delete') onConfirm()
+        else if (opener?.isConnected) opener.focus()
+        else if (openerMenu) focusTrigger(openerMenu)
+      },
+      { once: true }
+    )
+    confirmDialog.showModal()
+  }
+
+  /** Explains irreversible or high-impact delete consequences before holding a delete; null for a simple single to-do. */
+  function riskyDeleteCopy(list: readonly Todo[]): { title: string; body: string; label: string } | null {
+    const gone = stale()
+    const activeAgents = list.reduce(
+      (n, t) => n + t.sessions.filter((s) => !s.stopped && agentRunning(s) && !(s.terminalId && gone.has(s.terminalId))).length,
+      0
+    )
+    const subCount = list.reduce((n, t) => n + childrenOf(todos, t.id).length, 0)
+    const fileCount = list.filter((t) => {
+      const p = t.project ? projects.find((r) => r.name.toLowerCase() === t.project?.toLowerCase()) : undefined
+      return Boolean(p && isConnected(p))
+    }).length
+    if (list.length <= 1 && activeAgents === 0 && subCount === 0 && fileCount === 0) return null
+    const reasons: string[] = []
+    if (activeAgents > 0) reasons.push(`${activeAgents} running ${activeAgents === 1 ? 'agent is' : 'agents are'} linked`)
+    if (subCount > 0) reasons.push(`${subCount} ${subCount === 1 ? 'sub-issue' : 'sub-issues'} will become top-level`)
+    if (fileCount > 0) reasons.push(`${fileCount === 1 ? 'its .md file' : `${fileCount} .md files`} in the connected repo will be removed`)
+    const title = list.length === 1 ? `Delete “${list[0].title}”?` : `Delete ${list.length} to-dos?`
+    const detail = reasons.length ? `${reasons.join('; ')}. ` : ''
+    return { title, body: `${detail}You can still undo for 8 seconds after confirming.`, label: list.length === 1 ? 'Delete to-do' : `Delete ${list.length}` }
+  }
+
+  function openKeysDialog(): void {
+    if (!keysDialog || typeof keysDialog.showModal !== 'function') return openPage('guide', 'keys')
+    if (keysDialog.open) return keysDialog.close()
+    keysDialog.innerHTML = shortcutsDialogHtml(isMac)
+    keysDialog.returnValue = ''
+    keysDialog.showModal()
+  }
+
+  function commitDeleteTodo(todo: Todo, byKey: boolean): void {
     release(todo.id)
     const before = history
     todos = deletion.hold(todos, todo.id, () => showError(KEPT))
@@ -3183,6 +3317,12 @@ let menuAt: { name: string; x: number; y: number } | null = null
     undoBar.hidden = false
     if (byKey) undoButton?.focus()
     announce(`Deleted ${todo.title}. Undo is available.`)
+  }
+
+  function deleteTodo(todo: Todo, byKey: boolean): void {
+    const risk = riskyDeleteCopy([todo])
+    if (risk) return confirmDeleteModal(risk.title, risk.body, risk.label, () => commitDeleteTodo(todo, byKey))
+    commitDeleteTodo(todo, byKey)
   }
 
   /** Marks one to-do done on screen and tells the worker when the Undo window ends; `place`: where a move put it. */
@@ -3276,6 +3416,11 @@ let menuAt: { name: string; x: number; y: number } | null = null
       announce('Nothing to change.')
       return
     }
+    if ('delete' in change) {
+      const targets = ids.map((id) => findTodo(id)).filter((t): t is Todo => Boolean(t))
+      const risk = riskyDeleteCopy(targets)
+      if (risk) return confirmDeleteModal(risk.title, risk.body, risk.label, () => holdMany(ids, change, byKey))
+    }
     holdMany(ids, change, byKey)
   }
 
@@ -3358,10 +3503,24 @@ let menuAt: { name: string; x: number; y: number } | null = null
   })
 
   undoButton?.addEventListener('click', (event) => void undoDelete(event.detail === 0))
-  // Time to reach Undo: the window waits while focus is on the bar.
-  undoBar.addEventListener('focusin', () => deletion.pause())
+  const syncUndoPause = (): void => (undoFocused || undoHovered ? deletion.pause() : deletion.resume())
+  undoBar.addEventListener('focusin', () => {
+    undoFocused = true
+    syncUndoPause()
+  })
   undoBar.addEventListener('focusout', (event) => {
-    if (!(event.relatedTarget instanceof Node && undoBar.contains(event.relatedTarget))) deletion.resume()
+    if (!(event.relatedTarget instanceof Node && undoBar.contains(event.relatedTarget))) {
+      undoFocused = false
+      syncUndoPause()
+    }
+  })
+  undoBar.addEventListener('pointerenter', () => {
+    undoHovered = true
+    syncUndoPause()
+  })
+  undoBar.addEventListener('pointerleave', () => {
+    undoHovered = false
+    syncUndoPause()
   })
   // The panel or tab is closing: the delete that was asked for is sent now.
   addEventListener('pagehide', () => deletion.commit())
@@ -4052,6 +4211,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (name.startsWith('proj:')) return pickProject(name, value)
     if (name === CONVERT_MENU) return sendConvert(value)
     if (name === 'agent-actions') return pickAgentAction(value)
+    if (name === HEAD_MENU && value === 'shortcuts') {
+      render()
+      return openKeysDialog()
+    }
     if (name === HEAD_MENU && (value === 'guide' || value === 'connect' || value === 'report' || value === 'calendar' || value === 'settings')) return openPage(value)
     if (name === HEAD_MENU && value === 'refresh') {
       refresh()
@@ -4285,10 +4448,14 @@ let menuAt: { name: string; x: number; y: number } | null = null
     else if (kind === 'start') void startFromRow(id)
     else if (kind === 'duplicate') duplicate(id, false)
     else if (kind === 'markdown') void copyText(todoMarkdown(todo, todos)).then((ok) => announce(ok ? 'Copied as Markdown.' : 'Could not copy the to-do.'))
-    else if (kind === 'delete') return deleteTodo(todo, byKey)
+    else if (kind === 'delete') {
+      render()
+      focusTrigger(rowActionsMenu(id))
+      return deleteTodo(todo, byKey)
+    }
     render()
     focusTrigger(rowActionsMenu(id))
-    if (!document.activeElement || document.activeElement === document.body) (document.querySelector<HTMLElement>(board.hidden ? '#list .title' : '#board .card') ?? addInput).focus()
+    if (!document.activeElement || document.activeElement === document.body) (document.querySelector<HTMLElement>(board.hidden ? '#list .title' : '#board .card .card-open, #board .card') ?? addInput).focus()
   }
 
   /**
@@ -4363,8 +4530,15 @@ let menuAt: { name: string; x: number; y: number } | null = null
   function pickRowPriority(id: string, value: string): void {
     setRowPriority(id, value)
     render()
-    focusTrigger(rowPriorityMenu(id))
-    if (!document.activeElement || document.activeElement === document.body) (document.querySelector<HTMLElement>('#list .title') ?? addInput).focus()
+    const name = rowPriorityMenu(id)
+    focusTrigger(name)
+    const active = document.activeElement
+    if (!(active instanceof Element && inMenu(active, name))) {
+      const fallback = board.hidden
+        ? document.querySelector<HTMLElement>(`#list .row[data-drag-id="${CSS.escape(id)}"] .title`) ?? document.querySelector<HTMLElement>('#list .title')
+        : document.querySelector<HTMLElement>(`#board .card[data-drag-id="${CSS.escape(id)}"] .card-open`) ?? document.querySelector<HTMLElement>('#board .card .card-open')
+      ;(fallback ?? addInput).focus()
+    }
   }
 
   /** Arrows move the highlight, Enter picks, Escape closes; true when the key was used. */
@@ -4380,8 +4554,9 @@ let menuAt: { name: string; x: number; y: number } | null = null
     else if (event.key === 'ArrowUp') active = active <= 0 ? last : active - 1
     else if (event.key === 'Home' && !inField) active = 0
     else if (event.key === 'End' && !inField) active = last
-    // Space as Enter, as on any button; a text field keeps it for typing.
+    // Space as Enter, as on any button; a text field keeps it for typing, and footer links keep their own activation.
     else if ((event.key === 'Enter' || (event.key === ' ' && !inField)) && items[active]) {
+      if (event.target instanceof Element && event.target.closest('.menu-foot, a[href]')) return false
       event.preventDefault()
       pickMenu(m.name, items[active].value, true)
       return true
@@ -4396,15 +4571,18 @@ let menuAt: { name: string; x: number; y: number } | null = null
     event.preventDefault()
     menu = { name: m.name, active }
     render()
-    document.querySelector('.menu-list:not(.is-closing) .menu-item.is-active')?.scrollIntoView({ block: 'nearest' })
+    const list = document.querySelector<HTMLElement>('.menu-list:not(.is-closing)')
+    const item = list?.querySelector<HTMLElement>('.menu-item.is-active')
+    if (item?.getAttribute('role')?.startsWith('menuitem')) item.focus({ preventScroll: true })
+    item?.scrollIntoView({ block: 'nearest' })
     return true
   }
 
   // Pressing an item must not take focus from the field or the trigger.
   document.addEventListener('mousedown', (event) => {
     if (event.target instanceof Element && event.target.closest('.menu-list')) event.preventDefault()
-    // Shift+click picks a range of rows; it must not mark their text.
-    if (event.shiftKey && event.target instanceof Element && event.target.closest('#list [data-drag-id]')) event.preventDefault()
+    // Shift+click picks a range of rows or cards; it must not mark their text.
+    if (event.shiftKey && event.target instanceof Element && event.target.closest('#list [data-drag-id], #board [data-drag-id]')) event.preventDefault()
   })
   // Focus leaving a header menu closes it.
   document.addEventListener('focusin', (event) => {
@@ -4496,11 +4674,11 @@ let menuAt: { name: string; x: number; y: number } | null = null
       menu = null
       render()
     }
-    // Ctrl, Cmd or Shift+click on a row (not on its status, priority or links) starts selecting with it.
+    // Ctrl, Cmd or Shift+click on a row or card (not on its status, priority or links) starts selecting with it.
     if (!picked && (event.shiftKey || (isMac ? event.metaKey : event.ctrlKey)) && event.target instanceof Element) {
-      const id = event.target.closest<HTMLElement>('#list [data-drag-id]')?.dataset.dragId
+      const id = event.target.closest<HTMLElement>('#list [data-drag-id], #board [data-drag-id]')?.dataset.dragId
       const control = event.target.closest('[data-action], a, .menu')
-      if (id && mode === 'panel' && (!control || control.getAttribute('data-action') === 'open')) {
+      if (id && (!control || control.getAttribute('data-action') === 'open')) {
         event.preventDefault()
         startPicking(id)
         return
@@ -4516,6 +4694,13 @@ let menuAt: { name: string; x: number; y: number } | null = null
         if (event.detail < 2) waitWordTick(box)
         return
       }
+      // Single-click on non-link, non-checklist rendered markdown text opens the editor directly, matching Notes.
+      const md = event.target.closest<HTMLElement>('[data-click-edit="edit-field"]')
+      if (md && selected() && !event.target.closest('a, button, pre, code')) {
+        const lineAt = event.target.closest<HTMLElement>('[data-line]')?.dataset.line
+        openField(md.dataset.field, lineAt === undefined ? null : Number(lineAt))
+        return
+      }
     }
     // A row's project, labels and checklist count rise above the title button's stretch (for their tooltips), so a click on one has no action
     // of its own: it opens the row as the title button would. Selecting text by drag does not.
@@ -4527,8 +4712,6 @@ let menuAt: { name: string; x: number; y: number } | null = null
       }
     }
     if (!target) return
-    // A menu's gap or group heading is not a click on the card it opened from.
-    if (target.matches('.card') && event.target instanceof Element && event.target.closest('.menu')) return
     const todo = findTodo(target.dataset.id)
     const current = selected()
     const value = target.dataset.value
@@ -4598,6 +4781,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
         keepFocus(target, () => {
           departing('.agent-picks', () => {
             agentsOpen = !agentsOpen
+            if (!agentsOpen) agentFilter = ''
             render()
           })
           if (agentsOpen) arrive(detailsView.querySelector('.agent-picks'))
@@ -4634,10 +4818,43 @@ let menuAt: { name: string; x: number; y: number } | null = null
         const inGroup = new Set(groupsNow().find((g) => g.key === key)?.items.map((i) => i.t.id))
         limits.set(key, (limits.get(key) ?? PAGE_ROWS) + PAGE_ROWS)
         render()
-        // On to the first row that appeared: the button moved down, or is gone.
+        // On to the first row or card that appeared: the button moved down, or is gone.
         const first = rows().find((r) => inGroup.has(r.dataset.dragId ?? '') && !before.has(r.dataset.dragId))
-        // A card takes the focus itself; a row's title does.
-        ;(first?.querySelector<HTMLElement>('.title') ?? first)?.focus()
+        ;(first?.querySelector<HTMLElement>('.title, .card-open') ?? first)?.focus()
+        break
+      }
+      case 'error-dismiss':
+        showError(null)
+        break
+      case 'undo-dismiss': {
+        // Hide the visual banner without cutting short the 8s Undo window (Ctrl/Cmd+Z still works until the timer finishes).
+        undoHovered = false
+        undoFocused = false
+        deletion.resume()
+        hideUndo()
+        const targetEl = !detailsView.hidden
+          ? detailsView.querySelector<HTMLElement>('#d-title, [data-action="close"]') ?? detailsView
+          : document.querySelector<HTMLElement>(!board.hidden ? '#board .card .card-open' : '#list .row .title') ?? addInput
+        targetEl.focus()
+        break
+      }
+      case 'filters-toggle':
+        filtersOpen = !filtersOpen
+        render()
+        break
+      case 'shortcuts':
+        openKeysDialog()
+        break
+      case 'keys-open-guide':
+        keysDialog?.close()
+        openPage('guide')
+        break
+      case 'starter-sample': {
+        if (!value) break
+        addInput.value = value
+        addInput.focus()
+        addInput.setSelectionRange(value.length, value.length)
+        announce(`Filled composer with ${value}. Press Enter to add.`)
         break
       }
       case 'show-added':
@@ -4672,6 +4889,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
       }
       case 'link':
         event.preventDefault()
+        if (menu && target.closest('.menu-foot')) {
+          menu = null
+          render()
+        }
         openSafeExternal(target.dataset.href)
         break
       case 'tag-palette':
@@ -4709,9 +4930,16 @@ let menuAt: { name: string; x: number; y: number } | null = null
       case 'filter':
         saveUi({ filter: parseUi({ filter: value }).filter })
         break
-      case 'section-fold':
-        sections?.toggle(target.dataset.key ?? '')
+      case 'section-fold': {
+        const key = target.dataset.key ?? ''
+        if (sections) sections.toggle(key)
+        else if (key) {
+          if (boardShut.has(key)) boardShut.delete(key)
+          else boardShut.add(key)
+          drawSections()
+        }
         break
+      }
       case 'drawer':
         saveUi({ drawer: ui.drawer !== true })
         break
@@ -4722,13 +4950,23 @@ let menuAt: { name: string; x: number; y: number } | null = null
         saveUi({ filter: 'waiting' })
         document.querySelector<HTMLElement>('#tab-waiting')?.focus()
         break
-      case 'clear':
+      case 'clear': {
+        const doneList = clearable(scoped(), query, narrow())
+        const hasConnected = doneList.some((t) => Boolean(t.project && projects.some((p) => p.name.toLowerCase() === t.project!.toLowerCase() && isConnected(p))))
+        if (layoutNow() === 'board' && hasConnected) {
+          const risk = riskyDeleteCopy(doneList)
+          if (risk) {
+            confirmDeleteModal(risk.title, risk.body, risk.label, () => holdMany(doneList.map((t) => t.id), { delete: true }, event.detail === 0))
+            break
+          }
+        }
         confirmingDeleteAll = false
         confirmingClear = true
         render()
         // The question takes focus on Cancel: else it falls to the first to-do and Esc does nothing.
         document.querySelector<HTMLElement>('[data-action="clear-cancel"]')?.focus()
         break
+      }
       case 'clear-cancel':
         cancelClear()
         break
@@ -5420,6 +5658,16 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (event.isComposing) return
     const field = event.target
     // Enter saves a prefix, through its change on blur.
+    if (field instanceof HTMLInputElement && field.id === 's-agent-filter') {
+      if (event.key === 'Escape' && field.value) {
+        event.preventDefault()
+        event.stopPropagation()
+        agentFilter = ''
+        field.value = ''
+        render()
+      }
+      return
+    }
     if (field instanceof HTMLInputElement && field.classList.contains('proj-prefix-input')) {
       if (event.key === 'Enter' && !event.isComposing) {
         event.preventDefault()
@@ -5870,6 +6118,11 @@ let menuAt: { name: string; x: number; y: number } | null = null
       render()
       return
     }
+    if (field instanceof HTMLInputElement && field.id === 's-agent-filter') {
+      agentFilter = field.value
+      render()
+      return
+    }
     if (field instanceof HTMLInputElement && field.classList.contains('proj-prefix-input')) {
       const upper = field.value.toUpperCase()
       if (field.value !== upper) field.value = upper
@@ -5938,6 +6191,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       if (document.hasFocus()) saveWaitUntil(field)
       return
     }
+    if (field instanceof HTMLInputElement && field.id === 's-agent-filter') return
     if (field instanceof HTMLInputElement && field.classList.contains('proj-prefix-input')) {
       if (!document.hasFocus() || !prefixing) return
       const p = projects.find((r) => r.name === field.dataset.tag)
@@ -6039,7 +6293,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       retriable(() => own(orca.plugin.request('todos.move', { id, status: move.status, beforeId: move.beforeId })))
     }
     const again = document.querySelector<HTMLElement>(`${region} [data-drag-id="${CSS.escape(id)}"]`)
-    const focus = mark ? (again?.querySelector<HTMLElement>(focusSelector(mark) ?? '.title') ?? again?.querySelector<HTMLElement>('.title')) : again
+    const focus = mark ? (again?.querySelector<HTMLElement>(focusSelector(mark) ?? '.title, .card-open') ?? again?.querySelector<HTMLElement>('.title, .card-open')) : (again?.querySelector<HTMLElement>('.card-open') ?? again)
     if (focus && document.activeElement !== focus) focus.focus()
     // A tick has said it already, with the word about Undo.
     if (!ticks) announce(key.said)
@@ -6095,6 +6349,14 @@ let menuAt: { name: string; x: number; y: number } | null = null
   }
 
   document.addEventListener('keydown', (event) => {
+    // Open native modal dialogs own Escape, Tab, and keyboard input; never leak keys to the page behind them.
+    if (confirmDialog?.open || keysDialog?.open) {
+      if (keysDialog?.open && event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault()
+        keysDialog.close()
+      }
+      return
+    }
     // A dropdown's keys are its own (Alt+Down opens it); Escape still closes what is open.
     if (event.target instanceof HTMLSelectElement && event.key !== 'Escape') return
     if (menu && !fieldMenu(menu.name) && menuKey(event)) return
@@ -6132,9 +6394,51 @@ let menuAt: { name: string; x: number; y: number } | null = null
       addInput.focus()
       return
     }
+    // `?` toggles the keyboard shortcut reference modal when not typing or confirming a destructive action.
+    if (event.key === '?' && !typing && !menu && !confirmDialog?.open && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault()
+      openKeysDialog()
+      return
+    }
+    // ArrowUp / ArrowDown (and j / k) move focus between visible rows or board cards; ArrowLeft / ArrowRight switch board columns.
+    if (!typing && !menu && !page() && detailsView.hidden && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !confirmDialog?.open && !keysDialog?.open && keyPane !== 'notes') {
+      const k = event.key
+      const dir = k === 'ArrowDown' || k === 'j' ? 1 : k === 'ArrowUp' || k === 'k' ? -1 : 0
+      if (dir !== 0) {
+        const inBoard = !board.hidden
+        const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+        const inItems = Boolean(active?.closest(inBoard ? '#board' : '#list'))
+        // Arrow keys navigate once inside the list/board (or from body/add); j/k also jump straight into the list/board.
+        if (inItems || k === 'j' || k === 'k') {
+          const itemSel = inBoard ? (picked ? '#board .pick-card' : '#board .card .card-open') : (picked ? '#list .pick-row' : '#list .row .title')
+          const scopeRoot = inBoard && active?.closest('.column-items') ? active.closest('.column-items')! : (inBoard ? board : list)
+          const items = [...(scopeRoot?.querySelectorAll<HTMLElement>(itemSel) ?? [])].filter((el) => el.offsetParent !== null)
+          if (items.length) {
+            event.preventDefault()
+            const cur = active ? items.findIndex((el) => el === active || el.closest('[data-drag-id]') === active.closest('[data-drag-id]')) : -1
+            const next = cur < 0 ? (dir > 0 ? 0 : items.length - 1) : (cur + dir + items.length) % items.length
+            items[next]?.focus()
+            return
+          }
+        }
+      } else if (!board.hidden && (k === 'ArrowLeft' || k === 'ArrowRight')) {
+        const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+        const col = active?.closest<HTMLElement>('#board .column')
+        if (col) {
+          const cols = [...board.querySelectorAll<HTMLElement>('.column')].filter((c) => c.querySelector('.card-open, .pick-card'))
+          const at = cols.indexOf(col)
+          if (at >= 0 && cols.length > 1) {
+            event.preventDefault()
+            const nextCol = cols[(at + (k === 'ArrowRight' ? 1 : -1) + cols.length) % cols.length]
+            nextCol?.querySelector<HTMLElement>(picked ? '.pick-card' : '.card .card-open')?.focus()
+            return
+          }
+        }
+      }
+    }
     if (letter === 'select') {
-      const id = event.target instanceof Element ? event.target.closest<HTMLElement>('#list [data-drag-id]')?.dataset.dragId : undefined
-      if (id && mode === 'panel') {
+      const id = event.target instanceof Element ? event.target.closest<HTMLElement>('#list [data-drag-id], #board [data-drag-id]')?.dataset.dragId : undefined
+      if (id) {
         event.preventDefault()
         if (picked) pick(id, false)
         else startPicking(id)
@@ -6174,13 +6478,6 @@ let menuAt: { name: string; x: number; y: number } | null = null
       else if (page()) leavePage()
       else if (selectedId) leaveDetails()
     }
-    // A board card stays an article (it holds buttons, so it cannot be role=button): Enter, and Space only on the focused card itself
-    // (never on a button, field or menu inside it), open its details; Space does not scroll the board.
-    if ((event.key === 'Enter' || (event.key === ' ' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey)) && !typing && event.target instanceof HTMLElement && event.target.matches('.card')) {
-      if (event.key === ' ') event.preventDefault()
-      const id = event.target.dataset.id
-      if (id) openDetails(id)
-    }
     // Alt+Up and Alt+Down on an open to-do: the one before or after it in the list (its step buttons).
     if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !typing && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && keyPane !== 'notes' && !detailsView.hidden) {
       const step = detailsView.querySelector<HTMLButtonElement>(`.d-step-btn[data-value="${event.key === 'ArrowUp' ? 'prev' : 'next'}"]:not([disabled])`)
@@ -6217,8 +6514,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
     // Cmd+[ and Cmd+] (Ctrl elsewhere), as in the browser.
     const command = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
     if (!command || event.altKey || event.shiftKey || typing) return
-    // The keyboard's way to the Undo bar while it shows: its button is a long way off by Tab.
-    if (event.key.toLowerCase() === 'z' && !undoBar.hidden && !busy) {
+    // The keyboard's way to Undo while a deletion is held (even after dismissing the visual banner): its button is a long way off by Tab.
+    if (event.key.toLowerCase() === 'z' && deletion.id() !== null && !busy) {
       event.preventDefault()
       return void undoDelete(true)
     }
@@ -6658,12 +6955,11 @@ let menuAt: { name: string; x: number; y: number } | null = null
     void loadQueue()
     void loadTemplates()
     void loadViews()
-    if (mode === 'panel') watchAgents()
-    else watchTools()
+    watchAgents()
     loadOffers()
     void loadDefaultFolder()
-    // A fresh install opens the Guide once; the worker decides and keeps the flag.
-    if (mode === 'panel' && fieldsOf(await orca.plugin.request('guide.firstRun').catch(() => null)).show === true) openPage('guide')
+    // Land directly on the composer + inline starter card instead of hijacking the panel with the full Guide.
+    if (mode === 'panel') void orca.plugin.request('guide.firstRun').catch(() => null)
   }
 
   start().catch((error: unknown) => showFailure(error, prefsLost ? 'Could not load the settings.' : 'Could not load the to-dos.'))

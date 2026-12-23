@@ -9,7 +9,7 @@ import { agentName, ago, COPY, PENCIL_ICON, runningItems, SEND_ICON, type Runnin
 
 const icon = (paths: string): string => `<svg viewBox="0 0 16 16" aria-hidden="true">${paths}</svg>`
 const PLUS = icon('<path d="M8 3v10M3 8h10"/>')
-const OPEN = icon('<path d="M9 2.5H4.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V6L9 2.5Z"/><path d="M9 2.5V6h3.5"/>')
+const OPEN = icon('<path d="M8 9.5v-7M5.5 5 8 2.5 10.5 5M3 11.5v1.5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-1.5"/>')
 const CHEVRON = icon('<path d="m5 6.5 3 3 3-3"/>')
 const BACK = icon('<path d="M10 3.5 5.5 8l4.5 4.5"/>')
 const PIN = icon('<path d="M6 2.5h4l-.5 4 2 2.5H4.5l2-2.5-.5-4Z"/><path d="M8 9v4.5"/>')
@@ -35,14 +35,14 @@ export function notesFold(at: { enabled: boolean; collapsed: boolean; count: num
 /** The divider's value for a screen reader: the notes' share of the panel's height, in percent. */
 export const splitAria = (split: number): Record<string, string> => {
   const percent = (n: number): string => String(Math.round(n * 100))
-  return { 'aria-valuemin': percent(SPLIT_MIN), 'aria-valuemax': percent(SPLIT_MAX), 'aria-valuenow': percent(split), 'aria-valuetext': `Notes ${percent(split)}%` }
+  return { 'aria-valuemin': percent(SPLIT_MIN), 'aria-valuemax': percent(SPLIT_MAX), 'aria-valuenow': percent(split), 'aria-valuetext': `Scratchpad ${percent(split)}%` }
 }
 
-export const notesToggleTitle = (collapsed: boolean): string => (collapsed ? 'Show notes' : 'Hide notes')
+export const notesToggleTitle = (collapsed: boolean): string => (collapsed ? 'Show scratchpad' : 'Hide scratchpad')
 
 /** Built once: notes.ts then updates the toggle and count in place, so the chevron turns instead of being replaced. */
 export function notesHeadHtml(count: number, collapsed: boolean): string {
-  return `<button class="notes-toggle" type="button" data-note-action="collapse" aria-expanded="${!collapsed}" title="${notesToggleTitle(collapsed)}">${CHEVRON}<span class="notes-title">Notes</span><span class="notes-count"${count ? '' : ' hidden'}>${count}</span></button><span class="notes-actions">${iconButton('open-file', 'Open a .md file', OPEN)}${iconButton('new', 'New note', PLUS)}</span>`
+  return `<button class="notes-toggle" type="button" data-note-action="collapse" aria-expanded="${!collapsed}" title="${notesToggleTitle(collapsed)}">${CHEVRON}<span class="notes-title">Scratchpad</span><span class="notes-count"${count ? '' : ' hidden'}>${count}</span></button><span class="notes-actions">${iconButton('open-file', 'Import .md file', OPEN)}${iconButton('new', 'New note', PLUS)}</span>`
 }
 
 /** "Created Dec 1 · Edited 2h ago" (Edited only once it was), with the exact times on hover. */
@@ -74,7 +74,7 @@ export function notesListHtml(notes: readonly Note[], last: string | null, now: 
   const tokens = tokensOf(query)
   if (!notes.length) {
     if (tokens.length) return noMatchHtml(query)
-    return `<p class="notes-empty">Markdown notes kept beside your to-dos: paste some, drop a .md file, or <button type="button" data-note-action="new">start a note</button>.</p>`
+    return `<p class="notes-empty">Quick markdown scratchpad beside your to-dos: paste some, drop a .md file, or <button type="button" data-note-action="new">start a note</button>.</p>`
   }
   const bar = (n: Note): string => {
     const snippet = snippetOf(n.body, query, n.title)
@@ -132,7 +132,7 @@ export function noteAgentHtml(note: Note, agent: NoteAgentPanel | null | undefin
 
 /** An open note: back, Copy and Delete on top, its dates and source, then the markdown (a click edits). */
 export function noteViewHtml(note: Note, now: number, agent?: NoteAgentPanel | null, send?: NoteSendPanel | null): string {
-  const nav = `<div class="note-nav"><button class="back" type="button" data-note-action="back" title="Back to the notes (Esc)">${BACK}Notes</button><span class="note-tools">${pinButton(note, 'back note-action note-pin', 'Pin')}<button class="back note-action" type="button" data-note-action="copy" title="Copy the markdown">${COPY}<span>Copy</span></button>${note.body.trim() ? '<button class="back note-action" type="button" data-note-action="edit" title="Edit the note">' + PENCIL_ICON + '<span>Edit</span></button>' : ''}<button class="back note-action is-danger" type="button" data-note-action="delete" title="Delete the note">${TRASH}<span>Delete</span></button></span></div>`
+  const nav = `<div class="note-nav"><button class="back" type="button" data-note-action="back" title="Back to scratchpad (Esc)">${BACK}Scratchpad</button><span class="note-tools">${pinButton(note, 'back note-action note-pin', 'Pin')}<button class="back note-action" type="button" data-note-action="copy" title="Copy the markdown">${COPY}<span>Copy</span></button>${note.body.trim() ? '<button class="back note-action" type="button" data-note-action="edit" title="Edit the note">' + PENCIL_ICON + '<span>Edit</span></button>' : ''}<button class="back note-action is-danger" type="button" data-note-action="delete" title="Delete the note">${TRASH}<span>Delete</span></button></span></div>`
   const source = note.source ? ` · <span class="note-source">${esc(note.source)}</span>` : ''
   const body = note.body.trim()
     ? `<div class="md note-md" data-note-action="edit" title="Click to edit">${renderMarkdown(note.body, 'note')}</div>`
@@ -144,4 +144,4 @@ export function noteViewHtml(note: Note, now: number, agent?: NoteAgentPanel | n
 }
 
 export const undoHtml = (): string =>
-  `<span class="notes-undo-text">Note deleted</span><button type="button" data-note-action="undo">Undo</button>`
+  `<span class="notes-undo-text">Note deleted</span><button type="button" data-note-action="undo">Undo</button><button type="button" class="undo-dismiss" data-note-action="undo-dismiss" aria-label="Dismiss" title="Dismiss"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>`

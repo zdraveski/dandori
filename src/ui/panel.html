@@ -9,7 +9,6 @@
   <body class="mode-panel">
     <div id="top" class="split-top">
       <main class="app">
-        <div id="brand" class="brand"></div>
         <header id="head" class="head"></header>
         <div id="error" class="error" role="alert" hidden></div>
 
@@ -53,12 +52,14 @@
         <section id="details-view" class="details" aria-label="To-do details" tabindex="-1" hidden></section>
       </main>
     </div>
-    <div id="todo-undo" class="notes-undo todo-undo" hidden><span class="notes-undo-text">To-do deleted</span><button type="button" data-undo-delete>Undo</button></div>
-    <div id="notes-divider" class="notes-divider" role="separator" aria-orientation="horizontal" aria-label="Resize notes" tabindex="0" hidden></div>
-    <section id="notes" class="notes" aria-label="Notes" hidden>
+    <div id="todo-undo" class="notes-undo todo-undo" role="status" hidden><span class="notes-undo-text">To-do deleted</span><button type="button" data-undo-delete>Undo</button><button type="button" class="undo-dismiss" data-action="undo-dismiss" aria-label="Dismiss" title="Dismiss"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>
+    <dialog id="confirm-dialog" class="modal-dialog" aria-labelledby="confirm-title"></dialog>
+    <dialog id="keys-dialog" class="modal-dialog keys-dialog" closedby="any" aria-labelledby="keys-dialog-title"></dialog>
+    <div id="notes-divider" class="notes-divider" role="separator" aria-orientation="horizontal" aria-label="Resize scratchpad" tabindex="0" hidden></div>
+    <section id="notes" class="notes" aria-label="Scratchpad" hidden>
       <header id="notes-head" class="notes-head"></header>
       <div id="notes-search-row" class="notes-search" hidden>
-        <input id="notes-search" type="search" autocomplete="off" maxlength="200" placeholder="Search notes" aria-label="Search notes" />
+        <input id="notes-search" type="search" autocomplete="off" maxlength="200" placeholder="Search scratchpad" aria-label="Search scratchpad" />
       </div>
       <div id="notes-body" class="notes-body" tabindex="-1"></div>
       <div id="notes-alert" class="notes-alert" role="alert" hidden></div>

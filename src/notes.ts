@@ -213,8 +213,8 @@ export const readNotes = async (storage: Storage): Promise<Note[]> => parseNotes
 export function parseNotesUi(raw: unknown): NotesUi {
   const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Partial<NotesUi>
   return {
-    split: typeof r.split === 'number' && Number.isFinite(r.split) ? clampSplit(r.split) : 0.5,
-    collapsed: r.collapsed === true,
+    split: typeof r.split === 'number' && Number.isFinite(r.split) ? clampSplit(r.split) : 0.24,
+    collapsed: r.collapsed !== false,
     selected: typeof r.selected === 'string' ? r.selected : null
   }
 }

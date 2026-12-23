@@ -134,7 +134,7 @@ const CHECKS = {
   },
   'keys-undo': {
     title: 'Undo pressed by keyboard leaves focus on something shown, also when the to-do has no row in view',
-    ui: { filter: 'active' },
+    ui: { filter: 'done' },
     run: async (t) => {
       await t.focus('[data-action="clear"]')
       await t.key('Enter')
@@ -144,6 +144,7 @@ const CHECKS = {
       await t.key('Enter')
       ok(/title.* open /.test(await t.focused()), `after undoing Clear done, focus is on ${await t.focused()}`)
       // Un-ticked, it is not in the Done tab.
+      await t.click('#tab-active')
       await t.click('#list .row[data-drag-id="web-3"] .status-icon')
       await t.click('#tab-done')
       await t.focus('[data-undo-delete]')
@@ -1055,7 +1056,11 @@ const CHECKS = {
         demo.changed('todos')
       })
       await t.waitFor(() => !document.querySelector('#list [data-drag-id="web-1"]'))
+      const openFilters = async () => {
+        if (await t.call(() => !!document.querySelector('.filter-toggle') && !document.querySelector('.filter-tray.is-open'))) await t.click('[data-action="filters-toggle"]')
+      }
       const hint = async (menu, value) => {
+        await openFilters()
         await t.click(`[data-menu="${menu}"] .menu-button`, `[data-menu="${menu}"] [data-action="menu-pick"][data-value="${value}"]`)
         const said = await t.call((m, v) => document.querySelector(`[data-menu="${m}"] [data-action="menu-pick"][data-value="${v}"]`).textContent.match(/\d+$/)?.[0], menu, value)
         await t.key('Escape')
@@ -1073,6 +1078,7 @@ const CHECKS = {
     ui: { filter: 'needs' },
     run: async (t) => {
       await sleep(600)
+      if (await t.call(() => !!document.querySelector('.filter-toggle') && !document.querySelector('.filter-tray.is-open'))) await t.click('[data-action="filters-toggle"]')
       await t.click('[data-menu="priority"] .menu-button', '[data-menu="priority"] [data-value="med"]')
       const med = await t.text('[data-menu="priority"] [data-action="menu-pick"][data-value="med"]')
       ok(/\D1$/.test(med), `the Priority menu says ${med}`)
@@ -1286,7 +1292,7 @@ const CHECKS = {
         await t.open(url, [width, 800], 1)
         await t.waitFor(() => !!document.querySelector('[data-action="expand"]'))
         const [shown, tops, right] = await t.call(() => {
-          const boxes = [...document.querySelectorAll('.head-actions button')].map((b) => b.getBoundingClientRect())
+          const boxes = [...document.querySelectorAll('.head-actions button')].map((b) => b.getBoundingClientRect()).filter((r) => r.width > 0)
           return [boxes.filter((r) => r.width >= 24).length, [...new Set(boxes.map((r) => Math.round(r.top)))], Math.max(...boxes.map((r) => r.right))]
         })
         ok(shown >= 4 && tops.length === 1 && right <= width, `${width}px: ${shown} buttons, rows ${tops}, right edge ${right}`)
@@ -1366,6 +1372,10 @@ const CHECKS = {
       }, to)
       const titleTop = (sel) => t.call((s) => Math.round(document.querySelector(s).getBoundingClientRect().top), sel)
       const page = async (value, sel) => {
+        while (await t.call(() => !document.querySelector('#details-view').hidden)) {
+          await t.press('Escape', 27)
+          await sleep(200)
+        }
         await t.click('[data-menu="more"] .menu-button', `[data-action="menu-pick"][data-value="${value}"]`)
         await t.click(`[data-action="menu-pick"][data-value="${value}"]`, sel)
         await sleep(300)
@@ -1515,6 +1525,7 @@ const CHECKS = {
         demo.storage.todos = demo.storage.todos.map((x) => (x.id === 'doc-1' ? { ...x, wait: { until: new Date(Date.now() + 86_400_000).toISOString() } } : x))
         demo.changed('todos')
       })
+      if (await t.call(() => !!document.querySelector('.filter-toggle') && !document.querySelector('.filter-tray.is-open'))) await t.click('[data-action="filters-toggle"]')
       await t.click('[data-menu="priority"] .menu-button', '[data-menu="priority"] [data-value="high"]')
       await t.click('[data-menu="priority"] [data-value="high"]')
       await t.click('[data-action="show-snoozed"]')
@@ -1552,6 +1563,10 @@ const CHECKS = {
     before: FAST_CLOCK,
     run: async (t) => {
       const page = async (value, sel) => {
+        while (await t.call(() => !document.querySelector('#details-view').hidden)) {
+          await t.press('Escape', 27)
+          await sleep(200)
+        }
         await t.click('[data-menu="more"] .menu-button', `[data-action="menu-pick"][data-value="${value}"]`)
         await t.click(`[data-action="menu-pick"][data-value="${value}"]`, sel)
       }
@@ -1652,7 +1667,7 @@ const CHECKS = {
       // Left alone, the tick is sent and the bar leaves by itself.
       await t.openTodo('web-3')
       await t.click('#d-status [data-value="done"]')
-      await sleep(5600)
+      await sleep(8600)
       ok(!(await bar()), 'the bar stayed after its time')
       ok((await written()).join() === 'todos.update', `then sent: ${(await written()).join() || 'nothing'}`)
     }
@@ -1796,7 +1811,7 @@ const CHECKS = {
       await t.press('Escape', 27)
       await t.openTodo('web-3')
       await t.waitFor(() => document.querySelector('#d-estimate').value === '1h')
-      ok((await t.text('#d-spent')).startsWith('Agent time'), `read again, it says ${await t.text('#d-spent')}`)
+      ok(/^(Previous )?Agent time/i.test(await t.text('#d-spent')), `read again, it says ${await t.text('#d-spent')}`)
     }
   },
   'keys-estimate-escape': {
@@ -2002,6 +2017,83 @@ CHECKS[137] = {
       return { left: Math.round(r.left), right: Math.round(r.right), width: innerWidth }
     })
     ok(box.left >= 0 && box.right <= box.width, `the menu spans ${box.left} to ${box.right} of ${box.width}px`)
+  }
+}
+
+CHECKS['ux-modals-and-undo'] = {
+  title: 'confirm dialog traps Escape, dismissed to-do Undo still answers Ctrl+Z, and More footer links are not hijacked by menuKey',
+  run: async (t) => {
+    // 1. Escape in #confirm-dialog closes only the modal, leaving Details open.
+    await t.click('[data-action="open"][data-id="web-2"]', '#d-title')
+    await t.click('.d-foot [data-action="delete"]', '#confirm-dialog[open]')
+    await t.key('Escape')
+    await t.waitFor(() => !document.querySelector('#confirm-dialog').open)
+    const detailsOpen = await t.call(() => !document.querySelector('#details-view').hidden)
+    ok(detailsOpen, 'Escape in confirm-dialog closed Details underneath')
+    await t.click('[data-action="close"]', '#list')
+
+    // 2. Dismissing the Undo bar still lets Ctrl/Cmd+Z undo the held delete.
+    await t.click('.row[data-drag-id="doc-1"] .row-more', '.menu-list')
+    await t.click('.menu-list [data-value="delete"]')
+    await t.waitFor(() => !document.querySelector('#todo-undo').hidden)
+    await t.click('#todo-undo [data-action="undo-dismiss"]')
+    await t.waitFor(() => document.querySelector('#todo-undo').hidden)
+    await t.call(() => {
+      const mac = /Mac|iPhone|iPad/.test(navigator.platform || '')
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: !mac, metaKey: mac, bubbles: true, cancelable: true }))
+    })
+    await t.waitFor(() => !!document.querySelector('.row[data-drag-id="doc-1"]'))
+
+    // 3. ArrowDown in More focuses the menuitem, and Enter on a footer link does not trigger items[0] (Standup report).
+    await t.click('.head-more .menu-button', '.head-more .menu-list')
+    await t.key('ArrowDown')
+    const focusedItem = await t.call(() => document.activeElement?.matches('.head-more .menu-item.is-active') ?? false)
+    ok(focusedItem, 'ArrowDown in More did not focus the active menuitem')
+    await t.call(() => document.querySelector('.head-more .menu-foot a')?.focus())
+    await t.key('Enter')
+    await sleep(150)
+    const openedPage = await t.call(() => !document.querySelector('#details-view').hidden)
+    ok(!openedPage, 'Enter on More footer link triggered a menu item page')
+  }
+}
+
+CHECKS['ux-board-priority-and-modal'] = {
+  title: 'clearing a non-first board card priority keeps focus on that card, and risky row-menu Delete closes the menu and allows Tab inside confirm-dialog',
+  page: 'board',
+  run: async (t) => {
+    // 1. Clearing priority on a non-first board card keeps focus on that card's .card-open.
+    const cardId = await t.call(() => {
+      const cards = [...document.querySelectorAll('#board .card[data-drag-id]')]
+      return cards.slice(1).find((c) => c.querySelector('.card-meta .prio [data-action="menu"]'))?.dataset.dragId ?? null
+    })
+    ok(cardId, 'expected a non-first board card with priority')
+    await t.click(`.card[data-drag-id="${cardId}"] .card-meta .prio [data-action="menu"]`, `.card[data-drag-id="${cardId}"] .card-meta .prio .menu-list`)
+    await t.click(`.card[data-drag-id="${cardId}"] .card-meta .prio [data-value="none"]`)
+    await sleep(150)
+    const focusedCard = await t.call(() => document.activeElement?.closest('.card')?.dataset.dragId ?? null)
+    ok(focusedCard === cardId, `focus jumped to ${focusedCard} instead of ${cardId}`)
+
+    // 2. Risky delete from card menu closes the menu behind #confirm-dialog and restores focus on Cancel.
+    await t.click('.card[data-drag-id="web-2"] .row-more', '.card[data-drag-id="web-2"] .row-actions .menu-list')
+    await t.click('.card[data-drag-id="web-2"] .row-actions [data-value="delete"]', '#confirm-dialog[open]')
+    await sleep(150)
+    const stuckMenu = await t.call(() => !!document.querySelector('.card[data-drag-id="web-2"] .row-actions .menu-list:not(.is-closing)'))
+    ok(!stuckMenu, 'row actions menu remained open behind confirm-dialog')
+    await t.key('Escape')
+    await t.waitFor(() => !document.querySelector('#confirm-dialog').open)
+    const restored = await t.call(() => document.activeElement?.closest('.card')?.dataset.dragId === 'web-2' && document.activeElement?.classList.contains('row-more'))
+    ok(restored, 'focus did not return to web-2 row-more on Cancel')
+
+    // 3. With the board drawer open, Tab moves inside #confirm-dialog instead of being trapped by the drawer.
+    await t.click('.card[data-drag-id="web-2"] .card-open', '#d-title')
+    await t.click('.d-foot [data-action="delete"]', '#confirm-dialog[open]')
+    await t.key('Tab')
+    const inConfirm = await t.call(() => document.activeElement?.closest('#confirm-dialog')?.id === 'confirm-dialog' && document.activeElement?.getAttribute('value') === 'delete')
+    ok(inConfirm, 'Tab inside confirm-dialog over open board drawer did not reach Delete button')
+    await t.key('Escape')
+    await t.waitFor(() => !document.querySelector('#confirm-dialog').open)
+    const drawerStillOpen = await t.call(() => !document.querySelector('#details-view').hidden)
+    ok(drawerStillOpen, 'Escape in confirm-dialog closed the board drawer underneath')
   }
 }
 

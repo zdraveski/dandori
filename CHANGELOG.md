@@ -40,6 +40,27 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 | [0.2.0](#020---2026-12-03) | 2026-12-03 | 🗂️ Manage projects, Settings |
 | [0.1.0](#010---2026-12-03) | 2026-12-03 | 🎉 First version |
 
+## [Unreleased]
+
+### ✨ New
+
+- ⌨️ Keyboard navigation across visible to-dos and board columns (`↑`/`↓` or `j`/`k`, plus `←`/`→` across board columns) and a `?` keyboard shortcut reference modal accessible from the header or **More** (`⋯`).
+- ✅ Board parity with the sidebar panel: sticky bottom **Agents now** / **Queue** / **Done today** summary bar, interactive priority pills on cards, file-problem warning banner, **Clear done** in the Done column header, and bulk **Select** (`x` or Ctrl/Cmd+click) on cards.
+- ✅ Inline 3-step first-run starter card with clickable sample pills (prefilling and focusing the composer before adding) and a direct **Copy agent instructions** button in place of a full-page Guide takeover on empty lists.
+
+### 💅 Improved
+
+- 🎨 Reclaimed vertical space in the sidebar: moved the version and GitHub link into **More** (`⋯`), **Settings**, and **Guide**, hid the global list header while panel Details or sub-pages are open, condensed the progress bar onto one line, collapsed filters behind a single **Filter** trigger below `460px`, auto-hid empty **On hold** tabs, renamed the bottom pane to **Scratchpad** to avoid colliding with task notes, and collapsed **Scratchpad** by default (`24%` split when opened).
+- 🤖 Elevated mission-control alerts: stuck agents (`stuck 34m`, `1 stuck`), unread file banners, and estimate overruns now render with warning icons and high-contrast semantic tinting; stuck chips stop the calm working pulse; unlinked sessions on empty boards clarify **Orca agent working**; unlinked estimate overruns clarify **Previous agent time**; the fleet bar displays an explicit **Show / Hide** disclosure cue matching Scratchpad's chevron direction, and Scratchpad's import control uses an upload/import arrow.
+- 🎨 Reordered the Board drawer top bar to put the address left, stepper next, a divider, and Close (`×`) at the far top-right; promoted **Review with `<agent>`** to the primary button on `In review` tasks (defaulting to an alternate agent, stepping **Start in new session** into **Actions** without duplicates, and rendering the eye icon cleanly with strokes); aligned Details property controls on one left edge (housing the project colour dot inside the bordered field, removing extra label offset, and keeping quiet borders on inactive chips); muted empty date placeholders; showed **Views** and **Board/List** text labels on wider headers; omitted the duplicate reverse-ordered legend on Board view; moved card refs off the title line into the card footer and capped card labels to `2` + `+N`.
+- 🎨 Replaced mid-glyph chip alpha masks and text-washing bottom list fades with clean chip wrapping at `251–440px`, compact 2-line rows with right-aligned `⋯` at `≤250px` (`200%` zoom), and scrollability shadows; made scrollbars subtly visible at rest with standard `scrollbar-color` / `scrollbar-width` plus WebKit fallback; kept `⋯` row/card actions at accessible contrast.
+- 📝 Single-clicking rendered description or notes text in Details now opens the editor directly (matching Scratchpad); renamed the **Waiting** tab to **On hold** and printed human status names (`in progress`, `in review`) in the progress legend; added persistent declarative search with a zero-match state and **More agents** folding in **Settings › Agents to show**; adapted the `Code folder` placeholder by OS.
+
+### 🐛 Fixed
+
+- 🛡️ Added a native confirmation `<dialog>` before deleting to-dos with running agents, sub-issues, connected `.md` files, or >1 selected items; standardized both to-do and Scratchpad Undo windows to 8 seconds with Dismiss controls and hover/focus pause; restored focus cleanly after dismissing to-do Undo; prevented `?` from opening the shortcuts modal over an active confirmation dialog.
+- ♿ Refactored Kanban cards so titles open from a stretched sibling `<button>` instead of nesting buttons inside a focusable `<article>`, converted command menus (**More**, row `⋯`, Details **Actions**, project `⋯`) to ARIA `menu` / `menuitem` semantics with keyboard focus management, added explicit `aria-label` names to `.link-chip` controls and hid bare row link icons below `440px`, expanded `.check.sm`, `.problems-show`, and `.session-chip.is-stuck` to WCAG 2.5.8 `24×24px` hit targets, fixed `.composer .hint` overlapping `#head` when focused below `440px`, and kept the `?` Help button accessible at `≤290px`.
+
 ## [1.5.1] - 2026-12-23
 
 69 fixes and polish across repository file safety, worker and queue concurrency, accessibility, scalable typography, and editor responsiveness.

@@ -43,5 +43,8 @@ export const MARK = {
   manage: line('M8 2.5 13.5 5 8 7.5 2.5 5zM2.5 8 8 10.5 13.5 8M2.5 11 8 13.5 13.5 11'),
   waitUntil: line('M4.5 2.5h7M4.5 13.5h7M5.5 2.5v1.8L8 8l2.5-3.7V2.5M5.5 13.5v-1.8L8 8l2.5 3.7v1.8'),
   waitBy: line('M2.5 3h5v4h-5zM8.5 9h5v4h-5zM5 7v4h3.5'),
-  waitFor: icon16('<circle cx="8" cy="5" r="2.5"/><path d="M3 13.5c.5-2.6 2.5-4 5-4s4.5 1.4 5 4"/>')
+  waitFor: icon16('<circle cx="8" cy="5" r="2.5"/><path d="M3 13.5c.5-2.6 2.5-4 5-4s4.5 1.4 5 4"/>'),
+  filter: line('M2.5 4h11M4.5 8h7M6.5 12h3'),
+  help: icon16('<circle cx="8" cy="8" r="6"/><path d="M6.3 6.2a1.8 1.8 0 0 1 3.4.6c0 1.2-1.7 1.5-1.7 2.6M8 11.8h.01"/>'),
+  keys: icon16('<rect x="2" y="4" width="12" height="8" rx="1.5"/><path d="M4.5 6.5h1M7.5 6.5h1M10.5 6.5h1M5 9.5h6"/>')
 }

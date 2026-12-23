@@ -83,6 +83,6 @@ test('app: retrying a refused editor save clears refusedEdits when it succeeds',
   const app = await readFile('src/ui/app.ts', 'utf8')
   const save = part(app, 'function saveEditor(', 'function closeEditor(')
   const upd = part(app, 'function update(', 'const BEAT_MS')
-  assert.match(upd, /retriable\(\(\) => own\(orca\.plugin\.request\('todos\.update', \{ id, \.\.\.patch \}\)\), onOk, onFail\)/)
+  assert.match(upd, /retriable\(\(\) => own\(orca\.plugin\.request\('todos\.update', \{ id, \.\.\.patch \}\)\), \(\) => \{[^}]*onOk\?\.\(\)[^}]*\}, onFail\)/)
   assert.match(save, /if \(saved && saved\.typed === typed && saved\.base === base\) holdRefused\(refusedEdits, key, null\)/)
 })

@@ -211,7 +211,7 @@ test('rowActionsHtml: a named trigger, the list only when open', () => {
   const closed = rowActionsHtml(t, null)
   assert.match(closed, /aria-label="Actions for Fix &lt;it&gt;"/)
   assert.ok(!/menu-list/.test(closed))
-  assert.match(rowActionsHtml(t, { name: 'row:r1', active: 0 }), /role="listbox"/)
+  assert.match(rowActionsHtml(t, { name: 'row:r1', active: 0 }), /role="menu"/)
 })
 
 test('termItems: a label’s count is how many picking it shows', () => {

@@ -40,7 +40,7 @@ test('app: a refused quick-add or sub-issue add puts the typed text back, only i
 test('app: Esc in the prefix, Default folder and Code folder fields puts the saved value back before anything can save it', async () => {
   const app = await readFile('src/ui/app.ts', 'utf8')
   const keys = app.indexOf("detailsView.addEventListener('keydown'")
-  const part = app.slice(keys, keys + 2400)
+  const part = app.slice(keys, keys + 3200)
   // The saved value goes back first: a blur or a redraw then has nothing typed to save.
   assert.match(part, /field\.value = refState\.prefixes\[name\.toLowerCase\(\)\] \?\? ''[^]*?field\.blur\(\)\s+render\(\)/, 'prefix')
   assert.match(part, /field\.value = defaultFolder \?\? ''\s+field\.blur\(\)/, 'default folder')

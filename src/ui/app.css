@@ -70,6 +70,8 @@
   --ease-spring: cubic-bezier(0.2, 0.8, 0.2, 1);
   /* A lifted item's shadow: a dragged card, a row on its way to Done. */
   --lift-shadow: 0 12px 28px -8px rgba(16, 17, 20, 0.28), 0 2px 6px rgba(16, 17, 20, 0.08);
+  --scrollbar-thumb: color-mix(in srgb, var(--text-3) 36%, transparent);
+  --scrollbar-thumb-hover: var(--box);
   --font-mono: var(--orca-font-mono, ui-monospace, 'SF Mono', Menlo, monospace);
   color-scheme: light;
 }
@@ -218,77 +220,49 @@ svg {
 }
 
 .app {
-  padding: 16px var(--inset) 20px;
+  padding: 12px var(--inset) 16px;
 }
 
 .muted {
   color: var(--text-3);
 }
 
-/* The plugin's name, version and repository link, over the header: quiet, one line. */
-.brand {
-  container-type: inline-size;
+/* Global list header hides in panel mode while details or a sub-page is open. */
+.mode-panel #head:has(~ #list-view[hidden]) {
+  display: none;
+}
+
+/* About strip rendered inside More menu footer, Settings and Guide (replaces the permanent top bar). */
+.brand-footer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px 10px;
-  margin: -8px 0 12px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--border);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   line-height: 1.4;
   color: var(--text-3);
 }
 
-.brand-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
+.settings + .brand-footer,
+.guide > .brand-footer {
+  margin-top: 20px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
 }
 
-/* The sidebar's own header already names the plugin; the board tab has no such header. */
-body:not(.mode-board) .brand-name {
-  display: none;
+.menu-foot {
+  margin-top: 4px;
+  padding: 6px 8px 4px;
+  border-top: 1px solid var(--border);
 }
 
-/* Without the name, the version sits at the left edge and the star link at the right. */
-body:not(.mode-board) .brand-meta {
-  display: flex;
-  flex: 1;
-  flex-wrap: wrap;
-  justify-content: space-between;
+.menu-foot .brand-footer {
+  gap: 4px 8px;
 }
 
-/* The tag line and the version, together. */
-.brand-version {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-}
-
-/* The board tab's full name already says what this is. */
-body.mode-board .brand-tag {
-  display: none;
-}
-
-.brand-tag {
-  color: var(--text);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-
-/* A sidebar too narrow for both ends: the tag line goes, so the strip stays one line. */
-@container (width < 260px) {
-  .brand-tag {
-    display: none;
-  }
-}
-
-/* The strip belongs to the list: a to-do's details, Settings and the Guide start at the top. The board keeps it behind its drawer. */
-.mode-panel #brand:has(~ #list-view[hidden]) {
-  display: none;
+.menu-foot .brand-star {
+  margin: 0 -4px 0 auto;
 }
 
 /* The version opens its release, so it is underlined, faintly until pointed at, and padded to a 24px target. */
@@ -357,8 +331,8 @@ body.mode-board .brand-tag {
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 14px;
+  gap: 6px 8px;
+  margin-bottom: 10px;
 }
 
 .head h1 {
@@ -431,12 +405,31 @@ body.mode-board .brand-tag {
 [data-status='ready'] { --s: var(--ready); }
 [data-status='backlog'] { --s: var(--box); }
 
+.summary-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.summary-top .bar {
+  flex: 1 1 auto;
+  min-width: 48px;
+}
+
+.summary-count {
+  flex: none;
+  color: var(--text-3);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .summary-line {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 2px 12px;
-  margin: 6px 0 0;
+  gap: 2px 10px;
+  margin: 4px 0 0;
   color: var(--text-3);
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
@@ -444,7 +437,8 @@ body.mode-board .brand-tag {
 
 .legend {
   display: flex;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 2px 10px;
 }
 
 .legend-item {
@@ -471,7 +465,29 @@ body.mode-board .brand-tag {
 
 .head-actions {
   display: flex;
-  gap: 2px;
+  align-items: center;
+  gap: 4px;
+}
+
+.head-btn-label {
+  display: none;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+@media (min-width: 780px) {
+  .mode-board .head-toggle,
+  .mode-board .head-search {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    width: auto;
+    padding: 0 8px;
+  }
+
+  .mode-board .head-btn-label {
+    display: inline;
+  }
 }
 
 .icon-btn {
@@ -495,13 +511,34 @@ body.mode-board .brand-tag {
 }
 
 .error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
   margin: 0 0 10px;
-  padding: 7px 10px;
+  padding: 7px 8px 7px 10px;
   border-radius: var(--radius);
   background: var(--danger-soft);
   color: var(--danger);
   font-size: 0.75rem;
   overflow-wrap: anywhere;
+}
+
+.error-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.error-dismiss {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: -3px -2px -3px 0;
+  color: inherit;
+}
+
+.error-dismiss:hover {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: inherit;
 }
 
 .error .text-btn {
@@ -586,7 +623,69 @@ input[type='search']::-webkit-search-cancel-button {
   align-items: center;
   justify-content: space-between;
   gap: 6px 8px;
-  margin: 14px 0 6px;
+  margin: 10px 0 4px;
+}
+
+/* Filter menus stay inline on wide viewports and fold under one Filter button below 460px. */
+.menu-button.filter-toggle {
+  display: none;
+  gap: 5px;
+  padding: 0 8px;
+}
+
+.menu-button.filter-toggle.is-on {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.menu-button.filter-toggle svg {
+  width: 14px;
+  height: 14px;
+}
+
+.filter-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+html.dark[data-appearance='auto'] .filter-count {
+  background: var(--accent-ink);
+}
+
+.filter-tray {
+  display: contents;
+}
+
+@media (max-width: 460px) {
+  .mode-panel .summary-line {
+    display: none;
+  }
+
+  .menu-button.filter-toggle {
+    display: inline-flex;
+  }
+
+  .filter-tray:not(.is-open) {
+    display: none;
+  }
+
+  .filter-tray.is-open {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+    flex: 1 0 100%;
+    order: 5;
+  }
 }
 
 /* Its four menus take a second line rather than clip; kept to the right, where the lists that open leftwards have room. */
@@ -758,18 +857,52 @@ html.dark[data-appearance='auto'] .menu-list {
   transform-origin: top left;
 }
 
-/* Views: an icon at the end of the filter line. */
+/* Views: bookmark icon on narrow panels, visibly labelled "Views" on wide board view. */
 .views-menu {
   position: relative;
+}
+
+.mode-board .summary-line {
+  display: none;
 }
 
 .views-menu .menu-button {
   padding: 0 6px;
 }
 
-/* Its label is the icon alone: inline, it would sit on the text's baseline, above the middle. */
 .views-menu .menu-button-label {
-  display: flex;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.views-label {
+  display: none;
+}
+
+@media (min-width: 340px) {
+  .views-menu .menu-button {
+    padding: 0 8px;
+  }
+
+  .views-label {
+    display: inline;
+  }
+}
+
+@media (min-width: 380px) {
+  .head-toggle {
+    display: inline-flex;
+    align-items: center;
+    width: auto;
+    padding: 0 8px;
+    gap: 5px;
+    white-space: nowrap;
+  }
+
+  .head-toggle .head-btn-label {
+    display: inline;
+  }
 }
 
 .views-menu .menu-chevron {
@@ -867,12 +1000,17 @@ html.dark[data-appearance='auto'] .menu-list {
 }
 
 /* A list with nothing ticked, such as Actions, keeps no blank column for the tick. */
-.menu-list:not(:has([aria-selected='true'])) .menu-tick {
+.menu-list:not(:has([aria-selected='true'], [aria-checked='true'])) .menu-tick {
   display: none;
 }
 
-.menu-list:not(:has([aria-selected='true'])) .menu-item {
+.menu-list:not(:has([aria-selected='true'], [aria-checked='true'])) .menu-item {
   padding-left: 8px;
+}
+
+.menu-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .menu-mark {
@@ -1050,6 +1188,12 @@ html.dark[data-appearance='auto'] .menu-list {
   width: 14px;
   height: 14px;
   border-radius: 4px;
+}
+
+.check.sm::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
 }
 
 .check.sm svg {
@@ -2147,13 +2291,25 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 }
 
 .chip.is-off {
+  border-color: transparent;
   background: transparent;
   color: var(--text-3);
 }
 
 .chip.is-off:hover {
+  border-color: var(--border);
   background: var(--hover);
   color: var(--text-2);
+}
+
+input[type='date'].is-empty,
+input[type='datetime-local'].is-empty {
+  color: var(--text-3);
+}
+
+input[type='date'].is-empty:focus,
+input[type='datetime-local'].is-empty:focus {
+  color: var(--text);
 }
 
 .labels-edit {
@@ -2965,8 +3121,21 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 }
 
 .mode-board .d-nav {
-  justify-content: flex-end;
-  margin: -6px -10px 0 0;
+  justify-content: flex-start;
+  gap: 2px;
+  margin: -6px -10px 6px 0;
+}
+
+.d-nav-sep {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  background: var(--border-strong);
+}
+
+.d-nav:has(.d-step:empty) .d-nav-sep {
+  display: none;
 }
 
 .d-nav .icon-btn {
@@ -3113,8 +3282,8 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   padding-bottom: 10px;
 }
 
-/* A card's menu floats over the page, where the board's sideways scrolling cannot clip it, and opens above its button when
-   there is no room below. */
+/* A card's menus (actions and priority) float over the page, where the board's sideways scrolling cannot clip them, and open
+   above their buttons when there is no room below. */
 .board .row-actions {
   anchor-scope: --card-menu;
 }
@@ -3132,34 +3301,27 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   position-try-fallbacks: flip-block, --card-menu-top;
 }
 
+.board .card-meta .prio {
+  anchor-scope: --card-prio;
+}
+
+.board .card-meta .prio .menu-button {
+  anchor-name: --card-prio;
+}
+
+.board .card-meta .prio .menu-list {
+  position: fixed;
+  position-anchor: --card-prio;
+  inset: anchor(bottom) auto auto anchor(left);
+  margin: 4px 0;
+  max-height: calc(100vh - 8px);
+  position-try-fallbacks: flip-block, --card-menu-top;
+}
+
 /* A window too short for either side: from the top. */
 @position-try --card-menu-top {
   top: 4px;
   bottom: auto;
-}
-
-/* A thin, quiet scrollbar, shown only while the board is under the pointer. Styled with
-   ::-webkit-scrollbar on purpose: Chromium ignores it once scrollbar-width or scrollbar-color is set. */
-.board::-webkit-scrollbar {
-  height: 8px;
-}
-
-.board::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.board::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: 999px;
-  background: transparent padding-box;
-}
-
-.board:hover::-webkit-scrollbar-thumb {
-  background-color: var(--border-strong);
-}
-
-.board::-webkit-scrollbar-thumb:hover {
-  background-color: var(--box);
 }
 
 .board > .column {
@@ -3208,6 +3370,35 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   padding: 8px;
   border-radius: 10px;
   background: var(--column);
+}
+
+.column-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+
+.column-top .column-head {
+  margin: 0;
+}
+
+.column-clear,
+.column-clear-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.column-clear {
+  font-size: 0.75rem;
+  color: var(--text-3);
+}
+
+.column-clear:hover {
+  color: var(--text);
 }
 
 .column-head {
@@ -3285,9 +3476,38 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   gap: 4px;
 }
 
-/* Centred on the capitals of the title's first 20px line; the ring sits on the card's inner edge. */
+/* Centred on the capitals of the title's first 20px line; the ring sits on the card's inner edge, above the stretched title button. */
 .card-head .status-icon {
+  position: relative;
+  z-index: 1;
   margin: -1px 0 -3px -5px;
+}
+
+.card-open {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+
+.card-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.card-open:focus-visible {
+  outline: none;
+}
+
+.card:has(.card-open:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .card:has(.card-open:focus-visible) {
+    outline-color: Highlight;
+  }
 }
 
 .card-title {
@@ -3372,46 +3592,105 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 }
 
 .card-ask {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--waiting) 14%, transparent);
+  color: var(--waiting-ink);
+  font-weight: 500;
   -webkit-line-clamp: 2;
-  color: var(--text);
 }
 
-/* The card's ⋯, after the ref: shown with the card's hover or focus, as a row's is. */
+.card-ask svg {
+  width: 12px;
+  height: 12px;
+  margin-top: 2px;
+  flex: none;
+}
+
+.card-ask span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.label-more {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-3);
+  font-size: 0.7188rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The card's ⋯, above the stretched title button: faintly visible at rest, full contrast on hover or focus. */
 .card-head > .row-actions {
+  position: relative;
+  z-index: 1;
   flex: none;
   margin: -3px -5px -3px 0;
 }
 
-/* An open menu lies over the cards after it, whatever a card's own transform or fade does. Its card takes no transform
-   meanwhile: that would hold the floating menu inside the card. */
-.card:has(.row-actions.is-open) {
+/* An open menu lies over the cards after it and above the sticky board summary bar (z-index: 5), while staying under the scrim (9) and drawer (10). Its card takes no transform meanwhile: that would hold the floating menu inside the card. */
+.card:has(.row-actions.is-open, .prio.is-open) {
   position: relative;
-  z-index: 2;
+  z-index: 6;
   transition: none;
 }
 
-.card:has(.row-actions.is-open):active {
+.card:has(.row-actions.is-open, .prio.is-open):active {
   transform: none;
 }
 
-@media (hover: hover) {
-  .card-head > .row-actions .row-more {
-    opacity: 0;
-  }
+.card-meta .prio {
+  position: relative;
+  z-index: 1;
+  margin: -3px 0 -3px -2px;
+}
 
-  .card:hover .card-head > .row-actions .row-more,
-  .card:focus-within .card-head > .row-actions .row-more,
-  .card-head > .row-actions .row-more[aria-expanded='true'] {
-    opacity: 1;
-  }
+.card-meta .prio .menu-list {
+  right: auto;
+  left: 0;
+  transform-origin: top left;
+}
+
+.card.is-picking {
+  padding: 4px;
+}
+
+.pick-card {
+  width: 100%;
+  padding: 6px 8px;
+}
+
+.card.is-picked {
+  border-color: var(--accent);
+  background: var(--hover);
 }
 
 .card-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 12px;
-  margin-top: 10px;
+  gap: 4px 10px;
+  margin-top: 8px;
+}
+
+.card-foot .card-ref {
+  margin-left: 0;
+}
+
+.card-foot .link-chip,
+.card-foot .session-chip {
+  position: relative;
+  z-index: 1;
 }
 
 .card .row-wait {
@@ -3663,6 +3942,44 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 /* Needs you: darker text next to the orange or red dot. */
 .session-chip:has(.is-waiting, .is-blocked) {
   color: var(--text);
+}
+
+/* Stuck agent: urgent danger pill with triangle icon matching the fleet alert bar; uses --bg so --danger text holds >= 4.5:1 across all themes and surfaces. */
+.session-chip.is-stuck {
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--danger) 55%, transparent);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.session-chip.is-stuck::before {
+  inset: -3px -1px;
+}
+
+.session-chip.is-stuck:hover {
+  border-color: var(--danger);
+  background: var(--bg);
+  box-shadow: none;
+  color: var(--danger);
+}
+
+.session-chip.is-stuck .session-where {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.stuck-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--danger);
+}
+
+.stuck-icon svg {
+  width: 11px;
+  height: 11px;
+  stroke-width: 1.8;
 }
 
 .session-where {
@@ -3995,8 +4312,9 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   stroke: none;
 }
 
-/* The reply's paper plane is a line drawing, not the filled play mark. */
-.start-btn[data-action='reply-send'] svg {
+/* The reply's paper plane and the review eye are line drawings, not the filled play mark. */
+.start-btn[data-action='reply-send'] svg,
+.start-btn.reviewer-go svg {
   width: 14px;
   height: 14px;
   fill: none;
@@ -4254,9 +4572,8 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   margin-left: auto;
 }
 
-/* The board's drawer: the ref on the left, Close on the right. */
+/* The board's drawer: ref on the left, stepper next, divider, Close at the far top-right. */
 .mode-board .d-ref {
-  order: -1;
   margin: 0 auto 0 0;
 }
 
@@ -4463,16 +4780,10 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   }
 }
 
-/* Narrow list: icon-only link chips and agent-only session chips; narrower still, links go. The ref and priority always stay. */
+/* Narrow list: hide row link buttons (still in Details) and keep agent-only session chips; the ref and priority stay. */
 @container (max-width: 440px) {
-  .row .link-chip span,
+  .row .links,
   .row .session-where.is-name {
-    display: none;
-  }
-}
-
-@container (max-width: 320px) {
-  .row .links {
     display: none;
   }
 }
@@ -4647,9 +4958,8 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   overflow-y: auto;
 }
 
-/* A short panel: the brand and the counts line go, so the to-dos keep their room. */
+/* A short panel: the counts line goes, so the to-dos keep their room. */
 @media (max-height: 560px) {
-  .mode-panel:has(#list-view:not([hidden])) #brand,
   .mode-panel:has(#list-view:not([hidden])) .summary-line {
     display: none;
   }
@@ -4663,110 +4973,111 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   }
 }
 
-/* The board's quiet scrollbar: no track, a thumb only while the list is under the pointer. */
-.mode-panel #list::-webkit-scrollbar {
-  width: 8px;
+/* Subtle, always-discoverable scrollbars using standard scrollbar-color + scrollbar-width with WebKit fallback. */
+html,
+.drawer,
+.mode-panel #list,
+.board,
+.notes-body,
+.menu-list,
+.sections {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
-.mode-panel #list::-webkit-scrollbar-track {
-  background: transparent;
-}
+@supports not (scrollbar-color: auto) {
+  html,
+  .drawer,
+  .mode-panel #list,
+  .board,
+  .notes-body,
+  .menu-list,
+  .sections {
+    scrollbar-width: auto;
+  }
 
-.mode-panel #list::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: 999px;
-  background: transparent padding-box;
-}
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
 
-.mode-panel #list:hover::-webkit-scrollbar-thumb {
-  background-color: var(--border-strong);
-}
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
 
-.mode-panel #list::-webkit-scrollbar-thumb:hover {
-  background-color: var(--box);
-}
+  ::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background: var(--scrollbar-thumb) padding-box;
+  }
 
-/* Every other scroller (the details view, Notes, menus, the page) gets the same quiet scrollbar: thin, no track,
-   a thumb only while the pointer is over it (the default grey bar looked bad). */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-::-webkit-scrollbar-track,
-::-webkit-scrollbar-corner {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: 999px;
-  background: transparent padding-box;
-}
-
-:hover::-webkit-scrollbar-thumb {
-  background-color: var(--border-strong);
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background-color: var(--box);
-}
-
-/* A soft fade at an edge only while there is more list past it. It follows the scroll position (no timed transition, so
-   reduced motion has nothing to calm); a list that does not scroll has no timeline, so no fade. */
-@property --fade-top {
-  syntax: '<length>';
-  inherits: false;
-  initial-value: 0px;
-}
-
-@property --fade-bottom {
-  syntax: '<length>';
-  inherits: false;
-  initial-value: 0px;
-}
-
-@supports (animation-timeline: scroll()) {
-  .mode-panel #list-view > #list {
-    mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent);
-    animation:
-      list-fade-top linear both,
-      list-fade-bottom linear both;
-    animation-timeline: scroll(self), scroll(self);
-    animation-range:
-      0 24px,
-      calc(100% - 32px) 100%;
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--scrollbar-thumb-hover);
   }
 }
 
-/* A mask also clips `position: fixed` children, so it steps aside while a row menu is open at the pointer. */
-.mode-panel #list-view > #list:has(.row-actions.is-open) {
-  mask-image: none;
+/* Vertical scrollability shadows on the list and details drawer (legible rows all the way to the edge, no text-washing fade). */
+.mode-panel #list-view > #list,
+.drawer {
+  container-type: inline-size;
 }
 
-@keyframes list-fade-top {
-  from {
-    --fade-top: 0px;
-  }
-
-  to {
-    --fade-top: 18px;
-  }
+.mode-panel #list-view > #list,
+.mode-panel .split-top {
+  background:
+    linear-gradient(var(--bg) 30%, transparent) top / 100% 24px no-repeat local,
+    linear-gradient(transparent, var(--bg) 70%) bottom / 100% 24px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, rgba(16, 17, 20, 0.12), transparent) top / 100% 8px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, rgba(16, 17, 20, 0.14), transparent) bottom / 100% 8px no-repeat scroll,
+    var(--bg);
 }
 
-@keyframes list-fade-bottom {
-  from {
-    --fade-bottom: 32px;
-  }
+.drawer {
+  background:
+    linear-gradient(var(--bg) 30%, transparent) top / 100% 28px no-repeat local,
+    linear-gradient(transparent, var(--bg) 70%) bottom / 100% 28px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, rgba(16, 17, 20, 0.12), transparent) top / 100% 10px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, rgba(16, 17, 20, 0.16), transparent) bottom / 100% 10px no-repeat scroll,
+    var(--bg);
+}
 
-  to {
-    --fade-bottom: 0px;
-  }
+html.dark[data-appearance='auto'] .mode-panel #list-view > #list,
+html.dark[data-appearance='auto'] .mode-panel .split-top,
+html.dark[data-appearance='auto'] .drawer {
+  background:
+    linear-gradient(var(--bg) 30%, transparent) top / 100% 24px no-repeat local,
+    linear-gradient(transparent, var(--bg) 70%) bottom / 100% 24px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, rgba(0, 0, 0, 0.55), transparent) top / 100% 10px no-repeat scroll,
+    linear-gradient(to top, color-mix(in srgb, var(--text) 10%, var(--bg)), transparent 14px) bottom / 100% 16px no-repeat scroll,
+    var(--bg);
 }
 
 /* Sections pinned under the list (Agents now, Done today): at most three rows and a "+N more" line each. */
 .sections {
   margin: 8px calc(-1 * var(--inset)) 0;
+}
+
+.board-sections {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  margin: 14px 0 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: 0 -2px 10px color-mix(in srgb, var(--text) 7%, transparent);
+  overflow: hidden;
+}
+
+.board-sections .sum-bar {
+  border-top: 0;
+  padding: 6px 12px;
+}
+
+.board-sections .sum-body {
+  max-height: 30vh;
+  overflow-y: auto;
 }
 
 .sec {
@@ -4793,6 +5104,11 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   text-align: left;
 }
 
+.sum-bar.has-alert {
+  border-top-color: color-mix(in srgb, var(--waiting) 32%, var(--border));
+  background: color-mix(in srgb, var(--waiting) 8%, var(--bg));
+}
+
 /* The bar fills the scrolling box it sits in, which would cut off a ring drawn outside it. */
 .sum-bar:focus-visible {
   outline-offset: -2px;
@@ -4802,39 +5118,110 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   min-width: 0;
 }
 
+.sum-said > span {
+  white-space: nowrap;
+}
+
 .sum-needs {
-  color: var(--text);
+  color: var(--waiting-ink);
   font-weight: 600;
 }
 
-.sum-bar svg {
+.sum-needs.is-stuck {
+  color: var(--danger);
+}
+
+.sum-needs.is-stuck svg {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 3px;
+  vertical-align: -1.5px;
+  color: currentColor;
+  transform: none;
+}
+
+.sum-cue {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: 0.7188rem;
+  font-weight: 400;
+}
+
+.sum-bar > svg {
   width: 14px;
   height: 14px;
   flex: none;
-  margin-left: auto;
   color: var(--text-3);
+  transform: rotate(-90deg);
 }
 
-.sum-bar[aria-expanded='false'] svg {
-  transform: rotate(-90deg);
+.sum-bar[aria-expanded='true'] > svg {
+  transform: none;
 }
 
 .d-prompt {
   margin: 4px 0;
 }
 
-.d-prompt summary {
+.d-prompt summary,
+.d-activity summary,
+.d-more summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  list-style: none;
+  cursor: pointer;
+  border-radius: var(--radius);
   color: var(--text-2);
   font-size: 0.75rem;
+}
+
+.d-prompt summary::-webkit-details-marker,
+.d-activity summary::-webkit-details-marker,
+.d-more summary::-webkit-details-marker {
+  display: none;
+}
+
+.d-prompt summary::before,
+.d-activity summary::before,
+.d-more summary::before {
+  content: '';
+  display: inline-block;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: 2px;
+  border-right: 1.5px solid var(--text-3);
+  border-bottom: 1.5px solid var(--text-3);
+  transform: rotate(-45deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sum-bar > svg {
+    transition: transform var(--dur-2) var(--ease-out);
+  }
+
+  .d-prompt summary::before,
+  .d-activity summary::before,
+  .d-more summary::before {
+    transition: transform var(--dur-1) var(--ease-out);
+  }
+}
+
+details[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.d-prompt summary:hover,
+.d-activity summary:hover,
+.d-more summary:hover {
+  color: var(--text);
 }
 
 .d-activity {
   margin: 10px 0 4px;
-}
-
-.d-activity summary {
-  color: var(--text-2);
-  font-size: 0.75rem;
 }
 
 .activity-list {
@@ -7179,10 +7566,10 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   background: var(--active);
 }
 
-/* The narrowest panel: six buttons (reload included) stay on the title's row. 24px is still a full target. */
+/* Narrowest panel: keep >=2px spacing between 24px icons while keeping Help (?) accessible at 200% zoom. */
 @media (max-width: 290px) {
   .head-actions {
-    gap: 0;
+    gap: 2px;
   }
 
   .head-actions .icon-btn,
@@ -7333,30 +7720,46 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   color: var(--text);
 }
 
-/* Lines a connected folder could not read, or read with a warning: one quiet line, Show lists them. */
+/* Lines a connected folder could not read, or read with a warning: visible warning banner with Show toggle. */
 .problems {
   min-width: 0;
-  margin: 2px 0 8px;
-  padding: 0 4px 0 8px;
-  color: var(--text-3);
+  margin: 4px 0 8px;
+  padding: 5px 8px;
+  border: 1px solid color-mix(in srgb, var(--waiting) 38%, var(--border));
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--waiting) 10%, transparent);
+  color: var(--waiting-ink);
   font-size: 0.75rem;
 }
 
 .problems-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
   min-width: 0;
+}
+
+.problems-head > svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--waiting-ink);
 }
 
 .problems-text {
   min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
+  font-weight: 500;
 }
 
 .problems-head .link-btn {
+  display: inline-flex;
+  align-items: center;
   flex: none;
+  min-height: 24px;
+  padding: 0 4px;
+  color: var(--waiting-ink);
 }
 
 .problem-list {
@@ -8058,9 +8461,9 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   .row .title-chips.is-ref-only {
     display: flex;
     flex: 1 1 100%;
-    flex-wrap: nowrap;
-    overflow: hidden;
-    mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+    flex-wrap: wrap;
+    row-gap: 3px;
+    overflow: visible;
   }
 
   .row > .row-ref {
@@ -8099,6 +8502,22 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 
   .row .title-chips .project {
     order: -1;
+  }
+
+  .row .title-chips .progress {
+    order: -1;
+  }
+
+  .row .title-chips .label {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 110px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .row .title-chips .label:nth-of-type(n + 2) {
+    display: none;
   }
 }
 
@@ -8139,6 +8558,19 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   .row > .prio {
     margin-top: 0;
     margin-bottom: 6px;
+  }
+
+  .row > .row-actions {
+    margin-top: 0;
+    margin-bottom: 6px;
+    margin-left: auto;
+  }
+
+  /* Fold secondary metadata into Details at 200% zoom so dense rows stay compact (2 lines). */
+  .row .title-chips .project,
+  .row .title-chips .progress,
+  .row .title-chips .label {
+    display: none;
   }
 
   /* The pill sits mid-row here: its menu hangs from the row, under the title, so it stays on the page. */
@@ -8182,19 +8614,6 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
     overflow: visible;
   }
 
-  /* A label longer than the line wraps inside its pill. */
-  .title-chips .label {
-    flex: 0 1 auto;
-    min-width: 0;
-    max-width: 100%;
-    height: auto;
-    min-height: 20px;
-    padding-block: 5px;
-    line-height: 1.3;
-    overflow-wrap: anywhere;
-    white-space: normal;
-  }
-
   /* A done title keeps its strike-through as a text decoration, so it crosses every line. */
   .is-done .title-text {
     background: none;
@@ -8218,15 +8637,17 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 
   .composer .hint {
     position: absolute;
-    z-index: 3;
+    z-index: 15;
     right: 0;
-    bottom: calc(100% + 4px);
+    top: calc(100% + 4px);
+    bottom: auto;
     max-width: 100%;
     overflow: hidden;
     padding: 4px 8px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-strong);
     border-radius: 6px;
     background: var(--bg);
+    box-shadow: var(--shadow-menu);
     pointer-events: none;
     white-space: nowrap;
   }
@@ -8313,7 +8734,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
    and a rule between the groups. The groups are the to-do's state, its schedule, where it belongs, its links, its agent and its
    dates. These come last and are scoped to .props, over the looser rules above. */
 .props {
-  --label-col: 80px;
+  --label-col: 70px;
   --row: 30px;
   container-type: inline-size;
   /* The container makes its own stacking context: keep its menus over what follows. */
@@ -8354,10 +8775,29 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 }
 
 .props .chips .chip {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   max-width: 100%;
-  padding: 0 8px;
+  padding: 0 7px;
   border: 1px solid var(--border);
+}
+
+.props .chips .chip.is-off {
+  border-color: color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.props .chips .chip.is-off:hover {
+  border-color: var(--border-strong);
+}
+
+.toolbar .pick-start,
+.board-bar .pick-start {
+  border-color: transparent;
+  background: transparent;
+}
+
+.toolbar .pick-start:hover,
+.board-bar .pick-start:hover {
+  background: var(--hover);
 }
 
 .props .due-edit {
@@ -8373,15 +8813,36 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   max-width: 160px;
 }
 
-/* Every field and button: its box on the value edge, its text 8px in. */
+/* Every details field shares one consistent outlined affordance with >= 3:1 edge contrast (WCAG 1.4.11). */
 .props .tag-add,
 .props .folder-input,
 .props .project-input,
-.props .parent-input {
+.props .parent-input,
+.props .link-add {
   height: 26px;
   margin: 2px 0;
   padding: 0 8px;
+  border: 1px solid var(--field);
   border-radius: var(--radius);
+  background: transparent;
+}
+
+.props .tag-add:hover,
+.props .folder-input:hover,
+.props .project-input:hover,
+.props .parent-input:hover,
+.props .link-add:hover {
+  border-color: var(--border-strong);
+  background: var(--hover);
+}
+
+.props .tag-add:focus,
+.props .folder-input:focus,
+.props .project-input:focus,
+.props .parent-input:focus,
+.props .link-add:focus {
+  border-color: var(--accent);
+  background: var(--bg);
 }
 
 /* The due date is only as wide as a date, so its calendar button sits beside it. */
@@ -8458,21 +8919,49 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   line-height: var(--row);
 }
 
-/* 1px down: level with the small letters of the name beside it. */
+/* Unified bordered project field housing the optional colour dot inside the input's left edge. */
 .props #d-project-dot {
   position: relative;
-  top: 1px;
   display: flex;
+  align-items: center;
   padding-left: 8px;
 }
 
 .props .project-edit {
+  align-items: center;
   gap: 0;
+  height: 26px;
+  min-height: 26px;
+  margin: 2px 0;
+  border: 1px solid var(--field);
+  border-radius: var(--radius);
+  background: transparent;
+}
+
+.props .project-edit:hover {
+  border-color: var(--border-strong);
+  background: var(--hover);
+}
+
+.props .project-edit:focus-within {
+  border-color: var(--accent);
+  background: var(--bg);
 }
 
 .props .project-input {
   flex: 1;
   min-width: 0;
+  height: 24px;
+  margin: 0;
+  border: 0;
+  padding: 0 8px;
+  background: transparent;
+}
+
+.props .project-input:hover,
+.props .project-input:focus {
+  border: 0;
+  background: transparent;
 }
 
 .props #d-project-dot:empty {
@@ -8662,7 +9151,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   border: 1px solid var(--border);
 }
 
-@container (min-width: 384px) {
+@container (min-width: 430px) {
   .props #d-status,
   .props #d-repeat:not(:has(> :nth-child(6))) {
     display: flex;
@@ -8699,20 +9188,11 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   }
 }
 
-/*
- * Beside the label column: a bordered control's edge sits where plain value text starts, 8px in. Borderless buttons stay on the
- * value edge, so their own text starts there too. Send to running agent stays: 8px in, it pushes Copy for agent off its line at 420px.
- */
-@container (min-width: 310px) {
-  .props .labels-edit .labels {
-    max-width: calc(100% - 8px);
-    margin-left: 8px;
-  }
-
-
-
-
-
+/* Details values stay flush with the left column edge. */
+.agent-filter-empty {
+  margin: 6px 0 0;
+  color: var(--text-3);
+  font-size: 0.75rem;
 }
 
 /*
@@ -8892,10 +9372,8 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   vertical-align: -1px;
 }
 
-/* A field shows where to type before it is pointed at. */
-.folder-input:not(:focus),
-.proj-path:not(:focus),
-.link-add:not(:focus) {
+/* A project path field shows where to type before it is pointed at; details fields use the unified .props border above. */
+.proj-path:not(:focus) {
   border-bottom: 1px solid var(--field);
   border-radius: 0;
 }
@@ -9102,18 +9580,6 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   transform-origin: top right;
 }
 
-@media (hover: hover) {
-  .row > .row-actions .row-more {
-    opacity: 0;
-  }
-
-  .row:hover > .row-actions .row-more,
-  .row:focus-within > .row-actions .row-more,
-  .row > .row-actions .row-more[aria-expanded='true'] {
-    opacity: 1;
-  }
-}
-
 /* Details: where the to-do sits in the list, and the steps to the one above and below. */
 .d-step {
   display: inline-flex;
@@ -9247,5 +9713,282 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   .due-pick,
   .segment {
     min-height: 36px;
+  }
+}
+
+/* Overrun estimate warning in Details. */
+.effort-over {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--waiting-ink);
+  font-weight: 500;
+}
+
+.effort-over svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+/* Undo toast dismiss button. */
+.notes-undo .undo-dismiss {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  margin-right: -4px;
+  color: inherit;
+  opacity: 0.75;
+}
+
+.notes-undo .undo-dismiss:hover {
+  opacity: 1;
+}
+
+.notes-undo .undo-dismiss svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* First-run inline starter card with clickable sample tasks. */
+.starter {
+  max-width: 340px;
+  margin: 12px auto;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--column);
+  text-align: left;
+}
+
+.starter .empty-title {
+  margin-bottom: 4px;
+}
+
+.starter-steps {
+  margin: 10px 0;
+  padding-left: 18px;
+  color: var(--text-2);
+  font-size: 0.7813rem;
+  line-height: 1.5;
+}
+
+.starter-steps strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.starter-syntax {
+  margin: 0 0 8px;
+  color: var(--text-3);
+  font-size: 0.7188rem;
+}
+
+.starter-syntax code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text-2);
+  font: 0.6875rem/1.2 var(--font-mono);
+}
+
+.starter-samples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.starter-pill {
+  min-height: 26px;
+  padding: 3px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text);
+  font: 0.75rem/1.2 var(--font-mono);
+}
+
+.starter-pill:hover {
+  border-color: var(--accent);
+  background: var(--hover);
+}
+
+/* Settings: filterable, grouped Agents to show. */
+.agent-filter {
+  width: 100%;
+  margin: 4px 0 8px;
+}
+
+.agent-picks-common,
+.agent-picks-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.agents-more {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.agents-more summary {
+  cursor: pointer;
+  color: var(--text-2);
+  font-size: 0.75rem;
+  font-weight: 500;
+  margin-bottom: 6px;
+}
+
+/* Native <dialog> modals for destructive delete confirmations and ? keyboard shortcuts. */
+dialog.modal-dialog {
+  width: min(400px, calc(100vw - 24px));
+  max-height: min(80vh, 540px);
+  padding: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: var(--shadow-float);
+}
+
+dialog.modal-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+dialog.modal-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.modal-dialog::backdrop {
+  background: var(--scrim);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.modal-head h1 {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.modal-body {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.keys-body {
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.keys-group {
+  margin: 10px 0 4px;
+  color: var(--text-3);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.keys-group:first-child {
+  margin-top: 0;
+}
+
+.keys-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.keys-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.7813rem;
+}
+
+.keys-list li:last-child {
+  border-bottom: 0;
+}
+
+.keys-desc {
+  color: var(--text-2);
+}
+
+.keys-combo {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+}
+
+.keys-combo kbd {
+  padding: 2px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--text);
+  font: 0.6875rem/1.2 var(--font-mono);
+}
+
+.keys-dialog .modal-foot {
+  justify-content: space-between;
+}
+
+/* Quiet autosave whisper in Details header. */
+.d-saved {
+  margin-left: 8px;
+  color: var(--text-3);
+  font-size: 0.7188rem;
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .d-saved {
+    transition: opacity var(--dur-2) var(--ease-out);
+  }
+}
+
+.d-saved.is-shown {
+  opacity: 1;
+}
+
+/* Narrowest sidebar: keep status tabs on one horizontal scroll row with room for focus rings and a subtle scrollbar only when overflowing. */
+@media (max-width: 300px) {
+  .mode-panel .toolbar > .tabs:not([hidden]) {
+    flex-wrap: nowrap;
+    padding: 4px;
+    margin: -4px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--text-3) 35%, transparent) transparent;
+  }
+
+  .mode-panel .toolbar > .tabs:not([hidden]) .tab {
+    flex: none;
   }
 }

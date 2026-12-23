@@ -93,5 +93,6 @@ export function describeLink(href: string): LinkInfo {
 export function linkChip(href: string, size: 'short' | 'full'): string {
   if (!/^https?:\/\//i.test(href)) return ''
   const info = describeLink(href)
-  return `<button class="link-chip" type="button" data-action="link" data-href="${esc(href)}" title="${esc(`${KIND_NAME[info.kind]}: ${href}`)}">${linkIcon(info.kind)}<span>${esc(size === 'short' ? info.short : info.label)}</span></button>`
+  const text = size === 'short' ? info.short : info.label
+  return `<button class="link-chip" type="button" data-action="link" data-href="${esc(href)}" aria-label="${esc(`Open ${KIND_NAME[info.kind].toLowerCase()}: ${text}`)}" title="${esc(`${KIND_NAME[info.kind]}: ${href}`)}">${linkIcon(info.kind)}<span>${esc(text)}</span></button>`
 }

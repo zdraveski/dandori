@@ -153,7 +153,7 @@ const storage: Record<string, unknown> = {
     }
   }),
   ui: { filter: 'active', appearance: 'auto', scope: 'all', layout: 'list', tabLayout: 'board', agent: 'claude', ...seed.ui },
-  notesUi: { split: 0.35, collapsed: false, selected: null, ...seed.notesUi }
+  notesUi: { split: 0.24, collapsed: true, selected: null, ...seed.notesUi }
 }
 const settings: Record<string, unknown> = { 'notes.enabled': true, 'notifications.enabled': true, 'reports.enabled': true, 'reports.tick': true, 'cli.enabled': false }
 

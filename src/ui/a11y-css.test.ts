@@ -434,8 +434,8 @@ test('focus: one base ring, a 2px solid outline in the accent colour with an off
 test('focus: no :focus-visible rule takes the outline away or draws a box-shadow ring instead', async () => {
   for (const [selector, body] of rules(await css())) {
     if (!selector.includes(':focus-visible')) continue
-    // The title button's ring is drawn on the box it stretches over (next test): on the button alone it would be cut off at the box's edge.
-    if (selector === '.title:focus-visible') continue
+    // The title and card-open buttons' rings are drawn on the boxes they stretch over (next test): on the button alone it would be cut off at the box's edge.
+    if (selector === '.title:focus-visible' || selector === '.card-open:focus-visible') continue
     assert.ok(!/outline:\s*(none|0)\b/.test(body), selector)
     assert.ok(!/box-shadow:[^;]*var\(--ring\)/.test(body), selector)
   }
@@ -445,17 +445,22 @@ test('focus: controls that hid the outline for good no longer do', async () => {
   const hidden = rules(await css())
     .filter(([, body]) => /outline:\s*none/.test(body))
     .map(([selector]) => selector)
-  // Only a field inside a box that shows the focus itself, the row's title button (its box shows the ring, see below), and the targets focus moves to when a view opens (not controls).
-  assert.deepEqual(hidden.sort(), ['.composer input,\n.search input', '.details:focus,\n.page-title:focus,\n.guide-h:focus', '.notes-body', '.title:focus-visible'].sort())
+  // Only a field inside a box that shows the focus itself, the stretched row/card title buttons (their containers show the ring), and the targets focus moves to when a view opens (not controls).
+  assert.deepEqual(hidden.sort(), ['.card-open:focus-visible', '.composer input,\n.search input', '.details:focus,\n.page-title:focus,\n.guide-h:focus', '.notes-body', '.title:focus-visible'].sort())
 })
 
-test("focus: a row's title button, stretched over its box, shows the base ring on that box, also in forced colours", async () => {
+test("focus: a row's title button and a board card's open button, stretched over their boxes, show the base ring on those boxes, also in forced colours", async () => {
   const source = await css()
   const box = rules(source).find(([selector]) => selector === '.title-box:has(> .title:focus-visible)')
   assert.ok(box, 'no ring on the title box')
   assert.match(box?.[1] ?? '', /outline:\s*2px solid var\(--accent\)/)
   assert.match(box?.[1] ?? '', /outline-offset:\s*\d+px/)
   assert.match(source, /@media \(forced-colors: active\) \{\s*\.title-box:has\(> \.title:focus-visible\) \{[^}]*outline-color:\s*Highlight/)
+  const card = rules(source).find(([selector]) => selector === '.card:has(.card-open:focus-visible)')
+  assert.ok(card, 'no ring on the board card')
+  assert.match(card?.[1] ?? '', /outline:\s*2px solid var\(--accent\)/)
+  assert.match(card?.[1] ?? '', /outline-offset:\s*\d+px/)
+  assert.match(source, /@media \(forced-colors: active\) \{\s*\.card:has\(\.card-open:focus-visible\) \{[^}]*outline-color:\s*Highlight/)
 })
 
 test('focus: forced colours keep a ring in the system highlight', async () => {
@@ -546,6 +551,15 @@ for (const [name, selector, orca] of INK_THEMES) {
     const start = selector === DARK ? `${DARK} .start-btn` : '.start-btn'
     const r = ratio(t(token(source, '.start-btn', 'color')), t(token(source, start, 'background')))
     assert.ok(r >= 4.5, `Start: ${r.toFixed(2)}`)
+    const badge = selector === DARK ? `${DARK} .filter-count` : '.filter-count'
+    const br = ratio(t(token(source, '.filter-count', 'color')), t(token(source, badge, 'background')))
+    assert.ok(br >= 4.5, `filter-count: ${br.toFixed(2)}`)
+    const props = new Map([...tokens(source, LIGHT), ...(selector === DARK ? tokens(source, DARK) : [])])
+    const stuckBg = resolve(`var(${token(source, '.session-chip.is-stuck', 'background')})`, props, orca)
+    for (const surface of surfaces) {
+      const sr = ratio(t(token(source, '.session-chip.is-stuck', 'color')), over(stuckBg, t(surface)))
+      assert.ok(sr >= 4.5, `stuck chip on ${surface}: ${sr.toFixed(2)}`)
+    }
   })
 
   test(`${name}: a search match in a note's row reads 4.5:1`, async () => {
@@ -601,8 +615,8 @@ test('forced colours: switches, the selected tab, chip, segment and swatch, and 
     assert.match(declared(forced, sel), wanted, `${sel} in forced colours`)
 })
 
-test('header: at 290px and narrower the buttons close up to 24px, so the Guide button does not push the row in two', async () => {
+test('header: at 290px and narrower the buttons keep >=2px gap and 24px targets while keeping Help (?) visible', async () => {
   const source = await css()
   const block = source.slice(source.indexOf('@media (max-width: 290px)'))
-  assert.match(block, /^@media \(max-width: 290px\) \{\s*\.head-actions \{\s*gap: 0;\s*\}\s*\.head-actions \.icon-btn,\s*\.head-more \.menu-button \{\s*width: 24px;\s*\}\s*\}/)
+  assert.match(block, /^@media \(max-width: 290px\) \{\s*\.head-actions \{\s*gap: 2px;\s*\}\s*\.head-actions \.icon-btn,\s*\.head-more \.menu-button \{\s*width: 24px;\s*\}\s*\}/)
 })

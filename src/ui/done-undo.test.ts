@@ -164,7 +164,7 @@ test('app: another status for a held tick drops the tick instead of sending it f
 
 test('app: Ctrl/Cmd+Z does nothing while a menu, a list or the notes pane has the keys', async () => {
   const app = await readFile('src/ui/app.ts', 'utf8')
-  assert.match(app, /event\.key\.toLowerCase\(\) === 'z' && !undoBar\.hidden && !busy/)
+  assert.match(app, /event\.key\.toLowerCase\(\) === 'z' && deletion\.id\(\) !== null && !busy/)
 })
 
 test('app: every way to tick one to-do is held, and unticking it undoes', async () => {

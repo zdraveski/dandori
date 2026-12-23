@@ -79,7 +79,8 @@ test('H4-9 fix round: a title stored by the old rule (underscores stripped, cut 
 test('stored notes and pane prefs are read defensively', () => {
   assert.deepEqual(parseNotes([{ id: 1 }, null, makeNote({ body: 'x' }, 'a', 1)]).map((n) => n.id), ['a'])
   assert.deepEqual(parseNotes('nope'), [])
-  assert.deepEqual(parseNotesUi(null), { split: 0.5, collapsed: false, selected: null })
+  assert.deepEqual(parseNotesUi(null), { split: 0.24, collapsed: true, selected: null })
+  assert.equal(parseNotesUi({ collapsed: false }).collapsed, false)
   assert.equal(parseNotesUi({ split: 3 }).split, 0.85)
   assert.equal(clampSplit(0), 0.15)
 })
