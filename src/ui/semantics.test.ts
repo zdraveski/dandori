@@ -165,17 +165,11 @@ test("a row's hover chips (project, labels, checklist count) rise above the stre
   assert.ok(/closest\('\.title-box'\)/.test(app) && /button\.title\[data-action="open"\]/.test(app), 'a click inside the title box with no action of its own opens that row')
 })
 
-// There is no DOM harness for app.ts, so this reads the source; the real keys were sent to Edge by hand (see the commit).
-test('a board card opens on Enter and on Space, Space only on the card itself, and a card keeps no button role', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
-  const at = app.indexOf("event.target.matches('.card')")
-  assert.ok(at > 0, 'no card key handler')
-  const handler = app.slice(app.lastIndexOf('\n    if (', at), app.indexOf('openDetails(id)', at))
-  assert.ok(/event\.key === ' '/.test(handler), 'Space is handled')
-  assert.ok(/!typing/.test(handler), 'not while typing')
-  assert.ok(/event\.target\.matches\('\.card'\)/.test(handler), 'only when the target is the card, not a button or menu inside it')
-  assert.ok(/if \(event\.key === ' '\) event\.preventDefault\(\)/.test(handler), 'Space does not scroll the board')
+test('a board card opens via its native .card-open button and keeps no interactive role on <article>', async () => {
   const view = await readFile('src/ui/view.ts', 'utf8')
   const tag = /<article class="card[^>]*>/.exec(view)?.[0] ?? ''
-  assert.ok(tag.length > 0 && !/role=/.test(tag), 'the card is not given a role (it holds buttons)')
+  assert.ok(tag.length > 0 && !/role=|tabindex=/.test(tag), 'the card is not given a role or tabindex (it holds buttons)')
+  assert.match(view, /<button class="card-open" type="button" data-action="open"/)
+  const app = await readFile('src/ui/app.ts', 'utf8')
+  assert.ok(!app.includes("event.target.matches('.card')"), 'no dead key handler on non-focusable <article class="card">')
 })

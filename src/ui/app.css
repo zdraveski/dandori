@@ -265,72 +265,6 @@ svg {
   margin: 0 -4px 0 auto;
 }
 
-/* The plugin's name, version and repository link, over the header: quiet, one line. */
-.brand {
-  container-type: inline-size;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 10px;
-  margin: -8px 0 12px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--border);
-  font-size: 0.6875rem;
-  line-height: 1.4;
-  color: var(--text-3);
-}
-
-.brand-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-
-/* The sidebar's own header already names the plugin; the board tab has no such header. */
-body:not(.mode-board) .brand-name {
-  display: none;
-}
-
-/* Without the name, the version sits at the left edge and the star link at the right. */
-body:not(.mode-board) .brand-meta {
-  display: flex;
-  flex: 1;
-  flex-wrap: wrap;
-  justify-content: space-between;
-}
-
-/* The tag line and the version, together. */
-.brand-version {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-}
-
-/* The board tab's full name already says what this is. */
-body.mode-board .brand-tag {
-  display: none;
-}
-
-.brand-tag {
-  color: var(--text);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-
-/* A sidebar too narrow for both ends: the tag line goes, so the strip stays one line. */
-@container (width < 260px) {
-  .brand-tag {
-    display: none;
-  }
-}
-
-/* The strip belongs to the list: a to-do's details, Settings and the Guide start at the top. The board keeps it behind its drawer. */
-.mode-panel #brand:has(~ #list-view[hidden]) {
-  display: none;
-}
-
 /* The version opens its release, so it is underlined, faintly until pointed at, and padded to a 24px target. */
 .brand-release {
   display: inline-block;
@@ -717,10 +651,14 @@ input[type='search']::-webkit-search-cancel-button {
   padding: 0 4px;
   border-radius: 999px;
   background: var(--accent);
-  color: var(--on-accent);
+  color: var(--bg);
   font-size: 0.6875rem;
   font-weight: 600;
   line-height: 1;
+}
+
+html.dark[data-appearance='auto'] .filter-count {
+  background: var(--accent-ink);
 }
 
 .filter-tray {
@@ -1062,7 +1000,7 @@ html.dark[data-appearance='auto'] .menu-list {
 }
 
 /* A list with nothing ticked, such as Actions, keeps no blank column for the tick. */
-.menu-list:not(:has([aria-selected='true'])) .menu-tick {
+.menu-list:not(:has([aria-selected='true'], [aria-checked='true'])) .menu-tick {
   display: none;
 }
 
@@ -3344,8 +3282,8 @@ input[type='datetime-local'].is-empty:focus {
   padding-bottom: 10px;
 }
 
-/* A card's menu floats over the page, where the board's sideways scrolling cannot clip it, and opens above its button when
-   there is no room below. */
+/* A card's menus (actions and priority) float over the page, where the board's sideways scrolling cannot clip them, and open
+   above their buttons when there is no room below. */
 .board .row-actions {
   anchor-scope: --card-menu;
 }
@@ -3363,34 +3301,27 @@ input[type='datetime-local'].is-empty:focus {
   position-try-fallbacks: flip-block, --card-menu-top;
 }
 
+.board .card-meta .prio {
+  anchor-scope: --card-prio;
+}
+
+.board .card-meta .prio .menu-button {
+  anchor-name: --card-prio;
+}
+
+.board .card-meta .prio .menu-list {
+  position: fixed;
+  position-anchor: --card-prio;
+  inset: anchor(bottom) auto auto anchor(left);
+  margin: 4px 0;
+  max-height: calc(100vh - 8px);
+  position-try-fallbacks: flip-block, --card-menu-top;
+}
+
 /* A window too short for either side: from the top. */
 @position-try --card-menu-top {
   top: 4px;
   bottom: auto;
-}
-
-/* A thin, quiet scrollbar, shown only while the board is under the pointer. Styled with
-   ::-webkit-scrollbar on purpose: Chromium ignores it once scrollbar-width or scrollbar-color is set. */
-.board::-webkit-scrollbar {
-  height: 8px;
-}
-
-.board::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.board::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: 999px;
-  background: transparent padding-box;
-}
-
-.board:hover::-webkit-scrollbar-thumb {
-  background-color: var(--border-strong);
-}
-
-.board::-webkit-scrollbar-thumb:hover {
-  background-color: var(--box);
 }
 
 .board > .column {
@@ -3707,11 +3638,10 @@ input[type='datetime-local'].is-empty:focus {
   margin: -3px -5px -3px 0;
 }
 
-/* An open menu lies over the cards after it, whatever a card's own transform or fade does. Its card takes no transform
-   meanwhile: that would hold the floating menu inside the card. */
+/* An open menu lies over the cards after it and above the sticky board summary bar (z-index: 5), while staying under the scrim (9) and drawer (10). Its card takes no transform meanwhile: that would hold the floating menu inside the card. */
 .card:has(.row-actions.is-open, .prio.is-open) {
   position: relative;
-  z-index: 2;
+  z-index: 6;
   transition: none;
 }
 
@@ -3729,18 +3659,6 @@ input[type='datetime-local'].is-empty:focus {
   right: auto;
   left: 0;
   transform-origin: top left;
-}
-
-@media (hover: hover) {
-  .card-head > .row-actions .row-more {
-    opacity: 1;
-  }
-
-  .card:hover .card-head > .row-actions .row-more,
-  .card:focus-within .card-head > .row-actions .row-more,
-  .card-head > .row-actions .row-more[aria-expanded='true'] {
-    opacity: 1;
-  }
 }
 
 .card.is-picking {
@@ -4026,12 +3944,12 @@ input[type='datetime-local'].is-empty:focus {
   color: var(--text);
 }
 
-/* Stuck agent: urgent danger pill with triangle icon matching the fleet alert bar. */
+/* Stuck agent: urgent danger pill with triangle icon matching the fleet alert bar; uses --bg so --danger text holds >= 4.5:1 across all themes and surfaces. */
 .session-chip.is-stuck {
   padding: 0 6px;
-  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 55%, transparent);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  background: var(--bg);
   color: var(--danger);
   font-weight: 600;
 }
@@ -4041,7 +3959,8 @@ input[type='datetime-local'].is-empty:focus {
 }
 
 .session-chip.is-stuck:hover {
-  background: color-mix(in srgb, var(--danger) 22%, transparent);
+  border-color: var(--danger);
+  background: var(--bg);
   box-shadow: none;
   color: var(--danger);
 }
@@ -5039,9 +4958,8 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   overflow-y: auto;
 }
 
-/* A short panel: the brand and the counts line go, so the to-dos keep their room. */
+/* A short panel: the counts line goes, so the to-dos keep their room. */
 @media (max-height: 560px) {
-  .mode-panel:has(#list-view:not([hidden])) #brand,
   .mode-panel:has(#list-view:not([hidden])) .summary-line {
     display: none;
   }
@@ -5236,7 +5154,6 @@ html.dark[data-appearance='auto'] .drawer {
   flex: none;
   color: var(--text-3);
   transform: rotate(-90deg);
-  transition: transform var(--dur-2) var(--ease-out);
 }
 
 .sum-bar[aria-expanded='true'] > svg {
@@ -5279,7 +5196,18 @@ html.dark[data-appearance='auto'] .drawer {
   border-right: 1.5px solid var(--text-3);
   border-bottom: 1.5px solid var(--text-3);
   transform: rotate(-45deg);
-  transition: transform var(--dur-1) var(--ease-out);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sum-bar > svg {
+    transition: transform var(--dur-2) var(--ease-out);
+  }
+
+  .d-prompt summary::before,
+  .d-activity summary::before,
+  .d-more summary::before {
+    transition: transform var(--dur-1) var(--ease-out);
+  }
 }
 
 details[open] > summary::before {
@@ -8686,19 +8614,6 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
     overflow: visible;
   }
 
-  /* A label longer than the line wraps inside its pill. */
-  .title-chips .label {
-    flex: 0 1 auto;
-    min-width: 0;
-    max-width: 100%;
-    height: auto;
-    min-height: 20px;
-    padding-block: 5px;
-    line-height: 1.3;
-    overflow-wrap: anywhere;
-    white-space: normal;
-  }
-
   /* A done title keeps its strike-through as a text decoration, so it crosses every line. */
   .is-done .title-text {
     background: none;
@@ -8898,7 +8813,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   max-width: 160px;
 }
 
-/* Every details field shares one consistent quiet outlined affordance. */
+/* Every details field shares one consistent outlined affordance with >= 3:1 edge contrast (WCAG 1.4.11). */
 .props .tag-add,
 .props .folder-input,
 .props .project-input,
@@ -8907,7 +8822,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   height: 26px;
   margin: 2px 0;
   padding: 0 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--field);
   border-radius: var(--radius);
   background: transparent;
 }
@@ -9018,7 +8933,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   height: 26px;
   min-height: 26px;
   margin: 2px 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--field);
   border-radius: var(--radius);
   background: transparent;
 }
@@ -9665,18 +9580,6 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   transform-origin: top right;
 }
 
-@media (hover: hover) {
-  .row > .row-actions .row-more {
-    opacity: 1;
-  }
-
-  .row:hover > .row-actions .row-more,
-  .row:focus-within > .row-actions .row-more,
-  .row > .row-actions .row-more[aria-expanded='true'] {
-    opacity: 1;
-  }
-}
-
 /* Details: where the to-do sits in the list, and the steps to the one above and below. */
 .d-step {
   display: inline-flex;
@@ -10062,17 +9965,24 @@ dialog.modal-dialog::backdrop {
   color: var(--text-3);
   font-size: 0.7188rem;
   opacity: 0;
-  transition: opacity var(--dur-2) var(--ease-out);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .d-saved {
+    transition: opacity var(--dur-2) var(--ease-out);
+  }
 }
 
 .d-saved.is-shown {
   opacity: 1;
 }
 
-/* Narrowest sidebar: keep status tabs on one horizontal scroll row with a subtle scrollbar only when overflowing. */
+/* Narrowest sidebar: keep status tabs on one horizontal scroll row with room for focus rings and a subtle scrollbar only when overflowing. */
 @media (max-width: 300px) {
   .mode-panel .toolbar > .tabs:not([hidden]) {
     flex-wrap: nowrap;
+    padding: 4px;
+    margin: -4px;
     overflow-x: auto;
     scrollbar-width: thin;
     scrollbar-color: color-mix(in srgb, var(--text-3) 35%, transparent) transparent;

@@ -2020,6 +2020,70 @@ CHECKS[137] = {
   }
 }
 
+CHECKS['ux-modals-and-undo'] = {
+  title: 'confirm dialog traps Escape, dismissed to-do Undo still answers Ctrl+Z, and More footer links are not hijacked by menuKey',
+  run: async (t) => {
+    // 1. Escape in #confirm-dialog closes only the modal, leaving Details open.
+    await t.click('[data-action="open"][data-id="web-2"]', '#d-title')
+    await t.click('.d-foot [data-action="delete"]', '#confirm-dialog[open]')
+    await t.key('Escape')
+    await t.waitFor(() => !document.querySelector('#confirm-dialog').open)
+    const detailsOpen = await t.call(() => !document.querySelector('#details-view').hidden)
+    ok(detailsOpen, 'Escape in confirm-dialog closed Details underneath')
+    await t.click('[data-action="close"]', '#list')
+
+    // 2. Dismissing the Undo bar still lets Ctrl/Cmd+Z undo the held delete.
+    await t.click('.row[data-drag-id="doc-1"] .row-more', '.menu-list')
+    await t.click('.menu-list [data-value="delete"]')
+    await t.waitFor(() => !document.querySelector('#todo-undo').hidden)
+    await t.click('#todo-undo [data-action="undo-dismiss"]')
+    await t.waitFor(() => document.querySelector('#todo-undo').hidden)
+    await t.call(() => {
+      const mac = /Mac|iPhone|iPad/.test(navigator.platform || '')
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: !mac, metaKey: mac, bubbles: true, cancelable: true }))
+    })
+    await t.waitFor(() => !!document.querySelector('.row[data-drag-id="doc-1"]'))
+
+    // 3. Pressing Enter on a link in More's footer does not trigger items[0] (Standup report).
+    await t.click('.head-more .menu-button', '.head-more .menu-list')
+    await t.key('ArrowDown')
+    await t.call(() => document.querySelector('.head-more .menu-foot a')?.focus())
+    await t.key('Enter')
+    await sleep(150)
+    const openedPage = await t.call(() => !document.querySelector('#details-view').hidden)
+    ok(!openedPage, 'Enter on More footer link triggered a menu item page')
+  }
+}
+
+CHECKS['ux-board-priority-and-modal'] = {
+  title: 'clearing a non-first board card priority keeps focus on that card, and risky row-menu Delete closes the menu and allows Tab inside confirm-dialog',
+  page: 'board',
+  run: async (t) => {
+    // 1. Clearing priority on a non-first board card keeps focus on that card's .card-open.
+    const cardId = await t.call(() => {
+      const cards = [...document.querySelectorAll('#board .card[data-drag-id]')]
+      return cards.slice(1).find((c) => c.querySelector('.card-meta .prio [data-action="menu"]'))?.dataset.dragId ?? null
+    })
+    ok(cardId, 'expected a non-first board card with priority')
+    await t.click(`.card[data-drag-id="${cardId}"] .card-meta .prio [data-action="menu"]`, `.card[data-drag-id="${cardId}"] .card-meta .prio .menu-list`)
+    await t.click(`.card[data-drag-id="${cardId}"] .card-meta .prio [data-value="none"]`)
+    await sleep(150)
+    const focusedCard = await t.call(() => document.activeElement?.closest('.card')?.dataset.dragId ?? null)
+    ok(focusedCard === cardId, `focus jumped to ${focusedCard} instead of ${cardId}`)
+
+    // 2. Risky delete from card menu closes the menu behind #confirm-dialog and restores focus on Cancel.
+    await t.click('.card[data-drag-id="web-2"] .row-more', '.card[data-drag-id="web-2"] .row-actions .menu-list')
+    await t.click('.card[data-drag-id="web-2"] .row-actions [data-value="delete"]', '#confirm-dialog[open]')
+    await sleep(150)
+    const stuckMenu = await t.call(() => !!document.querySelector('.card[data-drag-id="web-2"] .row-actions .menu-list:not(.is-closing)'))
+    ok(!stuckMenu, 'row actions menu remained open behind confirm-dialog')
+    await t.key('Escape')
+    await t.waitFor(() => !document.querySelector('#confirm-dialog').open)
+    const restored = await t.call(() => document.activeElement?.closest('.card')?.dataset.dragId === 'web-2' && document.activeElement?.classList.contains('row-more'))
+    ok(restored, 'focus did not return to web-2 row-more on Cancel')
+  }
+}
+
 const only = process.argv.slice(2)
 const unknown = only.filter((name) => !CHECKS[name])
 if (unknown.length) throw new Error(`no check ${unknown.join()}; there are ${Object.keys(CHECKS).join()}`)

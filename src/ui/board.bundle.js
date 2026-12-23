@@ -3204,8 +3204,13 @@ function menuListHtml(name, items, current2, active, empty2 = "", label = listNa
     const state = isMenu ? item.on !== void 0 ? ` aria-checked="${item.on}"` : "" : ` aria-selected="${on}"`;
     return `${heading}${divider}<button class="menu-item${i === active ? " is-active" : ""}${item.danger ? " is-danger" : ""}" type="button" role="${role}" id="${menuOptionId(name, i)}" tabindex="-1"${state} data-action="menu-pick" data-menu="${esc(name)}" data-value="${esc(item.value)}"${title}><span class="menu-tick">${on ? TICK_ICON : ""}</span>${mark}<span class="menu-label">${esc(item.label)}</span>${hint}</button>`;
   });
-  const list2 = `class="menu-list" id="${menuId(name)}-list" role="${isMenu ? "menu" : "listbox"}" aria-label="${esc(label)}" tabindex="-1"`;
   const foot = footer ? `<div class="menu-foot" role="presentation">${footer}</div>` : "";
+  if (isMenu && footer) {
+    const inner = `id="${menuId(name)}-list" role="menu" aria-label="${esc(label)}" tabindex="-1"`;
+    if (rows.length === 0 && empty2) return `<div class="menu-list"><div ${inner}><div class="menu-empty">${esc(empty2)}</div></div>${foot}</div>`;
+    return `<div class="menu-list"><div ${inner}>${rows.join("")}</div>${foot}</div>`;
+  }
+  const list2 = `class="menu-list" id="${menuId(name)}-list" role="${isMenu ? "menu" : "listbox"}" aria-label="${esc(label)}" tabindex="-1"`;
   if (rows.length === 0 && empty2) return `<div ${list2}><div class="menu-empty">${esc(empty2)}</div>${foot}</div>`;
   return `<div ${list2}>${rows.join("")}${foot}</div>`;
 }
@@ -3256,7 +3261,8 @@ var FOLDER_FROM = {
   repo: "From its project\u2019s repository"
 };
 var isNonWindowsBrowser = () => typeof navigator !== "undefined" && /Mac|Linux|X11/i.test(navigator.platform || "") && !/Win/i.test(navigator.platform || "");
-var codeFolderPlaceholder = (inherited, win = !isNonWindowsBrowser()) => inherited && inherited.from !== "todo" ? `${FOLDER_FROM[inherited.from]}: ${shortPath(inherited.path)}` : `Where its code is, such as ${win ? "C:\\Code\\web" : "~/code/web"}`;
+var codeFolderExample = (win = !isNonWindowsBrowser()) => win ? "C:\\Code\\web" : "/home/you/code/web";
+var codeFolderPlaceholder = (inherited, win = !isNonWindowsBrowser()) => inherited && inherited.from !== "todo" ? `${FOLDER_FROM[inherited.from]}: ${shortPath(inherited.path)}` : `Where its code is, such as ${codeFolderExample(win)}`;
 function shortPath(path) {
   const sep = path.includes("\\") ? "\\" : "/";
   const parts2 = path.split(/[\\/]/);
@@ -3533,7 +3539,7 @@ ${dependentRow("review", "Review by another agent", "Starts a second agent witho
     <span class="setting-text"><span class="setting-name">Agents to show</span><span class="setting-hint">In the Start, Reviewer and Retry menus.</span></span>
     <span class="setting-value">${agents.length}${NEXT_ICON}</span>
   </button>${open ? `
-  <div class="agent-picks" role="group" aria-label="Agents to show"><p class="setting-hint">Tick the ones you have installed. Orca can start all of these.</p><input id="s-agent-filter" class="setting-input agent-filter" type="search" value="${esc(agentFilter)}" placeholder="Filter ${ALL_AGENTS.length} agents\u2026" aria-label="Filter agents" autocomplete="off" />${noAgentMatch ? `<p class="agent-filter-empty" role="status">No agents match \u201C${esc(agentFilter.trim())}\u201D.</p>` : `${commonPicks ? `<div class="agent-picks-common">${commonPicks}</div>` : ""}${otherAgents.length ? `<details class="agents-more"${q ? " open" : ""}><summary>More agents (${otherAgents.length})</summary><div class="agent-picks-more">${otherPicks}</div></details>` : ""}`}</div>` : ""}
+  <div class="agent-picks" role="group" aria-label="Agents to show"><p class="setting-hint">Tick the ones you have installed. Orca can start all of these.</p><input id="s-agent-filter" class="setting-input agent-filter" type="search" value="${esc(agentFilter)}" placeholder="Filter ${ALL_AGENTS.length} agents\u2026" aria-label="Filter agents" autocomplete="off" />${noAgentMatch ? `<p class="agent-filter-empty" role="status">No agents match \u201C${esc(agentFilter.trim())}\u201D.</p>` : `${commonPicks ? `<div class="agent-picks-common">${commonPicks}</div>` : ""}${otherAgents.length ? `<details class="agents-more" data-keep-open${q ? " open" : ""}><summary>More agents (${otherAgents.length})</summary><div class="agent-picks-more">${otherPicks}</div></details>` : ""}`}</div>` : ""}
   <h2 class="settings-head">Look</h2>
   <div class="setting">
     <span class="setting-text"><span class="setting-name" id="s-theme">Theme</span><span class="setting-hint">Follow Orca, or always light.</span></span>
@@ -3881,7 +3887,7 @@ function projectRowsHtml(v) {
     const more = menuHtml(menuName, DOTS_ICON, m?.items ?? [], m?.current ?? "", m !== null, m?.active ?? -1, "proj-more", `${p.name}: rename, prefix, colour, repository, folder, delete`, m?.empty ?? "", "", "", "menu");
     const palette = v.palette === key ? paletteHtml(p.name, p.color, "project-color") : "";
     const status = projectStatusHtml(p, v.problems === key ? v.convert ?? null : null, v.importing?.name === key ? v.importing.view : null);
-    const hint = p.repo ? `Code folder: uses ${repoLabel(p.repo)}\u2019s folder` : "Code folder, such as C:\\Code\\web";
+    const hint = p.repo ? `Code folder: uses ${repoLabel(p.repo)}\u2019s folder` : `Code folder, such as ${codeFolderExample()}`;
     const code = `<div class="proj-code"><input class="proj-path" data-tag="${esc(p.name)}" value="${esc(v.folderErrors?.[p.name]?.typed ?? p.codeFolder ?? "")}" placeholder="${esc(hint)}" aria-label="${esc(p.name)}: code folder" autocomplete="off" spellcheck="false" maxlength="400" /></div>${v.folderErrors?.[p.name] ? `<p class="error proj-code-error" role="alert">${esc(v.folderErrors[p.name].why)}</p>` : ""}${p.codeFolder && p.codeFolderFound === false ? '<p class="proj-warn">This folder is not on this computer. Check the path.</p>' : ""}<div class="proj-code"><label class="proj-check-row"><span class="proj-check-label">Check</span><input class="proj-path proj-check" data-tag="${esc(p.name)}" value="${esc(p.check ?? "")}" placeholder="Before done, such as npm test" aria-label="${esc(p.name)}: check command" autocomplete="off" spellcheck="false" maxlength="500" /></label></div>`;
     const info = v.prefixes?.[key];
     const tag = v.prefixes && info?.prefix && v.prefixing !== key ? `<span class="proj-prefix-tag" title="Prefix">${esc(info.prefix)}</span>` : "";
@@ -7059,7 +7065,7 @@ function startApp(mode, notes) {
       paintHeld(list2, (l) => problemsBarHtml(scopedProblems(scope), problemsShown) + listHtml(inScope, ui.filter, query, narrow(), colors, showProject, l, marks, ui.subs === "parent", todos, offer, void 0, asBoard ? null : menu, limits, picked, chips(), byProject2()) + offersBarHtml(offers, offersBusy));
       if (unoffered) arrive(list2.querySelector(".offers"));
       if (focusedPick && picked && document.activeElement === document.body) focusPick(focusedPick);
-      drawPicks();
+      if (!asBoard) drawPicks();
       const doneRows = filter === "done" || filter === "all" ? clearable(inScope, query, narrow()) : [];
       const connectedCount = (list3) => list3.filter((t) => Boolean(t.project && projects.some((p) => p.name.toLowerCase() === t.project.toLowerCase() && isConnected(p)))).length;
       const noneRows = scope === "none" ? inScope : [];
@@ -7074,7 +7080,7 @@ function startApp(mode, notes) {
       });
       paint(foot, footer);
       foot.hidden = footer === "";
-      drawSections(inScope);
+      if (!asBoard) drawSections(inScope);
     }
     markHeld();
     followDrag();
@@ -8691,7 +8697,11 @@ ${repo}`;
   let deletedFrom = null;
   const undoText = undoBar.querySelector(".notes-undo-text");
   let undone = "Delete undone.";
+  let undoFocused = false;
+  let undoHovered = false;
   function hideUndo() {
+    undoFocused = false;
+    undoHovered = false;
     if (undoBar.hidden) return;
     if (!calm()) {
       const t = tokens();
@@ -8709,6 +8719,9 @@ ${repo}`;
   }
   function confirmDeleteModal(title, body, confirmLabel, onConfirm) {
     if (!confirmDialog || typeof confirmDialog.showModal !== "function") return onConfirm();
+    if (confirmDialog.open) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const openerMenu = opener?.closest(".menu[data-menu]")?.dataset.menu ?? null;
     confirmDialog.innerHTML = `<div class="modal-head"><h1 id="confirm-title">${esc(title)}</h1></div><p class="modal-body">${esc(body)}</p><form method="dialog" class="modal-foot"><button class="text-btn" value="cancel" autofocus>Cancel</button><button class="text-btn danger" value="delete">${esc(confirmLabel)}</button></form>`;
     confirmDialog.returnValue = "";
     confirmDialog.addEventListener(
@@ -8717,6 +8730,8 @@ ${repo}`;
         const picked2 = confirmDialog.returnValue;
         confirmDialog.returnValue = "";
         if (picked2 === "delete") onConfirm();
+        else if (opener?.isConnected) opener.focus();
+        else if (openerMenu) focusTrigger(openerMenu);
       },
       { once: true }
     );
@@ -8912,8 +8927,6 @@ ${repo}`;
     }
   });
   undoButton?.addEventListener("click", (event) => void undoDelete(event.detail === 0));
-  let undoFocused = false;
-  let undoHovered = false;
   const syncUndoPause = () => undoFocused || undoHovered ? deletion.pause() : deletion.resume();
   undoBar.addEventListener("focusin", () => {
     undoFocused = true;
@@ -9698,7 +9711,11 @@ ${repo}`;
     else if (kind === "start") void startFromRow(id);
     else if (kind === "duplicate") duplicate(id, false);
     else if (kind === "markdown") void copyText(todoMarkdown(todo, todos)).then((ok) => announce(ok ? "Copied as Markdown." : "Could not copy the to-do."));
-    else if (kind === "delete") return deleteTodo(todo, byKey);
+    else if (kind === "delete") {
+      render();
+      focusTrigger(rowActionsMenu(id));
+      return deleteTodo(todo, byKey);
+    }
     render();
     focusTrigger(rowActionsMenu(id));
     if (!document.activeElement || document.activeElement === document.body) (document.querySelector(board.hidden ? "#list .title" : "#board .card .card-open, #board .card") ?? addInput).focus();
@@ -9761,9 +9778,11 @@ ${repo}`;
   function pickRowPriority(id, value) {
     setRowPriority(id, value);
     render();
-    focusTrigger(rowPriorityMenu(id));
-    if (!document.activeElement || document.activeElement === document.body) {
-      const fallback = board.hidden ? document.querySelector("#list .title") : document.querySelector(`#board .card[data-drag-id="${CSS.escape(id)}"] .card-open, #board .card .card-open`);
+    const name = rowPriorityMenu(id);
+    focusTrigger(name);
+    const active = document.activeElement;
+    if (!(active instanceof Element && inMenu(active, name))) {
+      const fallback = board.hidden ? document.querySelector(`#list .row[data-drag-id="${CSS.escape(id)}"] .title`) ?? document.querySelector("#list .title") : document.querySelector(`#board .card[data-drag-id="${CSS.escape(id)}"] .card-open`) ?? document.querySelector("#board .card .card-open");
       (fallback ?? addInput).focus();
     }
   }
@@ -9779,6 +9798,7 @@ ${repo}`;
     else if (event.key === "Home" && !inField) active = 0;
     else if (event.key === "End" && !inField) active = last;
     else if ((event.key === "Enter" || event.key === " " && !inField) && items[active]) {
+      if (event.target instanceof Element && event.target.closest(".menu-foot, a[href]")) return false;
       event.preventDefault();
       pickMenu(m.name, items[active].value, true);
       return true;
@@ -9801,7 +9821,7 @@ ${repo}`;
   }
   document.addEventListener("mousedown", (event) => {
     if (event.target instanceof Element && event.target.closest(".menu-list")) event.preventDefault();
-    if (event.shiftKey && event.target instanceof Element && event.target.closest("#list [data-drag-id]")) event.preventDefault();
+    if (event.shiftKey && event.target instanceof Element && event.target.closest("#list [data-drag-id], #board [data-drag-id]")) event.preventDefault();
   });
   document.addEventListener("focusin", (event) => {
     if (!menu || fieldMenu(menu.name)) return;
@@ -9897,7 +9917,6 @@ ${repo}`;
       }
     }
     if (!target) return;
-    if (target.matches(".card") && event.target instanceof Element && event.target.closest(".menu")) return;
     const todo = findTodo(target.dataset.id);
     const current2 = selected();
     const value = target.dataset.value;
@@ -10063,6 +10082,10 @@ ${repo}`;
       }
       case "link":
         event.preventDefault();
+        if (menu && target.closest(".menu-foot")) {
+          menu = null;
+          render();
+        }
         openSafeExternal(target.dataset.href);
         break;
       case "tag-palette":
@@ -11417,6 +11440,13 @@ ${link2}` : link2, descriptionBase: todo.description });
     return true;
   }
   document.addEventListener("keydown", (event) => {
+    if (confirmDialog?.open || keysDialog?.open) {
+      if (keysDialog?.open && event.key === "?" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        keysDialog.close();
+      }
+      return;
+    }
     if (event.target instanceof HTMLSelectElement && event.key !== "Escape") return;
     if (menu && !fieldMenu(menu.name) && menuKey(event)) return;
     const typing = isTyping(event.target);
@@ -11518,11 +11548,6 @@ ${link2}` : link2, descriptionBase: todo.description });
       else if (page()) leavePage();
       else if (selectedId) leaveDetails();
     }
-    if ((event.key === "Enter" || event.key === " " && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) && !typing && event.target instanceof HTMLElement && event.target.matches(".card")) {
-      if (event.key === " ") event.preventDefault();
-      const id = event.target.dataset.id;
-      if (id) openDetails(id);
-    }
     if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !typing && (event.key === "ArrowUp" || event.key === "ArrowDown") && keyPane !== "notes" && !detailsView.hidden) {
       const step = detailsView.querySelector(`.d-step-btn[data-value="${event.key === "ArrowUp" ? "prev" : "next"}"]:not([disabled])`);
       if (step) {
@@ -11554,7 +11579,7 @@ ${link2}` : link2, descriptionBase: todo.description });
     }
     const command = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
     if (!command || event.altKey || event.shiftKey || typing) return;
-    if (event.key.toLowerCase() === "z" && !undoBar.hidden && !busy) {
+    if (event.key.toLowerCase() === "z" && deletion.id() !== null && !busy) {
       event.preventDefault();
       return void undoDelete(true);
     }

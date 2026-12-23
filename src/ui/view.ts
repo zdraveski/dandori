@@ -1643,8 +1643,13 @@ export function menuListHtml(name: string, items: readonly MenuItem[], current: 
     return `${heading}${divider}<button class="menu-item${i === active ? ' is-active' : ''}${item.danger ? ' is-danger' : ''}" type="button" role="${role}" id="${menuOptionId(name, i)}" tabindex="-1"${state} data-action="menu-pick" data-menu="${esc(name)}" data-value="${esc(item.value)}"${title}><span class="menu-tick">${on ? TICK_ICON : ''}</span>${mark}<span class="menu-label">${esc(item.label)}</span>${hint}</button>`
   })
   // tabindex -1: Chrome lets Tab stop on a list that scrolls, where the arrows would be silent.
-  const list = `class="menu-list" id="${menuId(name)}-list" role="${isMenu ? 'menu' : 'listbox'}" aria-label="${esc(label)}" tabindex="-1"`
   const foot = footer ? `<div class="menu-foot" role="presentation">${footer}</div>` : ''
+  if (isMenu && footer) {
+    const inner = `id="${menuId(name)}-list" role="menu" aria-label="${esc(label)}" tabindex="-1"`
+    if (rows.length === 0 && empty) return `<div class="menu-list"><div ${inner}><div class="menu-empty">${esc(empty)}</div></div>${foot}</div>`
+    return `<div class="menu-list"><div ${inner}>${rows.join('')}</div>${foot}</div>`
+  }
+  const list = `class="menu-list" id="${menuId(name)}-list" role="${isMenu ? 'menu' : 'listbox'}" aria-label="${esc(label)}" tabindex="-1"`
   if (rows.length === 0 && empty) return `<div ${list}><div class="menu-empty">${esc(empty)}</div>${foot}</div>`
   return `<div ${list}>${rows.join('')}${foot}</div>`
 }
@@ -1731,9 +1736,12 @@ const FOLDER_FROM: Record<CodeFolder['from'], string> = {
 
 const isNonWindowsBrowser = (): boolean => typeof navigator !== 'undefined' && /Mac|Linux|X11/i.test(navigator.platform || '') && !/Win/i.test(navigator.platform || '')
 
+/** An example absolute code folder path valid under cleanCodeFolder on the current platform. */
+export const codeFolderExample = (win = !isNonWindowsBrowser()): string => (win ? 'C:\\Code\\web' : '/home/you/code/web')
+
 /** The details' Code folder field, while empty: where the folder used anyway comes from, then the folder (a narrow field cuts the path, not the source), else a platform-appropriate example. */
 export const codeFolderPlaceholder = (inherited: CodeFolder | null, win = !isNonWindowsBrowser()): string =>
-  inherited && inherited.from !== 'todo' ? `${FOLDER_FROM[inherited.from]}: ${shortPath(inherited.path)}` : `Where its code is, such as ${win ? 'C:\\Code\\web' : '~/code/web'}`
+  inherited && inherited.from !== 'todo' ? `${FOLDER_FROM[inherited.from]}: ${shortPath(inherited.path)}` : `Where its code is, such as ${codeFolderExample(win)}`
 
 /** A long path as its start, … and its last two folders. */
 export function shortPath(path: string): string {
@@ -2140,7 +2148,7 @@ ${dependentRow('review', 'Review by another agent', 'Starts a second agent witho
     <span class="setting-text"><span class="setting-name">Agents to show</span><span class="setting-hint">In the Start, Reviewer and Retry menus.</span></span>
     <span class="setting-value">${agents.length}${NEXT_ICON}</span>
   </button>${open ? `
-  <div class="agent-picks" role="group" aria-label="Agents to show"><p class="setting-hint">Tick the ones you have installed. Orca can start all of these.</p><input id="s-agent-filter" class="setting-input agent-filter" type="search" value="${esc(agentFilter)}" placeholder="Filter ${ALL_AGENTS.length} agents…" aria-label="Filter agents" autocomplete="off" />${noAgentMatch ? `<p class="agent-filter-empty" role="status">No agents match “${esc(agentFilter.trim())}”.</p>` : `${commonPicks ? `<div class="agent-picks-common">${commonPicks}</div>` : ''}${otherAgents.length ? `<details class="agents-more"${q ? ' open' : ''}><summary>More agents (${otherAgents.length})</summary><div class="agent-picks-more">${otherPicks}</div></details>` : ''}`}</div>` : ''}
+  <div class="agent-picks" role="group" aria-label="Agents to show"><p class="setting-hint">Tick the ones you have installed. Orca can start all of these.</p><input id="s-agent-filter" class="setting-input agent-filter" type="search" value="${esc(agentFilter)}" placeholder="Filter ${ALL_AGENTS.length} agents…" aria-label="Filter agents" autocomplete="off" />${noAgentMatch ? `<p class="agent-filter-empty" role="status">No agents match “${esc(agentFilter.trim())}”.</p>` : `${commonPicks ? `<div class="agent-picks-common">${commonPicks}</div>` : ''}${otherAgents.length ? `<details class="agents-more" data-keep-open${q ? ' open' : ''}><summary>More agents (${otherAgents.length})</summary><div class="agent-picks-more">${otherPicks}</div></details>` : ''}`}</div>` : ''}
   <h2 class="settings-head">Look</h2>
   <div class="setting">
     <span class="setting-text"><span class="setting-name" id="s-theme">Theme</span><span class="setting-hint">Follow Orca, or always light.</span></span>
@@ -2669,7 +2677,7 @@ export function projectRowsHtml(v: ProjectsView): string {
       const more = menuHtml(menuName, DOTS_ICON, m?.items ?? [], m?.current ?? '', m !== null, m?.active ?? -1, 'proj-more', `${p.name}: rename, prefix, colour, repository, folder, delete`, m?.empty ?? '', '', '', 'menu')
       const palette = v.palette === key ? paletteHtml(p.name, p.color, 'project-color') : ''
       const status = projectStatusHtml(p, v.problems === key ? (v.convert ?? null) : null, v.importing?.name === key ? v.importing.view : null)
-      const hint = p.repo ? `Code folder: uses ${repoLabel(p.repo)}’s folder` : 'Code folder, such as C:\\Code\\web'
+      const hint = p.repo ? `Code folder: uses ${repoLabel(p.repo)}’s folder` : `Code folder, such as ${codeFolderExample()}`
       const code = `<div class="proj-code"><input class="proj-path" data-tag="${esc(p.name)}" value="${esc(v.folderErrors?.[p.name]?.typed ?? p.codeFolder ?? '')}" placeholder="${esc(hint)}" aria-label="${esc(p.name)}: code folder" autocomplete="off" spellcheck="false" maxlength="400" /></div>${v.folderErrors?.[p.name] ? `<p class="error proj-code-error" role="alert">${esc(v.folderErrors[p.name].why)}</p>` : ''}${
         p.codeFolder && p.codeFolderFound === false ? '<p class="proj-warn">This folder is not on this computer. Check the path.</p>' : ''
       }<div class="proj-code"><label class="proj-check-row"><span class="proj-check-label">Check</span><input class="proj-path proj-check" data-tag="${esc(p.name)}" value="${esc(p.check ?? '')}" placeholder="Before done, such as npm test" aria-label="${esc(p.name)}: check command" autocomplete="off" spellcheck="false" maxlength="500" /></label></div>`

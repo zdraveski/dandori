@@ -155,7 +155,7 @@ test('P1 pass 2: In review promotes Review to primary CTA, deduplicates Actions,
   const actions = agentActionItems(t, p).map((i) => i.value)
   assert.ok(actions.includes('session-start'), 'Start in new session steps into Actions')
   assert.ok(!actions.includes('session-review'), 'no duplicate Review in Actions when inline primary CTA is shown')
-  assert.equal(codeFolderPlaceholder(null, false), 'Where its code is, such as ~/code/web')
+  assert.equal(codeFolderPlaceholder(null, false), 'Where its code is, such as /home/you/code/web')
   assert.equal(codeFolderPlaceholder(null, true), 'Where its code is, such as C:\\Code\\web')
 })
 
@@ -209,4 +209,17 @@ test('P0+P1 pass 3: F1 Review icon stroke, F3 linkChip aria-label, F5 ARIA comma
   assert.ok(!filtered.includes('data-value="claude"'))
   const emptyFilter = settingsHtml({ notes: true, projects: 0, agentsOpen: true, agentFilter: 'zzzz-no-agent' }, '')
   assert.match(emptyFilter, /class="agent-filter-empty"[^>]*>No agents match “zzzz-no-agent”\.<\/p>/)
+
+  // Pony Round 1 regressions
+  const notesCode = await readFile('src/ui/notes.ts', 'utf8')
+  assert.match(notesCode, /case 'undo-dismiss':[\s\S]*?hideBar\(\)\s*if \(removing\) armRemovalTimer\(\)/)
+  assert.match(app, /if \(confirmDialog\?\.open \|\| keysDialog\?\.open\)/)
+  assert.match(app, /if \(confirmDialog\.open\) return/)
+  assert.match(app, /event\.key\.toLowerCase\(\) === 'z' && deletion\.id\(\) !== null && !busy/)
+  assert.match(app, /if \(event\.target instanceof Element && event\.target\.closest\('\.menu-foot, a\[href\]'\)\) return false/)
+  assert.match(settingsHtml({ notes: true, projects: 0, agentsOpen: true }, ''), /<details class="agents-more" data-keep-open>/)
+  assert.match(moreOpen, /<div class="menu-list"><div id="menu-more-list" role="menu"[^>]*>[\s\S]*<\/div><div class="menu-foot" role="presentation">/)
+  assert.match(css, /\.card:has\(\.row-actions\.is-open, \.prio\.is-open\) \{[^}]*z-index: 6;/s)
+  assert.match(css, /\.board \.card-meta \.prio \.menu-list \{[^}]*position: fixed;/s)
+  assert.match(css, /\.menu-list:not\(:has\(\[aria-selected='true'\], \[aria-checked='true'\]\)\) \.menu-tick \{/)
 })

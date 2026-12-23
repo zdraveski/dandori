@@ -1694,7 +1694,8 @@ test('the pinned sections: Agents now above Done today', () => {
 test('details: a Code folder field below Project, its placeholder naming the folder it uses otherwise', () => {
   const html = detailsHtml(todo({}), 'panel')
   assert.match(html, /<span class="prop-name">Project<\/span>.*<span class="prop-name">Code folder<\/span><span class="prop-value folder-edit"><input id="d-code-folder" class="tag-add folder-input"[^>]* aria-label="Code folder"[^>]*\/><p id="d-code-folder-error" class="error" role="alert" hidden><\/p><\/span><\/div>/s)
-  assert.equal(codeFolderPlaceholder(null), 'Where its code is, such as C:\\Code\\web')
+  assert.equal(codeFolderPlaceholder(null, true), 'Where its code is, such as C:\\Code\\web')
+  assert.equal(codeFolderPlaceholder(null, false), 'Where its code is, such as /home/you/code/web')
   assert.equal(codeFolderPlaceholder({ path: 'C:\\Code\\web', from: 'parent' }), 'From its parent: C:\\Code\\web')
   assert.equal(codeFolderPlaceholder({ path: 'C:\\Code\\web', from: 'project' }), 'From its project: C:\\Code\\web')
   assert.equal(codeFolderPlaceholder({ path: 'C:\\Code\\web', from: 'repo' }), 'From its project’s repository: C:\\Code\\web')

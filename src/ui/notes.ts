@@ -1145,6 +1145,7 @@ export function startNotes(): NotesNav {
       case 'undo-dismiss':
         clearTimeout(barTimer)
         hideBar()
+        if (removing) armRemovalTimer()
         ;(body.querySelector<HTMLElement>('.note-row, [data-note-action="back"]') ?? toggle).focus()
         break
       case 'retry':

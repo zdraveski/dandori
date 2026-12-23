@@ -12,11 +12,11 @@ const todo = (id: string, patch: Partial<Todo> = {}): Todo => ({
 }) as Todo
 const source = (name: string): Promise<string> => readFile(`src/ui/${name}`, 'utf8').then((text) => text.replace(/\r/g, ''))
 
-test('a short panel keeps about three rows: the list has a floor, the sections give way first and the brand goes', async () => {
+test('a short panel keeps about three rows: the list has a floor, the sections give way first and the counts line goes', async () => {
   const css = await source('./app.css')
   assert.match(css, /\.mode-panel #list-view > #list \{\s*flex: 1 1 0;\s*min-height: 180px;/)
   assert.match(css, /\.mode-panel #list-view > \.sections \{\s*flex: 0 1 auto;\s*min-height: 30px;/)
-  assert.match(css, /@media \(max-height: 560px\) \{[^@]*#brand[^@]*display: none;/)
+  assert.match(css, /@media \(max-height: 560px\) \{[^@]*\.summary-line[^@]*display: none;/)
 })
 
 test('a narrow panel keeps the five tabs on one line, and Select beside the menus', async () => {

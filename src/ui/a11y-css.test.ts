@@ -449,13 +449,18 @@ test('focus: controls that hid the outline for good no longer do', async () => {
   assert.deepEqual(hidden.sort(), ['.card-open:focus-visible', '.composer input,\n.search input', '.details:focus,\n.page-title:focus,\n.guide-h:focus', '.notes-body', '.title:focus-visible'].sort())
 })
 
-test("focus: a row's title button, stretched over its box, shows the base ring on that box, also in forced colours", async () => {
+test("focus: a row's title button and a board card's open button, stretched over their boxes, show the base ring on those boxes, also in forced colours", async () => {
   const source = await css()
   const box = rules(source).find(([selector]) => selector === '.title-box:has(> .title:focus-visible)')
   assert.ok(box, 'no ring on the title box')
   assert.match(box?.[1] ?? '', /outline:\s*2px solid var\(--accent\)/)
   assert.match(box?.[1] ?? '', /outline-offset:\s*\d+px/)
   assert.match(source, /@media \(forced-colors: active\) \{\s*\.title-box:has\(> \.title:focus-visible\) \{[^}]*outline-color:\s*Highlight/)
+  const card = rules(source).find(([selector]) => selector === '.card:has(.card-open:focus-visible)')
+  assert.ok(card, 'no ring on the board card')
+  assert.match(card?.[1] ?? '', /outline:\s*2px solid var\(--accent\)/)
+  assert.match(card?.[1] ?? '', /outline-offset:\s*\d+px/)
+  assert.match(source, /@media \(forced-colors: active\) \{\s*\.card:has\(\.card-open:focus-visible\) \{[^}]*outline-color:\s*Highlight/)
 })
 
 test('focus: forced colours keep a ring in the system highlight', async () => {
@@ -546,6 +551,15 @@ for (const [name, selector, orca] of INK_THEMES) {
     const start = selector === DARK ? `${DARK} .start-btn` : '.start-btn'
     const r = ratio(t(token(source, '.start-btn', 'color')), t(token(source, start, 'background')))
     assert.ok(r >= 4.5, `Start: ${r.toFixed(2)}`)
+    const badge = selector === DARK ? `${DARK} .filter-count` : '.filter-count'
+    const br = ratio(t(token(source, '.filter-count', 'color')), t(token(source, badge, 'background')))
+    assert.ok(br >= 4.5, `filter-count: ${br.toFixed(2)}`)
+    const props = new Map([...tokens(source, LIGHT), ...(selector === DARK ? tokens(source, DARK) : [])])
+    const stuckBg = resolve(`var(${token(source, '.session-chip.is-stuck', 'background')})`, props, orca)
+    for (const surface of surfaces) {
+      const sr = ratio(t(token(source, '.session-chip.is-stuck', 'color')), over(stuckBg, t(surface)))
+      assert.ok(sr >= 4.5, `stuck chip on ${surface}: ${sr.toFixed(2)}`)
+    }
   })
 
   test(`${name}: a search match in a note's row reads 4.5:1`, async () => {

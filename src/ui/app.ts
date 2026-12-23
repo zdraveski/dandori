@@ -221,7 +221,6 @@ import {
   subIssuesHtml,
   activityHtml,
   spentHtml,
-  spentText,
   blocksHtml,
   tabsHtml,
   workspaceItems,
@@ -1275,7 +1274,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       paintHeld(list, (l) => problemsBarHtml(scopedProblems(scope), problemsShown) + listHtml(inScope, ui.filter, query, narrow(), colors, showProject, l, marks, ui.subs === 'parent', todos, offer, undefined, asBoard ? null : menu, limits, picked, chips(), byProject()) + offersBarHtml(offers, offersBusy))
       if (unoffered) arrive(list.querySelector('.offers'))
       if (focusedPick && picked && document.activeElement === document.body) focusPick(focusedPick)
-      drawPicks()
+      if (!asBoard) drawPicks()
       const doneRows = filter === 'done' || filter === 'all' ? clearable(inScope, query, narrow()) : []
       const connectedCount = (list: readonly Todo[]): number =>
         list.filter((t) => Boolean(t.project && projects.some((p) => p.name.toLowerCase() === t.project!.toLowerCase() && isConnected(p)))).length
@@ -1293,7 +1292,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
           })
       paint(foot, footer)
       foot.hidden = footer === ''
-      drawSections(inScope)
+      if (!asBoard) drawSections(inScope)
     }
     markHeld()
     followDrag()
@@ -3231,9 +3230,14 @@ let menuAt: { name: string; x: number; y: number } | null = null
   const undoText = undoBar.querySelector<HTMLElement>('.notes-undo-text')
   /** What Undo says once it has undone the held action. */
   let undone = 'Delete undone.'
+  // Time to reach Undo: the window waits while focus or the pointer is on the bar.
+  let undoFocused = false
+  let undoHovered = false
 
   /** The to-do toast sinks and fades as it goes, as the notes one does. It is fixed, which `exitGhost` cannot place. */
   function hideUndo(): void {
+    undoFocused = false
+    undoHovered = false
     if (undoBar.hidden) return
     if (!calm()) {
       const t = tokens()
@@ -3253,6 +3257,9 @@ let menuAt: { name: string; x: number; y: number } | null = null
   /** Opens the native confirmation `<dialog>` for destructive deletes; safe Cancel receives `autofocus`. */
   function confirmDeleteModal(title: string, body: string, confirmLabel: string, onConfirm: () => void): void {
     if (!confirmDialog || typeof confirmDialog.showModal !== 'function') return onConfirm()
+    if (confirmDialog.open) return
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const openerMenu = opener?.closest<HTMLElement>('.menu[data-menu]')?.dataset.menu ?? null
     confirmDialog.innerHTML = `<div class="modal-head"><h1 id="confirm-title">${esc(title)}</h1></div><p class="modal-body">${esc(body)}</p><form method="dialog" class="modal-foot"><button class="text-btn" value="cancel" autofocus>Cancel</button><button class="text-btn danger" value="delete">${esc(confirmLabel)}</button></form>`
     confirmDialog.returnValue = ''
     confirmDialog.addEventListener(
@@ -3261,6 +3268,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
         const picked = confirmDialog.returnValue
         confirmDialog.returnValue = ''
         if (picked === 'delete') onConfirm()
+        else if (opener?.isConnected) opener.focus()
+        else if (openerMenu) focusTrigger(openerMenu)
       },
       { once: true }
     )
@@ -3494,9 +3503,6 @@ let menuAt: { name: string; x: number; y: number } | null = null
   })
 
   undoButton?.addEventListener('click', (event) => void undoDelete(event.detail === 0))
-  // Time to reach Undo: the window waits while focus or the pointer is on the bar.
-  let undoFocused = false
-  let undoHovered = false
   const syncUndoPause = (): void => (undoFocused || undoHovered ? deletion.pause() : deletion.resume())
   undoBar.addEventListener('focusin', () => {
     undoFocused = true
@@ -4442,7 +4448,11 @@ let menuAt: { name: string; x: number; y: number } | null = null
     else if (kind === 'start') void startFromRow(id)
     else if (kind === 'duplicate') duplicate(id, false)
     else if (kind === 'markdown') void copyText(todoMarkdown(todo, todos)).then((ok) => announce(ok ? 'Copied as Markdown.' : 'Could not copy the to-do.'))
-    else if (kind === 'delete') return deleteTodo(todo, byKey)
+    else if (kind === 'delete') {
+      render()
+      focusTrigger(rowActionsMenu(id))
+      return deleteTodo(todo, byKey)
+    }
     render()
     focusTrigger(rowActionsMenu(id))
     if (!document.activeElement || document.activeElement === document.body) (document.querySelector<HTMLElement>(board.hidden ? '#list .title' : '#board .card .card-open, #board .card') ?? addInput).focus()
@@ -4520,11 +4530,13 @@ let menuAt: { name: string; x: number; y: number } | null = null
   function pickRowPriority(id: string, value: string): void {
     setRowPriority(id, value)
     render()
-    focusTrigger(rowPriorityMenu(id))
-    if (!document.activeElement || document.activeElement === document.body) {
+    const name = rowPriorityMenu(id)
+    focusTrigger(name)
+    const active = document.activeElement
+    if (!(active instanceof Element && inMenu(active, name))) {
       const fallback = board.hidden
-        ? document.querySelector<HTMLElement>('#list .title')
-        : document.querySelector<HTMLElement>(`#board .card[data-drag-id="${CSS.escape(id)}"] .card-open, #board .card .card-open`)
+        ? document.querySelector<HTMLElement>(`#list .row[data-drag-id="${CSS.escape(id)}"] .title`) ?? document.querySelector<HTMLElement>('#list .title')
+        : document.querySelector<HTMLElement>(`#board .card[data-drag-id="${CSS.escape(id)}"] .card-open`) ?? document.querySelector<HTMLElement>('#board .card .card-open')
       ;(fallback ?? addInput).focus()
     }
   }
@@ -4542,8 +4554,9 @@ let menuAt: { name: string; x: number; y: number } | null = null
     else if (event.key === 'ArrowUp') active = active <= 0 ? last : active - 1
     else if (event.key === 'Home' && !inField) active = 0
     else if (event.key === 'End' && !inField) active = last
-    // Space as Enter, as on any button; a text field keeps it for typing.
+    // Space as Enter, as on any button; a text field keeps it for typing, and footer links keep their own activation.
     else if ((event.key === 'Enter' || (event.key === ' ' && !inField)) && items[active]) {
+      if (event.target instanceof Element && event.target.closest('.menu-foot, a[href]')) return false
       event.preventDefault()
       pickMenu(m.name, items[active].value, true)
       return true
@@ -4568,8 +4581,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
   // Pressing an item must not take focus from the field or the trigger.
   document.addEventListener('mousedown', (event) => {
     if (event.target instanceof Element && event.target.closest('.menu-list')) event.preventDefault()
-    // Shift+click picks a range of rows; it must not mark their text.
-    if (event.shiftKey && event.target instanceof Element && event.target.closest('#list [data-drag-id]')) event.preventDefault()
+    // Shift+click picks a range of rows or cards; it must not mark their text.
+    if (event.shiftKey && event.target instanceof Element && event.target.closest('#list [data-drag-id], #board [data-drag-id]')) event.preventDefault()
   })
   // Focus leaving a header menu closes it.
   document.addEventListener('focusin', (event) => {
@@ -4699,8 +4712,6 @@ let menuAt: { name: string; x: number; y: number } | null = null
       }
     }
     if (!target) return
-    // A menu's gap or group heading is not a click on the card it opened from.
-    if (target.matches('.card') && event.target instanceof Element && event.target.closest('.menu')) return
     const todo = findTodo(target.dataset.id)
     const current = selected()
     const value = target.dataset.value
@@ -4878,6 +4889,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
       }
       case 'link':
         event.preventDefault()
+        if (menu && target.closest('.menu-foot')) {
+          menu = null
+          render()
+        }
         openSafeExternal(target.dataset.href)
         break
       case 'tag-palette':
@@ -6334,6 +6349,14 @@ let menuAt: { name: string; x: number; y: number } | null = null
   }
 
   document.addEventListener('keydown', (event) => {
+    // Open native modal dialogs own Escape, Tab, and keyboard input; never leak keys to the page behind them.
+    if (confirmDialog?.open || keysDialog?.open) {
+      if (keysDialog?.open && event.key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault()
+        keysDialog.close()
+      }
+      return
+    }
     // A dropdown's keys are its own (Alt+Down opens it); Escape still closes what is open.
     if (event.target instanceof HTMLSelectElement && event.key !== 'Escape') return
     if (menu && !fieldMenu(menu.name) && menuKey(event)) return
@@ -6455,13 +6478,6 @@ let menuAt: { name: string; x: number; y: number } | null = null
       else if (page()) leavePage()
       else if (selectedId) leaveDetails()
     }
-    // A board card stays an article (it holds buttons, so it cannot be role=button): Enter, and Space only on the focused card itself
-    // (never on a button, field or menu inside it), open its details; Space does not scroll the board.
-    if ((event.key === 'Enter' || (event.key === ' ' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey)) && !typing && event.target instanceof HTMLElement && event.target.matches('.card')) {
-      if (event.key === ' ') event.preventDefault()
-      const id = event.target.dataset.id
-      if (id) openDetails(id)
-    }
     // Alt+Up and Alt+Down on an open to-do: the one before or after it in the list (its step buttons).
     if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !typing && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && keyPane !== 'notes' && !detailsView.hidden) {
       const step = detailsView.querySelector<HTMLButtonElement>(`.d-step-btn[data-value="${event.key === 'ArrowUp' ? 'prev' : 'next'}"]:not([disabled])`)
@@ -6498,8 +6514,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
     // Cmd+[ and Cmd+] (Ctrl elsewhere), as in the browser.
     const command = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
     if (!command || event.altKey || event.shiftKey || typing) return
-    // The keyboard's way to the Undo bar while it shows: its button is a long way off by Tab.
-    if (event.key.toLowerCase() === 'z' && !undoBar.hidden && !busy) {
+    // The keyboard's way to Undo while a deletion is held (even after dismissing the visual banner): its button is a long way off by Tab.
+    if (event.key.toLowerCase() === 'z' && deletion.id() !== null && !busy) {
       event.preventDefault()
       return void undoDelete(true)
     }
