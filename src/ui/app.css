@@ -70,6 +70,7 @@
   --ease-spring: cubic-bezier(0.2, 0.8, 0.2, 1);
   /* A lifted item's shadow: a dragged card, a row on its way to Done. */
   --lift-shadow: 0 12px 28px -8px rgba(16, 17, 20, 0.28), 0 2px 6px rgba(16, 17, 20, 0.08);
+  --font-mono: var(--orca-font-mono, ui-monospace, 'SF Mono', Menlo, monospace);
   color-scheme: light;
 }
 
@@ -367,12 +368,6 @@ body.mode-board .brand-tag {
   letter-spacing: -0.012em;
 }
 
-.head-heading {
-  display: inline-flex;
-  align-items: center;
-  min-width: 0;
-}
-
 /* Progress: a thin bar split by status, then `n of m done` and a legend. */
 .summary {
   flex: 1 0 100%;
@@ -573,7 +568,7 @@ input[type='search']::-webkit-search-cancel-button {
 }
 
 .hint {
-  font: 0.6875rem/1 var(--orca-font-mono, ui-monospace, 'SF Mono', Menlo, monospace);
+  font: 0.6875rem/1 var(--font-mono);
   color: var(--text-3);
   opacity: 0;
   transition: opacity var(--dur-1);
@@ -2508,7 +2503,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 .md pre {
   border-radius: 4px;
   background: var(--hover);
-  font: 0.75rem/1.5 ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 0.75rem/1.5 var(--font-mono);
 }
 
 .md code {
@@ -4199,7 +4194,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 .row-ref,
 .card-ref,
 .ref-chip .copy-idle {
-  font: 0.6875rem/1 ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 0.6875rem/1 var(--font-mono);
   letter-spacing: 0;
   white-space: nowrap;
 }
@@ -6552,7 +6547,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 .proj-prefix-tag {
   flex: 0 0 auto;
   color: var(--text-3);
-  font: 0.6875rem/1 ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 0.6875rem/1 var(--font-mono);
   letter-spacing: 0.02em;
 }
 
@@ -6969,7 +6964,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 
 .guide code,
 .guide kbd {
-  font: 0.7188rem/1.4 ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 0.7188rem/1.4 var(--font-mono);
 }
 
 .guide :not(pre) > code {
@@ -7132,7 +7127,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   border-radius: var(--radius);
   background: var(--hover);
   color: var(--text);
-  font: 0.75rem/1.55 ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 0.75rem/1.55 var(--font-mono);
   white-space: pre-wrap;
 }
 
@@ -7160,7 +7155,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   justify-content: space-between;
   padding: 4px 4px 4px 10px;
   color: var(--text-3);
-  font: 0.6875rem/1 ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 0.6875rem/1 var(--font-mono);
 }
 
 .guide-brief .guide-fold {
@@ -7494,7 +7489,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   padding: 0 3px;
   border-radius: 4px;
   background: var(--hover);
-  font: 0.6875rem/1.4 ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 0.6875rem/1.4 var(--font-mono);
   white-space: pre;
 }
 
@@ -7624,7 +7619,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   max-width: 9em;
   overflow: hidden;
   color: var(--text-3);
-  font: 0.6875rem/20px ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 0.6875rem/20px var(--font-mono);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -7785,7 +7780,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 .parent-ref {
   flex: none;
   color: var(--text-3);
-  font: 0.6875rem/1 ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 0.6875rem/1 var(--font-mono);
 }
 
 .parent-title {
@@ -8953,7 +8948,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 .meta-ref {
   flex: none;
   color: var(--text-3);
-  font: 0.6875rem/1 ui-monospace, 'SF Mono', Menlo, monospace;
+  font: 0.6875rem/1 var(--font-mono);
 }
 
 /* The Agent section, under the description: its name over its controls, and its menus over the fields below. */
@@ -9228,6 +9223,11 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 .note-line {
   content-visibility: auto;
   contain-intrinsic-size: auto 56px;
+}
+
+/* Paint containment on .note-line clips outward focus rings; draw them inside the button edge. */
+.note-line :focus-visible {
+  outline-offset: -2px;
 }
 
 /* Touchscreens get larger hit targets without changing desktop pointer density. */

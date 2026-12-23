@@ -1152,7 +1152,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const scopeActive = menu?.name === 'scope' ? menu.active : null
     const refresh = refreshOf(projects, refreshing)
     const shownPage = page()
-    const scopeHtml = `<h1 class="head-heading">${scopePickerHtml(todos, scope, scopeActive !== null, scopeActive ?? -1, projects, ui.follow)}</h1>`
+    const scopeHtml = `<h1 class="sr-only">${esc(scopeLabel(todos, scope, projects))}</h1>${scopePickerHtml(todos, scope, scopeActive !== null, scopeActive ?? -1, projects, ui.follow)}`
     const lit = shownPage === 'guide' || shownPage === 'connect' || shownPage === 'report' || shownPage === 'calendar' ? shownPage : shownPage ? 'settings' : null
     paint(head, headerHtml(inScope, ui.appearance, searching, scopeHtml, layoutNow(), refresh, lit, mode === 'panel', menu))
     searchRow.hidden = !searching
@@ -1952,18 +1952,15 @@ let menuAt: { name: string; x: number; y: number } | null = null
       return
     }
     editBase = todo[field]
-    // Start from the rendered height so the resize animates.
     // A text the save refused (too long) comes back to be trimmed.
     const draft = openEdit(refusedEdits, `${todo.id}:${field}`, todo[field])
     editBase = draft.base
-    const height = box.getBoundingClientRect().height
     drawn.delete(box)
     const area = document.createElement('textarea')
     area.className = 'md-editor'
     area.value = draft.typed
     area.placeholder = field === 'description' ? 'Write a description… Markdown and - [ ] checklists work.' : 'Notes…'
     area.setAttribute('aria-label', field === 'description' ? 'Description' : 'Notes')
-    area.style.height = `${height}px`
     // The toolbar over the text, as in Notes; focus moving into it keeps the editor open (focusout below).
     box.replaceChildren(formatBar(() => box.querySelector('textarea')), area)
     autosize(area)
@@ -5741,7 +5738,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
   })
 
   // A pasted image named in the open to-do becomes a button that opens it in a tab, with a thumbnail once it has come.
-  // Watched, not called: every redraw of the details puts the plain name back.
+  // Called from renderField whenever markdown renders (and again once each thumbnail loads).
   const thumbnails = new Map<string, string>() // `project/name` -> data URL, '' while in flight
   const thumbnailFailedUntil = new Map<string, number>() // cooldown after failure to avoid mutation-driven IPC storms
   const THUMBNAILS_MAX = 100
