@@ -10,6 +10,7 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| [1.7.0](#170---2026-12-25) | 2026-12-25 | 🔍 Review evidence (diff & Check PR), 🪙 Token estimates & Standup recap totals, 🛡️ Secret redaction, 🔔 Test notification, 🏷️ CLI provenance |
 | [1.6.0](#160---2026-12-23) | 2026-12-23 | ✨ Mission-control UX overhaul: Board parity, native confirm/shortcut modals, Scratchpad collapse, ARIA & contrast polish |
 | [1.5.1](#151---2026-12-23) | 2026-12-23 | 🐛 69 fixes: safer repo sync, atomic agent/queue locks, accessible UI & scalable `rem` type |
 | [1.5.0](#150---2026-12-22) | 2026-12-22 | ⏰ Snooze, 📅 Calendar, 🕒 Activity and time per to-do, 🖼️ pasted screenshots, 🐛 over 100 fixes |
@@ -40,6 +41,25 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 | [0.2.1](#021---2026-12-03) | 2026-12-03 | ↗️ Open large |
 | [0.2.0](#020---2026-12-03) | 2026-12-03 | 🗂️ Manage projects, Settings |
 | [0.1.0](#010---2026-12-03) | 2026-12-03 | 🎉 First version |
+
+## [1.7.0] - 2026-12-25
+
+Review, telemetry and trust: on-demand local git diff and optional PR checks on In review to-dos, Stage-1 token estimates beside agent time and inside Standup recaps, best-effort secret redaction on agent text, a Settings test-notification check, and CLI `add --by` provenance.
+
+### ✨ New
+
+- 🤖 **Review evidence** on `In review` to-dos (panel Details and Board drawer): shows read-only local `git` diff and untracked file counts automatically, plus an explicit **Check PR** button (`gh pr view`) and Refresh control.
+- 🤖 **Token estimates per to-do**: snapshots cumulative session token deltas from Orca session history when runs finish (never double-counting multi-turn sessions) and displays `~Xk tokens` beside Agent time.
+- ✅ **Standup work recap**: Standup report and **Copy as markdown** now include per-task agent duration and token estimates, raw-millisecond totals, and explicit incomplete-estimate notes when some done to-dos have no recorded effort.
+- ⌨️ **Agent provenance**: `dandori add "text" --by NAME` (or `$DANDORI_BY`) records a self-reported creator label on `Created` in Activity and Details dates, with a quiet `from <agent>` pill on Backlog and Ready rows.
+- 🔔 **Test notification button** in **Settings › Notifications**: sends a test desktop notification and reports whether the OS delivered it or blocked it.
+- 🛡️ **Best-effort secret redaction**: masks common Bearer tokens, API keys, URL passwords, PEM private keys and secret assignments in agent reports, CLI `note`/`needs` appends, refused report logs and failed check tails before truncation or saving.
+
+### 🐛 Fixed
+
+- 🤖 A to-do no longer jumps to **In review** for 2 to 3 seconds just after its agent starts.
+- 🎨 Aligned project chip dots and text on the exact same baseline as sibling ref and session chips at 90% and 100% zoom, and stacked the **More** (`⋯`) menu footer cleanly without bottom clipping.
+- 🔧 CI Chrome profile cleanup now retries briefly when a helper process outlives the browser on Linux, and CI tracks Orca `1.4.322`.
 
 ## [1.6.0] - 2026-12-23
 

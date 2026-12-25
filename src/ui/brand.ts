@@ -1,7 +1,7 @@
 // The plugin's version and repository links, shown in More, Settings and the Guide rather than stealing top chrome.
 
 /** The manifest's version (brand.test.ts holds them equal): a panel cannot read orca-plugin.json. */
-export const VERSION = '1.6.0'
+export const VERSION = '1.7.0'
 export const REPO_URL = 'https://github.com/zdraveski/dandori'
 
 /** The GitHub release of the version shown, tagged `v<version>` by the release workflow. */

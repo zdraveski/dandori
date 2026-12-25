@@ -12,8 +12,11 @@ test('css: the conflict notice wraps your edit, and a long project name on a row
   assert.match(rule('.conflict-edit'), /flex-wrap: wrap/)
   assert.ok(!/nowrap|ellipsis|overflow: hidden/.test(rule('.conflict-edit') + rule('.conflict-part')), 'nothing cut off')
   assert.match(rule('.conflict-part'), /overflow-wrap: anywhere/)
-  const name = rule('.title-chips .project,\n.pick-body .project')
-  for (const want of [/display: block/, /max-width: 100%/, /overflow: hidden/, /text-overflow: ellipsis/]) assert.match(name, want)
+  const proj = rule('.title-chips .project,\n.pick-body .project')
+  for (const want of [/min-width: 0/, /max-width: 100%/]) assert.match(proj, want)
+  assert.ok(!/text-box:/.test(proj), 'untrimmed inline-flex keeps project text level with sibling chips')
+  const name = rule('.project-name')
+  for (const want of [/min-width: 0/, /overflow: hidden/, /text-overflow: ellipsis/]) assert.match(name, want)
 })
 
 /** The custom properties of the first rule whose selector is exactly `selector`, as written (var() and color-mix() kept). */

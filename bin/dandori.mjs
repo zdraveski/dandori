@@ -35,7 +35,7 @@ const USAGE = `usage: dandori <command>
   claim REF [--reopen]            mark it as being worked on (--reopen: also a done one)
   done REF [--by NAME]            tick it; the next backlog sibling not waiting becomes ready
                                   (--by, else $DANDORI_BY: who ticked it, shown in Done today)
-  add "text !prio #tag +Proj ^PARENT due:DATE repeat:RULE"
+  add "text !prio #tag +Proj ^PARENT due:DATE repeat:RULE" [--by NAME]
   rename REF "title"              change its title
   checklist REF                   its checklist items, numbered
   check REF N                     tick checklist item N (never unticks)
@@ -407,17 +407,26 @@ export async function run(argv, { request: send, env = {}, out: print, err: warn
         }
       }
       case 'add': {
-        const [text] = exactly(args, 1, 'add "text !prio #tag +Proj ^PARENT" as one quoted string')
-        // A flag is not a to-do's text.
-        const flag = text.trim()
-        if (flag === '--help' || flag === '-h') {
+        if (args.length === 1 && (args[0].trim() === '--help' || args[0].trim() === '-h')) {
           out(USAGE)
           return 0
         }
-        if (/^--[\w-]*$/.test(flag)) throw new UsageError(`add has no ${flag} option; pass the to-do's text as one quoted string`)
+        const { opts, rest } = options(args, ['by'])
+        if (opts.by !== undefined && (opts.by === '--help' || opts.by === '-h')) throw new UsageError('--by needs a name')
+        const unknown = rest.find((a) => /^--[\w-]*$/.test(a.trim()))
+        if (unknown) {
+          const flag = unknown.trim()
+          if (flag === '--help') {
+            out(USAGE)
+            return 0
+          }
+          throw new UsageError(`add has no ${flag} option; pass the to-do's text as one quoted string`)
+        }
+        const [text] = exactly(rest, 1, 'add "text !prio #tag +Proj ^PARENT" [--by NAME] as one quoted string')
+        const by = (opts.by ?? env.DANDORI_BY ?? '').trim()
         // Same ^REF rule as parseQuickAdd (src/model.ts); the plugin parses the rest of the text.
         const sub = /(^|\s)\^[A-Za-z0-9]{1,6}-[1-9]\d*(?=\s|$)/.test(text)
-        const added = await request('todos.add', sub ? { text, status: 'backlog' } : { text })
+        const added = await request('todos.add', { text, ...(sub ? { status: 'backlog' } : {}), ...(by ? { by } : {}) })
         // Saved already: a failed look-up of the parent's ref must not read as a failed add.
         const shown = added.parentId ? await resolve(added.ref).catch(() => added) : added
         out(lineOf(shown))

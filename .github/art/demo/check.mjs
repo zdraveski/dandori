@@ -2097,6 +2097,114 @@ CHECKS['ux-board-priority-and-modal'] = {
   }
 }
 
+CHECKS['v170-review-telemetry-trust'] = {
+  title: '1.7.0: Settings Send test, Standup effort totals, Review evidence (git + Check PR), tokens and CLI provenance all work without flushing Undo',
+  run: async (t) => {
+    // 1. Seed tokens, Review evidence, Standup effort (web-4 is done today), and a CLI-filed ready to-do (doc-1).
+    await t.call(() => {
+      const now = Date.now()
+      demo.replies['notify.test'] = () => ({ supported: true, delivered: false })
+      demo.replies['effort.all'] = () => ({ 'web-4': { spent: 45 * 60_000, tokens: 32_000 } })
+      demo.replies['todos.activity'] = ({ id }) =>
+        id === 'api-1'
+          ? { entries: [{ at: now - 3600_000, what: 'Created', by: 'claude' }], estimate: 60, spent: 80 * 60_000, tokens: 48_000 }
+          : { entries: [{ at: now - 3600_000, what: 'Created' }], estimate: 60, spent: 80 * 60_000 }
+      demo.replies['todos.evidence'] = ({ includePr }) => ({
+        files: 3,
+        added: 42,
+        removed: 10,
+        untracked: 1,
+        dirty: true,
+        branch: 'feat/rate-limit',
+        base: 'main',
+        pr: includePr ? { number: 42, url: 'https://github.com/acme/api/pull/42', state: 'OPEN', isDraft: false } : null,
+        prChecked: Boolean(includePr),
+        checkedAt: now
+      })
+      demo.storage.todos = demo.storage.todos.map((x) =>
+        x.id === 'api-1'
+          ? { ...x, sessions: [{ workspaceId: 'ws1', workspace: 'api', branch: 'feat/rate-limit', agent: 'claude', terminalId: 't-ev', sessionId: 's-ev', state: 'done', at: now, startedAt: now - 60_000 }] }
+          : x.id === 'doc-1'
+            ? { ...x, createdBy: 'claude' }
+            : x
+      )
+      demo.changed('todos')
+    })
+    await sleep(300)
+    const badge = await t.call(() => document.querySelector('[data-drag-id="doc-1"] .from-agent')?.textContent ?? '')
+    ok(badge === 'from Claude', `expected provenance pill, got ${JSON.stringify(badge)}`)
+
+    // 2. Open In review to-do: shows Review evidence diff + Check PR + tokens outside overrun span.
+    await t.openTodo('api-1')
+    await t.waitFor(() => document.querySelector('#d-evidence .evidence-summary')?.textContent?.includes('3 files changed'))
+    const spent = await t.text('#d-spent')
+    ok(spent.includes('~48k tokens'), `expected tokens in #d-spent, got ${spent}`)
+    await t.click('#d-evidence [data-action="evidence-pr"]', '#d-evidence .evidence-pr')
+    const pr = await t.text('#d-evidence .evidence-pr')
+    ok(pr === 'PR #42 · Open', `expected PR chip, got ${JSON.stringify(pr)}`)
+    await t.click('[data-action="close"]', '.head-more .menu-button')
+
+    // 3. Hold an Undo tick, open Settings, press Send test -> Undo must stay alive and blocked warning shows.
+    await t.click('[data-drag-id="doc-1"] .status-icon', '#todo-undo:not([hidden])')
+    await t.click('.head-more .menu-button', '.head-more [data-value="settings"]')
+    await t.click('.head-more [data-value="settings"]', '[data-action="test-notify"]')
+    await t.click('[data-action="test-notify"]')
+    await t.waitFor(() => document.querySelector('.setting-status')?.textContent?.includes('Not delivered'))
+    const undoAlive = await t.call(() => !document.querySelector('#todo-undo').hidden)
+    ok(undoAlive, 'notify.test flushed active Undo toast')
+    await t.click('[data-action="close"]', '.head-more .menu-button')
+
+    // 4. Open Standup report -> shows Totals and keeps Undo alive.
+    await t.click('.head-more .menu-button', '.head-more [data-value="report"]')
+    await t.click('.head-more [data-value="report"]', '.report-totals')
+    const totals = await t.text('.report-totals')
+    ok(totals.includes('45m agent') && totals.includes('~32k tokens'), `unexpected report totals: ${totals}`)
+    const undoStillAlive = await t.call(() => !document.querySelector('#todo-undo').hidden)
+    ok(undoStillAlive, 'effort.all flushed active Undo toast')
+  }
+}
+
+CHECKS['v170-board-evidence-undo'] = {
+  title: '1.7.0: Board drawer renders Review evidence (git + Check PR) and preserves active Undo',
+  page: 'board',
+  run: async (t) => {
+    await t.call(() => {
+      const now = Date.now()
+      demo.replies['todos.evidence'] = ({ includePr }) => ({
+        files: 2,
+        added: 14,
+        removed: 3,
+        untracked: 0,
+        dirty: false,
+        branch: 'feat/board-ev',
+        base: 'main',
+        pr: includePr ? { number: 99, url: 'https://github.com/acme/api/pull/99', state: 'OPEN', isDraft: true } : null,
+        prChecked: Boolean(includePr),
+        checkedAt: now
+      })
+      demo.storage.todos = demo.storage.todos.map((x) =>
+        x.id === 'api-1'
+          ? { ...x, sessions: [{ workspaceId: 'ws1', workspace: 'api', branch: 'feat/board-ev', agent: 'claude', terminalId: 't-bev', sessionId: 's-bev', state: 'done', at: now, startedAt: now - 60_000 }] }
+          : x
+      )
+      demo.changed('todos')
+    })
+    await sleep(300)
+    // Hold an Undo tick from web-3's drawer, close it, then open api-1 -> evidence loads without flushing Undo.
+    await t.click('.card[data-drag-id="web-3"] .card-open', '#d-title')
+    await t.click('#d-status [data-value="done"]', '#todo-undo:not([hidden])')
+    await t.click('.d-nav [data-action="close"]')
+    await sleep(200)
+    await t.click('.card[data-drag-id="api-1"] .card-open', '#d-title')
+    await t.waitFor(() => document.querySelector('#d-evidence .evidence-summary')?.textContent?.includes('2 files changed'))
+    const undoAlive = await t.call(() => !document.querySelector('#todo-undo').hidden)
+    ok(undoAlive, 'todos.evidence flushed active Undo toast in board drawer')
+    await t.click('#d-evidence [data-action="evidence-pr"]', '#d-evidence .evidence-pr')
+    const pr = await t.text('#d-evidence .evidence-pr')
+    ok(pr === 'PR #99 · Draft', `expected PR draft chip in board drawer, got ${JSON.stringify(pr)}`)
+  }
+}
+
 const only = process.argv.slice(2)
 const unknown = only.filter((name) => !CHECKS[name])
 if (unknown.length) throw new Error(`no check ${unknown.join()}; there are ${Object.keys(CHECKS).join()}`)

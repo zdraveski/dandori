@@ -7,7 +7,10 @@ import { createNoteSender } from './ui/notes-save'
 import * as workerModule from './worker'
 
 let worker: TestWorker | undefined
-afterEach(() => worker?.deactivate())
+afterEach(async () => {
+  workerModule.bootTiming.ms = 10_000
+  await worker?.deactivate()
+})
 
 test('concurrent requests all land: none overwrites another', async () => {
   worker = await mountWorker(workerModule, { host: mockHost() })
@@ -207,6 +210,39 @@ const statusEvent = (terminalId: string, state: 'working' | 'done', outcome?: 's
   state,
   receivedAt: 1,
   mainAgent: { state, stateStartedAt: 1, ...(outcome ? { outcome } : {}) }
+})
+
+test('an agent that reads as done while it boots leaves its to-do In progress, unless nothing follows', async () => {
+  workerModule.bootTiming.ms = 60
+  worker = await mountWorker(workerModule, {
+    host: mockHost({ results: { 'workspace.list': WORKSPACES, 'agent.launch': { terminalId: 'term_1' } } })
+  })
+  const added = (await worker.request('todos.add', { text: 'Fix login' })) as Todo
+  await worker.request('todos.start', { id: added.id, workspaceId: 'wt1', agent: 'claude' })
+  const now = async (): Promise<unknown[]> => {
+    const [todo] = (await worker!.request('todos.list')) as Todo[]
+    return [todo.status, todo.sessions[0].state]
+  }
+  const wait = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 150))
+  const booted = { ...statusEvent('term_1', 'done'), sessionId: 'c1' }
+  // What Orca sent for a real Claude agent: busy with no session id, done with one as it boots, then its turn.
+  await worker.emit('agent.status.changed', statusEvent('term_1', 'working'))
+  await worker.emit('agent.status.changed', booted)
+  assert.deepEqual(await now(), ['doing', 'working'])
+  await worker.emit('agent.status.changed', { ...statusEvent('term_1', 'working'), sessionId: 'c1' })
+  await wait()
+  assert.deepEqual(await now(), ['doing', 'working'], 'the held done is dropped')
+  await worker.emit('agent.status.changed', booted)
+  assert.deepEqual(await now(), ['review', 'done'], 'the end of its turn counts at once')
+
+  // An agent whose first event with a session id is the end of its turn.
+  await worker.request('todos.update', { id: added.id, status: 'ready' })
+  await worker.request('todos.unlinkSession', { id: added.id, key: 'term_1' })
+  await worker.request('todos.start', { id: added.id, workspaceId: 'wt1', agent: 'claude' })
+  await worker.emit('agent.status.changed', { ...booted, sessionId: 'c2' })
+  assert.deepEqual(await now(), ['doing', 'working'])
+  await wait()
+  assert.deepEqual(await now(), ['review', 'done'], 'a done nothing follows counts after the wait')
 })
 
 test('starting an agent launches it with the to-do as its prompt, and its status moves the to-do', async () => {
@@ -649,4 +685,86 @@ test('Stop closes the agent’s terminal, unlinks it and puts the status back; a
   await assert.rejects(worker.request('todos.stopSession', { id: added.id, key: 'term_2' }))
   await assert.rejects(worker.request('todos.start', start))
   assert.equal(term, 2, 'a done to-do starts no agent')
+})
+
+test('snapshotTokens records multi-turn session token deltas into effort, todos.activity and effort.all without blocking saves', async () => {
+  let tokens = 42_000
+  worker = await mountWorker(workerModule, {
+    host: mockHost({
+      results: {
+        'workspace.list': WORKSPACES,
+        'agent.launch': { terminalId: 'term_tok' },
+        'agent.listSessions': () => ({
+          sessions: [{ sessionId: 'sess_tok', agent: 'claude', title: 'Fix', workspaceId: 'wt1', hostId: 'local', branch: 'main', createdAt: 1, updatedAt: 2, messageCount: 4, totalTokens: tokens, running: false }],
+          truncated: false
+        })
+      }
+    })
+  })
+  const added = (await worker.request('todos.add', { text: 'Token task' })) as Todo
+  await worker.request('todos.start', { id: added.id, workspaceId: 'wt1', agent: 'claude' })
+  // Working with sessionId, then done -> snapshots 42,000.
+  await worker.emit('agent.status.changed', { workspaceId: 'wt1', paneKey: 'p', terminalId: 'term_tok', sessionId: 'sess_tok', state: 'working', receivedAt: 1, mainAgent: { state: 'working', stateStartedAt: 1 } })
+  await worker.emit('agent.status.changed', { workspaceId: 'wt1', paneKey: 'p', terminalId: 'term_tok', sessionId: 'sess_tok', state: 'done', receivedAt: 2, mainAgent: { state: 'done', stateStartedAt: 2 } })
+  for (let i = 0; i < 40; i++) {
+    const act = (await worker.request('todos.activity', { id: added.id })) as { tokens?: number }
+    if (act.tokens === 42_000) break
+    await new Promise((r) => setTimeout(r, 20))
+  }
+  assert.equal(((await worker.request('todos.activity', { id: added.id })) as { tokens?: number }).tokens, 42_000)
+  // Second turn reports cumulative 65,000 -> total is 65,000 (not 107,000).
+  tokens = 65_000
+  await worker.emit('agent.status.changed', { workspaceId: 'wt1', paneKey: 'p', terminalId: 'term_tok', sessionId: 'sess_tok', state: 'working', receivedAt: 3, mainAgent: { state: 'working', stateStartedAt: 3 } })
+  await worker.emit('agent.status.changed', { workspaceId: 'wt1', paneKey: 'p', terminalId: 'term_tok', sessionId: 'sess_tok', state: 'done', receivedAt: 4, mainAgent: { state: 'done', stateStartedAt: 4 } })
+  for (let i = 0; i < 40; i++) {
+    const act = (await worker.request('todos.activity', { id: added.id })) as { tokens?: number }
+    if (act.tokens === 65_000) break
+    await new Promise((r) => setTimeout(r, 20))
+  }
+  assert.equal(((await worker.request('todos.activity', { id: added.id })) as { tokens?: number }).tokens, 65_000)
+  const summary = (await worker.request('effort.all')) as Record<string, { spent?: number; tokens?: number }>
+  assert.equal(summary[added.id]?.tokens, 65_000)
+})
+
+test('todos.add records createdBy cleanly into activity and excludes it from duplicates', async () => {
+  worker = await mountWorker(workerModule, { host: mockHost() })
+  const added = (await worker.request('todos.add', { text: 'Agent filed task', by: '  claude\u202e ' })) as Todo
+  assert.equal(added.createdBy, 'claude')
+  const act = (await worker.request('todos.activity', { id: added.id })) as { entries: { what: string; by?: string }[] }
+  assert.deepEqual(act.entries.map((e) => [e.what, e.by]), [['Created', 'claude']])
+  const copy = (await worker.request('todos.duplicate', { id: added.id })) as Todo
+  assert.equal(copy.createdBy, undefined, 'duplicates do not inherit createdBy')
+})
+
+test('todos.evidence skips SSH and WSL workspaces and returns null for missing to-dos or sessions', async () => {
+  worker = await mountWorker(workerModule, {
+    host: mockHost({
+      results: {
+        'workspace.list': {
+          workspaces: [
+            { id: 'ws-ssh', name: 'remote', path: '/home/dev/repo', hostId: 'ssh:box', branch: 'main', project: 'repo' },
+            { id: 'ws-wsl', name: 'wsl', path: '\\\\wsl.localhost\\Ubuntu\\home\\dev\\repo', hostId: 'local', branch: 'main', project: 'repo' }
+          ],
+          truncated: false
+        }
+      },
+      storage: {
+        todos: [
+          {
+            id: 't-ssh', ref: 'R-1', title: 'Remote', status: 'review', priority: null, tags: [], description: '', notes: '', links: [],
+            sessions: [{ workspaceId: 'ws-ssh', workspace: 'remote', branch: 'main', agent: 'claude', terminalId: 't1', sessionId: 's1', state: 'done', at: 10, startedAt: 1 }],
+            project: null, parentId: null, order: 0, createdAt: 1, updatedAt: 1, doneAt: null
+          },
+          {
+            id: 't-wsl', ref: 'R-2', title: 'WSL', status: 'review', priority: null, tags: [], description: '', notes: '', links: [],
+            sessions: [{ workspaceId: 'ws-wsl', workspace: 'wsl', branch: 'main', agent: 'claude', terminalId: 't2', sessionId: 's2', state: 'done', at: 10, startedAt: 1 }],
+            project: null, parentId: null, order: 1, createdAt: 1, updatedAt: 1, doneAt: null
+          }
+        ]
+      }
+    })
+  })
+  assert.equal(await worker.request('todos.evidence', { id: 'missing' }), null)
+  assert.equal(await worker.request('todos.evidence', { id: 't-ssh' }), null)
+  assert.equal(await worker.request('todos.evidence', { id: 't-wsl' }), null)
 })

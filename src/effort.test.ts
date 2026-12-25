@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { addSpent, ESTIMATE_MAX, finishedRunMs, finishedRuns, minutesText, parseEffort, parseEstimate, RUN_MAX_MS, withEstimate } from './effort'
+import { addSpent, addTokens, durationText, effortSummary, ESTIMATE_MAX, finishedRunMs, finishedRuns, finishedRunSessions, minutesText, parseEffort, parseEstimate, RUN_MAX_MS, SESSION_TOKENS_MAX, tokensText, withEstimate } from './effort'
 import type { Session, Todo } from './model'
 
 const run = (over: Partial<Session> = {}): Session => ({
@@ -97,4 +97,49 @@ test('stored state keeps only counts', () => {
   assert.equal(read.c, undefined)
   assert.equal(read.d, undefined)
   assert.deepEqual(Object.keys(parseEffort([])), [])
+})
+
+test('tokensText and durationText format clean rounded estimates and sub-minute durations', () => {
+  assert.equal(durationText(15_000), 'under 1m')
+  assert.equal(durationText(90 * 60_000), '1h 30m')
+  assert.equal(tokensText(0), '')
+  assert.equal(tokensText(850), '~850 tokens')
+  assert.equal(tokensText(12_000), '~12k tokens')
+  assert.equal(tokensText(12_400), '~12.4k tokens')
+  assert.equal(tokensText(99_950), '~100k tokens')
+  assert.equal(tokensText(999_500), '~1M tokens')
+  assert.equal(tokensText(1_240_000), '~1.2M tokens')
+})
+
+test('finishedRunSessions catches <1ms runs and matches by terminalId or sessionId', () => {
+  const before = [todo('a', [run({ terminalId: null, sessionId: 's1', at: 1000, startedAt: 1000 })])]
+  const after = [todo('a', [run({ terminalId: 't1', sessionId: 's1', state: 'done', at: 1000, startedAt: 1000 })])]
+  assert.equal(finishedRuns(before, after).size, 0, '<1ms run has 0ms duration')
+  assert.deepEqual([...finishedRunSessions(before, after)], [['a', [{ sessionId: 's1', workspaceId: 'ws1' }]]])
+})
+
+test('addTokens tracks multi-turn deltas without double-counting, retains linked sessions past cap, and preserves tokens on estimate edits', () => {
+  const live = new Set(['a'])
+  const linked = new Map([['a', new Set(['s0'])]])
+  let state = addTokens({}, new Map([['a', [{ sessionId: 's0', totalTokens: 50_000 }]]]), live, linked)
+  assert.equal(state.a?.tokens, 50_000)
+  // Second turn on same session reports cumulative 90k: only 40k delta is added.
+  state = addTokens(state, new Map([['a', [{ sessionId: 's0', totalTokens: 90_000 }]]]), live, linked)
+  assert.equal(state.a?.tokens, 90_000)
+  // Unchanged sample returns exact same reference.
+  assert.equal(addTokens(state, new Map([['a', [{ sessionId: 's0', totalTokens: 90_000 }]]]), live, linked), state)
+  // Add > SESSION_TOKENS_MAX unlinked sessions: linked s0 must never be evicted.
+  const many = Array.from({ length: SESSION_TOKENS_MAX + 3 }, (_, i) => ({ sessionId: `old-${i}`, totalTokens: 1000 }))
+  state = addTokens(state, new Map([['a', many]]), live, linked)
+  assert.equal(state.a?.sessionTokens?.s0, 90_000, 'linked session retained past cap')
+  assert.equal(Object.keys(state.a?.sessionTokens ?? {}).length, SESSION_TOKENS_MAX)
+  // Setting and clearing estimate keeps tokens and sessionTokens.
+  state = withEstimate(state, 'a', 60)
+  state = withEstimate(state, 'a', null)
+  assert.equal(state.a?.tokens, 90_000 + (SESSION_TOKENS_MAX + 3) * 1000)
+  assert.deepEqual(effortSummary(state), { a: { tokens: state.a!.tokens } })
+  // parseEffort round-trips tokens and sessionTokens safely with null prototype.
+  const parsed = parseEffort(JSON.parse(JSON.stringify(state)))
+  assert.equal(parsed.a?.tokens, state.a?.tokens)
+  assert.equal(Object.getPrototypeOf(parsed.a?.sessionTokens), null)
 })

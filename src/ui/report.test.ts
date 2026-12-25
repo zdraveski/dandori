@@ -131,3 +131,25 @@ test('rows open their to-do, under a heading per project, escaped', () => {
   assert.match(html, /<h3 class="report-project">&lt;p&gt;<span class="n">1<\/span><\/h3>/)
   assert.ok(html.includes('data-action="open" data-id="x1"') && html.includes('&lt;b&gt;') && html.includes('&lt;a&gt;') && !html.includes('<b>'), html)
 })
+
+test('reportMarkdown and reportHtml include duration, tokens, raw-ms totals, incomplete notes, and safe tilde escaping', () => {
+  const done = [
+    todo({ id: 't1', ref: 'WEB-1', title: 'Fix ~tilde~ bug', project: 'Web', doneBy: 'claude' }),
+    todo({ id: 't2', ref: 'WEB-2', title: 'Quick tweak', project: 'Web' }),
+    todo({ id: 't3', ref: 'WEB-3', title: 'Manual task', project: 'Web' })
+  ]
+  const effort = {
+    t1: { spent: 45 * 60_000, tokens: 32_000 },
+    t2: { spent: 20_000 }
+  }
+  const md = reportMarkdown(done, 'day', 0, now, 'All work', effort)
+  assert.ok(md.includes('- WEB-1 Fix \\~tilde\\~ bug (claude, 45m agent, ~32k tokens)\n'), md)
+  assert.ok(md.includes('- WEB-2 Quick tweak (under 1m agent)\n'), md)
+  assert.ok(md.includes('**Totals:** 45m agent · ~32k tokens (estimate incomplete: 1 without recorded agent time; 2 without recorded tokens)'), md)
+  const html = view({ todos: done, effort })
+  assert.ok(html.includes('45m · ~32k tokens') && html.includes('report-totals') && html.includes('estimate incomplete'), html)
+  const none = view({ todos: [done[2]!], effort: {} })
+  assert.ok(none.includes('Agent time not recorded for these to-dos.'), none)
+  const failed = view({ todos: [done[2]!], effort: 'failed' })
+  assert.ok(failed.includes('Agent time and tokens could not be read.') && !failed.includes('not recorded'), failed)
+})

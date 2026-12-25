@@ -251,18 +251,45 @@ svg {
   border-top: 1px solid var(--border);
 }
 
+.brand-footer .brand-star {
+  margin: 0 -6px;
+}
+
 .menu-foot {
-  margin-top: 4px;
-  padding: 6px 8px 4px;
+  margin: 4px 6px 0;
+  padding: 4px 2px 0;
   border-top: 1px solid var(--border);
 }
 
 .menu-foot .brand-footer {
-  gap: 4px 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+
+.menu-foot .brand-version {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.menu-foot .brand-release {
+  padding: 4px 0;
 }
 
 .menu-foot .brand-star {
-  margin: 0 -4px 0 auto;
+  gap: 8px;
+  min-height: 24px;
+  margin: 0 -8px;
+  padding: 0 8px;
+}
+
+.menu-foot .brand-star svg {
+  width: 14px;
+  height: 14px;
+  margin: 0 1px;
+  flex: none;
 }
 
 /* The version opens its release, so it is underlined, faintly until pointed at, and padded to a 24px target. */
@@ -1836,6 +1863,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   gap: 5px;
   color: var(--text-2);
   font-size: 0.75rem;
+  line-height: 1;
   white-space: nowrap;
 }
 
@@ -1847,28 +1875,20 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   border-radius: 2.5px;
 }
 
-/* On a row a long name is cut with an ellipsis (its title has all of it); a block, as a flex box cannot cut its own text. */
+.project-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* On a row a long name is cut with an ellipsis (its title has all of it); inline-flex keeps dot and text level with sibling chips. */
 .title-chips .project,
 .pick-body .project {
-  display: block;
   flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
-  overflow: hidden;
   height: 20px;
-  align-content: center;
-  line-height: 1;
-  /* Cut to the capitals, so the name sits level with the text of its line. */
-  text-box: trim-both cap alphabetic;
-  text-overflow: ellipsis;
-}
-
-.title-chips .project .dot,
-.pick-body .project .dot {
-  display: inline-block;
-  margin-right: 5px;
-  /* Centred like a label's dot, level with the round dots beside it. */
-  vertical-align: calc((1cap - 8px) / 2);
 }
 
 .project.is-none .dot {
@@ -3546,6 +3566,8 @@ input[type='datetime-local'].is-empty:focus {
 }
 
 .card-meta .project {
+  min-width: 0;
+  max-width: 100%;
   height: 20px;
 }
 
@@ -3555,25 +3577,12 @@ input[type='datetime-local'].is-empty:focus {
   overflow: visible;
 }
 
-/* A project or label too long for the card ends in an ellipsis: flow layout, so text-overflow applies. */
-.card-meta .project,
+/* A label too long for the card ends in an ellipsis: flow layout, so text-overflow applies. */
 .card-meta .label {
   display: block;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.card-meta .project {
-  align-content: center;
-  line-height: 1;
-  text-box: trim-both cap alphabetic;
-}
-
-.card-meta .project .dot {
-  display: inline-block;
-  margin-right: 5px;
-  vertical-align: calc((1cap - 8px) / 2);
 }
 
 /* A quiet last line: checklist progress, links and the agent session. */
@@ -6544,6 +6553,30 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   font-size: 0.75rem;
 }
 
+.report-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  color: var(--text-2);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.report-totals strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.report-incomplete {
+  color: var(--text-3);
+}
+
+.report .dn-row {
+  grid-template-columns: 12px minmax(0, 1fr) fit-content(52%);
+}
+
 .report-list {
   justify-self: stretch;
 }
@@ -6885,6 +6918,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 .head-more .menu-list {
   right: 0;
   left: auto;
+  max-height: min(360px, calc(100vh - 56px));
   transform-origin: top right;
 }
 
@@ -7903,9 +7937,27 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 }
 
 /* Settings: a text field, e.g. the default folder; it moves under its text when narrow, like the wide segmented control. */
-.setting:has(.setting-input) {
+.setting:has(.setting-input),
+.setting:has(.setting-sub) {
   flex-wrap: wrap;
   row-gap: 8px;
+}
+
+.setting-sub {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.setting-status {
+  color: var(--text-3);
+  font-size: 0.75rem;
+}
+
+.setting-status.is-warn {
+  color: var(--waiting-ink);
 }
 
 .setting-input {
@@ -9729,6 +9781,55 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   width: 12px;
   height: 12px;
   flex: none;
+}
+
+.effort-tokens {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.evidence-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--text-2);
+  font-size: 0.75rem;
+}
+
+.evidence-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.evidence-none {
+  color: var(--text-3);
+}
+
+.evidence-refresh {
+  width: 24px;
+  height: 24px;
+  margin: -2px -4px -2px 0;
+  color: var(--text-3);
+}
+
+.evidence-refresh svg {
+  width: 13px;
+  height: 13px;
+}
+
+.from-agent {
+  flex: none;
+  color: var(--text-3);
+  font-size: 0.7188rem;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 /* Undo toast dismiss button. */

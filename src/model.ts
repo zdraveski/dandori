@@ -3,7 +3,7 @@ import { foldText } from './fold'
 import { cleanCodeFolder, folderLine, storedCodeFolder } from './codefolder'
 import { dueInput, isDate, localDay } from './due'
 import { isRepeat, nextDue, nextId, repeatInput } from './repeat'
-import { DATA_NOTE, dataBlock, promptLine } from './untrusted'
+import { DATA_NOTE, dataBlock, promptLine, UNSAFE } from './untrusted'
 
 export type Priority = 'high' | 'med' | 'low'
 export type Status = 'backlog' | 'ready' | 'doing' | 'review' | 'done'
@@ -34,6 +34,8 @@ export type Todo = {
   doneAt: number | null
   /** Who ticked it done, when the tick said so (an agent's name); a tick in Dandori records no one. Gone once reopened. */
   doneBy?: string
+  /** Who added it, when the CLI said so (`--by` / `$DANDORI_BY`, self-reported). Kept in Orca, never in its file. */
+  createdBy?: string
   /** Set while the to-do waits; absent means not waiting. The status stays as it is. */
   wait?: Wait
   /** Where its code is on this computer, a full path; absent uses its parent's, then its project's. Kept in Orca, never in its file. */
@@ -52,6 +54,13 @@ export type Wait = { for?: string; by?: string; until?: string }
 
 export const WAIT_FOR_MAX = 200
 export const DONE_BY_MAX = 80
+
+/** Cleans a self-reported actor name (`--by` / `$DANDORI_BY`), idempotent across storage and export restore. */
+export const cleanBy = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') return undefined
+  const clean = cutText(value.replace(UNSAFE, '').replace(/\s+/g, ' ').trim(), DONE_BY_MAX).trim()
+  return clean || undefined
+}
 
 export type AgentState = 'working' | 'blocked' | 'waiting' | 'done'
 export const AGENT_STATES: readonly AgentState[] = ['working', 'blocked', 'waiting', 'done']
@@ -1640,6 +1649,7 @@ function parseTodoRecords(value: unknown[]): Todo[] {
     const doneAt = status === 'done' && typeof r.doneAt === 'number' && Number.isFinite(r.doneAt) ? r.doneAt : null
     const wait = storedWait(r.wait)
     const doneBy = status === 'done' && typeof r.doneBy === 'string' ? r.doneBy.trim().slice(0, DONE_BY_MAX) : ''
+    const createdBy = cleanBy(r.createdBy)
     const codeFolder = storedCodeFolder(r.codeFolder)
     return [
       {
@@ -1665,6 +1675,7 @@ function parseTodoRecords(value: unknown[]): Todo[] {
         updatedAt: typeof r.updatedAt === 'number' && Number.isFinite(r.updatedAt) ? r.updatedAt : Math.max(createdAt, doneAt ?? 0),
         doneAt,
         ...(doneBy ? { doneBy } : {}),
+        ...(createdBy ? { createdBy } : {}),
         ...(wait ? { wait } : {}),
         ...(codeFolder ? { codeFolder } : {}),
         ...(isDate(r.due) ? { due: r.due } : {}),

@@ -72,11 +72,13 @@ test('a new session is a line with its agent; one already linked is not', () => 
   assert.deepEqual(changesOf(linked, todo('a', { sessions: [session({ state: 'done' })] }), 1000), [])
 })
 
-test('a new to-do is Created at its own time; an unchanged one adds nothing and the same state comes back', () => {
+test('a new to-do is Created at its own time (recording createdBy when set); an unchanged one adds nothing and the same state comes back', () => {
   const a = todo('a')
   const first = recordChanges({}, [], [a], 1)
   assert.deepEqual(first, { a: [{ at: 1000, what: 'Created' }] })
   assert.equal(recordChanges(first, [a], [a], 1), first)
+  const filed = todo('b', { createdBy: 'claude' })
+  assert.deepEqual(recordChanges({}, [], [filed], 1), { b: [{ at: 1000, what: 'Created', by: 'claude' }] })
   const next = recordChanges(first, [a], [todo('a', { status: 'done', updatedAt: 7, doneAt: 7 })], 7)
   assert.deepEqual(
     next.a!.map((e) => e.what),

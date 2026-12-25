@@ -29,6 +29,7 @@ import {
   detailsLinksHtml,
   detailsPriorityHtml,
   detailsStatusHtml,
+  evidenceHtml,
   exactTime,
   filterNoteHtml,
   footHtml,
@@ -46,6 +47,8 @@ import {
   scopeItems,
   scopePickerHtml,
   sectionHtml,
+  spentHtml,
+  spentText,
   doneToday,
   doneTodayHtml,
   agentsNow,
@@ -246,7 +249,7 @@ test('labels are a hairline pill with a dot and the name without #, projects a s
   )
   assert.ok(!html.includes('#auth'), 'no hashtag')
   assert.match(html, /<span class="label" data-color="[a-z]+">auth<\/span><span class="label" data-color="green">web<\/span>/)
-  assert.match(listHtml([todo({ project: 'Web' })], 'active', '', 'any', {}), /<span class="project" data-color="[a-z]+" title="Project: Web"><span class="dot"><\/span>Web<\/span>/)
+  assert.match(listHtml([todo({ project: 'Web' })], 'active', '', 'any', {}), /<span class="project" data-color="[a-z]+" title="Project: Web"><span class="dot"><\/span><span class="project-name">Web<\/span><\/span>/)
   assert.match(html, /<span class="chip" data-color="red">High<\/span>/)
   assert.match(html, /class="progress"[^>]*>.*1\/3<\/span>/)
   assert.ok(colorsIn(html).every((c) => TAG_COLORS.some((p) => p === c)), 'only pastel palette colours')
@@ -437,7 +440,7 @@ test('details show created, updated when it differs, and completed, each with th
 
 test('projects show as a dot and name unless the view is focused on one; the picker lists projects and repos', () => {
   const t = todo({ project: 'Nova', links: ['https://github.com/acme/web/pull/7'] })
-  assert.match(listHtml([t], 'active', '', 'any', {}), /class="project" data-color="[a-z]+"[^>]*><span class="dot"><\/span>Nova</)
+  assert.match(listHtml([t], 'active', '', 'any', {}), /class="project" data-color="[a-z]+"[^>]*><span class="dot"><\/span><span class="project-name">Nova<\/span></)
   assert.ok(!listHtml([t], 'active', '', 'any', {}, false).includes('class="project"'))
   assert.match(boardHtml([t], '', 'any', {}), /Nova/)
   const items = scopeItems([t, todo({ project: 'Atlas' })], 'project:Nova')
@@ -610,7 +613,7 @@ test('details: New worktree shows only when Orca can create one, is off by defau
 
 test('details: the Agent section lists sessions with Open and unlink, then Start and Link menus', () => {
   const t = todo({ id: 'a', sessions: [session({ at: 0 }), session({ terminalId: null, sessionId: 's2', state: 'waiting', agent: 'codex', branch: null })] })
-  assert.match(detailsHtml(t, 'panel'), /<span class="prop-name">Agent<\/span><div class="prop-value agent-edit"><div id="d-sessions"><\/div><div class="d-reply" id="d-reply" hidden>.*<div class="agent-next" id="d-agent"><\/div><\/div>/s)
+  assert.match(detailsHtml(t, 'panel'), /<span class="prop-name">Agent<\/span><div class="prop-value agent-edit"><div id="d-evidence"><\/div><div id="d-sessions"><\/div><div class="d-reply" id="d-reply" hidden>.*<div class="agent-next" id="d-agent"><\/div><\/div>/s)
   const html = detailsAgentHtml(t, panel({}), 5 * 60_000)
   assert.match(html, /<\/ul><button class="text-btn session-checks" type="button" data-action="session-checks" data-id="a" data-key="term_1"[^>]*>Show or hide checks<\/button>/, 'one button, for the newest session')
   assert.deepEqual(actions(html), ['session-open', 'stop-ask', 'session-unlink', 'session-open', 'session-unlink', 'session-checks', 'menu','menu', 'session-start', 'menu'])
@@ -759,7 +762,7 @@ test('the header keeps a More menu for the rest, lit while a page of its own is 
 
 test('settings: one row each with a hint and its control; a page goes back to the list or to Settings', () => {
   const html = settingsHtml({ notes: false, projects: 3 }, pageNavHtml('panel', null))
-  assert.deepEqual(actions(html), ['close', 'set-notes', 'set-notify', 'open-projects', 'guide', 'set-reports', 'set-tick', 'set-gate', 'set-review', 'set-resume', 'set-cli', 'agents-fold', 'set-theme', 'set-theme', 'set-subs', 'set-subs', 'data-export', 'restore-fold', 'link', 'link'])
+  assert.deepEqual(actions(html), ['close', 'set-notes', 'set-notify', 'test-notify', 'open-projects', 'guide', 'set-reports', 'set-tick', 'set-gate', 'set-review', 'set-resume', 'set-cli', 'agents-fold', 'set-theme', 'set-theme', 'set-subs', 'set-subs', 'data-export', 'restore-fold', 'link', 'link'])
   assert.match(html, /Notifications<\/span><span class="setting-hint">[^<]+<\/span><\/span>\n    <button class="switch"[^>]*role="switch" aria-checked="true"[^>]*data-action="set-notify"/, 'on by default')
   assert.match(settingsHtml({ notes: true, notify: false, projects: 0 }, ''), /aria-checked="false" aria-labelledby="s-notify"/)
   assert.match(html, /Agent reports<\/span><span class="setting-hint">[^<]+<\/span><\/span>\n    <button class="switch"[^>]*role="switch" aria-checked="true"[^>]*data-action="set-reports"/, 'on by default')
@@ -2034,4 +2037,20 @@ test('colour swatches say which colour is selected', () => {
   assert.match(html, /data-value="teal" aria-label="teal" title="teal" aria-pressed="true"/)
   assert.equal([...html.matchAll(/aria-pressed="true"/g)].length, 1)
   assert.equal([...html.matchAll(/aria-pressed="false"/g)].length, TAG_COLORS.length - 1)
+})
+
+test('spentText/spentHtml show tokens beside agent time (outside overrun warning), evidenceHtml renders diff and PR states, and createdBy shows in dates and Backlog/Ready rows', () => {
+  assert.equal(spentText(80 * 60_000, 60, 48_000), 'Agent time 1h 20m, over the 1h estimate · ~48k tokens')
+  assert.equal(spentText(0, null, 12_000), '~12k tokens')
+  const overrun = spentHtml(80 * 60_000, 60, true, 48_000)
+  assert.match(overrun, /<span class="effort-over">[^]*<\/span><span class="effort-tokens"> · ~48k tokens<\/span>/)
+  assert.equal(evidenceHtml('a', null), '')
+  const checkBtn = evidenceHtml('a', { files: 2, added: 10, removed: 3, untracked: 1, dirty: true, branch: 'feat/x', base: 'main', pr: null, prChecked: false, checkedAt: 1 })
+  assert.ok(checkBtn.includes('2 files changed (+10 / −3), 1 new') && checkBtn.includes('data-action="evidence-pr"'))
+  const withPr = evidenceHtml('a', { files: 2, added: 10, removed: 3, untracked: 0, dirty: false, branch: 'feat/x', base: 'main', pr: { number: 7, url: 'https://github.com/a/b/pull/7', state: 'OPEN', isDraft: true }, prChecked: true, checkedAt: 1 })
+  assert.ok(withPr.includes('PR #7 · Draft') && withPr.includes('https://github.com/a/b/pull/7'))
+  const filed = todo({ id: 'f1', status: 'ready', createdBy: 'claude' })
+  assert.match(detailsDatesHtml(filed, NOW), /Created.*by Claude/)
+  assert.ok(listHtml([filed], 'active', '', 'any', {}).includes('from Claude'))
+  assert.ok(!listHtml([{ ...filed, status: 'doing' }], 'active', '', 'any', {}).includes('from Claude'))
 })

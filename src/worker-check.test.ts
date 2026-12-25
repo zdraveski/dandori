@@ -58,10 +58,14 @@ test('cleanCheck takes one line, and an empty one clears it', () => {
   assert.equal(tailOf('a\n\nb\r\n\u001b[31mc\u001b[0m\nd\n'), 'b | c | d')
 })
 
-test('the end of the output is cut before an emoji, and holds no hidden or text-reordering characters', () => {
+test('the end of the output is cut before an emoji, holds no hidden characters, and redacts secrets before cutting', () => {
   const cut = tailOf(`${'\u{1f600}'.repeat(150)}a`)
   assert.ok(!/\p{Surrogate}/u.test(cut) && cut.length === 199, JSON.stringify(cut.slice(0, 4)))
   assert.equal(tailOf('a\u202eb\u009bc\u200bd\te'), 'abcd e')
+  const leaked = tailOf(`${'x'.repeat(190)} Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9`)
+  assert.ok(!leaked.includes('eyJhbGci') && leaked.includes('Bearer [redacted]'), leaked)
+  const pem = tailOf('-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAline1\nline2\nline3\nline4\n-----END RSA PRIVATE KEY-----\nfailed')
+  assert.ok(!pem.includes('line2') && !pem.includes('line4') && pem.includes('[redacted]'), pem)
 })
 
 test('runCheck passes on exit 0 and fails on another exit or a timeout', async () => {

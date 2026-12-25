@@ -48,3 +48,14 @@ test('export says where the file is, and restore what it added', () => {
   assert.match(page({ data: { open: true, error: 'This is not a Dandori export.' } }), /role="alert">This is not a Dandori export\./)
   assert.match(page({ data: { open: true, report: { added: { ...counts, todos: 0 }, already: counts, notes: [] } } }), /Nothing to add\./)
 })
+
+test('Notifications offers Send test while on, shows delivery status, and hides it when off', () => {
+  const on = page()
+  assert.match(on, /data-action="test-notify">Send test<\/button>/)
+  assert.ok(!on.includes('aria-disabled'), 'test button is enabled at rest')
+  assert.match(page({ notifyTest: 'sending' }), /data-action="test-notify" aria-disabled="true">Sending…<\/button>/)
+  assert.match(page({ notifyTest: 'sent' }), /role="status">Sent\.<\/span>/)
+  assert.match(page({ notifyTest: 'blocked' }), /class="setting-status is-warn" role="status">Not delivered — check your OS notification settings\.<\/span>/)
+  assert.match(page({ notifyTest: 'error' }), /class="setting-status is-warn" role="status">Could not send a test notification\.<\/span>/)
+  assert.ok(!page({ notify: false }).includes('data-action="test-notify"'))
+})

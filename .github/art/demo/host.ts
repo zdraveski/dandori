@@ -210,6 +210,9 @@ const watchers: ((change: { key: string }) => void)[] = []
 
 const replies: Record<string, (input: Record<string, unknown>) => unknown> = {
   'todos.activity': () => ({ entries: [{ at: Date.now() - 3 * 60 * 60 * 1000, what: 'Created' }, { at: Date.now() - 60 * 60 * 1000, what: 'Done', by: 'Claude' }], estimate: 60, spent: 80 * 60_000 }),
+  'effort.all': () => ({}),
+  'notify.test': () => ({ supported: true, delivered: true }),
+  'todos.evidence': () => null,
   'todos.estimate': ({ estimate }) => {
     if (estimate === 'soon') throw new Error('Write a time such as 45m, 2h, 1h30m or 1d; at most 40 days')
     return { estimate: 120 }

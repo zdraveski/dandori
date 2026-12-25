@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process'
 import { platform } from 'node:os'
 import { cleanCheck, CHECK_MAX } from './check-command'
+import { redactSecrets } from './redact'
 import { UNSAFE_TEXT } from './untrusted'
 
 export { cleanCheck, CHECK_MAX }
@@ -34,8 +35,8 @@ export const parsePending = (value: unknown): Pending[] =>
 
 /** The end of a command's output as one short line, without terminal colour codes or hidden characters, and never from inside an emoji. */
 export function tailOf(output: string): string {
-  const lines = output
-    .replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '')
+  const cleaned = redactSecrets(output.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, ''))
+  const lines = cleaned
     .split(/\r?\n|\r/)
     .map((l) => l.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(UNSAFE_TEXT, '').trim())
     .filter(Boolean)

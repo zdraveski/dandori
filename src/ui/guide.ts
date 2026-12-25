@@ -25,7 +25,7 @@ export const LIST_EXAMPLE = [
 
 /** The brief's CLI part, when **Agent CLI** is on: how an agent reads and changes the list from a terminal. */
 const cliBrief = (command: string): string => `
-With Orca running, this CLI reads and changes the list: \`${command} list\`. Other commands: \`get REF\`, \`next PARENT\`, \`claim REF\`, \`done REF --by <your name>\`, \`add "text"\`, \`checklist REF\`, \`check REF N\`, \`note REF "text"\`, \`needs REF "text"\`; \`${command} help\` lists all of them.
+With Orca running, this CLI reads and changes the list: \`${command} list\`. Other commands: \`get REF\`, \`next PARENT\`, \`claim REF\`, \`done REF --by <your name>\`, \`add "text" --by <your name>\`, \`checklist REF\`, \`check REF N\`, \`note REF "text"\`, \`needs REF "text"\`; \`${command} help\` lists all of them.
 `
 
 /** Ready to paste into AGENTS.md, CLAUDE.md or a prompt; true for installed plugins (see model.ts handoffText, todofile.ts). */
@@ -129,7 +129,7 @@ const CONTENT: readonly Content[] = [
         items: [
           ['Sub-issues', 'Split a to-do one level deep; `^WEB-12` in quick add files one under WEB-12.'],
           ['In your repo', 'A project can keep its to-dos in its repo, one per file or many in a list file; see To-dos as files.'],
-          ['Standup report', 'In the More menu: lists what was done by day or week (from Monday), by project, within the focus, and copies it as markdown. To-dos removed by **Clear done** or deleted are not in it.']
+          ['Standup report', 'In the More menu: lists what was done by day or week (from Monday), by project, with recorded agent time, token estimates and totals, and copies it as markdown. To-dos removed by **Clear done** or deleted are not in it.']
         ]
       }
     ]
@@ -229,7 +229,7 @@ const CONTENT: readonly Content[] = [
         note: 'These need **Agent reports** on.',
         items: [
           ['Split with agent', 'On a to-do that is not a sub-issue: has an agent read the code, change no files, and add the steps as sub-issues. It links no session.'],
-          ['Review with agent', 'On a to-do In review: has an agent review the work on the to-do’s branches, change no files, and add its findings to the notes.'],
+          ['Review with agent', 'On a to-do In review: shows local git diff and untracked file counts (with an optional **Check PR** button), and has an agent review the work on the to-do’s branches, change no files, and add its findings to the notes.'],
           ['Triage with agent', 'Has an agent suggest a priority, labels and a project for the to-do. Each suggestion shows with **Accept** and **Dismiss** and nothing changes until you accept it. It changes no files.'],
           ['Notes with agent', 'In an open note, an agent turns the text into to-dos or summarises it. Each result shows with **Add** and **Dismiss**; nothing is added until you press Add. A summary goes under the note’s first line. It changes no files.'],
           ['Flesh out with agent', 'Has an agent turn the to-do’s title, and what it has, into a description and a checklist. It adds only, changes no files and leaves the status alone.'],
@@ -257,14 +257,14 @@ const CONTENT: readonly Content[] = [
           ['Agents now', 'Under the list: shows how long each agent has been working without stopping (“working 12m”). From 30 minutes it reads “Working too long”. Time it waits for you does not count.'],
           ['Not on a to-do', 'Lists agents working or waiting for you that no open to-do has. **Make to-do** adds one linked to that agent; nothing is started or typed.'],
           ['Show or hide checks', 'Under the sessions: shows the newest session’s workspace and toggles Orca’s Checks panel: one already open closes.'],
-          ['Notifications', 'A desktop notification tells you when a linked agent needs you, or an agent ticks a to-do done (a tick with a name, such as `dandori done WEB-12 --by Claude`). A to-do with a due date notifies once on its day, from 09:00. Turn these off in **Settings**.']
+          ['Notifications', 'A desktop notification tells you when a linked agent needs you, or an agent ticks a to-do done (a tick with a name, such as `dandori done WEB-12 --by Claude`). A to-do with a due date notifies once on its day, from 09:00. Turn these off or press **Send test** in **Settings** to check OS delivery.']
         ]
       },
       {
         title: 'Reports, checks and the CLI',
         fold: true,
         items: [
-          ['Agent reports', 'An agent you start is asked to report back by itself: one line when it is done, which ticks the to-do, or when it is stuck, which puts it in review as needing you. An agent in a sandbox (Codex in workspace-write mode, Claude Code’s sandbox) may not be allowed to write that line. Turn it off in **Settings**.'],
+          ['Agent reports', 'An agent you start is asked to report back by itself: one line when it is done, which ticks the to-do, or when it is stuck, which puts it in review as needing you. Common tokens and secrets are masked on a best-effort basis before text reaches notes. An agent in a sandbox (Codex in workspace-write mode, Claude Code’s sandbox) may not be allowed to write that line. Turn it off in **Settings**.'],
           ['Check command', 'A project’s **check command** (Projects page), such as `npm test`, must pass before an agent’s done ticks a to-do; a failure moves it to In review.'],
           ['Hold unfinished checklists', 'Off by default, in **Settings**: sends an agent’s done to review, with a Needs you line naming the open checklist items, instead of ticking it; it stops mistakes, nothing more.'],
           ['Review by another agent', 'Off by default, in **Settings**: when an agent reports a to-do done, another agent than its builder reviews the work, as **Review with agent** does, and adds its findings to the notes. A finding takes the to-do back to In review; nothing found leaves it Done. It starts an agent without you, at most two in ten minutes, and changes no file.'],

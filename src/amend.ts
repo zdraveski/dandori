@@ -3,6 +3,7 @@
 // panel in between was lost.
 import { BLOCK, splitHead, WAIT } from '../bin/next.mjs'
 import { checklistItems, toggleChecklistItem, type Todo, type Wait } from './model'
+import { redactSecrets } from './redact'
 
 /** The old first line of the notes that each part of a wait replaces. */
 const HEAD_OF: Record<string, string> = { for: WAIT, by: BLOCK }
@@ -63,7 +64,10 @@ export function amendPatch(todo: Todo, input: unknown): Record<string, unknown> 
     if (kept.length !== head.length) notes = [...kept, ...rest].join('\n')
   }
   // A note that would open the notes with a head line's words is not the to-do's wait or blocker: it is marked as a note.
-  if (typeof append === 'string') notes = notes.trimEnd() ? `${notes.trimEnd()}\n\n${append}` : [WAIT, BLOCK].some((head) => append.trimStart().startsWith(head)) ? `Note: ${append}` : append
+  if (typeof append === 'string') {
+    const safeAppend = redactSecrets(append)
+    notes = notes.trimEnd() ? `${notes.trimEnd()}\n\n${safeAppend}` : [WAIT, BLOCK].some((head) => safeAppend.trimStart().startsWith(head)) ? `Note: ${safeAppend}` : safeAppend
+  }
   if (notes !== todo.notes) patch.notes = notes
   if (status) patch.status = status
   return patch

@@ -62,7 +62,7 @@ export const fileView = (todos: readonly Todo[], todo: Todo): Todo & { parent: s
  * `fields`: the `LINE_KEYS` whose word on the line has held the to-do's value, so only those words' absence clears it.
  * Its `hash` leaves those fields out: `extra` holds their words as last read or written.
  */
-export type SyncRecord = { id: string; hash: string; project: string; extra?: string; kept?: string; raw?: string; left?: boolean; moved?: boolean; lines?: string; fields?: string[]; ignored?: boolean; unstored?: boolean; orphan?: { parent?: string; by?: string }; local?: Pick<Todo, 'sessions' | 'codeFolder'>; ref?: string }
+export type SyncRecord = { id: string; hash: string; project: string; extra?: string; kept?: string; raw?: string; left?: boolean; moved?: boolean; lines?: string; fields?: string[]; ignored?: boolean; unstored?: boolean; orphan?: { parent?: string; by?: string }; local?: Pick<Todo, 'sessions' | 'codeFolder' | 'createdBy'>; ref?: string }
 export type Synced = Record<string, SyncRecord>
 
 /**
@@ -1003,7 +1003,7 @@ export function parseSynced(value: unknown): Synced {
       if (rec.unstored === true) base.unstored = true
       if (typeof rec.local === 'object' && rec.local !== null) {
         const [todo] = parseTodos([{ ...rec.local, id: rec.id, title: 'x' }])
-        if (todo) base.local = { sessions: todo.sessions, ...(todo.codeFolder ? { codeFolder: todo.codeFolder } : {}) }
+        if (todo) base.local = { sessions: todo.sessions, ...(todo.codeFolder ? { codeFolder: todo.codeFolder } : {}), ...(todo.createdBy ? { createdBy: todo.createdBy } : {}) }
       }
       if (typeof rec.ref === 'string' && REF_PATTERN.test(rec.ref)) base.ref = rec.ref
       const { parent, by } = (rec.orphan ?? {}) as { parent?: unknown; by?: unknown }
@@ -1111,7 +1111,7 @@ export function retire(synced: Synced, before: Synced, removed: readonly string[
   // One with `local` is of a to-do whose file vanished, which may come back: it goes once the to-do lives again (Restore).
   // Else it is kept only while the to-do lives.
   const next = Object.fromEntries(Object.entries(synced).filter(([path, rec]) => !isGone(path) || (rec.local !== undefined ? !ids.has(rec.id) : !filed.has(rec.id) && ids.has(rec.id))))
-  const bare = Object.keys(next).filter((path) => isGone(path) && next[path].local && !next[path].local.sessions.length && !next[path].local.codeFolder)
+  const bare = Object.keys(next).filter((path) => isGone(path) && next[path].local && !next[path].local.sessions.length && !next[path].local.codeFolder && !next[path].local.createdBy)
   for (const path of bare.slice(0, -VANISHED_MAX)) delete next[path]
   for (const path of removed) {
     const rec = before[path]
@@ -1832,7 +1832,7 @@ export function mergeFiles(
     summary.removed++
     if (local.ref) vanished.set(local.id, local.ref)
     // The file may come back (another branch): what no file holds is kept for then.
-    const { sessions, codeFolder } = local
+    const { sessions, codeFolder, createdBy } = local
     nextSynced[`${GONE}${path}`] = {
       id: rec.id,
       hash: '',
@@ -1840,7 +1840,7 @@ export function mergeFiles(
       left: true,
       ...(local.ref ? { ref: local.ref } : {}),
       ...(rec.raw && !at ? { raw: rec.raw } : {}),
-      local: { sessions, ...(codeFolder ? { codeFolder } : {}) }
+      local: { sessions, ...(codeFolder ? { codeFolder } : {}), ...(createdBy ? { createdBy } : {}) }
     }
   }
   // It may also come back in a moment (a stash): the files naming it keep those lines, and link to it again then.

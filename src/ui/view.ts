@@ -1,6 +1,7 @@
 // Pure HTML builders for the panel and the board; app.ts wires the events.
 import type { Entry } from '../activity'
-import { minutesText } from '../effort'
+import { minutesText, tokensText } from '../effort'
+import { evidenceSummary, prLabel, type Evidence } from '../evidence'
 import { foldText } from '../fold'
 import {
   agentNeedsYou,
@@ -256,7 +257,7 @@ export const projectMark = (name: string, colors: Colors = {}): string =>
   `<span class="project" data-color="${esc(tagColor(name.toLowerCase(), colors))}"><span class="dot"></span></span>`
 
 export const projectChip = (name: string, colors: Colors = {}): string =>
-  `<span class="project" data-color="${esc(tagColor(name.toLowerCase(), colors))}" title="Project: ${esc(name)}"><span class="dot"></span>${esc(name)}</span>`
+  `<span class="project" data-color="${esc(tagColor(name.toLowerCase(), colors))}" title="Project: ${esc(name)}"><span class="dot"></span><span class="project-name">${esc(name)}</span></span>`
 
 export { AGENTS, type Agent }
 export function agentName(agent: string | null): string {
@@ -342,7 +343,11 @@ function rowHtml(todo: Todo, colors: Colors, showProject: boolean, leaving: stri
   const project = showProject && todo.project ? projectChip(todo.project, projectColors) : ''
   // A parent is worked on through its sub-issues, so only a to-do without them can be quiet.
   const quiet = family.subs.total ? '' : quietHtml(todo, now, live?.stale)
-  const meta = quiet + dueHtml(todo, now) + project + labelsHtml(todo, colors, 2) + progressHtml(todo)
+  const from =
+    todo.createdBy && (todo.status === 'backlog' || todo.status === 'ready')
+      ? `<span class="from-agent" title="Added via CLI (--by label, self-reported)">from ${esc(agentName(todo.createdBy))}</span>`
+      : ''
+  const meta = quiet + dueHtml(todo, now) + project + from + labelsHtml(todo, colors, 2) + progressHtml(todo)
   const metaId = `meta-${id}`
   // The parent goes on the meta line, so the right column holds this to-do's ref alone.
   const up = child || !family.parent ? '' : `<span class="sr-only">Sub-issue of </span>${parentLabelHtml(family.parent)}`
@@ -1787,7 +1792,7 @@ export function detailsHtml(todo: Todo, mode: 'panel' | 'board', from: DetailsFr
 <div id="d-description" class="md-field" data-field="description"></div>
 <div id="d-progress"></div>
 <div class="props d-agent-sec">
-  <div class="prop prop-top"><span class="prop-name">Agent</span><div class="prop-value agent-edit"><div id="d-sessions"></div><div class="d-reply" id="d-reply" hidden><textarea id="d-reply-text" rows="2" maxlength="4000" aria-label="Reply to the agent" placeholder="Answer it, or ask for a change"></textarea><button class="text-btn" type="button" data-action="reply-send" data-id="${esc(todo.id)}">${SEND_ICON}<span>Send to its agent</span></button><div class="d-reply-chips" role="group" aria-label="Quick replies">${REPLY_CHIPS.map((c) => `<button class="text-btn reply-chip" type="button" data-action="reply-chip" data-value="${esc(c)}">${esc(c)}</button>`).join('')}</div></div><div class="agent-next" id="d-agent"></div></div></div>
+  <div class="prop prop-top"><span class="prop-name">Agent</span><div class="prop-value agent-edit"><div id="d-evidence"></div><div id="d-sessions"></div><div class="d-reply" id="d-reply" hidden><textarea id="d-reply-text" rows="2" maxlength="4000" aria-label="Reply to the agent" placeholder="Answer it, or ask for a change"></textarea><button class="text-btn" type="button" data-action="reply-send" data-id="${esc(todo.id)}">${SEND_ICON}<span>Send to its agent</span></button><div class="d-reply-chips" role="group" aria-label="Quick replies">${REPLY_CHIPS.map((c) => `<button class="text-btn reply-chip" type="button" data-action="reply-chip" data-value="${esc(c)}">${esc(c)}</button>`).join('')}</div></div><div class="agent-next" id="d-agent"></div></div></div>
   <details class="d-prompt" id="d-prompt"><summary>Prompt</summary><select id="d-template" aria-label="Template"></select><textarea id="d-prompt-text" rows="6" maxlength="20000" aria-label="Prompt for Start" spellcheck="false"></textarea><p>Start adds the code folder line and, with Agent reports on, the report instructions.</p><div class="d-prompt-row"><button class="text-btn" type="button" data-action="prompt-reset">Reset</button><input id="d-template-name" maxlength="60" aria-label="Template name" placeholder="Template name"><button class="text-btn" type="button" data-action="template-save">Save as template</button><button class="text-btn" type="button" data-action="template-delete">Delete template</button></div></details>
 </div>
 <section id="d-subs-wrap" class="d-subs"><div id="d-subs"></div><label class="sub-add">${PLUS_ICON}<input id="d-sub-add" class="tag-add" placeholder="Add sub-issue" maxlength="300" autocomplete="off" aria-label="Add a sub-issue" /></label></section>
@@ -1850,23 +1855,30 @@ export function activityHtml(entries: readonly Entry[] | null, now: number, fail
     .join('')
 }
 
-/** The agent time of finished runs next to the estimate: `Agent time 1h 20m`, and when it is past the estimate, `over the 1h estimate`. Empty with no time yet. */
-export function spentText(spentMs: number, estimateMinutes: number | null): string {
-  if (!(spentMs > 0)) return ''
-  const minutes = Math.round(spentMs / 60_000)
-  const time = minutes < 1 ? 'under 1m' : minutesText(minutes)
-  return `Agent time ${time}${estimateMinutes && minutes > estimateMinutes ? `, over the ${minutesText(estimateMinutes)} estimate` : ''}`
+/** The agent time and estimated tokens of finished runs next to the estimate: `Agent time 1h 20m · ~48k tokens`, and when past the estimate, `over the 1h estimate`. Empty with neither. */
+export function spentText(spentMs: number, estimateMinutes: number | null, tokens = 0): string {
+  const parts: string[] = []
+  if (spentMs > 0) {
+    const minutes = Math.round(spentMs / 60_000)
+    const time = minutes < 1 ? 'under 1m' : minutesText(minutes)
+    parts.push(`Agent time ${time}${estimateMinutes && minutes > estimateMinutes ? `, over the ${minutesText(estimateMinutes)} estimate` : ''}`)
+  }
+  const tok = tokensText(tokens)
+  if (tok) parts.push(tok)
+  return parts.join(' · ')
 }
 
 /** Rich HTML version of `spentText` with warning styling on overruns and provenance when no session is currently linked. */
-export function spentHtml(spentMs: number, estimateMinutes: number | null, hasSession = true): string {
-  if (!(spentMs > 0)) return ''
+export function spentHtml(spentMs: number, estimateMinutes: number | null, hasSession = true, tokens = 0): string {
+  const tok = tokensText(tokens)
+  if (!(spentMs > 0)) return tok ? `<span class="effort-tokens">${esc(tok)}</span>` : ''
   const minutes = Math.round(spentMs / 60_000)
   const time = minutes < 1 ? 'under 1m' : minutesText(minutes)
   const prefix = hasSession ? 'Agent time' : 'Previous agent time'
   const over = Boolean(estimateMinutes && minutes > estimateMinutes)
   const text = `${prefix} ${time}${over ? `, over the ${minutesText(estimateMinutes!)} estimate` : ''}`
-  return over ? `<span class="effort-over">${WARN_ICON}${esc(text)}</span>` : esc(text)
+  const timePart = over ? `<span class="effort-over">${WARN_ICON}${esc(text)}</span>` : esc(text)
+  return tok ? `${timePart}<span class="effort-tokens"> · ${esc(tok)}</span>` : timePart
 }
 
 export function detailsStatusHtml(todo: Todo): string {
@@ -2017,7 +2029,10 @@ export type SubsMode = 'status' | 'parent'
 /** A typed folder that was refused, and why. */
 export type FolderError = { typed: string; why: string }
 
-export type SettingsView = { folderError?: FolderError; notes: boolean; notify?: boolean; reports?: boolean; resume?: boolean; tick?: boolean; gate?: boolean; review?: boolean; data?: DataState; cli?: boolean; cliCommand?: string | null; projects: number; subs?: SubsMode; appearance?: 'light' | 'auto'; folder?: string | null; agents?: readonly Agent[]; agentsOpen?: boolean; agentFilter?: string }
+/** Result of the Settings test notification button. */
+export type NotifyTestState = 'idle' | 'sending' | 'sent' | 'blocked' | 'error'
+
+export type SettingsView = { folderError?: FolderError; notes: boolean; notify?: boolean; notifyTest?: NotifyTestState; reports?: boolean; resume?: boolean; tick?: boolean; gate?: boolean; review?: boolean; data?: DataState; cli?: boolean; cliCommand?: string | null; projects: number; subs?: SubsMode; appearance?: 'light' | 'auto'; folder?: string | null; agents?: readonly Agent[]; agentsOpen?: boolean; agentFilter?: string }
 
 /** A switch that depends on others: `needs` says which is off, and it cannot be turned then. */
 const dependentRow = (id: string, name: string, hint: string, on: boolean, needs: string | null): string =>
@@ -2102,6 +2117,15 @@ export function settingsHtml(s: SettingsView, nav: string): string {
   const otherAgents = ALL_AGENTS.filter((a) => !commonSet.has(a) && !agents.includes(a) && matchesAgent(a))
   const otherPicks = otherAgents.map(chipOf).join('')
   const noAgentMatch = q.length > 0 && commonList.length === 0 && otherAgents.length === 0
+  const notifyTest = s.notifyTest ?? 'idle'
+  const notifyStatus =
+    notifyTest === 'sent'
+      ? 'Sent.'
+      : notifyTest === 'blocked'
+        ? 'Not delivered — check your OS notification settings.'
+        : notifyTest === 'error'
+          ? 'Could not send a test notification.'
+          : ''
   return `${nav}
 <h1 class="page-title" tabindex="-1">Settings</h1>
 <div class="settings">
@@ -2112,7 +2136,8 @@ export function settingsHtml(s: SettingsView, nav: string): string {
   </div>
   <div class="setting">
     <span class="setting-text"><span class="setting-name" id="s-notify">Notifications</span><span class="setting-hint">When an agent needs you or ticks a to-do done.</span></span>
-    <button class="switch" type="button" role="switch" aria-checked="${s.notify !== false}" aria-labelledby="s-notify" data-action="set-notify"><span class="switch-knob"></span></button>
+    <button class="switch" type="button" role="switch" aria-checked="${s.notify !== false}" aria-labelledby="s-notify" data-action="set-notify"><span class="switch-knob"></span></button>${s.notify !== false ? `
+    <div class="setting-sub"><button class="text-btn" type="button" data-action="test-notify"${notifyTest === 'sending' ? ' aria-disabled="true"' : ''}>${notifyTest === 'sending' ? 'Sending…' : 'Send test'}</button><span class="setting-status${notifyTest === 'blocked' || notifyTest === 'error' ? ' is-warn' : ''}" role="status">${esc(notifyStatus)}</span></div>` : ''}
   </div>
   <div class="setting">
     <span class="setting-text"><span class="setting-name" id="s-folder-name">Default folder</span><span class="setting-hint">Repos with this folder are offered to connect.</span></span>
@@ -2712,14 +2737,14 @@ function since(at: number, now: number): string {
 }
 
 /** `by`: who did it, after the time; absent says no one (a tick in Dandori records no one). */
-const dateProp = (name: string, at: number, now: number, by?: string): string =>
-  `<div class="prop"><span class="prop-name">${name}</span><span class="prop-value muted"><time datetime="${new Date(at).toISOString()}">${exactTime(at)} · ${since(at, now)}</time>${by ? ` <span class="done-by">by ${esc(agentName(by))}</span>` : ''}</span></div>`
+const dateProp = (name: string, at: number, now: number, by?: string, byTitle?: string): string =>
+  `<div class="prop"><span class="prop-name">${name}</span><span class="prop-value muted"><time datetime="${new Date(at).toISOString()}">${exactTime(at)} · ${since(at, now)}</time>${by ? ` <span class="done-by"${byTitle ? ` title="${esc(byTitle)}"` : ''}>by ${esc(agentName(by))}</span>` : ''}</span></div>`
 
-/** Updated shows only when it is a minute or more from both created and completed; Completed names who, when the tick said. */
+/** Updated shows only when it is a minute or more from both created and completed; Created/Completed name who when recorded. */
 export function detailsDatesHtml(todo: Todo, now: number): string {
   const apart = (at: number | null): boolean => at === null || Math.abs(todo.updatedAt - at) >= 60_000
   return [
-    dateProp('Created', todo.createdAt, now),
+    dateProp('Created', todo.createdAt, now, todo.createdBy, todo.createdBy ? 'Added via CLI (--by label, self-reported)' : undefined),
     apart(todo.createdAt) && apart(todo.doneAt) ? dateProp('Updated', todo.updatedAt, now) : '',
     todo.doneAt === null ? '' : dateProp('Completed', todo.doneAt, now, todo.doneBy)
   ].join('')
@@ -2935,6 +2960,21 @@ export function latestReport(todo: Todo): AgentReport | null {
 }
 
 const REPORT_HEAD: Record<AgentReport['kind'], string> = { done: 'Done', held: 'Reported done', needs: 'Needs you', review: 'Review' }
+
+/** Compact on-demand Review evidence bar (local git diff/untracked + optional PR chip). Empty when unavailable. */
+export function evidenceHtml(todoId: string, evidence: Evidence | null, busy = false): string {
+  if (!evidence) return ''
+  const id = esc(todoId)
+  const canCheckPr = Boolean(evidence.branch && evidence.branch !== evidence.base)
+  const prPart = evidence.pr
+    ? `<button class="link-chip evidence-pr" type="button" data-action="link" data-href="${esc(evidence.pr.url)}" aria-label="${esc(`Open ${prLabel(evidence.pr)}`)}">${esc(prLabel(evidence.pr))}</button>`
+    : !evidence.prChecked && canCheckPr
+      ? `<button class="text-btn evidence-pr-btn" type="button" data-action="evidence-pr" data-id="${id}"${busy ? ' aria-disabled="true"' : ''}>${busy ? 'Checking…' : 'Check PR'}</button>`
+      : evidence.prChecked && canCheckPr
+        ? '<span class="evidence-none">No PR</span>'
+        : ''
+  return `<div class="evidence-bar" role="region" aria-label="Review evidence"><span class="evidence-summary">${esc(evidenceSummary(evidence))}</span>${prPart}<button class="icon-btn evidence-refresh" type="button" data-action="evidence-refresh" data-id="${id}" aria-label="Refresh review evidence" title="Refresh review evidence"${busy ? ' aria-disabled="true"' : ''}>${MARK.reload}</button></div>`
+}
 
 /** The newest report at the top of the Agent section; empty without one. */
 export function latestReportHtml(todo: Todo): string {

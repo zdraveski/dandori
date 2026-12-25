@@ -75,7 +75,7 @@ export const recordChanges = (state: ActivityState, before: readonly Todo[], aft
   const grown = (): ActivityState => (next ??= { ...state })
   for (const t of after) {
     const prev = old.get(t.id)
-    const lines = prev ? (prev === t ? [] : changesOf(prev, t, now)) : state[t.id]?.length ? [] : [{ at: t.createdAt, what: 'Created' }]
+    const lines = prev ? (prev === t ? [] : changesOf(prev, t, now)) : state[t.id]?.length ? [] : [{ at: t.createdAt, what: 'Created', ...(t.createdBy ? { by: t.createdBy } : {}) }]
     if (lines.length) grown()[t.id] = [...(state[t.id] ?? []), ...lines].slice(-ACTIVITY_MAX)
   }
   const ids = new Set(after.map((t) => t.id))

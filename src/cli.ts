@@ -27,7 +27,7 @@ type Data = Record<string, unknown>
 const ALLOWED: Record<string, Record<string, readonly string[] | null>> = {
   'todos.list': { filter: ['all'] },
   'todos.get': { ref: null },
-  'todos.add': { text: null, status: ['backlog'] },
+  'todos.add': { text: null, status: ['backlog'], by: null },
   'todos.update': { id: null, title: null, status: ['ready', 'doing', 'review', 'done'], by: null, due: null, repeat: null, notes: null, wait: null },
   'todos.claim': { id: null, workspace: null, terminal: null },
   'todos.amend': { id: null, append: null, status: ['review'], wait: null, check: null, text: null }
