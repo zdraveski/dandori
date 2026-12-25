@@ -458,6 +458,20 @@ test('add sends one string; ^PARENT makes a backlog sub-issue', async () => {
 
   assert.equal((await dandori(['add', 'two', 'words'], list)).code, 1)
   assert.equal((await dandori(['add', 'x ^ZZ-9'], list)).code, 1)
+
+  // --by and $DANDORI_BY provenance: flag before/after text, --by "" suppresses env, multi-word -- title allowed, unknown flag rejected.
+  assert.equal((await dandori(['add', 'Filed by flag', '--by', 'claude'], list)).code, 0)
+  assert.deepEqual(writes(list).at(-1), ['todos.add', { text: 'Filed by flag', by: 'claude' }])
+  assert.equal((await dandori(['add', '--by', 'codex', 'Flag first'], list)).code, 0)
+  assert.deepEqual(writes(list).at(-1), ['todos.add', { text: 'Flag first', by: 'codex' }])
+  assert.equal((await dandori(['add', 'From env'], list, { DANDORI_BY: 'claude' })).code, 0)
+  assert.deepEqual(writes(list).at(-1), ['todos.add', { text: 'From env', by: 'claude' }])
+  assert.equal((await dandori(['add', 'Suppress env', '--by', ''], list, { DANDORI_BY: 'claude' })).code, 0)
+  assert.deepEqual(writes(list).at(-1), ['todos.add', { text: 'Suppress env' }])
+  assert.equal((await dandori(['add', '--strict mode fails'], list)).code, 0)
+  assert.deepEqual(writes(list).at(-1), ['todos.add', { text: '--strict mode fails' }])
+  assert.equal((await dandori(['add', '--unknown', 'Task'], list)).code, 1)
+  assert.equal((await dandori(['add', '--by', '--help', 'Task'], list)).code, 1)
 })
 
 test('note appends a line to the notes', async () => {

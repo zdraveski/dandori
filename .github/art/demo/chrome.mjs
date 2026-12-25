@@ -1,6 +1,6 @@
 // Headless Chrome over the DevTools protocol, and the plugin page it opens: shared by shoot.mjs and check.mjs.
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -44,12 +44,17 @@ async function stop(chrome, profile) {
     await gone
   }
   // Windows can still hold a file of a killed Chrome for a while: a temporary folder left behind after that is no failed check.
-  for (const end = Date.now() + 10000; ; await sleep(250)) {
+  // On Linux a helper process that outlives the browser for a moment can write the folder again: it has to stay away.
+  for (const end = Date.now() + 10000; ; ) {
+    let left = 'it was written again'
     try {
-      return rmSync(profile, { recursive: true, force: true })
+      rmSync(profile, { recursive: true, force: true })
     } catch (error) {
-      if (Date.now() > end) return console.warn(`${profile} was not removed: ${error.message}`)
+      left = error.message
     }
+    await sleep(250)
+    if (!existsSync(profile)) return
+    if (Date.now() > end) return console.warn(`${profile} was not removed: ${left}`)
   }
 }
 

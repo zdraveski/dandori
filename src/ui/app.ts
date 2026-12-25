@@ -1,6 +1,7 @@
 // Controller for the panel and the board tab: renders view.ts and sends changes to the worker.
 import type { Entry as ActivityEntry } from '../activity'
-import { EFFORT_KEY, minutesText } from '../effort'
+import { EFFORT_KEY, minutesText, type EffortSummary } from '../effort'
+import { parseEvidence, type Evidence } from '../evidence'
 import {
   hiddenBySnooze,
   IMAGE_PART_CHARS,
@@ -94,7 +95,7 @@ import { parseRefState, REFS_KEY, type RefState } from '../refs'
 import { CONFLICTS_KEY, FOLDER_STATUS_KEY, parseConflicts, parseFolderStatuses, TODO_DIR, type Conflict, type FolderStatuses, type RefreshSummary } from '../todofile'
 import { coalesceReload, readChunked } from '../store'
 import { copyText } from './clipboard'
-import { periodLabel, periodOf, reportHtml, reportMarkdown, type Span } from './report'
+import { periodLabel, periodOf, reportHtml, reportMarkdown, type ReportEffort, type Span } from './report'
 import { calendarHtml, dayName, monthName, monthOf, shiftMonth } from './calendar'
 import { focusAfterMake, looseAgents, madeNote, NO_LISTED, parseLoose, type Listed } from './loose'
 import { agentBrief, guideHtml, guideJump, shortcutsDialogHtml } from './guide'
@@ -216,10 +217,12 @@ import {
   parseSuggestions,
   settingsHtml,
   type DataState,
+  type NotifyTestState,
   keptText,
   refreshProblemText,
   subIssuesHtml,
   activityHtml,
+  evidenceHtml,
   spentHtml,
   blocksHtml,
   tabsHtml,
@@ -451,7 +454,7 @@ const isTyping = (el: EventTarget | null): boolean =>
  * Requests that change no to-do: they read, or say what is held. Any other one is sent after a held bulk edit or tick, or
  * that would land on top of what was done next.
  */
-const NO_SETTLE: ReadonlySet<string> = new Set(['data.exports', 'todos.image', 'todos.openImage', 'agents.live','agents.running', 'agents.tools', 'folders.default', 'folders.offers', 'projects.folders', 'projects.list', 'runs.deleting', 'runs.kept', 'runs.ticking', 'runs.unticked', 'sessions.recent', 'todos.activity', 'todos.folder', 'todos.get', 'workspaces.list'])
+const NO_SETTLE: ReadonlySet<string> = new Set(['data.exports', 'effort.all', 'notify.test', 'todos.evidence', 'todos.image', 'todos.openImage', 'agents.live','agents.running', 'agents.tools', 'folders.default', 'folders.offers', 'projects.folders', 'projects.list', 'runs.deleting', 'runs.kept', 'runs.ticking', 'runs.unticked', 'sessions.recent', 'todos.activity', 'todos.folder', 'todos.get', 'workspaces.list'])
 
 /** The requests that list to-do ids: thousands of them do not fit one message, so they go in parts, answered as one. */
 const PARTED: ReadonlySet<string> = new Set(['todos.bulk', 'runs.deleting', 'runs.kept', 'runs.ticking', 'runs.unticked'])
@@ -704,6 +707,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
   let notesEnabled = true
   /** `notifications.enabled`, shown on the Settings page. */
   let notifyEnabled = true
+  let notifyTest: NotifyTestState = 'idle'
+  let notifyTestRun = 0
   /** `reports.enabled`, shown on the Settings page; as the worker reads it, a missing value is off. */
   let reportsEnabled = true
   /** `cli.enabled`, shown on the Settings page: off by default, so a missing value is off. */
@@ -1515,10 +1520,14 @@ let menuAt: { name: string; x: number; y: number } | null = null
           : kind === 'calendar'
             ? calendarHtml({ ...calendar, todos: scoped(scopeNow()), now: Date.now(), scope: scopeLabel(todos, scopeNow(), projects) }, nav)
           : kind === 'report'
-            ? reportHtml({ ...reportView((reportDrawn = Date.now())), copied: copied?.what === 'report' ? copied.result : null }, nav)
+            ? (() => {
+                const stamp = `${todos.length}:${todos.reduce((max, t) => Math.max(max, t.doneAt ?? 0, t.updatedAt), 0)}`
+                if (stamp !== reportEffortFor) loadReportEffort(stamp)
+                return reportHtml({ ...reportView((reportDrawn = Date.now())), copied: copied?.what === 'report' ? copied.result : null, effort: reportEffort }, nav)
+              })()
             : kind === 'connect'
             ? connectHtml(nav)
-            : settingsHtml({ notes: notesEnabled, notify: notifyEnabled, reports: reportsEnabled, resume: resumeEnabled, tick: tickEnabled, gate: gateEnabled, review: reviewEnabled, data: dataView, cli: cliEnabled, cliCommand, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder, folderError: badFolders.get('default'), agents: ui.agents, agentsOpen, agentFilter }, nav)
+            : settingsHtml({ notes: notesEnabled, notify: notifyEnabled, notifyTest, reports: reportsEnabled, resume: resumeEnabled, tick: tickEnabled, gate: gateEnabled, review: reviewEnabled, data: dataView, cli: cliEnabled, cliCommand, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder, folderError: badFolders.get('default'), agents: ui.agents, agentsOpen, agentFilter }, nav)
       if (fresh) {
         detailsView.innerHTML = html
       } else if (drawn.get(detailsView) !== html) {
@@ -1651,7 +1660,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       stopAsked: confirmingStop?.id === todo.id ? confirmingStop.key : null,
       replying: !!target && (target.state === 'waiting' || target.state === 'blocked' || needsYou(todo)),
       intro,
-      hasHistory: activityLog?.id === todo.id && (activityLog.spent ?? 0) > 0,
+      hasHistory: activityLog?.id === todo.id && ((activityLog.spent ?? 0) > 0 || (activityLog.tokens ?? 0) > 0),
       // As while the list loads: Start waits until the to-do's folder says where.
       workspaces: folderPending() ? null : workspaceList?.workspaces ?? null,
       workspaceId: startWorkspace(),
@@ -1776,6 +1785,16 @@ let menuAt: { name: string; x: number; y: number } | null = null
     send.className = !!target && (target.state === 'waiting' || target.state === 'blocked' || needsYou(todo)) ? 'start-btn' : 'text-btn'
     element('#d-reply .d-reply-chips', detailsView).hidden = target?.state === 'working'
     const panel = agentPanelOf(todo)
+    const latestWs = todo.status === 'review' ? [...todo.sessions].filter((s) => s.workspaceId).sort((a, b) => b.at - a.at)[0] : undefined
+    if (latestWs) {
+      const evStamp = `${todo.id}:${todo.status}:${latestWs.workspaceId}:${latestWs.branch ?? ''}:${latestWs.at}`
+      if (evStamp !== evidenceFor) loadEvidence(todo.id, evStamp)
+    } else if (evidenceFor || evidenceState) {
+      evidenceFor = ''
+      evidenceState = null
+    }
+    const ev = evidenceState?.id === todo.id ? evidenceState : null
+    paint(element('#d-evidence', detailsView), ev ? evidenceHtml(todo.id, ev.data, ev.busy === true) : '')
     paint(element('#d-sessions', detailsView), detailsSessionsHtml(todo, panel, Date.now()))
     paint(element('#d-agent', detailsView), detailsStartHtml(todo, panel, Date.now()))
     const codeField = element<HTMLInputElement>('#d-code-folder', detailsView)
@@ -1799,7 +1818,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const estimateError = element('#d-estimate-error', detailsView)
     estimateError.textContent = badEstimate?.why ?? ''
     estimateError.hidden = !badEstimate
-    paint(element('#d-spent', detailsView), effort?.failed ? esc('The estimate and agent time could not be read.') : spentHtml(effort?.spent ?? 0, effort?.estimate ?? null, todo.sessions.length > 0))
+    paint(element('#d-spent', detailsView), effort?.failed ? esc('The estimate and agent time could not be read.') : spentHtml(effort?.spent ?? 0, effort?.estimate ?? null, todo.sessions.length > 0, effort?.tokens ?? 0))
     const parent = parentOf(todos, todo)
     const children = childrenOf(todos, todo.id)
     const blocks = blocksHtml(todo, todos)
@@ -2057,7 +2076,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
 
   /** Where Start's agent will work and the workspace that holds it; the answer for an older stamp is dropped. */
   /** The log of the open to-do, as last read; `activityFor` names the read it came from (the to-do's id, change time, wait and project). */
-  let activityLog: { id: string; entries: ActivityEntry[]; estimate?: number; spent?: number; failed?: boolean } | null = null
+  let activityLog: { id: string; entries: ActivityEntry[]; estimate?: number; spent?: number; tokens?: number; failed?: boolean } | null = null
   /** An estimate the worker refused, by to-do id: what was typed and why, kept until it is fixed or cleared. */
   const estimateErrors = new Map<string, { typed: string; why: string }>()
   let activityFor = ''
@@ -2066,12 +2085,13 @@ let menuAt: { name: string; x: number; y: number } | null = null
     patiently(() => orca.plugin.request('todos.activity', { id })).then(
       (result) => {
         if (activityFor !== stamp) return
-        const got = result as { entries?: unknown; estimate?: unknown; spent?: unknown }
+        const got = result as { entries?: unknown; estimate?: unknown; spent?: unknown; tokens?: unknown }
         activityLog = {
           id,
           entries: Array.isArray(got?.entries) ? (got.entries as ActivityEntry[]) : [],
           ...(typeof got?.estimate === 'number' ? { estimate: got.estimate } : {}),
-          ...(typeof got?.spent === 'number' ? { spent: got.spent } : {})
+          ...(typeof got?.spent === 'number' ? { spent: got.spent } : {}),
+          ...(typeof got?.tokens === 'number' ? { tokens: got.tokens } : {})
         }
         render()
       },
@@ -2079,6 +2099,52 @@ let menuAt: { name: string; x: number; y: number } | null = null
         if (activityFor !== stamp) return
         // What was read of this to-do before stays; without any, the log and the estimate say they are unknown, not empty.
         if (activityLog?.id !== id) activityLog = { id, entries: [], failed: true }
+        render()
+      }
+    )
+  }
+
+  /** Lazy Review evidence for the open In review to-do. */
+  let evidenceState: { id: string; data: Evidence | null; busy?: boolean } | null = null
+  let evidenceFor = ''
+  let evidenceRun = 0
+  function loadEvidence(id: string, stamp: string, opts: { refresh?: boolean; includePr?: boolean; redraw?: boolean } = {}): void {
+    evidenceFor = stamp
+    const run = ++evidenceRun
+    if (evidenceState?.id === id) {
+      evidenceState = { ...evidenceState, busy: true }
+      if (opts.redraw) render()
+    }
+    orca.plugin
+      .request('todos.evidence', { id, ...(opts.refresh ? { refresh: true } : {}), ...(opts.includePr ? { includePr: true } : {}) })
+      .then(
+        (result) => {
+          if (run !== evidenceRun || evidenceFor !== stamp) return
+          evidenceState = { id, data: parseEvidence(result), busy: false }
+          render()
+        },
+        () => {
+          if (run !== evidenceRun || evidenceFor !== stamp) return
+          if (evidenceState?.id === id) evidenceState = { ...evidenceState, busy: false }
+          render()
+        }
+      )
+  }
+
+  /** Lazy effort summary for the Standup report; invalidated on EFFORT_KEY change or leaving/re-entering report. */
+  let reportEffort: ReportEffort = undefined
+  let reportEffortFor = ''
+  function loadReportEffort(stamp: string): void {
+    reportEffortFor = stamp
+    patiently(() => orca.plugin.request('effort.all')).then(
+      (result) => {
+        if (reportEffortFor !== stamp) return
+        reportEffort = typeof result === 'object' && result !== null && !Array.isArray(result) ? (result as EffortSummary) : {}
+        render()
+      },
+      () => {
+        if (reportEffortFor !== stamp) return
+        if (!reportEffort) reportEffort = 'failed'
         render()
       }
     )
@@ -2376,6 +2442,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
   async function readSettings(): Promise<void> {
     notesEnabled = (await orca.settings.get(NOTES_SETTING)) !== false
     notifyEnabled = (await orca.settings.get(NOTIFICATIONS_SETTING)) !== false
+    if (!notifyEnabled) {
+      notifyTest = 'idle'
+      notifyTestRun++
+    }
     reportsEnabled = (await orca.settings.get(REPORTS_SETTING)) === true
     cliEnabled = (await orca.settings.get(CLI_SETTING)) === true
     resumeEnabled = (await orca.settings.get(QUEUE_RESUME_SETTING)) === true
@@ -3799,6 +3869,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
       else if (!connectPage) connectPage = freshConnect(null)
       shownFile = null
       activityFor = ''
+      evidenceFor = ''
+      evidenceState = null
+      evidenceRun++
+      if (to === 'report') reportEffortFor = ''
       confirmingStop = null
       badFolders.clear()
       problemsOpen = null
@@ -3807,6 +3881,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
       projectPalette = null
       confirmingProject = null
       adding = null
+      if (to !== 'settings') {
+        notifyTest = 'idle'
+        notifyTestRun++
+      }
       if (id) loadWorkspaces()
       if (to === 'projects' || to === 'connect') loadRepos()
     }
@@ -5424,12 +5502,56 @@ let menuAt: { name: string; x: number; y: number } | null = null
       case 'page-back':
         go('back')
         break
+      case 'evidence-refresh': {
+        const todo = selected()
+        if (!todo || todo.status !== 'review' || !evidenceFor || evidenceState?.busy) break
+        loadEvidence(todo.id, evidenceFor, { refresh: true, includePr: evidenceState?.data?.prChecked === true, redraw: true })
+        break
+      }
+      case 'evidence-pr': {
+        const todo = selected()
+        if (!todo || todo.status !== 'review' || !evidenceFor || evidenceState?.busy) break
+        loadEvidence(todo.id, evidenceFor, { refresh: true, includePr: true, redraw: true })
+        break
+      }
       case 'set-notes':
         setSetting(NOTES_SETTING, !notesEnabled)
         break
       case 'set-notify':
+        if (notifyEnabled) {
+          notifyTest = 'idle'
+          notifyTestRun++
+        }
         setSetting(NOTIFICATIONS_SETTING, !notifyEnabled)
         break
+      case 'test-notify': {
+        if (notifyTest === 'sending' || !notifyEnabled) break
+        const run = ++notifyTestRun
+        notifyTest = 'sending'
+        render()
+        void orca.plugin
+          .request('notify.test')
+          .then((res) => {
+            if (run !== notifyTestRun) return
+            const r = fieldsOf(res)
+            notifyTest = r.delivered === true ? 'sent' : r.supported === true ? 'blocked' : 'error'
+            announce(
+              notifyTest === 'sent'
+                ? 'Test notification sent.'
+                : notifyTest === 'blocked'
+                  ? 'Test notification not delivered; check your OS notification settings.'
+                  : 'Could not send a test notification.'
+            )
+            render()
+          })
+          .catch(() => {
+            if (run !== notifyTestRun) return
+            notifyTest = 'error'
+            announce('Could not send a test notification.')
+            render()
+          })
+        break
+      }
       case 'set-reports':
         setSetting(REPORTS_SETTING, !reportsEnabled)
         break
@@ -5532,7 +5654,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       }
       case 'report-copy': {
         const v = reportView(reportDrawn)
-        void copyText(reportMarkdown(v.todos, v.span, v.offset, v.now, v.scope)).then((ok) => {
+        void copyText(reportMarkdown(v.todos, v.span, v.offset, v.now, v.scope, reportEffort)).then((ok) => {
           flashCopied('report', ok)
           announce(ok ? 'Report copied.' : 'Could not copy the report.')
         })
@@ -6826,6 +6948,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     // An estimate set in the other view, or a run that ended: neither changes the to-do itself.
     if (key === EFFORT_KEY) {
       activityFor = ''
+      reportEffortFor = ''
       render()
     }
     if (key === RUNS_KEY) void loadRuns().catch(() => undefined)

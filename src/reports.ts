@@ -10,6 +10,7 @@ import { BAD_BOX } from './listfile'
 import { findByRef } from './refs'
 import { doneGate } from './done-gate'
 import { NOTE_SUMMARY_CHARS } from './note-agent'
+import { redactSecrets } from './redact'
 import { dataBlock, promptLine, UNSAFE, UNSAFE_TEXT } from './untrusted'
 
 /** The setting that adds the footer and reads the inbox; on by default. */
@@ -148,7 +149,9 @@ export function parseReports(text: string): Report[] {
     const ref = match[3].replace(UNSAFE, '')
     if (!ref) continue
     const kind = match[2].toLowerCase() as Report['kind']
-    const said = cutText(oneLine(unquoted(match[4] ?? '')).trim(), kind === 'tick' ? TEXT_MAX : kind === 'summary' ? NOTE_SUMMARY_CHARS : REPORT_TEXT_MAX)
+    const raw = oneLine(unquoted(match[4] ?? '')).trim()
+    const safe = kind === 'tick' ? raw : redactSecrets(raw)
+    const said = cutText(safe, kind === 'tick' ? TEXT_MAX : kind === 'summary' ? NOTE_SUMMARY_CHARS : REPORT_TEXT_MAX)
     reports.push({ kind, ref, text: said })
   }
   return reports
@@ -186,7 +189,7 @@ export function trimmedLog(ref: string, text: string): string[] {
 
 /** The log entries holding every report line that `file` does not take. */
 export function refusedLog(file: string, reports: readonly Report[]): string[] {
-  return logEntries(`Refused agent reports, ${file} does not take these lines:`, reports.map((r) => `${r.kind} ${r.ref.slice(0, REF_LOG_MAX)} ${r.text}`))
+  return logEntries(`Refused agent reports, ${file} does not take these lines:`, reports.map((r) => `${r.kind} ${r.ref.slice(0, REF_LOG_MAX)} ${redactSecrets(r.text)}`))
 }
 
 /** `head`, then each of `lines` whole on its own line, in as many log entries as they need. */

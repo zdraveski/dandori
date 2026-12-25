@@ -319,3 +319,14 @@ test('a snooze that ends notifies once, with no change to the list', async () =>
     workerModule.dueTiming.ms = ms
   }
 })
+
+test('notify.test reports delivered, blocked and unsupported results', async () => {
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'notifications.show': { delivered: true } } }) })
+  assert.deepEqual(await worker.request('notify.test'), { supported: true, delivered: true })
+  await worker.deactivate()
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'notifications.show': { delivered: false } } }) })
+  assert.deepEqual(await worker.request('notify.test'), { supported: true, delivered: false })
+  await worker.deactivate()
+  worker = await mountWorker(workerModule, { host: mockHost({ capabilities: ['storage:own', 'settings:own'] }) })
+  assert.deepEqual(await worker.request('notify.test'), { supported: false, delivered: false })
+})

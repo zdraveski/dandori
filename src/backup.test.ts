@@ -169,3 +169,12 @@ test('a default folder that is not one is dropped, and one that fills yours is s
   assert.equal(data.defaultFolder, 'agent/todos')
   assert.match(report.notes.join(), /default folder is now agent\/todos/i)
 })
+
+test('export and restore round-trip createdBy cleanly', () => {
+  const filed = todo({ id: 'f1', ref: 'K-1', createdBy: 'claude' })
+  const text = buildExport(empty({ todos: [filed] }), 1)
+  const restored = parsed(text)
+  assert.equal(restored.todos[0]?.createdBy, 'claude')
+  const { data } = mergeExport(empty(), restored)
+  assert.equal(data.todos[0]?.createdBy, 'claude')
+})

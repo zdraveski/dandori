@@ -31,7 +31,7 @@ declare module 'node:child_process' {
     on(event: 'error', listener: (error: Error) => void): ChildProcess
     on(event: 'close' | 'exit', listener: (code: number | null) => void): ChildProcess
   }
-  export function spawn(command: string, args: readonly string[], options: { cwd?: string; shell?: boolean; windowsHide?: boolean; detached?: boolean; stdio?: 'ignore' | readonly ('ignore' | 'pipe')[] }): ChildProcess
+  export function spawn(command: string, args: readonly string[], options: { cwd?: string; shell?: boolean; windowsHide?: boolean; detached?: boolean; stdio?: 'ignore' | readonly ('ignore' | 'pipe')[]; env?: Record<string, string | undefined> }): ChildProcess
 }
 declare const process: { kill(pid: number, signal: string): boolean; env: Record<string, string | undefined> }
 

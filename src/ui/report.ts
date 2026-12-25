@@ -1,11 +1,13 @@
 // The Standup report: what was done in one day or week, from the to-dos still stored (doneAt, doneBy). Cleared or deleted ones are gone.
+import { durationText, tokensText, type EffortSummary } from '../effort'
 import type { Todo } from '../model'
 import { esc } from './markdown'
 import { CHECK_ICON, COPY, copyButton, doneBetween, type Copied } from './view'
 
 export type Span = 'day' | 'week'
 export type Period = { start: number; end: number }
-export type Report = { todos: readonly Todo[]; span: Span; offset: number; now: number; scope: string; copied: Copied }
+export type ReportEffort = EffortSummary | 'failed' | undefined
+export type Report = { todos: readonly Todo[]; span: Span; offset: number; now: number; scope: string; copied: Copied; effort?: ReportEffort }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -66,14 +68,59 @@ export const escapeMarkdown = (text: string): string =>
     .replace(/^[-+=]/, '\\$&')
     .replace(/^(\d+)([.)])/, '$1\\$2')
 
-export function reportMarkdown(todos: readonly Todo[], span: Span, offset: number, now: number, scope: string): string {
+const effortMapOf = (effort: ReportEffort): EffortSummary | null => (effort && effort !== 'failed' ? effort : null)
+
+/** Totals across `done`, summing raw milliseconds before rounding, plus honest counts of missing records. */
+function summarizeEffort(done: readonly Todo[], map: EffortSummary): { summary: string; incomplete: string } | null {
+  if (!done.length) return null
+  let totalMs = 0
+  let totalTokens = 0
+  let missingSpent = 0
+  let missingTokens = 0
+  for (const t of done) {
+    const e = map[t.id]
+    if (e?.spent && e.spent > 0) totalMs += e.spent
+    else missingSpent++
+    if (e?.tokens && e.tokens > 0) totalTokens += e.tokens
+    else missingTokens++
+  }
+  const parts: string[] = []
+  const missing: string[] = []
+  if (totalMs > 0) {
+    parts.push(`${durationText(totalMs)} agent`)
+    if (missingSpent > 0) missing.push(`${missingSpent} without recorded agent time`)
+  }
+  if (totalTokens > 0) {
+    parts.push(tokensText(totalTokens))
+    if (missingTokens > 0) missing.push(`${missingTokens} without recorded tokens`)
+  }
+  if (!parts.length) return { summary: '', incomplete: 'Agent time not recorded for these to-dos.' }
+  return {
+    summary: parts.join(' · '),
+    incomplete: missing.length ? `estimate incomplete: ${missing.join('; ')}` : ''
+  }
+}
+
+export function reportMarkdown(todos: readonly Todo[], span: Span, offset: number, now: number, scope: string, effort?: ReportEffort): string {
   const { start, end } = periodOf(span, offset, now)
+  const map = effortMapOf(effort)
+  const done = doneBetween(todos, start, end)
   const line = (t: Todo): string => {
-    const about = [span === 'week' ? DAYS[new Date(t.doneAt ?? start).getDay()] : '', escapeMarkdown(t.doneBy ?? '')].filter(Boolean).join(', ')
+    const e = map?.[t.id]
+    const about = [
+      span === 'week' ? DAYS[new Date(t.doneAt ?? start).getDay()] : '',
+      escapeMarkdown(t.doneBy ?? ''),
+      e?.spent && e.spent > 0 ? `${durationText(e.spent)} agent` : '',
+      e?.tokens && e.tokens > 0 ? tokensText(e.tokens) : ''
+    ]
+      .filter(Boolean)
+      .join(', ')
     return `- ${t.ref ? `${t.ref} ` : ''}${escapeMarkdown(t.title)}${about ? ` (${about})` : ''}`
   }
-  const groups = byProject(doneBetween(todos, start, end)).map((g) => [`### ${escapeMarkdown(g.name)}`, ...g.todos.map(line)].join('\n'))
-  return `${[`**Done: ${periodLabel(span, offset, now)}** (${escapeMarkdown(scope)})`, ...(groups.length ? groups : ['Nothing done.']), `_${NOTE}_`].join('\n\n')}\n`
+  const groups = byProject(done).map((g) => [`### ${escapeMarkdown(g.name)}`, ...g.todos.map(line)].join('\n'))
+  const totals = map ? summarizeEffort(done, map) : null
+  const totalsLine = totals?.summary ? [`**Totals:** ${totals.summary}${totals.incomplete ? ` (${totals.incomplete})` : ''}`] : []
+  return `${[`**Done: ${periodLabel(span, offset, now)}** (${escapeMarkdown(scope)})`, ...(groups.length ? groups : ['Nothing done.']), ...totalsLine, `_${NOTE}_`].join('\n\n')}\n`
 }
 
 const arrow = (path: string): string => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${path}"/></svg>`
@@ -84,15 +131,33 @@ const NEXT_ICON = arrow('M6 3.5 10.5 8 6 12.5')
 export function reportHtml(v: Report, nav: string): string {
   const { start, end } = periodOf(v.span, v.offset, v.now)
   const done = doneBetween(v.todos, start, end)
+  const map = effortMapOf(v.effort)
   const row = (t: Todo): string => {
     const at = new Date(t.doneAt ?? start)
     const time = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
-    const when = [v.span === 'week' ? `${DAYS[at.getDay()]} ${time}` : time, t.doneBy].filter(Boolean).join(' · ')
-    return `<li><button class="dn-row" type="button" data-action="open" data-id="${esc(t.id)}"><span class="dn-mark">${CHECK_ICON}</span><span class="dn-title">${t.ref ? `<span class="dn-ref">${esc(t.ref)}</span> ` : ''}${esc(t.title)}</span><span class="dn-when">${esc(when)}</span></button></li>`
+    const e = map?.[t.id]
+    const when = [
+      v.span === 'week' ? `${DAYS[at.getDay()]} ${time}` : time,
+      t.doneBy,
+      e?.spent && e.spent > 0 ? durationText(e.spent) : '',
+      e?.tokens && e.tokens > 0 ? tokensText(e.tokens) : ''
+    ]
+      .filter(Boolean)
+      .join(' · ')
+    return `<li><button class="dn-row" type="button" data-action="open" data-id="${esc(t.id)}"><span class="dn-mark">${CHECK_ICON}</span><span class="dn-title">${t.ref ? `<span class="dn-ref">${esc(t.ref)}</span> ` : ''}${esc(t.title)}</span><span class="dn-when" title="${esc(when)}">${esc(when)}</span></button></li>`
   }
   const list = byProject(done)
     .map((g) => `<h3 class="report-project">${esc(g.name)}<span class="n">${g.todos.length}</span></h3><ul>${g.todos.map(row).join('')}</ul>`)
     .join('')
+  const totals = map ? summarizeEffort(done, map) : null
+  const totalsHtml =
+    v.effort === 'failed' && done.length
+      ? '<p class="report-hint">Agent time and tokens could not be read.</p>'
+      : totals?.summary
+        ? `<p class="report-totals"><strong>Totals:</strong> ${esc(totals.summary)}${totals.incomplete ? ` <span class="report-incomplete">(${esc(totals.incomplete)})</span>` : ''}</p>`
+        : totals?.incomplete
+          ? `<p class="report-hint">${esc(totals.incomplete)}</p>`
+          : ''
   const span = (value: Span, label: string): string =>
     `<button class="tab" type="button" data-action="report-span" data-value="${value}" aria-pressed="${v.span === value}">${label}</button>`
   const unit = v.span === 'day' ? 'day' : 'week'
@@ -103,7 +168,7 @@ export function reportHtml(v: Report, nav: string): string {
 <div class="report-nav"><button class="icon-btn" type="button" data-action="report-step" data-value="-1" aria-label="Previous ${unit}" title="Previous ${unit}">${PREVIOUS_ICON}</button><h2 class="report-period">${esc(periodLabel(v.span, v.offset, v.now))}</h2><button class="icon-btn" type="button" data-action="report-step" data-value="1" aria-label="Next ${unit}"${v.offset >= 0 ? ' aria-disabled="true"' : ''} title="Next ${unit}">${NEXT_ICON}</button></div>
 <p class="report-hint">Showing ${esc(v.scope)}. The focus picker above changes it.</p>
 <div class="report-list">${list || `<p class="report-empty">Nothing done ${v.span === 'day' ? 'on this day' : 'in this week'}.</p>`}</div>
-${copyButton('report-copy', 'text-btn report-copy', 'Copy as markdown', `${COPY}Copy as markdown`, v.copied)}
+${totalsHtml}${copyButton('report-copy', 'text-btn report-copy', 'Copy as markdown', `${COPY}Copy as markdown`, v.copied)}
 <p class="report-hint">${NOTE}</p>
 </div>`
 }

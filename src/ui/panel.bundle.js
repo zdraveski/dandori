@@ -164,6 +164,11 @@ ${clean3}
 // src/model.ts
 var WAIT_FOR_MAX = 200;
 var DONE_BY_MAX = 80;
+var cleanBy = (value) => {
+  if (typeof value !== "string") return void 0;
+  const clean3 = cutText(value.replace(UNSAFE, "").replace(/\s+/g, " ").trim(), DONE_BY_MAX).trim();
+  return clean3 || void 0;
+};
 var AGENT_STATES = ["working", "blocked", "waiting", "done"];
 var isAgentState = (v) => AGENT_STATES.some((s) => s === v);
 var SESSIONS_MAX = 10;
@@ -885,6 +890,7 @@ function parseTodoRecords(value) {
     const doneAt = status === "done" && typeof r.doneAt === "number" && Number.isFinite(r.doneAt) ? r.doneAt : null;
     const wait = storedWait(r.wait);
     const doneBy = status === "done" && typeof r.doneBy === "string" ? r.doneBy.trim().slice(0, DONE_BY_MAX) : "";
+    const createdBy = cleanBy(r.createdBy);
     const codeFolder = storedCodeFolder(r.codeFolder);
     return [
       {
@@ -908,6 +914,7 @@ function parseTodoRecords(value) {
         updatedAt: typeof r.updatedAt === "number" && Number.isFinite(r.updatedAt) ? r.updatedAt : Math.max(createdAt, doneAt ?? 0),
         doneAt,
         ...doneBy ? { doneBy } : {},
+        ...createdBy ? { createdBy } : {},
         ...wait ? { wait } : {},
         ...codeFolder ? { codeFolder } : {},
         ...isDate(r.due) ? { due: r.due } : {},
@@ -942,6 +949,79 @@ var minutesText = (minutes) => {
   const m = Math.round(minutes % 60);
   return h && m ? `${h}h ${m}m` : h ? `${h}h` : `${m}m`;
 };
+var durationText = (ms) => {
+  const minutes = Math.round(ms / 6e4);
+  return minutes < 1 ? "under 1m" : minutesText(minutes);
+};
+var tokensText = (tokens2) => {
+  if (!(tokens2 > 0) || !Number.isFinite(tokens2)) return "";
+  const n = Math.round(tokens2);
+  if (n < 1e3) return `~${n} tokens`;
+  if (n < 99950) return `~${(n / 1e3).toFixed(1).replace(/\.0$/, "")}k tokens`;
+  if (n < 999500) return `~${Math.round(n / 1e3)}k tokens`;
+  return `~${(n / 1e6).toFixed(1).replace(/\.0$/, "")}M tokens`;
+};
+
+// src/evidence.ts
+var VALID_STATES = /* @__PURE__ */ new Set(["OPEN", "MERGED", "CLOSED"]);
+function parsePrJson(output) {
+  let raw;
+  try {
+    raw = JSON.parse(output);
+  } catch {
+    return null;
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const r = raw;
+  const num = typeof r.number === "number" && Number.isInteger(r.number) && r.number > 0 ? r.number : null;
+  const url = typeof r.url === "string" && /^https?:\/\/\S+$/i.test(r.url.trim()) ? r.url.trim() : null;
+  const state = typeof r.state === "string" && VALID_STATES.has(r.state) ? r.state : null;
+  if (!num || !url || !state) return null;
+  return { number: num, url, state, isDraft: r.isDraft === true };
+}
+function parseEvidence(raw) {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const r = raw;
+  const count2 = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null;
+  const files = count2(r.files);
+  const added = count2(r.added);
+  const removed = count2(r.removed);
+  const untracked = count2(r.untracked);
+  const checkedAt = typeof r.checkedAt === "number" && Number.isFinite(r.checkedAt) ? r.checkedAt : null;
+  if (files === null || added === null || removed === null || untracked === null || checkedAt === null) return null;
+  const pr = r.pr ? parsePrJson(JSON.stringify(r.pr)) : null;
+  return {
+    files,
+    added,
+    removed,
+    untracked,
+    dirty: r.dirty === true,
+    branch: typeof r.branch === "string" && r.branch ? r.branch : null,
+    base: typeof r.base === "string" && r.base ? r.base : null,
+    pr,
+    prChecked: r.prChecked === true,
+    checkedAt
+  };
+}
+function evidenceSummary(e) {
+  const parts2 = [];
+  if (e.files > 0) {
+    const delta = [];
+    if (e.added > 0) delta.push(`+${e.added}`);
+    if (e.removed > 0) delta.push(`\u2212${e.removed}`);
+    const word = e.files === 1 ? "1 file changed" : `${e.files} files changed`;
+    parts2.push(delta.length ? `${word} (${delta.join(" / ")})` : word);
+  }
+  if (e.untracked > 0) {
+    parts2.push(e.files > 0 ? `${e.untracked} new` : e.untracked === 1 ? "1 new file" : `${e.untracked} new files`);
+  }
+  if (!parts2.length) return "Working tree clean";
+  return parts2.join(", ");
+}
+function prLabel(pr) {
+  const state = pr.state === "OPEN" ? pr.isDraft ? "Draft" : "Open" : pr.state === "MERGED" ? "Merged" : "Closed";
+  return `PR #${pr.number} \xB7 ${state}`;
+}
 
 // src/store.ts
 var isIndex = (value) => {
@@ -2259,7 +2339,7 @@ var isConfigFile = (file) => CONFIG_FILES.includes(file);
 var DEFAULT_FOLDER_KEY = "folders.default";
 
 // src/ui/brand.ts
-var VERSION = "1.6.0";
+var VERSION = "1.7.0";
 var REPO_URL = "https://github.com/zdraveski/dandori";
 var RELEASE_URL = `${REPO_URL}/releases/tag/v${VERSION}`;
 var STAR = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.3 10 5.6l4.7.6-3.4 3.2.9 4.6L8 11.7 3.8 14l.9-4.6L1.3 6.2 6 5.6z"/></svg>';
@@ -2469,7 +2549,7 @@ function linksHtml(todo, max) {
   return `<span class="links">${shown2}${more > 0 ? `<span class="more" title="${more} more in the details">+${more}</span>` : ""}</span>`;
 }
 var projectMark = (name, colors = {}) => `<span class="project" data-color="${esc(tagColor(name.toLowerCase(), colors))}"><span class="dot"></span></span>`;
-var projectChip = (name, colors = {}) => `<span class="project" data-color="${esc(tagColor(name.toLowerCase(), colors))}" title="Project: ${esc(name)}"><span class="dot"></span>${esc(name)}</span>`;
+var projectChip = (name, colors = {}) => `<span class="project" data-color="${esc(tagColor(name.toLowerCase(), colors))}" title="Project: ${esc(name)}"><span class="dot"></span><span class="project-name">${esc(name)}</span></span>`;
 function agentName(agent) {
   const id = canonicalAgent(agent);
   const known2 = ALL_AGENTS.find((a) => a === id);
@@ -2522,7 +2602,8 @@ function rowHtml(todo, colors, showProject, leaving, projectColors2, family, chi
   const id = esc(todo.id);
   const project = showProject && todo.project ? projectChip(todo.project, projectColors2) : "";
   const quiet = family.subs.total ? "" : quietHtml(todo, now, live?.stale);
-  const meta = quiet + dueHtml(todo, now) + project + labelsHtml(todo, colors, 2) + progressHtml(todo);
+  const from = todo.createdBy && (todo.status === "backlog" || todo.status === "ready") ? `<span class="from-agent" title="Added via CLI (--by label, self-reported)">from ${esc(agentName(todo.createdBy))}</span>` : "";
+  const meta = quiet + dueHtml(todo, now) + project + from + labelsHtml(todo, colors, 2) + progressHtml(todo);
   const metaId = `meta-${id}`;
   const up = child || !family.parent ? "" : `<span class="sr-only">Sub-issue of </span>${parentLabelHtml(family.parent)}`;
   const line3 = up + meta;
@@ -3454,7 +3535,7 @@ function detailsHtml(todo, mode, from = null) {
 <div id="d-description" class="md-field" data-field="description"></div>
 <div id="d-progress"></div>
 <div class="props d-agent-sec">
-  <div class="prop prop-top"><span class="prop-name">Agent</span><div class="prop-value agent-edit"><div id="d-sessions"></div><div class="d-reply" id="d-reply" hidden><textarea id="d-reply-text" rows="2" maxlength="4000" aria-label="Reply to the agent" placeholder="Answer it, or ask for a change"></textarea><button class="text-btn" type="button" data-action="reply-send" data-id="${esc(todo.id)}">${SEND_ICON}<span>Send to its agent</span></button><div class="d-reply-chips" role="group" aria-label="Quick replies">${REPLY_CHIPS.map((c) => `<button class="text-btn reply-chip" type="button" data-action="reply-chip" data-value="${esc(c)}">${esc(c)}</button>`).join("")}</div></div><div class="agent-next" id="d-agent"></div></div></div>
+  <div class="prop prop-top"><span class="prop-name">Agent</span><div class="prop-value agent-edit"><div id="d-evidence"></div><div id="d-sessions"></div><div class="d-reply" id="d-reply" hidden><textarea id="d-reply-text" rows="2" maxlength="4000" aria-label="Reply to the agent" placeholder="Answer it, or ask for a change"></textarea><button class="text-btn" type="button" data-action="reply-send" data-id="${esc(todo.id)}">${SEND_ICON}<span>Send to its agent</span></button><div class="d-reply-chips" role="group" aria-label="Quick replies">${REPLY_CHIPS.map((c) => `<button class="text-btn reply-chip" type="button" data-action="reply-chip" data-value="${esc(c)}">${esc(c)}</button>`).join("")}</div></div><div class="agent-next" id="d-agent"></div></div></div>
   <details class="d-prompt" id="d-prompt"><summary>Prompt</summary><select id="d-template" aria-label="Template"></select><textarea id="d-prompt-text" rows="6" maxlength="20000" aria-label="Prompt for Start" spellcheck="false"></textarea><p>Start adds the code folder line and, with Agent reports on, the report instructions.</p><div class="d-prompt-row"><button class="text-btn" type="button" data-action="prompt-reset">Reset</button><input id="d-template-name" maxlength="60" aria-label="Template name" placeholder="Template name"><button class="text-btn" type="button" data-action="template-save">Save as template</button><button class="text-btn" type="button" data-action="template-delete">Delete template</button></div></details>
 </div>
 <section id="d-subs-wrap" class="d-subs"><div id="d-subs"></div><label class="sub-add">${PLUS_ICON}<input id="d-sub-add" class="tag-add" placeholder="Add sub-issue" maxlength="300" autocomplete="off" aria-label="Add a sub-issue" /></label></section>
@@ -3511,14 +3592,16 @@ function activityHtml(entries, now, failed = false) {
     return `<li><span class="activity-what">${esc(e.what)}${e.by ? ` <span class="activity-by">by ${esc(e.by)}</span>` : ""}</span><time class="activity-at" datetime="${when.toISOString()}" title="${esc(when.toLocaleString())}">${ago(e.at, now)}</time></li>`;
   }).join("");
 }
-function spentHtml(spentMs, estimateMinutes, hasSession = true) {
-  if (!(spentMs > 0)) return "";
+function spentHtml(spentMs, estimateMinutes, hasSession = true, tokens2 = 0) {
+  const tok = tokensText(tokens2);
+  if (!(spentMs > 0)) return tok ? `<span class="effort-tokens">${esc(tok)}</span>` : "";
   const minutes = Math.round(spentMs / 6e4);
   const time2 = minutes < 1 ? "under 1m" : minutesText(minutes);
   const prefix = hasSession ? "Agent time" : "Previous agent time";
   const over = Boolean(estimateMinutes && minutes > estimateMinutes);
   const text2 = `${prefix} ${time2}${over ? `, over the ${minutesText(estimateMinutes)} estimate` : ""}`;
-  return over ? `<span class="effort-over">${WARN_ICON}${esc(text2)}</span>` : esc(text2);
+  const timePart = over ? `<span class="effort-over">${WARN_ICON}${esc(text2)}</span>` : esc(text2);
+  return tok ? `${timePart}<span class="effort-tokens"> \xB7 ${esc(tok)}</span>` : timePart;
 }
 function detailsStatusHtml(todo) {
   return STATUSES.map((s) => {
@@ -3657,6 +3740,8 @@ function settingsHtml(s, nav) {
   const otherAgents = ALL_AGENTS.filter((a) => !commonSet.has(a) && !agents.includes(a) && matchesAgent(a));
   const otherPicks = otherAgents.map(chipOf).join("");
   const noAgentMatch = q.length > 0 && commonList.length === 0 && otherAgents.length === 0;
+  const notifyTest = s.notifyTest ?? "idle";
+  const notifyStatus = notifyTest === "sent" ? "Sent." : notifyTest === "blocked" ? "Not delivered \u2014 check your OS notification settings." : notifyTest === "error" ? "Could not send a test notification." : "";
   return `${nav}
 <h1 class="page-title" tabindex="-1">Settings</h1>
 <div class="settings">
@@ -3667,7 +3752,8 @@ function settingsHtml(s, nav) {
   </div>
   <div class="setting">
     <span class="setting-text"><span class="setting-name" id="s-notify">Notifications</span><span class="setting-hint">When an agent needs you or ticks a to-do done.</span></span>
-    <button class="switch" type="button" role="switch" aria-checked="${s.notify !== false}" aria-labelledby="s-notify" data-action="set-notify"><span class="switch-knob"></span></button>
+    <button class="switch" type="button" role="switch" aria-checked="${s.notify !== false}" aria-labelledby="s-notify" data-action="set-notify"><span class="switch-knob"></span></button>${s.notify !== false ? `
+    <div class="setting-sub"><button class="text-btn" type="button" data-action="test-notify"${notifyTest === "sending" ? ' aria-disabled="true"' : ""}>${notifyTest === "sending" ? "Sending\u2026" : "Send test"}</button><span class="setting-status${notifyTest === "blocked" || notifyTest === "error" ? " is-warn" : ""}" role="status">${esc(notifyStatus)}</span></div>` : ""}
   </div>
   <div class="setting">
     <span class="setting-text"><span class="setting-name" id="s-folder-name">Default folder</span><span class="setting-hint">Repos with this folder are offered to connect.</span></span>
@@ -4071,11 +4157,11 @@ function since(at, now) {
   if (days < 30) return ago(at, now);
   return days < 365 ? `${Math.floor(days / 30)}mo ago` : `${Math.floor(days / 365)}y ago`;
 }
-var dateProp = (name, at, now, by) => `<div class="prop"><span class="prop-name">${name}</span><span class="prop-value muted"><time datetime="${new Date(at).toISOString()}">${exactTime(at)} \xB7 ${since(at, now)}</time>${by ? ` <span class="done-by">by ${esc(agentName(by))}</span>` : ""}</span></div>`;
+var dateProp = (name, at, now, by, byTitle) => `<div class="prop"><span class="prop-name">${name}</span><span class="prop-value muted"><time datetime="${new Date(at).toISOString()}">${exactTime(at)} \xB7 ${since(at, now)}</time>${by ? ` <span class="done-by"${byTitle ? ` title="${esc(byTitle)}"` : ""}>by ${esc(agentName(by))}</span>` : ""}</span></div>`;
 function detailsDatesHtml(todo, now) {
   const apart = (at) => at === null || Math.abs(todo.updatedAt - at) >= 6e4;
   return [
-    dateProp("Created", todo.createdAt, now),
+    dateProp("Created", todo.createdAt, now, todo.createdBy, todo.createdBy ? "Added via CLI (--by label, self-reported)" : void 0),
     apart(todo.createdAt) && apart(todo.doneAt) ? dateProp("Updated", todo.updatedAt, now) : "",
     todo.doneAt === null ? "" : dateProp("Completed", todo.doneAt, now, todo.doneBy)
   ].join("");
@@ -4163,6 +4249,13 @@ function latestReport(todo) {
   return null;
 }
 var REPORT_HEAD = { done: "Done", held: "Reported done", needs: "Needs you", review: "Review" };
+function evidenceHtml(todoId, evidence, busy = false) {
+  if (!evidence) return "";
+  const id = esc(todoId);
+  const canCheckPr = Boolean(evidence.branch && evidence.branch !== evidence.base);
+  const prPart = evidence.pr ? `<button class="link-chip evidence-pr" type="button" data-action="link" data-href="${esc(evidence.pr.url)}" aria-label="${esc(`Open ${prLabel(evidence.pr)}`)}">${esc(prLabel(evidence.pr))}</button>` : !evidence.prChecked && canCheckPr ? `<button class="text-btn evidence-pr-btn" type="button" data-action="evidence-pr" data-id="${id}"${busy ? ' aria-disabled="true"' : ""}>${busy ? "Checking\u2026" : "Check PR"}</button>` : evidence.prChecked && canCheckPr ? '<span class="evidence-none">No PR</span>' : "";
+  return `<div class="evidence-bar" role="region" aria-label="Review evidence"><span class="evidence-summary">${esc(evidenceSummary(evidence))}</span>${prPart}<button class="icon-btn evidence-refresh" type="button" data-action="evidence-refresh" data-id="${id}" aria-label="Refresh review evidence" title="Refresh review evidence"${busy ? ' aria-disabled="true"' : ""}>${MARK.reload}</button></div>`;
+}
 function latestReportHtml(todo) {
   const r = latestReport(todo);
   if (!r || !r.text) return "";
@@ -4307,7 +4400,7 @@ var LIST_EXAMPLE = [
   "- [ ] GEN-9 Rotate the GitHub token !high #security"
 ];
 var cliBrief = (command) => `
-With Orca running, this CLI reads and changes the list: \`${command} list\`. Other commands: \`get REF\`, \`next PARENT\`, \`claim REF\`, \`done REF --by <your name>\`, \`add "text"\`, \`checklist REF\`, \`check REF N\`, \`note REF "text"\`, \`needs REF "text"\`; \`${command} help\` lists all of them.
+With Orca running, this CLI reads and changes the list: \`${command} list\`. Other commands: \`get REF\`, \`next PARENT\`, \`claim REF\`, \`done REF --by <your name>\`, \`add "text" --by <your name>\`, \`checklist REF\`, \`check REF N\`, \`note REF "text"\`, \`needs REF "text"\`; \`${command} help\` lists all of them.
 `;
 var agentBrief = (command = null) => `## Dandori
 
@@ -4395,7 +4488,7 @@ var CONTENT = [
         items: [
           ["Sub-issues", "Split a to-do one level deep; `^WEB-12` in quick add files one under WEB-12."],
           ["In your repo", "A project can keep its to-dos in its repo, one per file or many in a list file; see To-dos as files."],
-          ["Standup report", "In the More menu: lists what was done by day or week (from Monday), by project, within the focus, and copies it as markdown. To-dos removed by **Clear done** or deleted are not in it."]
+          ["Standup report", "In the More menu: lists what was done by day or week (from Monday), by project, with recorded agent time, token estimates and totals, and copies it as markdown. To-dos removed by **Clear done** or deleted are not in it."]
         ]
       }
     ]
@@ -4495,7 +4588,7 @@ var CONTENT = [
         note: "These need **Agent reports** on.",
         items: [
           ["Split with agent", "On a to-do that is not a sub-issue: has an agent read the code, change no files, and add the steps as sub-issues. It links no session."],
-          ["Review with agent", "On a to-do In review: has an agent review the work on the to-do\u2019s branches, change no files, and add its findings to the notes."],
+          ["Review with agent", "On a to-do In review: shows local git diff and untracked file counts (with an optional **Check PR** button), and has an agent review the work on the to-do\u2019s branches, change no files, and add its findings to the notes."],
           ["Triage with agent", "Has an agent suggest a priority, labels and a project for the to-do. Each suggestion shows with **Accept** and **Dismiss** and nothing changes until you accept it. It changes no files."],
           ["Notes with agent", "In an open note, an agent turns the text into to-dos or summarises it. Each result shows with **Add** and **Dismiss**; nothing is added until you press Add. A summary goes under the note\u2019s first line. It changes no files."],
           ["Flesh out with agent", "Has an agent turn the to-do\u2019s title, and what it has, into a description and a checklist. It adds only, changes no files and leaves the status alone."],
@@ -4523,14 +4616,14 @@ var CONTENT = [
           ["Agents now", "Under the list: shows how long each agent has been working without stopping (\u201Cworking 12m\u201D). From 30 minutes it reads \u201CWorking too long\u201D. Time it waits for you does not count."],
           ["Not on a to-do", "Lists agents working or waiting for you that no open to-do has. **Make to-do** adds one linked to that agent; nothing is started or typed."],
           ["Show or hide checks", "Under the sessions: shows the newest session\u2019s workspace and toggles Orca\u2019s Checks panel: one already open closes."],
-          ["Notifications", "A desktop notification tells you when a linked agent needs you, or an agent ticks a to-do done (a tick with a name, such as `dandori done WEB-12 --by Claude`). A to-do with a due date notifies once on its day, from 09:00. Turn these off in **Settings**."]
+          ["Notifications", "A desktop notification tells you when a linked agent needs you, or an agent ticks a to-do done (a tick with a name, such as `dandori done WEB-12 --by Claude`). A to-do with a due date notifies once on its day, from 09:00. Turn these off or press **Send test** in **Settings** to check OS delivery."]
         ]
       },
       {
         title: "Reports, checks and the CLI",
         fold: true,
         items: [
-          ["Agent reports", "An agent you start is asked to report back by itself: one line when it is done, which ticks the to-do, or when it is stuck, which puts it in review as needing you. An agent in a sandbox (Codex in workspace-write mode, Claude Code\u2019s sandbox) may not be allowed to write that line. Turn it off in **Settings**."],
+          ["Agent reports", "An agent you start is asked to report back by itself: one line when it is done, which ticks the to-do, or when it is stuck, which puts it in review as needing you. Common tokens and secrets are masked on a best-effort basis before text reaches notes. An agent in a sandbox (Codex in workspace-write mode, Claude Code\u2019s sandbox) may not be allowed to write that line. Turn it off in **Settings**."],
           ["Check command", "A project\u2019s **check command** (Projects page), such as `npm test`, must pass before an agent\u2019s done ticks a to-do; a failure moves it to In review."],
           ["Hold unfinished checklists", "Off by default, in **Settings**: sends an agent\u2019s done to review, with a Needs you line naming the open checklist items, instead of ticking it; it stops mistakes, nothing more."],
           ["Review by another agent", "Off by default, in **Settings**: when an agent reports a to-do done, another agent than its builder reviews the work, as **Review with agent** does, and adds its findings to the notes. A finding takes the to-do back to In review; nothing found leaves it Done. It starts an agent without you, at most two in ten minutes, and changes no file."],
@@ -4960,14 +5053,54 @@ function byProject(todos) {
   return [...groups].sort(([a], [b]) => a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)).map(([, group]) => group);
 }
 var escapeMarkdown = (text2) => text2.replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim().replace(/[\\`*_[\]<>#|~&@]|!(?=\[)/g, "\\$&").replace(/:\/\//g, "\\://").replace(/www\./gi, (www) => `${www.slice(0, -1)}\\.`).replace(/^[-+=]/, "\\$&").replace(/^(\d+)([.)])/, "$1\\$2");
-function reportMarkdown(todos, span, offset, now, scope) {
+var effortMapOf = (effort) => effort && effort !== "failed" ? effort : null;
+function summarizeEffort(done, map) {
+  if (!done.length) return null;
+  let totalMs = 0;
+  let totalTokens = 0;
+  let missingSpent = 0;
+  let missingTokens = 0;
+  for (const t of done) {
+    const e = map[t.id];
+    if (e?.spent && e.spent > 0) totalMs += e.spent;
+    else missingSpent++;
+    if (e?.tokens && e.tokens > 0) totalTokens += e.tokens;
+    else missingTokens++;
+  }
+  const parts2 = [];
+  const missing = [];
+  if (totalMs > 0) {
+    parts2.push(`${durationText(totalMs)} agent`);
+    if (missingSpent > 0) missing.push(`${missingSpent} without recorded agent time`);
+  }
+  if (totalTokens > 0) {
+    parts2.push(tokensText(totalTokens));
+    if (missingTokens > 0) missing.push(`${missingTokens} without recorded tokens`);
+  }
+  if (!parts2.length) return { summary: "", incomplete: "Agent time not recorded for these to-dos." };
+  return {
+    summary: parts2.join(" \xB7 "),
+    incomplete: missing.length ? `estimate incomplete: ${missing.join("; ")}` : ""
+  };
+}
+function reportMarkdown(todos, span, offset, now, scope, effort) {
   const { start, end } = periodOf(span, offset, now);
+  const map = effortMapOf(effort);
+  const done = doneBetween(todos, start, end);
   const line3 = (t) => {
-    const about = [span === "week" ? DAYS[new Date(t.doneAt ?? start).getDay()] : "", escapeMarkdown(t.doneBy ?? "")].filter(Boolean).join(", ");
+    const e = map?.[t.id];
+    const about = [
+      span === "week" ? DAYS[new Date(t.doneAt ?? start).getDay()] : "",
+      escapeMarkdown(t.doneBy ?? ""),
+      e?.spent && e.spent > 0 ? `${durationText(e.spent)} agent` : "",
+      e?.tokens && e.tokens > 0 ? tokensText(e.tokens) : ""
+    ].filter(Boolean).join(", ");
     return `- ${t.ref ? `${t.ref} ` : ""}${escapeMarkdown(t.title)}${about ? ` (${about})` : ""}`;
   };
-  const groups = byProject(doneBetween(todos, start, end)).map((g) => [`### ${escapeMarkdown(g.name)}`, ...g.todos.map(line3)].join("\n"));
-  return `${[`**Done: ${periodLabel(span, offset, now)}** (${escapeMarkdown(scope)})`, ...groups.length ? groups : ["Nothing done."], `_${NOTE}_`].join("\n\n")}
+  const groups = byProject(done).map((g) => [`### ${escapeMarkdown(g.name)}`, ...g.todos.map(line3)].join("\n"));
+  const totals = map ? summarizeEffort(done, map) : null;
+  const totalsLine = totals?.summary ? [`**Totals:** ${totals.summary}${totals.incomplete ? ` (${totals.incomplete})` : ""}`] : [];
+  return `${[`**Done: ${periodLabel(span, offset, now)}** (${escapeMarkdown(scope)})`, ...groups.length ? groups : ["Nothing done."], ...totalsLine, `_${NOTE}_`].join("\n\n")}
 `;
 }
 var arrow = (path) => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${path}"/></svg>`;
@@ -4976,13 +5109,22 @@ var NEXT_ICON2 = arrow("M6 3.5 10.5 8 6 12.5");
 function reportHtml(v, nav) {
   const { start, end } = periodOf(v.span, v.offset, v.now);
   const done = doneBetween(v.todos, start, end);
+  const map = effortMapOf(v.effort);
   const row = (t) => {
     const at = new Date(t.doneAt ?? start);
     const time2 = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
-    const when = [v.span === "week" ? `${DAYS[at.getDay()]} ${time2}` : time2, t.doneBy].filter(Boolean).join(" \xB7 ");
-    return `<li><button class="dn-row" type="button" data-action="open" data-id="${esc(t.id)}"><span class="dn-mark">${CHECK_ICON2}</span><span class="dn-title">${t.ref ? `<span class="dn-ref">${esc(t.ref)}</span> ` : ""}${esc(t.title)}</span><span class="dn-when">${esc(when)}</span></button></li>`;
+    const e = map?.[t.id];
+    const when = [
+      v.span === "week" ? `${DAYS[at.getDay()]} ${time2}` : time2,
+      t.doneBy,
+      e?.spent && e.spent > 0 ? durationText(e.spent) : "",
+      e?.tokens && e.tokens > 0 ? tokensText(e.tokens) : ""
+    ].filter(Boolean).join(" \xB7 ");
+    return `<li><button class="dn-row" type="button" data-action="open" data-id="${esc(t.id)}"><span class="dn-mark">${CHECK_ICON2}</span><span class="dn-title">${t.ref ? `<span class="dn-ref">${esc(t.ref)}</span> ` : ""}${esc(t.title)}</span><span class="dn-when" title="${esc(when)}">${esc(when)}</span></button></li>`;
   };
   const list2 = byProject(done).map((g) => `<h3 class="report-project">${esc(g.name)}<span class="n">${g.todos.length}</span></h3><ul>${g.todos.map(row).join("")}</ul>`).join("");
+  const totals = map ? summarizeEffort(done, map) : null;
+  const totalsHtml = v.effort === "failed" && done.length ? '<p class="report-hint">Agent time and tokens could not be read.</p>' : totals?.summary ? `<p class="report-totals"><strong>Totals:</strong> ${esc(totals.summary)}${totals.incomplete ? ` <span class="report-incomplete">(${esc(totals.incomplete)})</span>` : ""}</p>` : totals?.incomplete ? `<p class="report-hint">${esc(totals.incomplete)}</p>` : "";
   const span = (value, label) => `<button class="tab" type="button" data-action="report-span" data-value="${value}" aria-pressed="${v.span === value}">${label}</button>`;
   const unit = v.span === "day" ? "day" : "week";
   return `${nav}
@@ -4992,7 +5134,7 @@ function reportHtml(v, nav) {
 <div class="report-nav"><button class="icon-btn" type="button" data-action="report-step" data-value="-1" aria-label="Previous ${unit}" title="Previous ${unit}">${PREVIOUS_ICON}</button><h2 class="report-period">${esc(periodLabel(v.span, v.offset, v.now))}</h2><button class="icon-btn" type="button" data-action="report-step" data-value="1" aria-label="Next ${unit}"${v.offset >= 0 ? ' aria-disabled="true"' : ""} title="Next ${unit}">${NEXT_ICON2}</button></div>
 <p class="report-hint">Showing ${esc(v.scope)}. The focus picker above changes it.</p>
 <div class="report-list">${list2 || `<p class="report-empty">Nothing done ${v.span === "day" ? "on this day" : "in this week"}.</p>`}</div>
-${copyButton("report-copy", "text-btn report-copy", "Copy as markdown", `${COPY}Copy as markdown`, v.copied)}
+${totalsHtml}${copyButton("report-copy", "text-btn report-copy", "Copy as markdown", `${COPY}Copy as markdown`, v.copied)}
 <p class="report-hint">${NOTE}</p>
 </div>`;
 }
@@ -6628,7 +6770,7 @@ function element(selector, root = document) {
 }
 var isTextField = (v) => v === "description" || v === "notes";
 var isTyping = (el) => el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLElement && el.isContentEditable;
-var NO_SETTLE = /* @__PURE__ */ new Set(["data.exports", "todos.image", "todos.openImage", "agents.live", "agents.running", "agents.tools", "folders.default", "folders.offers", "projects.folders", "projects.list", "runs.deleting", "runs.kept", "runs.ticking", "runs.unticked", "sessions.recent", "todos.activity", "todos.folder", "todos.get", "workspaces.list"]);
+var NO_SETTLE = /* @__PURE__ */ new Set(["data.exports", "effort.all", "notify.test", "todos.evidence", "todos.image", "todos.openImage", "agents.live", "agents.running", "agents.tools", "folders.default", "folders.offers", "projects.folders", "projects.list", "runs.deleting", "runs.kept", "runs.ticking", "runs.unticked", "sessions.recent", "todos.activity", "todos.folder", "todos.get", "workspaces.list"]);
 var PARTED = /* @__PURE__ */ new Set(["todos.bulk", "runs.deleting", "runs.kept", "runs.ticking", "runs.unticked"]);
 function sendingAfter(first) {
   const host = globalThis.orca;
@@ -6811,6 +6953,8 @@ function startApp(mode, notes) {
   let todoFile = null;
   let notesEnabled = true;
   let notifyEnabled = true;
+  let notifyTest = "idle";
+  let notifyTestRun = 0;
   let reportsEnabled = true;
   let cliEnabled = false;
   let tickEnabled = true;
@@ -7412,7 +7556,11 @@ function startApp(mode, notes) {
     if (kind === "settings" || kind === "guide" || kind === "connect" || kind === "report" || kind === "calendar") {
       const typing = detailsView.querySelector("#c-new, #c-folder, #s-folder, #s-restore");
       if (!fresh && typing && document.activeElement === typing) return;
-      const html = kind === "guide" ? guideHtml(nav, copied?.what === "brief" ? copied.result : null, cliEnabled ? cliCommand : null, todos.length === 0, isMac) : kind === "calendar" ? calendarHtml({ ...calendar, todos: scoped(scopeNow()), now: Date.now(), scope: scopeLabel(todos, scopeNow(), projects) }, nav) : kind === "report" ? reportHtml({ ...reportView(reportDrawn = Date.now()), copied: copied?.what === "report" ? copied.result : null }, nav) : kind === "connect" ? connectHtml(nav) : settingsHtml({ notes: notesEnabled, notify: notifyEnabled, reports: reportsEnabled, resume: resumeEnabled, tick: tickEnabled, gate: gateEnabled, review: reviewEnabled, data: dataView, cli: cliEnabled, cliCommand, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder, folderError: badFolders.get("default"), agents: ui.agents, agentsOpen, agentFilter }, nav);
+      const html = kind === "guide" ? guideHtml(nav, copied?.what === "brief" ? copied.result : null, cliEnabled ? cliCommand : null, todos.length === 0, isMac) : kind === "calendar" ? calendarHtml({ ...calendar, todos: scoped(scopeNow()), now: Date.now(), scope: scopeLabel(todos, scopeNow(), projects) }, nav) : kind === "report" ? (() => {
+        const stamp = `${todos.length}:${todos.reduce((max, t) => Math.max(max, t.doneAt ?? 0, t.updatedAt), 0)}`;
+        if (stamp !== reportEffortFor) loadReportEffort(stamp);
+        return reportHtml({ ...reportView(reportDrawn = Date.now()), copied: copied?.what === "report" ? copied.result : null, effort: reportEffort }, nav);
+      })() : kind === "connect" ? connectHtml(nav) : settingsHtml({ notes: notesEnabled, notify: notifyEnabled, notifyTest, reports: reportsEnabled, resume: resumeEnabled, tick: tickEnabled, gate: gateEnabled, review: reviewEnabled, data: dataView, cli: cliEnabled, cliCommand, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder, folderError: badFolders.get("default"), agents: ui.agents, agentsOpen, agentFilter }, nav);
       if (fresh) {
         detailsView.innerHTML = html;
       } else if (drawn.get(detailsView) !== html) {
@@ -7529,7 +7677,7 @@ ${repo}`;
       stopAsked: confirmingStop?.id === todo.id ? confirmingStop.key : null,
       replying: !!target && (target.state === "waiting" || target.state === "blocked" || needsYou(todo)),
       intro,
-      hasHistory: activityLog?.id === todo.id && (activityLog.spent ?? 0) > 0,
+      hasHistory: activityLog?.id === todo.id && ((activityLog.spent ?? 0) > 0 || (activityLog.tokens ?? 0) > 0),
       // As while the list loads: Start waits until the to-do's folder says where.
       workspaces: folderPending() ? null : workspaceList?.workspaces ?? null,
       workspaceId: startWorkspace(),
@@ -7642,6 +7790,16 @@ ${repo}`;
     send2.className = !!target && (target.state === "waiting" || target.state === "blocked" || needsYou(todo)) ? "start-btn" : "text-btn";
     element("#d-reply .d-reply-chips", detailsView).hidden = target?.state === "working";
     const panel = agentPanelOf(todo);
+    const latestWs = todo.status === "review" ? [...todo.sessions].filter((s) => s.workspaceId).sort((a, b) => b.at - a.at)[0] : void 0;
+    if (latestWs) {
+      const evStamp = `${todo.id}:${todo.status}:${latestWs.workspaceId}:${latestWs.branch ?? ""}:${latestWs.at}`;
+      if (evStamp !== evidenceFor) loadEvidence(todo.id, evStamp);
+    } else if (evidenceFor || evidenceState) {
+      evidenceFor = "";
+      evidenceState = null;
+    }
+    const ev = evidenceState?.id === todo.id ? evidenceState : null;
+    paint(element("#d-evidence", detailsView), ev ? evidenceHtml(todo.id, ev.data, ev.busy === true) : "");
     paint(element("#d-sessions", detailsView), detailsSessionsHtml(todo, panel, Date.now()));
     paint(element("#d-agent", detailsView), detailsStartHtml(todo, panel, Date.now()));
     const codeField = element("#d-code-folder", detailsView);
@@ -7663,7 +7821,7 @@ ${repo}`;
     const estimateError = element("#d-estimate-error", detailsView);
     estimateError.textContent = badEstimate?.why ?? "";
     estimateError.hidden = !badEstimate;
-    paint(element("#d-spent", detailsView), effort?.failed ? esc("The estimate and agent time could not be read.") : spentHtml(effort?.spent ?? 0, effort?.estimate ?? null, todo.sessions.length > 0));
+    paint(element("#d-spent", detailsView), effort?.failed ? esc("The estimate and agent time could not be read.") : spentHtml(effort?.spent ?? 0, effort?.estimate ?? null, todo.sessions.length > 0, effort?.tokens ?? 0));
     const parent = parentOf(todos, todo);
     const children = childrenOf(todos, todo.id);
     const blocks = blocksHtml(todo, todos);
@@ -7891,13 +8049,54 @@ ${repo}`;
           id,
           entries: Array.isArray(got?.entries) ? got.entries : [],
           ...typeof got?.estimate === "number" ? { estimate: got.estimate } : {},
-          ...typeof got?.spent === "number" ? { spent: got.spent } : {}
+          ...typeof got?.spent === "number" ? { spent: got.spent } : {},
+          ...typeof got?.tokens === "number" ? { tokens: got.tokens } : {}
         };
         render();
       },
       () => {
         if (activityFor !== stamp) return;
         if (activityLog?.id !== id) activityLog = { id, entries: [], failed: true };
+        render();
+      }
+    );
+  }
+  let evidenceState = null;
+  let evidenceFor = "";
+  let evidenceRun = 0;
+  function loadEvidence(id, stamp, opts = {}) {
+    evidenceFor = stamp;
+    const run2 = ++evidenceRun;
+    if (evidenceState?.id === id) {
+      evidenceState = { ...evidenceState, busy: true };
+      if (opts.redraw) render();
+    }
+    orca2.plugin.request("todos.evidence", { id, ...opts.refresh ? { refresh: true } : {}, ...opts.includePr ? { includePr: true } : {} }).then(
+      (result) => {
+        if (run2 !== evidenceRun || evidenceFor !== stamp) return;
+        evidenceState = { id, data: parseEvidence(result), busy: false };
+        render();
+      },
+      () => {
+        if (run2 !== evidenceRun || evidenceFor !== stamp) return;
+        if (evidenceState?.id === id) evidenceState = { ...evidenceState, busy: false };
+        render();
+      }
+    );
+  }
+  let reportEffort = void 0;
+  let reportEffortFor = "";
+  function loadReportEffort(stamp) {
+    reportEffortFor = stamp;
+    patiently(() => orca2.plugin.request("effort.all")).then(
+      (result) => {
+        if (reportEffortFor !== stamp) return;
+        reportEffort = typeof result === "object" && result !== null && !Array.isArray(result) ? result : {};
+        render();
+      },
+      () => {
+        if (reportEffortFor !== stamp) return;
+        if (!reportEffort) reportEffort = "failed";
         render();
       }
     );
@@ -8155,6 +8354,10 @@ ${repo}`;
   async function readSettings() {
     notesEnabled = await orca2.settings.get(NOTES_SETTING) !== false;
     notifyEnabled = await orca2.settings.get(NOTIFICATIONS_SETTING) !== false;
+    if (!notifyEnabled) {
+      notifyTest = "idle";
+      notifyTestRun++;
+    }
     reportsEnabled = await orca2.settings.get(REPORTS_SETTING) === true;
     cliEnabled = await orca2.settings.get(CLI_SETTING) === true;
     resumeEnabled = await orca2.settings.get(QUEUE_RESUME_SETTING) === true;
@@ -9322,6 +9525,10 @@ ${repo}`;
       else if (!connectPage) connectPage = freshConnect(null);
       shownFile = null;
       activityFor = "";
+      evidenceFor = "";
+      evidenceState = null;
+      evidenceRun++;
+      if (to === "report") reportEffortFor = "";
       confirmingStop = null;
       badFolders.clear();
       problemsOpen = null;
@@ -9330,6 +9537,10 @@ ${repo}`;
       projectPalette = null;
       confirmingProject = null;
       adding = null;
+      if (to !== "settings") {
+        notifyTest = "idle";
+        notifyTestRun++;
+      }
       if (id) loadWorkspaces();
       if (to === "projects" || to === "connect") loadRepos();
     }
@@ -10759,12 +10970,49 @@ ${repo}`;
       case "page-back":
         go("back");
         break;
+      case "evidence-refresh": {
+        const todo2 = selected();
+        if (!todo2 || todo2.status !== "review" || !evidenceFor || evidenceState?.busy) break;
+        loadEvidence(todo2.id, evidenceFor, { refresh: true, includePr: evidenceState?.data?.prChecked === true, redraw: true });
+        break;
+      }
+      case "evidence-pr": {
+        const todo2 = selected();
+        if (!todo2 || todo2.status !== "review" || !evidenceFor || evidenceState?.busy) break;
+        loadEvidence(todo2.id, evidenceFor, { refresh: true, includePr: true, redraw: true });
+        break;
+      }
       case "set-notes":
         setSetting(NOTES_SETTING, !notesEnabled);
         break;
       case "set-notify":
+        if (notifyEnabled) {
+          notifyTest = "idle";
+          notifyTestRun++;
+        }
         setSetting(NOTIFICATIONS_SETTING, !notifyEnabled);
         break;
+      case "test-notify": {
+        if (notifyTest === "sending" || !notifyEnabled) break;
+        const run2 = ++notifyTestRun;
+        notifyTest = "sending";
+        render();
+        void orca2.plugin.request("notify.test").then((res) => {
+          if (run2 !== notifyTestRun) return;
+          const r = fieldsOf(res);
+          notifyTest = r.delivered === true ? "sent" : r.supported === true ? "blocked" : "error";
+          announce(
+            notifyTest === "sent" ? "Test notification sent." : notifyTest === "blocked" ? "Test notification not delivered; check your OS notification settings." : "Could not send a test notification."
+          );
+          render();
+        }).catch(() => {
+          if (run2 !== notifyTestRun) return;
+          notifyTest = "error";
+          announce("Could not send a test notification.");
+          render();
+        });
+        break;
+      }
       case "set-reports":
         setSetting(REPORTS_SETTING, !reportsEnabled);
         break;
@@ -10865,7 +11113,7 @@ ${repo}`;
       }
       case "report-copy": {
         const v = reportView(reportDrawn);
-        void copyText(reportMarkdown(v.todos, v.span, v.offset, v.now, v.scope)).then((ok) => {
+        void copyText(reportMarkdown(v.todos, v.span, v.offset, v.now, v.scope, reportEffort)).then((ok) => {
           flashCopied2("report", ok);
           announce(ok ? "Report copied." : "Could not copy the report.");
         });
@@ -11997,6 +12245,7 @@ ${link2}` : link2, descriptionBase: todo.description });
     if (key === TAG_COLORS_KEY) void loadColors().catch(() => void 0);
     if (key === EFFORT_KEY) {
       activityFor = "";
+      reportEffortFor = "";
       render();
     }
     if (key === RUNS_KEY) void loadRuns().catch(() => void 0);

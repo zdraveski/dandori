@@ -20,6 +20,7 @@ import {
   parseInstance,
   parseReports,
   parseSent,
+  refusedLog,
   REPORT_TEXT_MAX,
   reportFooter,
   REPORTS_TODOS_MAX,
@@ -564,4 +565,15 @@ test('no length cap leaves half an emoji', () => {
     const stuck = { id: 'a', ref: 'K-1', title: long, status: 'review', notes: 'Needs you: x', sessions: [], tags: [] } as unknown as Todo
     whole('status tooltip', statusBarText([stuck]).tooltip)
   }
+})
+
+test('parseReports redacts secrets before cutting to REPORT_TEXT_MAX, keeps tick exact, and refusedLog redacts too', () => {
+  const secret = 'sk-ant-api03-1234567890abcdef123456'
+  const [r] = parseReports(`done K-1 ${'a'.repeat(285)} ${secret}`)
+  assert.ok(!r.text.includes('sk-ant-'), r.text)
+  assert.ok(r.text.includes('[redacted]'), r.text)
+  const [tick] = parseReports(`tick K-1 Rotate key ${secret}`)
+  assert.ok(tick.text.includes(secret), 'tick keeps exact checklist text to match open items')
+  const logs = refusedLog('split.md', [tick])
+  assert.ok(!logs.join('\n').includes(secret) && logs.join('\n').includes('[redacted]'))
 })

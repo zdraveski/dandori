@@ -16,6 +16,7 @@ import {
   applyAgentEvent,
   bulkTodos,
   childrenOf,
+  cleanBy,
   asPaste,
   SEND_LEAD,
   handoffText,
@@ -96,7 +97,9 @@ import { AUTO_REVIEW_SETTING, AUTO_REVIEW_WINDOW_MS, finishedByAgent, hasRoom, p
 import { CHECKS_KEY, cleanCheck, createChecks, overtaken, type Pending } from './check'
 import { LIMIT_READ_LINES, parseStopped } from './limit'
 import { ACTIVITY_KEY, parseActivity, recordChanges } from './activity'
-import { addSpent, EFFORT_KEY, finishedRuns, parseEffort, parseEstimate, withEstimate } from './effort'
+import { createEvidenceRunner } from './evidence-run'
+import type { Evidence } from './evidence'
+import { addSpent, addTokens, EFFORT_KEY, effortSummary, finishedRuns, finishedRunSessions, parseEffort, parseEstimate, withEstimate, type FinishedSession, type TokenSample } from './effort'
 import { findByRef, parseRefState, REFS_KEY, renamePrefix, retirePrefix, setPrefix, withRefs, type RefState } from './refs'
 import {
   checkProjectName,
@@ -352,6 +355,7 @@ let stopCli: (() => Promise<void>) | undefined
 let stopPoll: (() => void) | undefined
 let stopRuns: (() => void) | undefined
 let stopQueue: (() => void) | undefined
+let stopEvidence: (() => void) | undefined
 
 /** One workspace in Orca's `workspace.list`. */
 type WorkspaceRow = HostResult<'workspace.list'>['workspaces'][number]
@@ -423,6 +427,9 @@ export function lastSentWins<T, R>(send: (item: T) => Promise<R>, stale: () => v
 /** Tool changes reach the panel at most once per `ms` (posts are capped at 200 per 10 s); tests read it to wait. */
 export const toolPostTiming = { ms: 250 }
 
+/** How long the `done` of an agent that just booted is held: Claude's prompt follows it in 2 to 3 s. Tests shorten it. */
+export const bootTiming = { ms: 10_000 }
+
 /** Status changes of agents on no to-do reach the panel at most once per `ms`, so it reads the agent lists no more often. */
 export const agentPostTiming = { ms: 1000 }
 
@@ -443,6 +450,7 @@ export async function deactivate(): Promise<void> {
   stopRuns?.()
   stopQueue?.()
   stopChecks?.()
+  stopEvidence?.()
   stopWaits?.()
   stopDue?.()
   stopTools?.()
@@ -505,6 +513,63 @@ export default function activate(orca: OrcaWorkerApi): void {
       return load()
     })
 
+  /** Snapshots cumulative session token counts after runs finish without blocking the save path. */
+  const snapshotTokens = (finished: ReadonlyMap<string, readonly FinishedSession[]>): void => {
+    if (!finished.size || stopped || !orca.host.has('agent.listSessions')) return
+    const workspaces = new Set<string>()
+    let anyNullWorkspace = false
+    for (const list of finished.values()) {
+      for (const s of list) {
+        if (s.workspaceId) workspaces.add(s.workspaceId)
+        else anyNullWorkspace = true
+      }
+    }
+    const query = !anyNullWorkspace && workspaces.size === 1 ? { workspaceId: [...workspaces][0], limit: 200 } : { limit: 200 }
+    void within(orca.host.call('agent.listSessions', query), Math.min(hostTiming.ms, 3000), 'listing agent sessions')
+      .then(async ({ sessions }) => {
+        if (stopped || !sessions.length) return
+        const bySession = new Map<string, number>()
+        for (const s of sessions) {
+          if (s.sessionId && s.totalTokens > 0) bySession.set(s.sessionId, s.totalTokens)
+        }
+        if (!bySession.size) return
+        const samples = new Map<string, TokenSample[]>()
+        for (const [id, list] of finished) {
+          const matched: TokenSample[] = []
+          for (const s of list) {
+            const totalTokens = bySession.get(s.sessionId)
+            if (totalTokens && totalTokens > 0) matched.push({ sessionId: s.sessionId, totalTokens })
+          }
+          if (matched.length) samples.set(id, matched)
+        }
+        if (!samples.size) return
+        await serial(async () => {
+          if (stopped) return
+          const current = await load()
+          const live = new Set(current.map((t) => t.id))
+          const linked = new Map<string, Set<string>>()
+          for (const t of current) {
+            const ids = new Set(t.sessions.flatMap((s) => (s.sessionId ? [s.sessionId] : [])))
+            if (ids.size) linked.set(t.id, ids)
+          }
+          try {
+            for (const [path, rec] of Object.entries(await loadSynced())) {
+              if (isGone(path) && rec.local) live.add(rec.id)
+            }
+          } catch {
+            // Without sync records, avoid pruning entries that may belong to vanished files.
+            return
+          }
+          const state = parseEffort(await readMap(orca.storage, EFFORT_KEY))
+          const next = addTokens(state, samples, live, linked)
+          if (next !== state) await writeMap(orca.storage, EFFORT_KEY, next)
+        })
+      })
+      .catch((error: unknown) => {
+        orca.log(`Could not snapshot session tokens: ${message(error)}`)
+      })
+  }
+
   /**
    * Adds what changed from `before` to `after` to the Activity log and the agent time; one that cannot be written is logged,
    * never a failed save. `records`: the files' records as a read made them, not stored yet.
@@ -513,6 +578,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!before) return
     const live = new Set(after.map((t) => t.id))
     const runs = finishedRuns(before, after)
+    const finished = finishedRunSessions(before, after)
     const spends = runs.size > 0 || before.some((t) => !live.has(t.id))
     try {
       // A to-do whose file vanished may come back with it (another branch): its log, estimate and time wait for it.
@@ -537,6 +603,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     } catch (error) {
       orca.log(`Could not write the agent time: ${message(error)}`)
     }
+    if (finished.size > 0) snapshotTokens(finished)
   }
 
   /** Stores the list with its passed waits released, every to-do's ref and a record for each project it names, then queues its files; `projects` replaces the records. `now` stamps a ticked recurring to-do and its next one; `records`: as in `logActivity`. */
@@ -1145,15 +1212,17 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   shared('todos.add', (input) => {
-    const { text, project, status, parent, due, repeat, literal } = fields(input)
+    const { text, project, status, parent, due, repeat, literal, by } = fields(input)
     const dated = parsePatch({ ...(due === undefined ? {} : { due }), ...(repeat === undefined ? {} : { repeat }) })
     if (typeof dated === 'string') throw invalid(dated)
     if (typeof text !== 'string') throw invalid('text must be a string, such as "Fix login #auth !high +nova"')
+    if (by !== undefined && by !== null && typeof by !== 'string') throw invalid('by must be a name (string): who added it')
     if (project !== undefined && project !== null && typeof project !== 'string') throw invalid('project must be a name or null')
     if (status !== undefined && !isStatus(status)) throw invalid(`status must be one of ${STATUSES.join(', ')}`)
     if (parent !== undefined && parent !== null && (typeof parent !== 'string' || !parent.trim())) {
       throw invalid('parent must be a to-do id or address, such as "WEB-12"')
     }
+    const creator = cleanBy(by)
     return change(async (todos) => {
       const id = newId()
       const key = (typeof parent === 'string' ? parent.trim() : null) ?? (literal === true ? null : parseQuickAdd(text).parent)
@@ -1162,6 +1231,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (!todo) throw invalid('text needs a title besides #tags, !priority, +project, ^parent, due: and links')
       if (dated.due) todo.due = dated.due
       if (dated.repeat) todo.repeat = dated.repeat
+      if (creator) todo.createdBy = creator
       return { todos: [...todos, todo], result: todo }
     })
   })
@@ -2204,6 +2274,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     toolTimer = undefined
     clearTimeout(agentTimer)
     agentTimer = undefined
+    for (const timer of booting.values()) clearTimeout(timer)
+    booting.clear()
   }
   // An agent on no to-do changed state: the panel reads the list again (the event names no workspace to show). Orca repeats
   // `working` on every title update, so the state each terminal last had is kept, and the same one posts nothing.
@@ -2233,17 +2305,43 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
   orca.panels.handle('agents.tools', () => tools.now())
 
-  orca.events.on('agent.status.changed', (event) => {
+  /** By terminal, the `done` of an agent that may only have booted, recorded when nothing follows it within `bootTiming.ms`. */
+  const booting = new Map<string, ReturnType<typeof setTimeout>>()
+  type StatusEvent = Parameters<Parameters<typeof orca.events.on<'agent.status.changed'>>[1]>[0]
+  /** `waited`: a held `done`, now to be recorded. */
+  const statusChanged = (event: StatusEvent, waited = false): Promise<void> | undefined => {
     if ((event.mainAgent?.state ?? event.state) === 'done' && event.terminalId && tools.clear(event.terminalId)) postTools()
     const state = event.mainAgent?.state ?? event.state
     if (event.terminalId && stopping.has(event.terminalId)) return
     const same = `${event.state} ${state} ${event.sessionId} ${event.mainAgent?.outcome}`
     /** The to-dos an agent went back to work on, such as when you typed in its terminal. */
     let taken: string[] = []
+    const letGo = (terminalId: string): void => {
+      clearTimeout(booting.get(terminalId))
+      booting.delete(terminalId)
+    }
     return serial(async () => {
+      if (event.terminalId) {
+        // Dropped while this waited its turn: the agent went on.
+        if (waited && !booting.has(event.terminalId)) return
+        if (waited || state !== 'done') letGo(event.terminalId)
+      }
       // Orca repeats `working` on every title update: the same status on the same list is not worked out again.
       if (event.terminalId && quiet.get(event.terminalId) === same) return
       const before = await load()
+      if (event.terminalId && state === 'done' && !waited) {
+        // A started agent is `done` while it boots, before its prompt, maybe after a `working` with no session id. That
+        // `done` is the first to name its session; the end of a turn comes after a `working` that named it.
+        const boots =
+          !event.mainAgent?.outcome &&
+          event.sessionId !== undefined &&
+          before.some((t) => !isDone(t) && t.sessions.some((s) => s.terminalId === event.terminalId && s.state === 'working' && s.sessionId === null))
+        if (boots) {
+          if (!booting.has(event.terminalId) && !toolsStopped) booting.set(event.terminalId, setTimeout(() => void statusChanged(event, true), bootTiming.ms))
+          return
+        }
+        letGo(event.terminalId)
+      }
       const next = applyAgentEvent(
         before,
         {
@@ -2302,7 +2400,8 @@ export default function activate(orca: OrcaWorkerApi): void {
         }
         return runner.status({ terminalId: event.terminalId, sessionId: event.sessionId, state })
       })
-  })
+  }
+  orca.events.on('agent.status.changed', (event) => statusChanged(event))
 
   /** After a failed turn: reads the end of a linked agent's terminal for a usage limit, and ends a run on those to-dos. */
   const noteStopped = async (terminalId: string): Promise<void> => {
@@ -4131,9 +4230,68 @@ export default function activate(orca: OrcaWorkerApi): void {
     // Behind a save on its way: it writes the to-dos, which makes the panel ask, before the log and the time.
     return serial(async () => {
       const effort = parseEffort(await readMap(orca.storage, EFFORT_KEY))[id]
-      return { entries: parseActivity(await readMap(orca.storage, ACTIVITY_KEY))[id] ?? [], ...(effort?.estimate ? { estimate: effort.estimate } : {}), ...(effort?.spent ? { spent: effort.spent } : {}) }
+      return {
+        entries: parseActivity(await readMap(orca.storage, ACTIVITY_KEY))[id] ?? [],
+        ...(effort?.estimate ? { estimate: effort.estimate } : {}),
+        ...(effort?.spent ? { spent: effort.spent } : {}),
+        ...(effort?.tokens ? { tokens: effort.tokens } : {})
+      }
     })
   })
+
+  const evidenceRunner = createEvidenceRunner()
+  const evidenceCache = new Map<string, { at: number; data: Evidence | null }>()
+  const evidenceFlight = new Map<string, Promise<Evidence | null>>()
+  const EVIDENCE_TTL_MS = 30_000
+  const EVIDENCE_CACHE_MAX = 64
+  stopEvidence = () => {
+    evidenceRunner.stopAll()
+    evidenceCache.clear()
+    evidenceFlight.clear()
+  }
+
+  // On-demand local git diff/untracked summary (and optional explicit GitHub PR lookup) for In review to-dos.
+  orca.panels.handle('todos.evidence', async (input) => {
+    const { id, refresh, includePr } = fields(input)
+    if (typeof id !== 'string' || !id) throw invalid('id must be a to-do id')
+    const wantPr = includePr === true
+    const force = refresh === true
+    const todo = (await load()).find((t) => t.id === id)
+    if (!todo) return null
+    const latest = [...todo.sessions].filter((s) => s.workspaceId).sort((a, b) => b.at - a.at)[0]
+    if (!latest?.workspaceId) return null
+    const rows = await orca.host.call('workspace.list').then((r) => r.workspaces, () => [])
+    if (!onThisComputer(rows, latest.workspaceId)) return null
+    const ws = rows.find((w) => w.id === latest.workspaceId)
+    if (!ws?.path) return null
+    const key = `${id}:${ws.id}:${wantPr ? 'pr' : 'git'}`
+    const cached = !force ? evidenceCache.get(key) : undefined
+    if (cached && Date.now() - cached.at < EVIDENCE_TTL_MS) {
+      evidenceCache.delete(key)
+      evidenceCache.set(key, cached)
+      return cached.data
+    }
+    const existing = evidenceFlight.get(key)
+    if (existing) return existing
+    const run = evidenceRunner
+      .collect(ws.path, { includePr: wantPr })
+      .then((data) => {
+        if (!stopped) {
+          evidenceCache.delete(key)
+          evidenceCache.set(key, { at: Date.now(), data })
+          if (evidenceCache.size > EVIDENCE_CACHE_MAX) evidenceCache.delete(evidenceCache.keys().next().value!)
+        }
+        return data
+      })
+      .finally(() => {
+        evidenceFlight.delete(key)
+      })
+    evidenceFlight.set(key, run)
+    return run
+  })
+
+  // Slim agent time and token counts for the Standup report (entries with neither are omitted).
+  orca.panels.handle('effort.all', () => serial(async () => effortSummary(parseEffort(await readMap(orca.storage, EFFORT_KEY)))))
 
   // An estimate typed by hand ("2h", "1h30m", "90"); empty clears it. Refused text says what a time looks like.
   orca.panels.handle('todos.estimate', (input) =>
@@ -4148,6 +4306,22 @@ export default function activate(orca: OrcaWorkerApi): void {
       return { estimate: minutes }
     })
   )
+
+  orca.panels.handle('notify.test', async () => {
+    if (!orca.host.has('notifications.show')) return { supported: false, delivered: false }
+    try {
+      const result = await within(
+        orca.host.call('notifications.show', { title: 'Dandori test notification', body: 'Desktop notifications are working.' }),
+        Math.min(hostTiming.ms, 5000),
+        'a test notification'
+      )
+      return { supported: true, delivered: Boolean(result?.delivered) }
+    } catch (error) {
+      const code = errorCode(error)
+      if (code === 'capability_denied' || code === 'unknown_method' || code === 'not_supported') return { supported: false, delivered: false }
+      throw error
+    }
+  })
 
   orca.panels.handle('todos.openImage', async (input) => {
     const { file, project } = await pastedImage(input)
