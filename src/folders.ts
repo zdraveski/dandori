@@ -63,7 +63,8 @@ function count(dir: DirSample): FolderSuggestion & { fronted: number; strict: nu
     const front = FRONT.test(s.text)
     if (front) fronted++
     if (isListFile(s.text)) {
-      const { items } = parseList(s.text)
+      const { items, errors } = parseList(s.text)
+      if (items.length === 0 && errors.some((e) => e.level === 'error')) continue
       lists++
       held++
       todos += items.length
@@ -116,7 +117,7 @@ function order(
   current: string | null
 ): FolderSuggestion[] {
   const own = candidates.filter((d) => d.own > 0).sort((a, b) => b.own - a.own)
-  const mostly = candidates.filter((d) => d.own === 0 && d.files > 0 && d.todos / d.files >= 0.5).sort((a, b) => b.strict - a.strict || b.todos - a.todos)
+  const mostly = candidates.filter((d) => d.own === 0 && d.read > 0 && d.todos / d.read >= 0.5).sort((a, b) => b.strict - a.strict || b.todos - a.todos)
   const home = counted.find((d) => d.path === TODO_DIR) ?? empty(TODO_DIR)
   const rest = candidates.filter((d) => !own.includes(d) && !mostly.includes(d)).sort((a, b) => b.files - a.files)
   const list: FolderSuggestion[] = []

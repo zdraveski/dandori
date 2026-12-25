@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import { ANNOUNCE_DELAY_MS, createAnnouncer, type Region, type Timers } from './announcer'
 
@@ -112,4 +113,51 @@ test('no region: nothing happens and nothing throws', () => {
   const a = createAnnouncer(null, clock())
   a.say('x')
   a.unsay('x')
+})
+
+test('multiple announcers sharing one region coordinate timers and unsay without wiping newer messages', () => {
+  const r = region()
+  const t1 = clock()
+  const t2 = clock()
+  const a = createAnnouncer(r, t1)
+  const b = createAnnouncer(r, t2)
+
+  a.say('Deleted X. Undo is available.')
+  t1.tick(ANNOUNCE_DELAY_MS)
+  b.say('Pinned note.')
+  t2.tick(ANNOUNCE_DELAY_MS)
+  a.unsay('Undo is available.')
+  assert.equal(r.textContent, 'Pinned note.', 'stale unsay from a does not wipe b')
+
+  // Overlapping say() across announcers cancels the previous timer even across separate timer instances.
+  const r2 = region()
+  const c1 = clock()
+  const c2 = clock()
+  const a2 = createAnnouncer(r2, c1)
+  const b2 = createAnnouncer(r2, c2)
+  a2.say('first')
+  c1.tick(10)
+  b2.say('second')
+  c1.tick(ANNOUNCE_DELAY_MS)
+  c2.tick(ANNOUNCE_DELAY_MS)
+  assert.equal(r2.textContent, 'second')
+  assert.ok(!r2.writes.includes('first'))
+
+  // unsay clears said so repeating unsay is a no-op.
+  b2.unsay('second')
+  assert.equal(r2.textContent, '')
+  const writesAfter = r2.writes.length
+  b2.unsay('second')
+  assert.equal(r2.writes.length, writesAfter)
+})
+
+test('panel.html and board.html omit live-region attributes on #todo-undo and keep them on #announce', async () => {
+  for (const page of ['src/ui/panel.html', 'src/ui/board.html']) {
+    const html = await readFile(page, 'utf8')
+    const undoTag = /<div\b[^>]*id="todo-undo"[^>]*>/.exec(html)?.[0] ?? ''
+    assert.ok(undoTag.length > 0, `${page} has #todo-undo`)
+    assert.ok(!undoTag.includes('role="status"'), `${page} #todo-undo must not have role="status"`)
+    assert.ok(!undoTag.includes('aria-live'), `${page} #todo-undo must not have aria-live`)
+    assert.match(html, /<p id="announce" class="sr-only" role="status" aria-live="polite"><\/p>/, page)
+  }
 })

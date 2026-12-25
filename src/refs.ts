@@ -36,13 +36,15 @@ export function parseRefState(value: unknown): RefState {
   const record = <T>(v: unknown, ok: (x: unknown) => x is T): Record<string, T> =>
     typeof v === 'object' && v !== null && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).filter(([, x]) => ok(x))) : {}
   const retired = Array.isArray(r.retired) ? [...new Set(r.retired.filter(isPrefix))] : []
-  const former: Record<string, string[]> = {}
-  if (typeof r.former === 'object' && r.former !== null && !Array.isArray(r.former)) {
-    for (const [key, list] of Object.entries(r.former)) {
-      const prefixes = Array.isArray(list) ? [...new Set(list.filter(isPrefix))] : []
-      if (prefixes.length) former[key] = prefixes
-    }
-  }
+  const former: Record<string, string[]> =
+    typeof r.former === 'object' && r.former !== null && !Array.isArray(r.former)
+      ? Object.fromEntries(
+          Object.entries(r.former).flatMap(([key, list]): [string, string[]][] => {
+            const prefixes = Array.isArray(list) ? [...new Set(list.filter(isPrefix))] : []
+            return prefixes.length ? [[key, prefixes]] : []
+          })
+        )
+      : {}
   const moved = record(r.moved, (x): x is string => typeof x === 'string' && x !== '')
   return {
     prefixes: record(r.prefixes, isPrefix),
@@ -78,14 +80,14 @@ export function setPrefix(
   if (!own(state.former ?? {}, key)?.includes(value) && todos.some((t) => t.project?.toLowerCase() !== key && parseRef(t.ref)?.prefix === value)) {
     return { error: `prefix ${value} is on a to-do of another project` }
   }
-  const former = { ...state.former }
+  const former: Record<string, string[]> = Object.assign(Object.create(null), state.former)
   const history = [...new Set([...(own(former, key) ?? []), ...(old ? [old] : [])])].filter((p) => p !== value)
   if (history.length) former[key] = history
   else delete former[key]
   return {
     prefixes: { ...state.prefixes, [key]: value },
     next: { ...state.next },
-    ...(Object.keys(former).length ? { former } : {}),
+    ...(Object.keys(former).length ? { former: { ...former } } : {}),
     ...(state.retired?.length ? { retired: state.retired } : {}),
     ...(state.moved ? { moved: state.moved } : {})
   }
@@ -98,14 +100,15 @@ export function renamePrefix(state: RefState, from: string, to: string): RefStat
   const prefix = own(state.prefixes, old)
   const before = own(state.former, old)
   if (prefix === undefined && !before?.length) return state
-  const { [old]: _old, ...prefixes } = state.prefixes
+  const prefixes: Record<string, string> = Object.assign(Object.create(null), state.prefixes)
+  delete prefixes[old]
   const stale = prefix !== undefined ? own(prefixes, key) : undefined
   if (prefix !== undefined) prefixes[key] = prefix
   const { former: was, ...rest } = state
-  const former = { ...was }
+  const former: Record<string, string[]> = Object.assign(Object.create(null), was)
   if (before?.length) former[key] = [...new Set([...(own(former, key) ?? []), ...before])]
   delete former[old]
-  const next: RefState = { ...rest, prefixes, ...(Object.keys(former).length ? { former } : {}) }
+  const next: RefState = { ...rest, prefixes: { ...prefixes }, ...(Object.keys(former).length ? { former: { ...former } } : {}) }
   return stale ? withRetired(next, stale) : next
 }
 
@@ -170,14 +173,15 @@ export function withRefs(todos: readonly Todo[], state: RefState): { todos: Todo
     if (!project) return NO_PROJECT_PREFIX
     const key = project.toLowerCase()
     if (!Object.hasOwn(prefixes, key)) {
-      // A re-created project takes back a retired prefix its own to-dos read from a file still hold.
+      // Also one another project's to-do carries (from a file): a new project must not renumber it.
+      const carried = todos.filter((t) => t.project?.toLowerCase() !== key).flatMap((t) => parseRef(t.ref)?.prefix ?? [])
+      const blocked = new Set([NO_PROJECT_PREFIX, ...Object.values(prefixes), ...Object.values(former).flat(), ...carried])
+      // A re-created project takes back a retired prefix its own to-dos read from a file still hold, unless another to-do or project carries it.
       const reclaimed = todos
         .filter((t) => t.project?.toLowerCase() === key)
         .map((t) => parseRef(t.ref)?.prefix)
-        .find((p) => p !== undefined && retired.has(p) && !Object.values(prefixes).includes(p))
-      // Also one another project's to-do carries (from a file): a new project must not renumber it.
-      const carried = todos.filter((t) => t.project?.toLowerCase() !== key).flatMap((t) => parseRef(t.ref)?.prefix ?? [])
-      const taken = new Set([...Object.values(prefixes), ...Object.values(former).flat(), ...retired, ...carried])
+        .find((p) => p !== undefined && retired.has(p) && !blocked.has(p))
+      const taken = new Set([...blocked, ...retired])
       const fallbackPrefix = (): string => {
         for (let n = 1; ; n++) {
           const p = `P${n.toString(36).toUpperCase()}`

@@ -105,7 +105,7 @@ test('a very narrow list gives a row title the whole line: it wraps, the chips a
   assert.ok(/\.row > \.prio \{[^}]*position: static/.test(rows), 'the menu is placed against the row')
   assert.ok(/\.prio \.menu-list \{[^}]*right: auto[^}]*left: 30px/.test(rows), 'from the title’s edge')
   const app = await readFile('src/ui/app.ts', 'utf8')
-  assert.match(app, /if \(menu\) document\.querySelector\('\.menu-list:not\(\.is-closing\)'\)\?\.scrollIntoView\(\{ block: 'nearest' \}\)/, 'a menu under the last row scrolls into sight')
+  assert.match(app, /const list = menu \? shownAll\('\.menu-list:not\(\.is-closing\)'\)\[0\] \?\? null : null[\s\S]{0,60}list\.scrollIntoView\(\{ block: 'nearest' \}\)/, 'a menu under the last row scrolls into sight')
 })
 
 test('at any width a row’s chips wrap under the title when they do not fit beside it: nothing is clipped', async () => {

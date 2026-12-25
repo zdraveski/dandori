@@ -2,6 +2,7 @@
 import { isDate, localDay } from '../due'
 import { isDone } from '../model'
 import type { Todo } from '../model'
+import { MARK } from './icons'
 import { esc } from './markdown'
 import { CHECK_ICON } from './view'
 
@@ -61,9 +62,8 @@ export function dayName(date: string): string {
   return `${WEEKDAYS[(at.getDay() + 6) % 7]} ${d} ${MONTHS[m - 1]!.slice(0, 3)}`
 }
 
-const arrow = (path: string): string => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${path}"/></svg>`
-const PREVIOUS_ICON = arrow('M10 3.5 5.5 8l4.5 4.5')
-const NEXT_ICON = arrow('M6 3.5 10.5 8 6 12.5')
+const PREVIOUS_ICON = MARK.chevronLeft
+const NEXT_ICON = MARK.chevronRight
 
 /** `nav`: the page's way out (pageNavHtml). The controls keep their places, so a redraw in place keeps the focused one. */
 export function calendarHtml(v: CalendarView, nav: string): string {

@@ -1,6 +1,20 @@
 import { assert, test } from 'orca/testing'
 import { makeNote, titleOf } from './notes'
-import { NOTE_SUMMARY_CHARS, NOTE_TODOS_MAX, noteFooter, notePrompt, parseNoteIdea, parseNoteIdeas, withNoteIdea, withoutNoteIdea, withSummary } from './note-agent'
+import {
+  NOTE_IDEAS_MAX_BYTES,
+  NOTE_SUMMARY_CHARS,
+  NOTE_TODO_CHARS,
+  NOTE_TODOS_MAX,
+  noteFooter,
+  notePrompt,
+  parseNoteIdea,
+  parseNoteIdeas,
+  pruneNoteIdeas,
+  withNoteIdea,
+  withoutNoteIdea,
+  withoutNoteIdeasFor,
+  withSummary
+} from './note-agent'
 import { noteAgentHtml, noteViewHtml } from './ui/notes-view'
 
 const note = makeNote({ body: '# Plan\nWrite the notes\nTest it' }, 'n1', 1)
@@ -86,4 +100,49 @@ test('an open note shows the two buttons, then each result with Add and Dismiss;
   const busy = noteAgentHtml(note, { busy: 'todos', ideas: [] })
   assert.match(busy, /aria-disabled="true">Asking…/)
   assert.match(noteAgentHtml(makeNote({ body: ' ' }, 'n2', 1), { busy: null, ideas: [] }), /agent-todos"[^>]*aria-disabled="true"/)
+})
+
+test('withNoteIdea stays within NOTE_IDEAS_MAX_BYTES UTF-8 for full CJK notes, and prune/withoutNoteIdeasFor drop removed notes', () => {
+  let all: ReturnType<typeof withNoteIdea> = {}
+  const encoder = new TextEncoder()
+  for (let n = 0; n < 25; n++) {
+    const id = `n${n}`
+    all = withNoteIdea(all, id, { kind: 'summary', text: '漢'.repeat(NOTE_SUMMARY_CHARS) })
+    for (let t = 0; t < NOTE_TODOS_MAX; t++) {
+      all = withNoteIdea(all, id, { kind: 'todo', text: `${t}${'字'.repeat(NOTE_TODO_CHARS - String(t).length)}` })
+    }
+    const bytes = encoder.encode(JSON.stringify(all)).length
+    assert.ok(bytes <= NOTE_IDEAS_MAX_BYTES, `note ${n} exceeded byte budget: ${bytes}`)
+    assert.ok(all[id]?.length, `newest note ${id} kept`)
+  }
+  assert.ok(!('n0' in all), 'oldest notes evicted to fit byte cap')
+
+  const kept = Object.keys(all)
+  assert.equal(pruneNoteIdeas(all, new Set(kept)), all, 'same ref when all ids are live')
+  const live = new Set(kept.slice(-2))
+  const pruned = pruneNoteIdeas(all, live)
+  assert.deepEqual(Object.keys(pruned), [...live])
+
+  const target = kept[kept.length - 1]
+  assert.equal(withoutNoteIdeasFor(pruned, 'missing'), pruned, 'same ref when id absent')
+  const dropped = withoutNoteIdeasFor(pruned, target)
+  assert.ok(!(target in dropped))
+  assert.equal(Object.keys(dropped).length, 1)
+})
+
+test('withSummary handles inline backticks, nested/info-string fences, and CRLF line endings', () => {
+  assert.equal(withSummary('```cmd``` intro\nBody', 'Short.'), '```cmd``` intro\n\n> **Summary:** Short.\n\nBody')
+  assert.equal(
+    withSummary('```md\n```cmd``` example\n```\nAfter', 'Short.'),
+    '```md\n```cmd``` example\n```\n\n> **Summary:** Short.\n\nAfter'
+  )
+  assert.equal(
+    withSummary('````md\n```js\ncode\n```\n````\nAfter', 'Short.'),
+    '````md\n```js\ncode\n```\n````\n\n> **Summary:** Short.\n\nAfter'
+  )
+  assert.equal(
+    withSummary('```md\n````js\ncode\n```\nAfter', 'Short.'),
+    '```md\n````js\ncode\n```\n\n> **Summary:** Short.\n\nAfter'
+  )
+  assert.equal(withSummary('# Title\r\n\r\nBody\r\n', 'Short.'), '# Title\r\n\r\n> **Summary:** Short.\r\n\r\nBody\r\n')
 })

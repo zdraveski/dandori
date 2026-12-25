@@ -118,6 +118,23 @@ test('finishedRunSessions catches <1ms runs and matches by terminalId or session
   assert.deepEqual([...finishedRunSessions(before, after)], [['a', [{ sessionId: 's1', workspaceId: 'ws1' }]]])
 })
 
+test('finishedRunMs matches when terminalId is added on done, and ignores null -> done phantom runs', () => {
+  const workingBySession = todo('a', [run({ terminalId: null, sessionId: 's1', state: 'working', at: 1000, startedAt: 1000 })])
+  const doneWithTerminal = todo('a', [run({ terminalId: 't1', sessionId: 's1', state: 'done', at: 61_000, startedAt: 1000 })])
+  assert.equal(finishedRunMs(workingBySession, doneWithTerminal), 60_000)
+
+  const linkedIdle = todo('a', [run({ terminalId: null, sessionId: 's1', state: null, at: 1000, startedAt: 1000 })])
+  const phantomDone = todo('a', [run({ terminalId: 't1', sessionId: 's1', state: 'done', at: 3_601_000, startedAt: 1000 })])
+  assert.equal(finishedRunMs(linkedIdle, phantomDone), 0)
+  assert.equal(finishedRunSessions([linkedIdle], [phantomDone]).size, 0)
+
+  const started = todo('a', [run({ terminalId: 't1', sessionId: 's1', state: 'working', at: 2_000, startedAt: 2_000 })])
+  const completed = todo('a', [run({ terminalId: 't1', sessionId: 's1', state: 'done', at: 62_000, startedAt: 2_000 })])
+  assert.equal(finishedRunMs(linkedIdle, started), 0)
+  assert.equal(finishedRunMs(started, completed), 60_000)
+  assert.deepEqual([...finishedRunSessions([started], [completed])], [['a', [{ sessionId: 's1', workspaceId: 'ws1' }]]])
+})
+
 test('addTokens tracks multi-turn deltas without double-counting, retains linked sessions past cap, and preserves tokens on estimate edits', () => {
   const live = new Set(['a'])
   const linked = new Map([['a', new Set(['s0'])]])

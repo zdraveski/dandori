@@ -255,7 +255,7 @@ export function enterInList(area: HTMLTextAreaElement): boolean {
   const tail = area.value.slice(end).split('\n', 1)[0]
   if (next === '' && tail.trim()) next = continueList(line + tail)
   if (next) typeOver(area, start, end, `\n${next}`)
-  else typeOver(area, start - line.length, start, '')
+  else typeOver(area, start - line.length, end, '')
   return true
 }
 

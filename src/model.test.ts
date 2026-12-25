@@ -3,12 +3,14 @@ import { DATA_NOTE } from './untrusted'
 import {
   addTodo,
   agentPrompt,
+  cleanBy,
   cleanTag,
   duplicateTodo,
   asPaste,
   applyAgentEvent,
   counts,
   hiddenBySnooze,
+  isoTime,
   isSnoozed,
   checklist,
   fencedLines,
@@ -23,6 +25,7 @@ import {
   parseTagColors,
   parseTodos,
   priorityCounts,
+  releaseWaits,
   SESSIONS_MAX,
   statusBarText,
   withoutGoneAgents,
@@ -959,4 +962,143 @@ test('the prompt an agent is started with holds no control characters from a to-
   const prompt = agentPrompt(t, '/src/web', 'footer')
   assert.ok(!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(prompt))
   assert.ok(prompt.includes('b[201~\tc'), 'tabs and text stay')
+})
+
+test('parseTodos drops empty or duplicate ids and clears self-parents, cycles, and grandchildren', () => {
+  const deduped = parseTodos([
+    { id: '', title: 'Empty' },
+    { id: 'a', title: 'First' },
+    { id: 'a', title: 'Dup' }
+  ])
+  assert.deepEqual(deduped.map((t) => [t.id, t.title]), [['a', 'First']])
+
+  const tree = parseTodos([
+    { id: 'self', title: 'Self', parentId: 'self' },
+    { id: 'c1', title: 'Cycle 1', parentId: 'c2' },
+    { id: 'c2', title: 'Cycle 2', parentId: 'c1' },
+    { id: 't1', title: 'Tri 1', parentId: 't2' },
+    { id: 't2', title: 'Tri 2', parentId: 't3' },
+    { id: 't3', title: 'Tri 3', parentId: 't1' },
+    { id: 'p', title: 'Parent' },
+    { id: 'mid', title: 'Child', parentId: 'p' },
+    { id: 'grand', title: 'Grandchild', parentId: 'mid' }
+  ])
+  assert.deepEqual(
+    tree.map((t) => [t.id, t.parentId]),
+    [
+      ['self', null],
+      ['c1', null],
+      ['c2', null],
+      ['t1', null],
+      ['t2', null],
+      ['t3', null],
+      ['p', null],
+      ['mid', 'p'],
+      ['grand', null]
+    ]
+  )
+})
+
+test('applyAgentEvent keeps status doing when one agent finishes while another still runs', () => {
+  for (const otherState of ['working', 'waiting', 'blocked'] as const) {
+    const start = [
+      todo({
+        id: 'a',
+        status: 'doing',
+        sessions: [
+          session({ terminalId: 't1', state: 'working', at: 1, startedAt: 1 }),
+          session({ terminalId: 't2', state: otherState, at: 1, startedAt: 1 })
+        ]
+      })
+    ]
+    const first = applyAgentEvent(start, { terminalId: 't1', state: 'done', outcome: 'success' }, 10)!
+    assert.equal(first[0].status, 'doing', `other session ${otherState} still runs`)
+    assert.equal(first[0].sessions[0].state, 'done')
+    assert.equal(first[0].sessions[1].state, otherState)
+
+    const second = applyAgentEvent(first, { terminalId: 't2', state: 'done', outcome: 'success' }, 11)!
+    assert.equal(second[0].status, 'review', `all sessions done after ${otherState}`)
+  }
+})
+
+test('doneBy in parsePatch, cleanBy, and parseTodos strips unsafe chars, collapses newlines, and stays surrogate-safe', () => {
+  const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
+  assert.deepEqual(parsePatch({ status: 'done', by: '\u200b' }), { status: 'done' })
+  assert.deepEqual(parsePatch({ status: 'done', by: 'claude\u202e\x1b[31m' }), { status: 'done', doneBy: 'claude[31m' })
+  assert.deepEqual(parsePatch({ status: 'done', by: 'Claude\nCode' }), { status: 'done', doneBy: 'Claude Code' })
+  assert.equal(cleanBy('Claude\nCode'), 'Claude Code')
+  assert.equal(cleanBy('\u200b\u202e'), undefined)
+
+  const [cleaned, emoji] = parseTodos([
+    { id: 'a', title: 'T', status: 'done', doneBy: 'a\nb\u200b' },
+    { id: 'b', title: 'T', status: 'done', doneBy: `${'a'.repeat(DONE_BY_MAX - 1)}\u{1F600}` }
+  ])
+  assert.equal(cleaned.doneBy, 'a b')
+  assert.ok(emoji.doneBy && emoji.doneBy.length <= DONE_BY_MAX)
+  assert.ok(!lone.test(emoji.doneBy!), 'no lone surrogate left after truncation')
+})
+
+test('releaseWaits drops self-referencing wait.by and parseTodos rejects whitespace or self wait.by', () => {
+  const now = Date.parse('2026-12-11T10:00:00.000Z')
+  const dropped = releaseWaits([todo({ id: 'a', status: 'ready', wait: { by: 'a' } })], now)!
+  assert.equal('wait' in dropped[0], false)
+
+  const partial = releaseWaits(
+    [todo({ id: 'a', status: 'ready', wait: { for: 'Sam', by: 'a', until: '2026-12-20T09:00:00.000Z' } })],
+    now
+  )!
+  assert.deepEqual(partial[0].wait, { for: 'Sam', until: '2026-12-20T09:00:00.000Z' })
+
+  const [ws, self] = parseTodos([
+    { id: 'a', title: 'A', wait: { by: '   ' } },
+    { id: 'b', title: 'B', wait: { by: 'b' } }
+  ])
+  assert.equal('wait' in ws, false)
+  assert.equal('wait' in self, false)
+})
+
+test('parseSessions and stopSession reject from: done so Stop never marks an open to-do done', () => {
+  const [parsed] = parseTodos([
+    {
+      id: 'a',
+      title: 'A',
+      sessions: [
+        { workspaceId: 'w1', terminalId: 't1', from: 'done' },
+        { workspaceId: 'w1', terminalId: 't2', from: 'ready' },
+        { workspaceId: 'w1', terminalId: 't3', from: 'backlog' },
+        { workspaceId: 'w1', terminalId: 't4', from: 'doing' },
+        { workspaceId: 'w1', terminalId: 't5', from: 'review' }
+      ]
+    }
+  ])
+  assert.equal(parsed.sessions[0].from, undefined)
+  assert.deepEqual(parsed.sessions.slice(1).map((s) => s.from), ['ready', 'backlog', 'doing', 'review'])
+
+  const stopped = stopSession(
+    [todo({ id: 'a', status: 'doing', sessions: [session({ terminalId: 't1', state: 'working', from: 'done' })] })],
+    'a',
+    't1',
+    9
+  )!
+  assert.equal(stopped.todo.status, 'doing')
+  assert.deepEqual(stopped.todo.sessions, [])
+})
+
+test('isoTime rejects UTC boundary overflow outside 1000-9999 and round-trips every accepted timestamp', () => {
+  assert.equal(isoTime('9999-12-31T23:59:59-05:00'), null)
+  assert.equal(isoTime('1000-01-01T00:00:00+05:00'), null)
+  for (const sample of ['1000-01-01T00:00:00Z', '9999-12-31T23:59:59Z', '2026-12-20T09:00:00+02:00']) {
+    const out = isoTime(sample)
+    assert.ok(out !== null, sample)
+    assert.equal(isoTime(out!), out, `round-trip ${sample}`)
+  }
+  for (const dateOnly of ['1000-01-01', '9999-12-31']) {
+    const out = isoTime(dateOnly)
+    if (out !== null) assert.equal(isoTime(out), out, `round-trip ${dateOnly}`)
+  }
+})
+
+test('search matches Greek uppercase final sigma against lowercase final sigma', () => {
+  assert.deepEqual(visibleTodos([todo({ id: 'g', title: 'Ο λόγος' })], 'all', 'ΛΟΓΟΣ').map((t) => t.id), ['g'])
+  assert.deepEqual(visibleTodos([todo({ id: 'g', title: 'ΛΟΓΟΣ' })], 'all', 'λόγος').map((t) => t.id), ['g'])
 })

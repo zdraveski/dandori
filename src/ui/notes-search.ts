@@ -33,11 +33,15 @@ function fold(text: string): Folded {
   let at = 0
   for (const ch of text) {
     const folded = foldChar(ch)
-    for (let i = 0; i < folded.length; i++) {
-      from.push(at)
-      to.push(at + ch.length)
+    if (folded.length === 0) {
+      if (to.length > 0) to[to.length - 1] = at + ch.length
+    } else {
+      for (let i = 0; i < folded.length; i++) {
+        from.push(at)
+        to.push(at + ch.length)
+      }
+      out += folded
     }
-    out += folded
     at += ch.length
   }
   return { text: out, from, to }

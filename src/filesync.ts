@@ -2,7 +2,7 @@
 import { chmod, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { platform } from 'node:os'
 import { type DirSample, SCAN_LIMITS, skipDir } from './folders'
-import { ignoreList, IGNORE_FILES } from './todofile'
+import { ignoreList, IGNORE_FILES, isSkippedFile } from './todofile'
 
 const missing = (error: unknown): boolean => (error as { code?: string } | null)?.code === 'ENOENT'
 /** ENOTDIR too: a path below a file is not there either. */
@@ -261,7 +261,7 @@ export async function scanTree(root: string, limits: typeof SCAN_LIMITS = SCAN_L
         if (item.isDirectory() && !skipDir(item.name)) {
           if (depth < limits.depth) next.push(path)
           else truncated = true
-        } else if (item.isFile() && /\.md$/i.test(item.name)) md.push(item.name)
+        } else if (item.isFile() && /\.md$/i.test(item.name) && !isSkippedFile(item.name)) md.push(item.name)
       }
       if (!rel || md.length === 0) continue
       const ignoreFiles = IGNORE_FILES.filter((file) => seen.some((item) => item.isFile() && item.name === file))

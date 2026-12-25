@@ -3,6 +3,7 @@ import { briefFiles, CONVERT_LIMIT, convertBrief, setupBrief } from './convert'
 import { isListFile, parseList } from './listfile'
 import { parseTodoFile } from './todofile'
 import { readFile } from 'node:fs/promises'
+import { AGENT_BRIEF } from './ui/guide'
 
 test('briefFiles: only the files that fail, each with its line; Copy brief and Send to agent both use it', async () => {
   assert.deepEqual(
@@ -214,4 +215,53 @@ test('both briefs clean bidi/tag characters and backticks from folder and repo e
     assert.ok(!brief.includes('evil`'), 'no raw backtick from folder')
     assert.ok(!brief.includes('/work/a`b'), 'no raw backtick from repo')
   }
+})
+
+test('src/worker.ts static import graph never imports anything under src/ui/, and MINIMAL matches AGENT_BRIEF', async () => {
+  const guideMinimal = /```md\n[\s\S]*?```/.exec(AGENT_BRIEF)?.[0]
+  assert.ok(guideMinimal && convertBrief(input).includes(guideMinimal), 'convertBrief minimal example matches guide')
+
+  const joinRel = (fromFile: string, spec: string): string => {
+    const parts = fromFile.split('/').slice(0, -1)
+    for (const seg of spec.split('/')) {
+      if (!seg || seg === '.') continue
+      if (seg === '..') parts.pop()
+      else parts.push(seg)
+    }
+    return parts.join('/')
+  }
+
+  const seen = new Set<string>()
+  const queue = ['src/worker.ts']
+  const uiImports: string[] = []
+  const specRe = /(?:^|\n)\s*(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g
+
+  while (queue.length) {
+    const file = queue.pop()!
+    if (seen.has(file)) continue
+    seen.add(file)
+    let text: string
+    try {
+      text = await readFile(file, 'utf8')
+    } catch {
+      continue
+    }
+    for (const match of text.matchAll(specRe)) {
+      const spec = match[1]
+      if (!spec.startsWith('.')) continue
+      const base = joinRel(file, spec)
+      if (base.startsWith('src/ui/')) uiImports.push(`${file} -> ${spec}`)
+      for (const candidate of [base, `${base}.ts`, `${base}.tsx`, `${base}.js`, `${base}.mjs`]) {
+        try {
+          await readFile(candidate, 'utf8')
+          queue.push(candidate)
+          break
+        } catch {
+          // try next extension
+        }
+      }
+    }
+  }
+  assert.deepEqual(uiImports, [], `worker statically imports UI files: ${uiImports.join(', ')}`)
+  assert.ok(seen.size > 10, `expected to traverse worker graph, saw ${seen.size} files`)
 })

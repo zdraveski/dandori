@@ -158,3 +158,42 @@ test('asked as Connect reads them, files that parse count as to-dos, not as file
   const found = rankFolders([dir('docs', [plain(1), ...ideas, prose(1)])], null, true).find((s) => s.path === 'docs')
   assert.deepEqual(found, { path: 'docs', files: 7, todos: 6, own: 0, convert: 1 })
 })
+
+test('scanTree skips conflict copies and READMEs before sampling so valid lowercase to-dos are found', async () => {
+  const root = await mkdtemp(`${tmpdir()}/dandori-skip-budget-`)
+  try {
+    await mkdir(`${root}/work`, { recursive: true })
+    for (let i = 1; i <= 12; i++) await writeFile(`${root}/work/_WEB-1-copy-${i}.md`, '---\ntitle: Copy\n---\n')
+    await writeFile(`${root}/work/README.md`, '# Docs\n')
+    for (let i = 1; i <= 5; i++) await writeFile(`${root}/work/task-${i}.md`, `---\ntitle: Task ${i}\nstatus: ready\n---\n`)
+    const { dirs, truncated } = await scanTree(root)
+    assert.equal(truncated, false)
+    const work = dirs.find((d) => d.path === 'work')
+    assert.ok(work)
+    assert.deepEqual(work.samples.map((s) => s.name), ['task-1.md', 'task-2.md', 'task-3.md', 'task-4.md', 'task-5.md'])
+    const ranked = rankFolders(dirs, null, true)
+    assert.deepEqual(ranked.find((s) => s.path === 'work'), { path: 'work', files: 5, todos: 5, own: 0, convert: 0 })
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  }
+})
+
+test('rankFolders uses sampled count for the mostly-todos ratio so folders with 25+ hand-written to-dos rank above empty .dandori/todos', () => {
+  const sampled = Array.from({ length: 12 }, (_, i) => plain(i + 1))
+  const unsampled = Array.from({ length: 18 }, (_, i) => `task-${i + 13}.md`)
+  const ranked = rankFolders([dir('work/many', sampled, unsampled)], null)
+  assert.deepEqual(ranked.map((s) => s.path), ['work/many', '.dandori/todos'])
+})
+
+test('rankFolders does not count broken list files as valid lists and counts them as convertible/unreadable', () => {
+  const unclosedList = { name: 'unclosed.md', text: '---\ndandori: list\n- [ ] Task\n' }
+  const conflictedList = { name: 'conflict.md', text: '---\ndandori: list\n---\n<<<<<<< HEAD\n- [ ] A\n=======\n- [ ] B\n>>>>>>> main\n' }
+  const emptyValidList = { name: 'empty.md', text: '---\ndandori: list\n---\n' }
+
+  const broken = rankFolders([dir('work/broken', [plain(1), unclosedList, conflictedList])], null, true).find((s) => s.path === 'work/broken')
+  assert.deepEqual(broken, { path: 'work/broken', files: 3, todos: 1, own: 0, convert: 2 })
+  assert.equal('lists' in broken!, false)
+
+  const empty = rankFolders([dir('work/empty', [plain(1), emptyValidList])], null, true).find((s) => s.path === 'work/empty')
+  assert.deepEqual(empty, { path: 'work/empty', files: 2, todos: 1, own: 0, convert: 0, lists: 1 })
+})

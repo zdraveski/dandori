@@ -19,21 +19,27 @@ export interface Announcer {
   unsay(suffix: string): void
 }
 
+type State = { timer: unknown; timers: Timers; said: string }
+
+const states = new WeakMap<Region, State>()
+
 export function createAnnouncer(region: Region | null, timers: Timers): Announcer {
-  let timer: unknown
-  // The last words asked for, written or still waiting on the timer.
-  let said = ''
   return {
     say(text) {
       if (!region) return
-      said = text
-      timers.clear(timer)
+      const prev = states.get(region)
+      if (prev) prev.timers.clear(prev.timer)
       region.textContent = ''
-      timer = timers.set(() => (region.textContent = text), ANNOUNCE_DELAY_MS)
+      const timer = timers.set(() => (region.textContent = text), ANNOUNCE_DELAY_MS)
+      states.set(region, { timer, timers, said: text })
     },
     unsay(suffix) {
-      if (!region || !said.endsWith(suffix)) return
-      timers.clear(timer)
+      if (!region) return
+      const state = states.get(region)
+      if (!state || !state.said || !state.said.endsWith(suffix)) return
+      state.timers.clear(state.timer)
+      state.said = ''
+      state.timer = undefined
       region.textContent = ''
     }
   }

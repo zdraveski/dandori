@@ -62,8 +62,29 @@ function freshDir(base) {
 
 class Stop extends Error {}
 
-function parse(args, env) {
-  const o = { root: defaultRoot(env), from: FROM, to: TO, apply: false, force: false }
+const samePath = (a, b, platform) => {
+  const x = resolve(a)
+  const y = resolve(b)
+  return platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y
+}
+
+const RENAME_HELD = ['EPERM', 'EACCES', 'EBUSY']
+const RENAME_BACKOFF = [20, 50, 100, 200]
+const waitLock = new Int32Array(new SharedArrayBuffer(4))
+
+function renameWithRetry(from, to, platform) {
+  for (let i = 0; ; i++) {
+    try {
+      return renameSync(from, to)
+    } catch (e) {
+      if (platform !== 'win32' || i >= RENAME_BACKOFF.length || !RENAME_HELD.includes(e?.code)) throw e
+      Atomics.wait(waitLock, 0, 0, RENAME_BACKOFF[i])
+    }
+  }
+}
+
+function parse(args, env, platform) {
+  const o = { root: defaultRoot(env, platform), from: FROM, to: TO, apply: false, force: false }
   for (let i = 0; i < args.length; i++) {
     const a = args[i]
     if (a === '--apply') o.apply = true
@@ -76,8 +97,8 @@ function parse(args, env) {
     } else throw new Stop(`unknown option ${a}`)
   }
   if (!o.root) throw new Stop('no plugins-data folder: pass --root DIR')
-  if (o.from === o.to) throw new Stop('--from and --to are the same key')
   o.root = resolve(o.root)
+  if (o.from === o.to || samePath(join(o.root, o.from), join(o.root, o.to), platform)) throw new Stop('--from and --to are the same key')
   return o
 }
 
@@ -112,9 +133,9 @@ const describe = (key, store) =>
 const sameBytes = (a, b) => readFileSync(a).equals(readFileSync(b))
 
 /** Keys of `from`/`to` that Orca still has loaded, as refusals; asks only when `root` is Orca's own plugins-data. */
-function loadedProblems(o, env, plugins, out) {
-  const own = defaultRoot(env)
-  if (!own || resolve(own) !== o.root) {
+function loadedProblems(o, env, plugins, out, platform) {
+  const own = defaultRoot(env, platform)
+  if (!own || !samePath(own, o.root, platform)) {
     out(`${o.root} is not Orca's plugins-data; not asking Orca which plugins are loaded`)
     return []
   }
@@ -131,12 +152,26 @@ function loadedProblems(o, env, plugins, out) {
 }
 
 /** After a failed copy: the target folder as it was before this run; returns what to tell the user. */
-function putBack({ to, dst, files, kept, saved, existed }) {
+function putBack({ to, dst, files, kept, saved, existed, platform }) {
   try {
     for (const name of files) {
       rmSync(join(dst, `${name}${TMP}`), { force: true })
-      if (kept.includes(name)) copyFileSync(join(saved, name), join(dst, name))
-      else rmSync(join(dst, name), { force: true })
+      const prior = kept.find((k) => (platform === 'win32' ? k.toLowerCase() === name.toLowerCase() : k === name))
+      if (prior) {
+        const tmp = join(dst, `${prior}${TMP}`)
+        try {
+          copyFileSync(join(saved, prior), tmp)
+          renameWithRetry(tmp, join(dst, prior), platform)
+        } catch (err) {
+          rmSync(tmp, { force: true })
+          throw err
+        }
+        if (prior !== name) {
+          const a = statSync(join(dst, prior), { throwIfNoEntry: false })
+          const b = statSync(join(dst, name), { throwIfNoEntry: false })
+          if (a && b && (a.dev !== b.dev || a.ino !== b.ino)) rmSync(join(dst, name), { force: true })
+        }
+      } else rmSync(join(dst, name), { force: true })
     }
     if (!existed) rmdirSync(dst) // the empty folder this run made
     const also = saved ? `; its files from before the move are also in ${saved}` : ''
@@ -148,9 +183,9 @@ function putBack({ to, dst, files, kept, saved, existed }) {
 }
 
 /** `plugins` and `copyFile` stand in for Orca's plugin list and the file copy in tests. */
-export function run(args, { out, err, env, plugins = orcaPlugins, copyFile = copyFileSync, now = () => new Date() }) {
+export function run(args, { out, err, env, plugins = orcaPlugins, copyFile = copyFileSync, now = () => new Date(), platform = process.platform }) {
   try {
-    const o = parse(args, env)
+    const o = parse(args, env, platform)
     const src = join(o.root, o.from)
     const dst = join(o.root, o.to)
     const source = readStore(src)
@@ -163,7 +198,7 @@ export function run(args, { out, err, env, plugins = orcaPlugins, copyFile = cop
     out(describe(o.from, source))
     out(describe(o.to, target))
     out(`files: ${files.join(', ')}`)
-    const problems = loadedProblems(o, env, plugins, out)
+    const problems = loadedProblems(o, env, plugins, out, platform)
     if (hasData(target) && !o.force) {
       problems.push(`${o.to} already has data (${count(todosOf(target).length)}); pass --force to overwrite it (its files are saved first to ${backups})`)
     }
@@ -192,7 +227,7 @@ export function run(args, { out, err, env, plugins = orcaPlugins, copyFile = cop
       for (const name of files) {
         const tmp = join(dst, `${name}${TMP}`)
         copyFile(join(src, name), tmp)
-        renameSync(tmp, join(dst, name))
+        renameWithRetry(tmp, join(dst, name), platform)
       }
       // Verify: the copy matches the source byte for byte, and holds the same to-do ids.
       for (const name of files) {
@@ -208,7 +243,7 @@ export function run(args, { out, err, env, plugins = orcaPlugins, copyFile = cop
       return 0
     } catch (e) {
       const why = e instanceof Stop ? e.message : `copy failed: ${e.message}`
-      throw new Stop(`${why}\n${putBack({ to: o.to, dst, files, kept, saved, existed })}`)
+      throw new Stop(`${why}\n${putBack({ to: o.to, dst, files, kept, saved, existed, platform })}`)
     }
   } catch (e) {
     if (e instanceof Stop) {

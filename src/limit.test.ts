@@ -44,3 +44,15 @@ test('parseStopped strips ANSI escape codes and rejects impossible calendar date
   assert.deepEqual(parseStopped(["You've hit your weekly limit · resets Feb 31, 3pm"], NOW), { limit: true })
   assert.deepEqual(parseStopped(["You've hit your weekly limit · resets Jan 0, 3pm"], NOW), { limit: true })
 })
+
+test('parseStopped matches the latest limit banner in scrollback rather than an earlier stale one', () => {
+  const evening = at(15, 18, 50)
+  assert.deepEqual(
+    parseStopped(["You've hit your session limit · resets 2pm", 'resumed work...', "You've hit your session limit · resets 10pm"], evening),
+    { limit: true, resetsAt: at(15, 22) }
+  )
+  assert.deepEqual(
+    parseStopped(["You've hit your session limit · resets 2pm", 'resumed work...', "You've hit your session limit"], evening),
+    { limit: true }
+  )
+})

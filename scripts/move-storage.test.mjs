@@ -229,3 +229,38 @@ test('Orca’s plugins-data folder per system, null when the environment does no
   assert.equal(defaultRoot({ HOME: 'H', XDG_CONFIG_HOME: 'X' }, 'linux'), join('X', 'orca', 'plugins-data'))
   for (const platform of ['win32', 'darwin', 'linux']) assert.equal(defaultRoot({}, platform), null)
 })
+
+test('on Windows, differing case between APPDATA and --root still matches Orca plugins-data and refuses when a key is loaded', () => {
+  const dir = root()
+  const env = { APPDATA: appdataOf(dir).toUpperCase() }
+  const refused = go(['--root', dir, '--apply'], { env, loaded: ['local.dandori'], platform: 'win32' })
+  assert.equal(refused.code, 1)
+  assert.equal(refused.asked, 1)
+  assert.match(refused.text, /local\.dandori is loaded in Orca/)
+})
+
+test('same folder under differing case (win32) or relative path is refused', () => {
+  const dir = root()
+  const caseOnly = go(['--root', dir, '--from', 'local.Todo-Kanso', '--to', 'local.todo-kanso', '--apply'], { platform: 'win32' })
+  assert.equal(caseOnly.code, 1)
+  assert.match(caseOnly.text, /same key/)
+  const rel = go(['--root', dir, '--from', './local.todo-kanso', '--to', 'local.todo-kanso', '--apply'])
+  assert.equal(rel.code, 1)
+  assert.match(rel.text, /same key/)
+})
+
+test('on Windows, failed verify rollback matches target filenames case-insensitively and restores atomically without tmp leftovers', () => {
+  const dir = root()
+  const dst = join(dir, 'local.dandori')
+  mkdirSync(dst)
+  const original = JSON.stringify({ todos: [{ id: 'old', title: 'Keep me' }] })
+  writeFileSync(join(dst, 'Storage.json'), original)
+  const failed = go(['--root', dir, '--apply', '--force'], { copyFile: racyCopy, platform: 'win32' })
+  assert.equal(failed.code, 1)
+  assert.match(failed.text, /verify failed/)
+  const restoredFiles = readdirSync(dst)
+  assert.equal(restoredFiles.some((f) => f.endsWith('.move-storage.tmp')), false, 'no tmp leftovers')
+  const storageName = restoredFiles.find((f) => f.toLowerCase() === 'storage.json')
+  assert.ok(storageName, 'target storage file restored instead of deleted')
+  assert.equal(readFileSync(join(dst, storageName), 'utf8'), original)
+})

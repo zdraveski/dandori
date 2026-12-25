@@ -33,7 +33,16 @@ async function stop(chrome, profile) {
   if (process.platform === 'win32') {
     // The browser is detached from the spawned process: stop the processes that were started with this profile, by id, until none is left.
     for (let i = 0; i < 5; i++) {
-      const ids = spawnSync('powershell', ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*${profile}*' }).ProcessId`], { encoding: 'utf8' }).stdout.split(/\s+/).filter(Boolean)
+      const res = spawnSync(
+        'powershell',
+        [
+          '-NoProfile',
+          '-Command',
+          `(Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($env:DANDORI_PROFILE, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 }).ProcessId`
+        ],
+        { encoding: 'utf8', env: { ...process.env, DANDORI_PROFILE: profile } }
+      )
+      const ids = (res.stdout ?? '').split(/\s+/).filter(Boolean)
       if (!ids.length) break
       for (const id of ids) spawnSync('taskkill', ['/PID', id, '/T', '/F'])
       await sleep(500)
@@ -91,6 +100,11 @@ async function drive(chrome, profile) {
   let next = 0
   const pending = new Map()
   let pageError = null
+  let errors = []
+  const formatConsoleArgs = (args = []) =>
+    args
+      .map((a) => (typeof a.value === 'string' ? a.value : a.description ?? (a.value !== undefined ? JSON.stringify(a.value) : a.type)))
+      .join(' ')
   ws.addEventListener('message', ({ data }) => {
     const m = JSON.parse(data)
     if (m.id) {
@@ -98,7 +112,15 @@ async function drive(chrome, profile) {
       pending.delete(m.id)
       if (m.error) p.fail(new Error(`${p.method}: ${m.error.message}`))
       else p.ok(m.result)
-    } else if (m.method === 'Runtime.exceptionThrown') pageError ??= m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text
+    } else if (m.method === 'Runtime.exceptionThrown') {
+      const text = m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text
+      pageError ??= text
+      errors.push(text)
+    } else if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') {
+      const text = `console.error: ${formatConsoleArgs(m.params.args)}`
+      pageError ??= text
+      errors.push(text)
+    }
   })
   const send = (method, params = {}) =>
     new Promise((ok, fail) => {
@@ -134,9 +156,22 @@ async function drive(chrome, profile) {
     async open(url, [width, height], scale = 2) {
       await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false })
       await send('Page.navigate', { url: 'about:blank' })
+      await tab.waitFor(() => location.href === 'about:blank' && document.readyState === 'complete')
+      pageError = null
+      errors = []
       await send('Page.navigate', { url })
       await tab.waitFor((u) => location.href === u && document.readyState === 'complete', url)
+    },
+    takeErrors() {
+      const copy = errors.slice()
+      errors = []
       pageError = null
+      return copy
+    },
+    assertClean(label = 'page', { allow = [] } = {}) {
+      const list = tab.takeErrors()
+      const unexpected = list.filter((e) => !allow.some((rule) => (typeof rule === 'function' ? rule(e) : rule instanceof RegExp ? rule.test(e) : e.includes(rule))))
+      if (unexpected.length) throw new Error(`${label}: ${unexpected.join('\n')}`)
     },
     /** A real mouse click in the middle of `selector`; then waits for `ready`, if given. */
     async click(selector, ready) {

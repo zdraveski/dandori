@@ -48,15 +48,15 @@ test('a nested sub-issue stays under its parent, whatever its project', () => {
 
 test('a heading says done of total, rows drop the chip it already names, and nothing drops a status there', () => {
   const html = list(true)
-  assert.ok(html.includes('>App<span class="n">1/3</span>'))
-  assert.ok(html.includes('>No project<span class="n">0/1</span>'))
+  assert.ok(html.includes('<span class="group-name" title="App">App</span><span class="n">1/3</span>'))
+  assert.ok(html.includes('<span class="group-name" title="No project">No project</span><span class="n">0/1</span>'))
   assert.ok(!html.includes('title="Project: App"'))
   assert.ok(!html.includes('data-drop-status'))
   assert.ok(list(false).includes('data-drop-status'))
 })
 
 test('one project alone still has its heading', () => {
-  assert.ok(list(true, [todo('1', { project: 'App' })]).includes('>App<span class="n">0/1</span>'))
+  assert.ok(list(true, [todo('1', { project: 'App' })]).includes('<span class="group-name" title="App">App</span><span class="n">0/1</span>'))
 })
 
 test('the Sort menu offers the grouping only where asked, and the choice is kept', () => {

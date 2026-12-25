@@ -1087,3 +1087,127 @@ test('needs refuses empty text and a done task, and writes nothing', async () =>
   assert.match(empty.err, /needs needs text/)
   assert.deepEqual(writes(list), [])
 })
+
+test('orcaRequest rejects cleanly with RequestError(down) on null or non-envelope JSON', async () => {
+  for (const literal of ['null', '{}']) {
+    const request = orcaRequest('local.dandori', process.execPath, ['-e', `console.log(${JSON.stringify(literal)})`])
+    await assert.rejects(request('todos.list', {}), (e) => e instanceof RequestError && e.code === 'down' && /unexpected response/.test(e.message))
+    const { code, err } = await dandori(['list'], { request })
+    assert.equal(code, 2)
+    assert.match(err, /unexpected response/)
+  }
+})
+
+test('orcaRequest rejects cleanly with unsent RequestError(down) on Windows .cmd EINVAL spawn errors', async () => {
+  const request = orcaRequest('local.dandori', 'nonexistent.cmd')
+  await assert.rejects(request('todos.list', {}), (e) => e instanceof RequestError && e.code === 'down' && e.unsent === true)
+  const { code, err } = await dandori(['list'], { request })
+  assert.equal(code, 2)
+  assert.match(err, /^dandori: /)
+})
+
+const locked = (code) => Object.assign(new Error(code), { code })
+
+test('fileRequest retries transient EPERM/EACCES/EBUSY on request write rename', async () => {
+  await using h = await fileHome()
+  let tries = 0
+  const move = async (from, to) => {
+    if (tries < 3) throw locked(['EPERM', 'EACCES', 'EBUSY'][tries++])
+    await rename(from, to)
+  }
+  const request = fileRequest(h.home, { timeout: 1000, poll: 5, rename: move })
+  const [got] = await Promise.all([request('todos.get', { ref: 'AR-1' }), serveOne(h.dir, () => ({ ok: true, result: { ref: 'AR-1' } }))])
+  assert.deepEqual(got, { ref: 'AR-1' })
+  assert.equal(tries, 3)
+  assert.deepEqual(await readdir(h.dir), [])
+})
+
+test('fileRequest retries transient EPERM/EBUSY on timeout take-back without entering grace', async () => {
+  await using h = await fileHome()
+  let takeBacks = 0
+  const move = async (from, to) => {
+    if (from.endsWith('.req.json') && takeBacks < 2) throw locked(['EPERM', 'EBUSY'][takeBacks++])
+    await rename(from, to)
+  }
+  const started = Date.now()
+  await assert.rejects(fileRequest(h.home, { timeout: 60, poll: 5, grace: 5000, rename: move })('todos.add', { text: 'x' }), down)
+  assert.equal(takeBacks, 2)
+  assert.ok(Date.now() - started < 2000, 'returned immediately after take-back succeeded instead of waiting grace')
+  assert.deepEqual(await readdir(h.dir), [])
+})
+
+test('fileRequest stops retrying take-back immediately on ENOENT and enters grace', async () => {
+  await using h = await fileHome()
+  let takeBackAttempts = 0
+  const move = async (from, to) => {
+    if (from.endsWith('.req.json')) {
+      takeBackAttempts++
+      throw locked('ENOENT')
+    }
+    await rename(from, to)
+  }
+  await assert.rejects(
+    fileRequest(h.home, { timeout: 40, poll: 5, grace: 40, rename: move })('todos.add', { text: 'x' }),
+    (e) => e instanceof RequestError && e.code === 'down' && /may have been applied/.test(e.message)
+  )
+  assert.equal(takeBackAttempts, 1)
+})
+
+test('done handles --help/-h and rejects flag-like --by values', async () => {
+  for (const flag of ['--help', '-h']) {
+    const { code, out, err } = await dandori(['done', flag], { request: () => assert.fail('no request') })
+    assert.deepEqual([code, err], [0, ''], flag)
+    assert.match(out, /^usage: dandori <command>/, flag)
+  }
+  for (const bad of ['--help', '-h', '--unknown']) {
+    const list = build()
+    const res = await dandori(['done', 'AR-24', '--by', bad], list)
+    assert.equal(res.code, 1, bad)
+    assert.match(res.err, /--by needs a name/, bad)
+    assert.deepEqual(writes(list), [], bad)
+  }
+})
+
+test('add rejects flag-like --by values and missing --by value, and sends status + by for ^PARENT', async () => {
+  const list = build()
+  const badFlag = await dandori(['add', '--by', '--unknown', 'Task'], list)
+  assert.equal(badFlag.code, 1)
+  assert.match(badFlag.err, /--by needs a name/)
+  const missing = await dandori(['add', 'Task', '--by'], list)
+  assert.equal(missing.code, 1)
+  assert.match(missing.err, /--by needs a value/)
+  assert.deepEqual(writes(list), [])
+  const sub = await dandori(['add', 'Sub ^AR-26', '--by', 'claude'], list)
+  assert.equal(sub.code, 0, sub.err)
+  assert.deepEqual(writes(list).at(-1), ['todos.add', { text: 'Sub ^AR-26', status: 'backlog', by: 'claude' }])
+})
+
+test('status agrees with done and next when an earlier or later sibling is ready', async () => {
+  const earlierReady = () => {
+    const p = T('S-1', 'Parent', 'doing')
+    return fakeList([
+      p,
+      T('S-2', 'Step 1: first', 'ready', { parentId: p.id, createdAt: 1 }),
+      T('S-3', 'Step 2: second', 'doing', { parentId: p.id, createdAt: 2 }),
+      T('S-4', 'Step 3: third', 'backlog', { parentId: p.id, createdAt: 3 })
+    ])
+  }
+  assert.equal((await dandori(['status'], earlierReady())).out, 'Todo: S-1 running, step 2 of 3, next S-2 Step 1: first\n')
+  const doneEarlier = earlierReady()
+  assert.match((await dandori(['done', 'S-3'], doneEarlier)).out, /Already ready: S-2 Step 1: first/)
+  assert.match((await dandori(['next', 'S-1'], doneEarlier)).out, /^S-2 ready/)
+
+  const laterReady = () => {
+    const p = T('T-1', 'Parent', 'doing')
+    return fakeList([
+      p,
+      T('T-2', 'Step 1: first', 'doing', { parentId: p.id, createdAt: 1 }),
+      T('T-3', 'Step 2: second', 'backlog', { parentId: p.id, createdAt: 2 }),
+      T('T-4', 'Step 3: third', 'ready', { parentId: p.id, createdAt: 3 })
+    ])
+  }
+  assert.equal((await dandori(['status'], laterReady())).out, 'Todo: T-1 running, step 1 of 3, next T-4 Step 3: third\n')
+  const doneLater = laterReady()
+  assert.match((await dandori(['done', 'T-2'], doneLater)).out, /Already ready: T-4 Step 3: third/)
+  assert.match((await dandori(['next', 'T-1'], doneLater)).out, /^T-4 ready/)
+})

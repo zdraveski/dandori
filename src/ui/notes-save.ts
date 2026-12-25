@@ -174,25 +174,42 @@ export type SentTexts = {
   apply(notes: Note[], read: number): Note[]
 }
 
+type SentField = { value: string; answered?: number }
+
 export function createSentTexts(): SentTexts {
-  const texts = new Map<string, { body?: string; title?: string; answered?: number }>()
+  const texts = new Map<string, { body?: SentField; title?: SentField }>()
   return {
     sent(id, { body, title }) {
       const before = texts.get(id)
-      texts.set(id, { body: body ?? before?.body, title: title ?? before?.title })
+      const next: { body?: SentField; title?: SentField } = {
+        ...(body !== undefined ? { body: { value: body } } : before?.body ? { body: before.body } : {}),
+        ...(title !== undefined ? { title: { value: title } } : before?.title ? { title: before.title } : {})
+      }
+      if (next.body || next.title) texts.set(id, next)
     },
     answered(id, reads) {
       const text = texts.get(id)
-      if (text) texts.set(id, { ...text, answered: reads })
+      if (!text) return
+      const body = text.body && text.body.answered === undefined ? { ...text.body, answered: reads } : text.body
+      const title = text.title && text.title.answered === undefined ? { ...text.title, answered: reads } : text.title
+      texts.set(id, { ...(body && { body }), ...(title && { title }) })
     },
-    waits: (id) => texts.has(id) && texts.get(id)?.answered === undefined,
+    waits(id) {
+      const text = texts.get(id)
+      return Boolean(text && ((text.body && text.body.answered === undefined) || (text.title && text.title.answered === undefined)))
+    },
     drop: (id) => void texts.delete(id),
     apply(notes, read) {
-      for (const [id, { answered }] of texts) if (answered !== undefined && read > answered) texts.delete(id)
+      for (const [id, text] of texts) {
+        const body = text.body && !(text.body.answered !== undefined && read > text.body.answered) ? text.body : undefined
+        const title = text.title && !(text.title.answered !== undefined && read > text.title.answered) ? text.title : undefined
+        if (!body && !title) texts.delete(id)
+        else if (body !== text.body || title !== text.title) texts.set(id, { ...(body && { body }), ...(title && { title }) })
+      }
       if (!texts.size) return notes
       return notes.map((n) => {
         const text = texts.get(n.id)
-        return text ? updateNote(n, { body: text.body, title: text.title }, n.updatedAt) : n
+        return text ? updateNote(n, { body: text.body?.value, title: text.title?.value }, n.updatedAt) : n
       })
     }
   }
@@ -245,7 +262,8 @@ export async function retryDraft(
   drafts: Drafts,
   kept: Draft,
   live: () => string | null,
-  request: (method: 'notes.update' | 'notes.add', input: Record<string, string | null>) => Promise<unknown>
+  request: (method: 'notes.update' | 'notes.add', input: Record<string, string | null>) => Promise<unknown>,
+  liveTitle?: () => string | null
 ): Promise<RetryOutcome> {
   if (!drafts.lock(kept.id)) return { kind: 'busy' }
   try {
@@ -260,8 +278,9 @@ export async function retryDraft(
       return { kind: 'failed', draft: drafts.failed(kept.id, attempt, text, error) }
     }
     if (method === 'notes.add') {
+      if (!drafts.has(kept.id)) return { kind: 'stale' }
       const newest = live() ?? drafts.get(kept.id)?.text ?? text
-      const title = drafts.title(kept.id)
+      const title = liveTitle?.() ?? drafts.title(kept.id)
       drafts.take(kept.id)
       const follow = newest !== text && newest.trim() ? newest : null
       return { kind: 'added', note, follow, ...(title !== undefined && title !== sentTitle && { followTitle: title }) }

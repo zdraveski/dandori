@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
+import { afterEach, assert, beforeEach, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import type { Todo } from './model'
 import { DATA_NOTE } from './untrusted'
 import type { ProjectInfo } from './projects'
@@ -28,13 +28,19 @@ async function until(done: () => Promise<boolean> | boolean, why: string): Promi
   }
 }
 
-let worker: TestWorker | undefined
+const defaultDebounce = workerModule.filesDebounce.ms
 
+let worker: TestWorker | undefined
 let dir: string | undefined
-workerModule.filesDebounce.ms = 20
+
+beforeEach(() => {
+  workerModule.filesDebounce.ms = 20
+})
 
 afterEach(async () => {
   await worker?.deactivate()
+  worker = undefined
+  workerModule.filesDebounce.ms = defaultDebounce
   if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   dir = undefined
 })

@@ -43,10 +43,25 @@ export function tailOf(output: string): string {
   return lines.slice(-3).join(' | ').slice(-TAIL_MAX).replace(/^[\udc00-\udfff]/, '')
 }
 
+/** The process calls runCheck makes; tests swap spawn to inspect taskkill and pipes. */
+export const checkProcess = { spawn }
+
 /** Ends the command and everything it started: a shell's children outlive it otherwise. */
-function killTree(pid: number): void {
-  if (platform() === 'win32') spawn('taskkill', ['/pid', String(pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' }).on('error', () => undefined)
-  else
+function killTree(pid: number, fallback: () => void = () => undefined): void {
+  if (platform() === 'win32') {
+    const runFallback = (): void => {
+      try {
+        fallback()
+      } catch {
+        // Already gone.
+      }
+    }
+    try {
+      checkProcess.spawn('taskkill', ['/pid', String(pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' }).on('error', runFallback)
+    } catch {
+      runFallback()
+    }
+  } else
     try {
       process.kill(-pid, 'SIGKILL')
     } catch {
@@ -59,13 +74,17 @@ export function runCheck(command: string, cwd: string, timeoutMs: number, starte
   return new Promise((resolve) => {
     let output = ''
     let settled = false
+    let exited = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let exitTimer: ReturnType<typeof setTimeout> | undefined
+    let child: ReturnType<typeof spawn> | undefined
     const done = (outcome: Outcome): void => {
       if (settled) return
       settled = true
       clearTimeout(timer)
       clearTimeout(exitTimer)
+      child?.stdout?.destroy()
+      child?.stderr?.destroy()
       resolve(outcome)
     }
     const failed = (why: string): void => {
@@ -73,7 +92,7 @@ export function runCheck(command: string, cwd: string, timeoutMs: number, starte
       done({ ok: false, why: tail ? `${why}: ${tail}` : why })
     }
     try {
-      const child = spawn(command, [], { cwd, shell: true, windowsHide: true, detached: platform() !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] })
+      child = checkProcess.spawn(command, [], { cwd, shell: true, windowsHide: true, detached: platform() !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] })
       const keep = (chunk: unknown): void => {
         output = (output + String(chunk)).slice(-OUTPUT_KEPT)
       }
@@ -82,25 +101,31 @@ export function runCheck(command: string, cwd: string, timeoutMs: number, starte
       child.stderr?.setEncoding('utf8')
       child.stdout?.on('data', keep)
       child.stderr?.on('data', keep)
+      const kill = (): void => {
+        if (settled || child?.pid === undefined) return
+        // On Windows a pid that has exited may already be another program's, and its children cannot be found by it.
+        if (platform() === 'win32' && exited) return
+        killTree(child.pid, () => void (child as unknown as { kill?: (signal: string) => boolean } | undefined)?.kill?.('SIGKILL'))
+      }
       const stop = (): void => {
-        if (child.pid !== undefined) killTree(child.pid)
+        kill()
+        done({ ok: false, why: 'it was ended' })
       }
       child.on('error', (error) => failed(`it did not start (${error.message})`))
       const ended = (code: number | null): void => (code === 0 ? done({ ok: true }) : failed(code === null ? 'it was ended' : `exit ${code}`))
       child.on('close', ended)
       // Something it started may hold the output open: a moment for the last of it, then that goes too.
       child.on('exit', (code) => {
+        exited = true
+        if (settled) return
         exitTimer = setTimeout(() => {
           if (settled) return
-          // On Windows a pid that has exited may already be another program's, and its children cannot be found by it.
-          if (platform() !== 'win32') stop()
-          child.stdout?.destroy()
-          child.stderr?.destroy()
+          if (platform() !== 'win32') kill()
           ended(code)
         }, 1000)
       })
       timer = setTimeout(() => {
-        stop()
+        kill()
         failed(`it ran over ${Math.round(timeoutMs / 1000)} seconds`)
       }, timeoutMs)
       started(stop)
@@ -125,11 +150,12 @@ export type ChecksDeps = {
 /** The `done`s waiting on a check, run one at a time: two test runs in one folder trip over each other. */
 export function createChecks(deps: ChecksDeps) {
   const waiting = new Map<string, Pending>()
+  const unsettled = new Map<string, Pending>()
   let chain: Promise<void> = Promise.resolve()
   let stopCurrent: (() => void) | undefined
   let currentId: string | null = null
   let stopped = false
-  const persist = (): Promise<void> => deps.write([...waiting.values()])
+  const persist = (): Promise<void> => deps.write([...unsettled.values(), ...waiting.values()])
 
   const one = async (pending: Pending): Promise<void> => {
     if (stopped || waiting.get(pending.id) !== pending) return
@@ -170,18 +196,29 @@ export function createChecks(deps: ChecksDeps) {
     add: async (entries: readonly Pending[]): Promise<void> => {
       const fresh = entries.filter((p) => !waiting.has(p.id) && !!waiting.set(p.id, p))
       if (!fresh.length) return
+      const replaced = new Map<string, Pending>()
+      for (const pending of fresh) {
+        const old = unsettled.get(pending.id)
+        if (old) {
+          replaced.set(pending.id, old)
+          unsettled.delete(pending.id)
+        }
+      }
       try {
         await persist()
       } catch (error) {
         // Not stored, so not queued either: left waiting, every later `done` of it would be swallowed.
         for (const pending of fresh) waiting.delete(pending.id)
+        for (const [id, old] of replaced) unsettled.set(id, old)
         throw error
       }
       for (const pending of fresh) chain = chain.then(() => one(pending)).catch((error: unknown) => deps.log(`A check failed to finish: ${String(error)}`))
     },
     /** Call it inside `serial`. */
     drop: async (id: string): Promise<void> => {
-      if (!waiting.delete(id)) return
+      const wasWaiting = waiting.delete(id)
+      const wasUnsettled = unsettled.delete(id)
+      if (!wasWaiting && !wasUnsettled) return
       if (currentId === id) stopCurrent?.()
       await persist()
     },
@@ -190,7 +227,16 @@ export function createChecks(deps: ChecksDeps) {
       deps.serial(async () => {
         const left = parsePending(await deps.read())
         if (!left.length) return
-        for (const pending of left) await deps.settle(pending, { ok: false, why: 'Dandori or Orca restarted during it; mark it done again' })
+        for (const pending of left) {
+          if (waiting.has(pending.id)) continue
+          try {
+            await deps.settle(pending, { ok: false, why: 'Dandori or Orca restarted during it; mark it done again' })
+            unsettled.delete(pending.id)
+          } catch (error) {
+            deps.log(`Could not settle a restarted check: ${String(error)}`)
+            if (!waiting.has(pending.id)) unsettled.set(pending.id, pending)
+          }
+        }
         await persist()
       }),
     stop: (): void => {

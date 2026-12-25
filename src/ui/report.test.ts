@@ -121,9 +121,10 @@ test('the page has a title, the span switch, back and next, the focus it follows
   assert.ok(html.includes('data-action="report-span" data-value="week" aria-pressed="false"'), html)
   assert.ok(html.includes('aria-label="Previous day"') && html.includes('aria-label="Next day" aria-disabled="true"'), html)
   assert.ok(!view({ offset: -1, span: 'week' }).includes('aria-disabled'))
-  assert.ok(view({ scope: 'Project <x>' }).includes('Project &lt;x&gt;'))
+  assert.ok(view({ scope: 'Project <x>' }).includes('Showing Project &lt;x&gt;. Change focus on the to-dos view.'))
+  assert.ok(html.includes('Showing All work. Change focus on the to-dos view.') && !html.includes('focus picker above'))
   assert.ok(html.includes('Nothing done on this day.') && view({ span: 'week' }).includes('Nothing done in this week.'))
-  assert.ok(html.includes('removed by Clear done') && html.includes('data-action="report-copy"') && html.includes('Copy as markdown'))
+  assert.ok(html.includes('removed by Clear done') && html.includes('data-action="report-copy"') && html.includes('Copy as Markdown'))
 })
 
 test('rows open their to-do, under a heading per project, escaped', () => {
@@ -152,4 +153,58 @@ test('reportMarkdown and reportHtml include duration, tokens, raw-ms totals, inc
   assert.ok(none.includes('Agent time not recorded for these to-dos.'), none)
   const failed = view({ todos: [done[2]!], effort: 'failed' })
   assert.ok(failed.includes('Agent time and tokens could not be read.') && !failed.includes('not recorded'), failed)
+})
+
+test('reportMarkdown and reportHtml sum raw ms across minute boundaries and cover error, empty, complete, and tokens-only effort paths', () => {
+  // Three 25_000ms runs: each row prints "under 1m", but raw total 75_000ms rounds to 1m (summing rounded minutes would give 0 / under 1m).
+  const subMinute = [
+    todo({ id: 's1', title: 'Sub 1', project: 'Web' }),
+    todo({ id: 's2', title: 'Sub 2', project: 'Web' }),
+    todo({ id: 's3', title: 'Sub 3', project: 'Web' })
+  ]
+  const subEffort = {
+    s1: { spent: 25_000, tokens: 1_000 },
+    s2: { spent: 25_000, tokens: 1_000 },
+    s3: { spent: 25_000, tokens: 1_000 }
+  }
+  const subMd = reportMarkdown(subMinute, 'day', 0, now, 'All work', subEffort)
+  assert.equal([...subMd.matchAll(/\(under 1m agent, ~1k tokens\)/g)].length, 3, subMd)
+  assert.ok(subMd.includes('**Totals:** 1m agent · ~3k tokens\n'), subMd)
+  assert.ok(!subMd.includes('estimate incomplete'), 'complete effort omits incomplete suffix in markdown')
+
+  const subHtml = view({ todos: subMinute, effort: subEffort })
+  assert.equal([...subHtml.matchAll(/>10:00 · under 1m · ~1k tokens</g)].length, 3, subHtml)
+  assert.ok(subHtml.includes('<strong>Totals:</strong> 1m agent · ~3k tokens</p>'), subHtml)
+  assert.ok(!subHtml.includes('estimate incomplete'), 'complete effort omits incomplete suffix in html')
+
+  // reportMarkdown with effort='failed' or empty {} omits totals and error hint.
+  const mdFailed = reportMarkdown(subMinute, 'day', 0, now, 'All work', 'failed')
+  assert.ok(!mdFailed.includes('**Totals:**') && !mdFailed.includes('could not be read'), mdFailed)
+  const mdEmpty = reportMarkdown(subMinute, 'day', 0, now, 'All work', {})
+  assert.ok(!mdEmpty.includes('**Totals:**') && !mdEmpty.includes('not recorded'), mdEmpty)
+
+  // Tokens-only effort (spent absent or 0, tokens > 0).
+  const tokensOnly = { s1: { spent: 0, tokens: 12_000 }, s2: { tokens: 8_000 } }
+  const mdTokens = reportMarkdown(subMinute.slice(0, 2), 'day', 0, now, 'All work', tokensOnly)
+  assert.ok(mdTokens.includes('- Sub 1 (~12k tokens)\n') && mdTokens.includes('- Sub 2 (~8k tokens)\n'), mdTokens)
+  assert.ok(mdTokens.includes('**Totals:** ~20k tokens\n') && !mdTokens.includes('agent') && !mdTokens.includes('estimate incomplete'), mdTokens)
+  const htmlTokens = view({ todos: subMinute.slice(0, 2), effort: tokensOnly })
+  assert.ok(htmlTokens.includes('<strong>Totals:</strong> ~20k tokens</p>') && !htmlTokens.includes('estimate incomplete'), htmlTokens)
+
+  // reportHtml with no done to-dos and effort='failed' suppresses the error hint.
+  const emptyFailed = view({ todos: [], effort: 'failed' })
+  assert.ok(!emptyFailed.includes('Agent time and tokens could not be read.'), emptyFailed)
+})
+
+test('reportHtml renders role="status" with Retry when effort failed, and a loading hint while effort is undefined with done items', () => {
+  const done = [todo({ id: 't1', title: 'Ship fix', project: 'Web' })]
+  const failed = view({ todos: done, effort: 'failed' })
+  assert.match(failed, /<p class="report-hint" role="status">Agent time and tokens could not be read\. <button class="text-btn" type="button" data-action="report-effort-retry">Retry<\/button><\/p>/)
+
+  const loading = view({ todos: done, effort: undefined })
+  assert.match(loading, /<p class="report-hint">Loading agent time and tokens…<\/p>/)
+  assert.ok(!loading.includes('report-effort-retry'))
+
+  const emptyLoading = view({ todos: [], effort: undefined })
+  assert.ok(!emptyLoading.includes('Loading agent time and tokens…'), 'no loading hint when nothing is done in the period')
 })

@@ -89,7 +89,9 @@ export function subfolderOf(root: string, path: string): string | null {
   const p = normalizePath(path)
   const prefix = r.key.endsWith('/') ? r.key : `${r.key}/`
   if (p.key === r.key || !p.key.startsWith(prefix)) return null
-  return p.display.slice(prefix.length) || null
+  const rParts = r.display.split('/').filter(Boolean)
+  const pParts = p.display.split('/').filter(Boolean)
+  return pParts.slice(rParts.length).join('/') || null
 }
 
 /** The first line of a prompt in a new worktree whose code is in a folder below its root. */

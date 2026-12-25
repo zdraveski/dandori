@@ -1,15 +1,28 @@
+import { spawn } from 'node:child_process'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { DATA_NOTE } from './untrusted'
 import type { JsonValue } from 'orca'
-import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
+import { afterEach, assert, hostError, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
+import type { OrcaWorkerApi } from 'orca/worker'
 import type { Todo } from './model'
 import { NOTE_BYTES, type Note } from './notes'
 import { createNoteSender } from './ui/notes-save'
 import * as workerModule from './worker'
 
+const defaultHostMs = workerModule.hostTiming.ms
+const defaultPollMs = workerModule.folderPoll.ms
+const defaultDebounceMs = workerModule.filesDebounce.ms
+
 let worker: TestWorker | undefined
 afterEach(async () => {
   workerModule.bootTiming.ms = 10_000
+  workerModule.hostTiming.ms = defaultHostMs
+  workerModule.folderPoll.ms = defaultPollMs
+  workerModule.filesDebounce.ms = defaultDebounceMs
+  workerModule.reportInbox.home = null
   await worker?.deactivate()
+  worker = undefined
 })
 
 test('concurrent requests all land: none overwrites another', async () => {
@@ -706,27 +719,26 @@ test('snapshotTokens records multi-turn session token deltas into effort, todos.
   // Working with sessionId, then done -> snapshots 42,000.
   await worker.emit('agent.status.changed', { workspaceId: 'wt1', paneKey: 'p', terminalId: 'term_tok', sessionId: 'sess_tok', state: 'working', receivedAt: 1, mainAgent: { state: 'working', stateStartedAt: 1 } })
   await worker.emit('agent.status.changed', { workspaceId: 'wt1', paneKey: 'p', terminalId: 'term_tok', sessionId: 'sess_tok', state: 'done', receivedAt: 2, mainAgent: { state: 'done', stateStartedAt: 2 } })
-  for (let i = 0; i < 40; i++) {
-    const act = (await worker.request('todos.activity', { id: added.id })) as { tokens?: number }
-    if (act.tokens === 42_000) break
-    await new Promise((r) => setTimeout(r, 20))
+  const waitTokens = async (id: string, want: number): Promise<number | undefined> => {
+    const deadline = Date.now() + 3000
+    while (Date.now() < deadline) {
+      const act = (await worker!.request('todos.activity', { id })) as { tokens?: number }
+      if (act.tokens === want) return act.tokens
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    return ((await worker!.request('todos.activity', { id })) as { tokens?: number }).tokens
   }
-  assert.equal(((await worker.request('todos.activity', { id: added.id })) as { tokens?: number }).tokens, 42_000)
+  assert.equal(await waitTokens(added.id, 42_000), 42_000)
   // Second turn reports cumulative 65,000 -> total is 65,000 (not 107,000).
   tokens = 65_000
   await worker.emit('agent.status.changed', { workspaceId: 'wt1', paneKey: 'p', terminalId: 'term_tok', sessionId: 'sess_tok', state: 'working', receivedAt: 3, mainAgent: { state: 'working', stateStartedAt: 3 } })
   await worker.emit('agent.status.changed', { workspaceId: 'wt1', paneKey: 'p', terminalId: 'term_tok', sessionId: 'sess_tok', state: 'done', receivedAt: 4, mainAgent: { state: 'done', stateStartedAt: 4 } })
-  for (let i = 0; i < 40; i++) {
-    const act = (await worker.request('todos.activity', { id: added.id })) as { tokens?: number }
-    if (act.tokens === 65_000) break
-    await new Promise((r) => setTimeout(r, 20))
-  }
-  assert.equal(((await worker.request('todos.activity', { id: added.id })) as { tokens?: number }).tokens, 65_000)
+  assert.equal(await waitTokens(added.id, 65_000), 65_000)
   const summary = (await worker.request('effort.all')) as Record<string, { spent?: number; tokens?: number }>
   assert.equal(summary[added.id]?.tokens, 65_000)
 })
 
-test('todos.add records createdBy cleanly into activity and excludes it from duplicates', async () => {
+test('todos.add records createdBy cleanly into activity, rejects non-string by, ignores blank by, and excludes it from duplicates', async () => {
   worker = await mountWorker(workerModule, { host: mockHost() })
   const added = (await worker.request('todos.add', { text: 'Agent filed task', by: '  claude\u202e ' })) as Todo
   assert.equal(added.createdBy, 'claude')
@@ -734,6 +746,16 @@ test('todos.add records createdBy cleanly into activity and excludes it from dup
   assert.deepEqual(act.entries.map((e) => [e.what, e.by]), [['Created', 'claude']])
   const copy = (await worker.request('todos.duplicate', { id: added.id })) as Todo
   assert.equal(copy.createdBy, undefined, 'duplicates do not inherit createdBy')
+
+  // Blank `by` is ignored cleanly; non-string `by` rejects with invalid_params.
+  const blank = (await worker.request('todos.add', { text: 'Blank author', by: '   ' })) as Todo
+  assert.equal(blank.createdBy, undefined)
+  for (const bad of [42, {}, ['claude'], true]) {
+    await assert.rejects(
+      worker.request('todos.add', { text: 'Bad author', by: bad as unknown as string }),
+      (e: unknown) => e instanceof Error && 'code' in e && e.code === 'invalid_params'
+    )
+  }
 })
 
 test('todos.evidence skips SSH and WSL workspaces and returns null for missing to-dos or sessions', async () => {
@@ -767,4 +789,692 @@ test('todos.evidence skips SSH and WSL workspaces and returns null for missing t
   assert.equal(await worker.request('todos.evidence', { id: 'missing' }), null)
   assert.equal(await worker.request('todos.evidence', { id: 't-ssh' }), null)
   assert.equal(await worker.request('todos.evidence', { id: 't-wsl' }), null)
+})
+
+test('concurrent todos.stopSession rejects second call while keeping stopping guard and clearing tools/booting', async () => {
+  let closeCalls = 0
+  let releaseStore: (() => void) | undefined
+  let pauseNextTodosWrite = false
+  const host = mockHost({
+    results: {
+      'workspace.list': WORKSPACES,
+      'agent.launch': { terminalId: 'term_1' },
+      'terminal.close': () => {
+        closeCalls++
+        if (closeCalls > 1) throw hostError('action_failed', 'already closed')
+        return { closed: true }
+      }
+    }
+  })
+  const bridge = (host as unknown as { worker: { call: (m: string, p: { key?: string }) => Promise<unknown> } }).worker
+  const origCall = bridge.call.bind(bridge)
+  bridge.call = async (m, p) => {
+    if (pauseNextTodosWrite && m === 'storage.set' && p?.key === 'todos') {
+      pauseNextTodosWrite = false
+      await new Promise<void>((r) => {
+        releaseStore = r
+      })
+    }
+    return origCall(m, p)
+  }
+  worker = await mountWorker(workerModule, { host })
+  const added = (await worker.request('todos.add', { text: 'Stop race' })) as Todo
+  await worker.request('todos.start', { id: added.id, workspaceId: 'wt1', agent: 'claude' })
+
+  // Start first stop (pauses on storage write), then fire a concurrent second stop.
+  pauseNextTodosWrite = true
+  const firstStop = worker.request('todos.stopSession', { id: added.id, key: 'term_1' })
+  await new Promise((r) => setTimeout(r, 20))
+  await assert.rejects(
+    worker.request('todos.stopSession', { id: added.id, key: 'term_1' }),
+    (e: unknown) => e instanceof Error && /already being stopped/.test(e.message)
+  )
+  // Emit a closing done event while firstStop is still in-flight: stopping guard must still suppress it.
+  await worker.emit('agent.status.changed', statusEvent('term_1', 'done', 'success'))
+  releaseStore?.()
+  const stopped = (await firstStop) as Todo
+  assert.equal(stopped.status, 'ready', 'reverted to ready, not moved to review by suppressed done')
+  assert.deepEqual(stopped.sessions, [])
+  assert.equal(closeCalls, 1)
+
+  // Now verify tools and armed boot timer are cleared on stopSession.
+  workerModule.bootTiming.ms = 60
+  await worker.request('todos.start', { id: added.id, workspaceId: 'wt1', agent: 'claude' })
+  await worker.hooks.fire('agent.tool.before', { agent: 'claude', workspaceId: 'wt1', terminalId: 'term_1', tool: 'Bash', callId: 'c1', input: {} })
+  assert.deepEqual(await worker.request('agents.tools'), { term_1: 'Bash' })
+  // Arm boot timer via done with sessionId and no outcome.
+  await worker.emit('agent.status.changed', {
+    workspaceId: 'wt1',
+    paneKey: 'p',
+    terminalId: 'term_1',
+    sessionId: 's_boot',
+    state: 'done',
+    receivedAt: 2,
+    mainAgent: { state: 'done', stateStartedAt: 2 }
+  })
+  closeCalls = 0
+  await worker.request('todos.stopSession', { id: added.id, key: 'term_1' })
+  assert.deepEqual(await worker.request('agents.tools'), {}, 'tools cleared immediately on stopSession')
+  await new Promise((r) => setTimeout(r, 120))
+  const [after] = (await worker.request('todos.list')) as Todo[]
+  assert.equal(after.status, 'ready', 'cancelled boot timer never fires late status update')
+})
+
+test('todos.send and todos.claim baseline shared sessions so prior tokens are never attributed or double-counted', async () => {
+  let tokens = 100_000
+  worker = await mountWorker(workerModule, {
+    host: mockHost({
+      results: {
+        'workspace.list': WORKSPACES,
+        'workspace.readContext': { workspaceId: 'wt1', branch: 'feat', displayName: 'web', terminals: [{ id: 'term_shared' }] },
+        'terminal.sendText': { accepted: true },
+        'agents.list': {
+          agents: [{ terminalId: 'term_shared', title: 'Claude', agent: 'claude', state: 'done', stateStartedAt: 1, sessionId: 'sess_shared' }]
+        },
+        'agent.listSessions': () => ({
+          sessions: [
+            { sessionId: 'sess_shared', agent: 'claude', title: 'Shared', workspaceId: 'wt1', hostId: 'local', branch: 'feat', createdAt: 1, updatedAt: 2, messageCount: 10, totalTokens: tokens, running: true }
+          ],
+          truncated: false
+        })
+      }
+    })
+  })
+  const waitTokens = async (id: string, want: number): Promise<number | undefined> => {
+    const deadline = Date.now() + 3000
+    while (Date.now() < deadline) {
+      const act = (await worker!.request('todos.activity', { id })) as { tokens?: number }
+      if (act.tokens === want) return act.tokens
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    return ((await worker!.request('todos.activity', { id })) as { tokens?: number }).tokens
+  }
+
+  const a = (await worker.request('todos.add', { text: 'Task A' })) as Todo
+  const b = (await worker.request('todos.add', { text: 'Task B' })) as Todo
+  const c = (await worker.request('todos.add', { text: 'Task C' })) as Todo
+
+  // Send A onto shared session starting at 100,000; finishes at 100,500 -> +500.
+  await worker.request('todos.send', { id: a.id, terminalId: 'term_shared' })
+  tokens = 100_500
+  await worker.emit('agent.status.changed', { workspaceId: 'wt1', paneKey: 'p', terminalId: 'term_shared', sessionId: 'sess_shared', state: 'done', receivedAt: 2, mainAgent: { state: 'done', stateStartedAt: 2 } })
+  assert.equal(await waitTokens(a.id, 500), 500)
+
+  // Send B onto same shared session (now at 100,500); finishes at 101,000 -> +500.
+  await worker.request('todos.send', { id: b.id, terminalId: 'term_shared' })
+  tokens = 101_000
+  await worker.emit('agent.status.changed', { workspaceId: 'wt1', paneKey: 'p', terminalId: 'term_shared', sessionId: 'sess_shared', state: 'done', receivedAt: 3, mainAgent: { state: 'done', stateStartedAt: 3 } })
+  assert.equal(await waitTokens(b.id, 500), 500)
+
+  // Claim C onto same shared session (now at 101,000); finishes at 101,300 -> +300.
+  worker.host.respond('agents.list', {
+    agents: [{ terminalId: 'term_shared', title: 'Claude', agent: 'claude', state: 'working', stateStartedAt: 4, sessionId: 'sess_shared' }]
+  })
+  await worker.request('todos.claim', { id: c.id, workspace: 'wt1', terminal: 'term_shared' })
+  tokens = 101_300
+  await worker.emit('agent.status.changed', { workspaceId: 'wt1', paneKey: 'p', terminalId: 'term_shared', sessionId: 'sess_shared', state: 'done', receivedAt: 5, mainAgent: { state: 'done', stateStartedAt: 5 } })
+  assert.equal(await waitTokens(c.id, 300), 300)
+
+  const summary = (await worker.request('effort.all')) as Record<string, { tokens?: number }>
+  assert.equal(summary[a.id]?.tokens, 500)
+  assert.equal(summary[b.id]?.tokens, 500)
+  assert.equal(summary[c.id]?.tokens, 300)
+})
+
+test('snapshotTokens degrades cleanly on errors, missing capability, loadSynced failure, deactivate, and multi-workspace queries', async () => {
+  // 1. Missing agent:read capability skips calling agent.listSessions.
+  worker = await mountWorker(workerModule, {
+    host: mockHost({
+      capabilities: ['storage:own', 'settings:own', 'workspace:read', 'agent:launch'],
+      results: { 'workspace.list': WORKSPACES, 'agent.launch': { terminalId: 'term_1' } }
+    })
+  })
+  const t1 = (await worker.request('todos.add', { text: 'No cap' })) as Todo
+  await worker.request('todos.start', { id: t1.id, workspaceId: 'wt1', agent: 'claude' })
+  await worker.emit('agent.status.changed', { workspaceId: 'wt1', paneKey: 'p', terminalId: 'term_1', sessionId: 's1', state: 'working', receivedAt: 1, mainAgent: { state: 'working', stateStartedAt: 1 } })
+  await worker.emit('agent.status.changed', { workspaceId: 'wt1', paneKey: 'p', terminalId: 'term_1', sessionId: 's1', state: 'done', receivedAt: 2, mainAgent: { state: 'done', stateStartedAt: 2 } })
+  await new Promise((r) => setTimeout(r, 40))
+  assert.equal(worker.host.callsOf('agent.listSessions').length, 0)
+  await worker.deactivate()
+
+  // 2. agent.listSessions error / timeout logs without failing saves.
+  workerModule.hostTiming.ms = 40
+  let releaseHang: (() => void) | undefined
+  const hangSessionsModule = (onCall: () => Promise<unknown>) => ({
+    ...workerModule,
+    default: (orca: OrcaWorkerApi) => {
+      const origCall = orca.host.call.bind(orca.host)
+      workerModule.default({
+        ...orca,
+        host: {
+          ...orca.host,
+          call: ((method: string, params?: unknown, options?: unknown) =>
+            method === 'agent.listSessions' ? onCall() : origCall(method as never, params as never, options as never)) as OrcaWorkerApi['host']['call']
+        }
+      })
+    }
+  })
+  worker = await mountWorker(
+    hangSessionsModule(() => new Promise((resolve) => {
+      releaseHang = () => resolve({ sessions: [], truncated: false })
+    })),
+    {
+      host: mockHost({
+        results: {
+          'workspace.list': WORKSPACES,
+          'agent.launch': { terminalId: 'term_err' }
+        }
+      })
+    }
+  )
+  const t2 = (await worker.request('todos.add', { text: 'Timeout tok' })) as Todo
+  await worker.request('todos.start', { id: t2.id, workspaceId: 'wt1', agent: 'claude' })
+  await worker.emit('agent.status.changed', { workspaceId: 'wt1', paneKey: 'p', terminalId: 'term_err', sessionId: 's_err', state: 'working', receivedAt: 1, mainAgent: { state: 'working', stateStartedAt: 1 } })
+  await worker.emit('agent.status.changed', { workspaceId: 'wt1', paneKey: 'p', terminalId: 'term_err', sessionId: 's_err', state: 'done', receivedAt: 2, mainAgent: { state: 'done', stateStartedAt: 2 } })
+  await new Promise((r) => setTimeout(r, 90))
+  assert.ok(worker.logs.some((l) => l.includes('Could not snapshot session tokens')), worker.logs.join('\n'))
+  releaseHang?.()
+  await worker.deactivate()
+  workerModule.hostTiming.ms = defaultHostMs
+
+  // 3. loadSynced() failure preserves vanished-file effort records.
+  let failFilesRead = false
+  const hostSynced = mockHost({
+    storage: {
+      effort: { vanished_id: { tokens: 999 } }
+    },
+    results: {
+      'workspace.list': WORKSPACES,
+      'agent.launch': { terminalId: 'term_sync' },
+      'agent.listSessions': {
+        sessions: [{ sessionId: 's_sync', agent: 'claude', title: 'S', workspaceId: 'wt1', hostId: 'local', branch: 'feat', createdAt: 1, updatedAt: 2, messageCount: 2, totalTokens: 500, running: false }],
+        truncated: false
+      }
+    }
+  })
+  const bridgeSynced = (hostSynced as unknown as { worker: { call: (m: string, p: { key?: string }) => Promise<unknown> } }).worker
+  const origSynced = bridgeSynced.call.bind(bridgeSynced)
+  bridgeSynced.call = async (m, p) => {
+    if (failFilesRead && m === 'storage.get' && p?.key === 'files') throw new Error('files read failed')
+    return origSynced(m, p)
+  }
+  worker = await mountWorker(workerModule, { host: hostSynced })
+  const t3 = (await worker.request('todos.add', { text: 'Sync guard' })) as Todo
+  await worker.request('todos.start', { id: t3.id, workspaceId: 'wt1', agent: 'claude' })
+  await worker.emit('agent.status.changed', { workspaceId: 'wt1', paneKey: 'p', terminalId: 'term_sync', sessionId: 's_sync', state: 'working', receivedAt: 1, mainAgent: { state: 'working', stateStartedAt: 1 } })
+  failFilesRead = true
+  await worker.emit('agent.status.changed', { workspaceId: 'wt1', paneKey: 'p', terminalId: 'term_sync', sessionId: 's_sync', state: 'done', receivedAt: 2, mainAgent: { state: 'done', stateStartedAt: 2 } })
+  await new Promise((r) => setTimeout(r, 80))
+  failFilesRead = false
+  assert.equal(((await worker.request('effort.all')) as Record<string, { tokens?: number }>).vanished_id?.tokens, 999)
+  await worker.deactivate()
+
+  // 4. deactivate() during in-flight agent.listSessions writes no effort storage.
+  let resolveSessions: ((v: unknown) => void) | undefined
+  worker = await mountWorker(
+    hangSessionsModule(() => new Promise((resolve) => {
+      resolveSessions = resolve
+    })),
+    {
+      host: mockHost({
+        results: {
+          'workspace.list': WORKSPACES,
+          'agent.launch': { terminalId: 'term_stop' }
+        }
+      })
+    }
+  )
+  const t4 = (await worker.request('todos.add', { text: 'Stop mid-flight' })) as Todo
+  await worker.request('todos.start', { id: t4.id, workspaceId: 'wt1', agent: 'claude' })
+  await worker.emit('agent.status.changed', { workspaceId: 'wt1', paneKey: 'p', terminalId: 'term_stop', sessionId: 's_stop', state: 'working', receivedAt: 1, mainAgent: { state: 'working', stateStartedAt: 1 } })
+  await worker.emit('agent.status.changed', { workspaceId: 'wt1', paneKey: 'p', terminalId: 'term_stop', sessionId: 's_stop', state: 'done', receivedAt: 2, mainAgent: { state: 'done', stateStartedAt: 2 } })
+  await new Promise((r) => setTimeout(r, 20))
+  await worker.deactivate()
+  resolveSessions?.({
+    sessions: [{ sessionId: 's_stop', agent: 'claude', title: 'S', workspaceId: 'wt1', hostId: 'local', branch: 'feat', createdAt: 1, updatedAt: 2, messageCount: 2, totalTokens: 700, running: false }],
+    truncated: false
+  })
+  await new Promise((r) => setTimeout(r, 40))
+  const effortAfterStop = worker.host.data().storage.effort as Record<string, { tokens?: number }> | undefined
+  assert.equal(effortAfterStop?.[t4.id]?.tokens, undefined, 'no tokens written after deactivate')
+
+  // 5. Multi-workspace finished sessions pass { limit: 200 } without workspaceId.
+  const multiQueries: unknown[] = []
+  worker = await mountWorker(workerModule, {
+    host: mockHost({
+      storage: {
+        todos: [
+          {
+            id: 'm1', ref: 'K-1', title: 'M1', status: 'doing', priority: null, tags: [], description: '', notes: '', links: [],
+            sessions: [{ workspaceId: 'wt1', workspace: 'web', branch: 'feat', agent: 'claude', terminalId: 't_shared', sessionId: 's_m1', state: 'working', at: 1, startedAt: 1 }],
+            project: null, parentId: null, order: 0, createdAt: 1, updatedAt: 1, doneAt: null
+          },
+          {
+            id: 'm2', ref: 'K-2', title: 'M2', status: 'doing', priority: null, tags: [], description: '', notes: '', links: [],
+            sessions: [{ workspaceId: 'wt2', workspace: 'api', branch: 'main', agent: 'claude', terminalId: 't_shared', sessionId: 's_m2', state: 'working', at: 1, startedAt: 1 }],
+            project: null, parentId: null, order: 1, createdAt: 1, updatedAt: 1, doneAt: null
+          }
+        ]
+      },
+      results: {
+        'workspace.list': WORKSPACES,
+        'agent.listSessions': (q: unknown) => {
+          multiQueries.push(q)
+          return {
+            sessions: [
+              { sessionId: 's_m1', agent: 'claude', title: 'M1', workspaceId: 'wt1', hostId: 'local', branch: 'feat', createdAt: 1, updatedAt: 2, messageCount: 1, totalTokens: 120, running: false },
+              { sessionId: 's_m2', agent: 'claude', title: 'M2', workspaceId: 'wt2', hostId: 'local', branch: 'main', createdAt: 1, updatedAt: 2, messageCount: 1, totalTokens: 240, running: false }
+            ],
+            truncated: false
+          }
+        }
+      }
+    })
+  })
+  await worker.emit('agent.status.changed', { workspaceId: 'wt1', paneKey: 'p', terminalId: 't_shared', state: 'done', receivedAt: 2, mainAgent: { state: 'done', stateStartedAt: 2 } })
+  const deadline = Date.now() + 3000
+  while (Date.now() < deadline && multiQueries.length === 0) await new Promise((r) => setTimeout(r, 20))
+  assert.deepEqual(multiQueries[0], { limit: 200 })
+})
+
+test('todos.evidence caches valid local git results, never caches transient null, bypasses in-flight on refresh:true, caps LRU, and stops cleanly on deactivate', async () => {
+  const repoDir = await mkdtemp(`${tmpdir()}/dandori-ev-`)
+  try {
+    const missingDir = `${repoDir}/not-a-repo`
+    const realRepo = `${repoDir}/real-repo`
+    await mkdir(realRepo, { recursive: true })
+    const git = (cwd: string, args: string[]): Promise<void> =>
+      new Promise((resolve, reject) => {
+        const p = spawn('git', args, { cwd, windowsHide: true, stdio: 'ignore' })
+        p.on('error', reject)
+        p.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`git ${args.join(' ')} exit ${code}`))))
+      })
+    await git(realRepo, ['init', '-b', 'main'])
+    await git(realRepo, ['config', 'user.email', 'test@example.com'])
+    await git(realRepo, ['config', 'user.name', 'Test'])
+    await writeFile(`${realRepo}/a.txt`, 'hello\n')
+    await git(realRepo, ['add', 'a.txt'])
+    await git(realRepo, ['commit', '-m', 'init'])
+
+    let wsPath = missingDir
+    let holdWsList: (() => void) | undefined
+    const makeTodo = (id: string, ref: string, wsId = 'ws-local') => ({
+      id, ref, title: ref, status: 'review', priority: null, tags: [], description: '', notes: '', links: [],
+      sessions: [{ workspaceId: wsId, workspace: 'real', branch: 'main', agent: 'claude', terminalId: 't1', sessionId: 's1', state: 'done', at: 10, startedAt: 1 }],
+      project: null, parentId: null, order: 0, createdAt: 1, updatedAt: 1, doneAt: null
+    })
+    const manyTodos = Array.from({ length: 66 }, (_, i) => makeTodo(`ev-${i}`, `E-${i + 1}`))
+    worker = await mountWorker(workerModule, {
+      host: mockHost({
+        storage: { todos: manyTodos as unknown as JsonValue },
+        results: {
+          'workspace.list': async () => ({
+            workspaces: [{ id: 'ws-local', kind: 'worktree', name: 'real', projectId: 'p-real', path: wsPath, hostId: 'local', branch: 'main', project: 'real' }],
+            truncated: false
+          })
+        }
+      })
+    })
+
+    // Invalid id rejects with invalid_params.
+    await assert.rejects(worker.request('todos.evidence', { id: '' }), (e: unknown) => (e as { code?: string })?.code === 'invalid_params')
+
+    // 1. Transient failure (non-git / missing dir -> null) must NOT be cached for 30s.
+    assert.equal(await worker.request('todos.evidence', { id: 'ev-0' }), null)
+    wsPath = realRepo
+    const first = (await worker.request('todos.evidence', { id: 'ev-0' })) as { branch: string; dirty: boolean; untracked: number } | null
+    assert.ok(first, 'retried immediately after transient null')
+    assert.equal(first.branch, 'main')
+    assert.equal(first.dirty, false)
+
+    // 2. TTL cache hit returns previous result even after repo changes until refresh: true.
+    await writeFile(`${realRepo}/new.txt`, 'untracked\n')
+    const cached = (await worker.request('todos.evidence', { id: 'ev-0' })) as { untracked: number }
+    assert.equal(cached.untracked, 0, 'served from 30s TTL cache')
+    const refreshed = (await worker.request('todos.evidence', { id: 'ev-0', refresh: true })) as { untracked: number }
+    assert.equal(refreshed.untracked, 1, 'refresh:true bypassed TTL cache')
+
+    // 3. refresh:true bypasses an older in-flight promise (does not coalesce).
+    const slowP = worker.request('todos.evidence', { id: 'ev-1' })
+    const forcedP = worker.request('todos.evidence', { id: 'ev-1', refresh: true })
+    const [r1, r2] = await Promise.all([slowP, forcedP])
+    assert.ok(r1 && r2)
+
+    // 4. LRU cap (>64 entries) evicts oldest key (ev-0) without crashing.
+    for (let i = 1; i < 66; i += 8) {
+      await Promise.all(manyTodos.slice(i, Math.min(i + 8, 66)).map((t) => worker!.request('todos.evidence', { id: t.id })))
+    }
+    await writeFile(`${realRepo}/extra.txt`, 'two\n')
+    // ev-0 was evicted when 65th entry was inserted, so it re-collects fresh data without refresh:true.
+    const evicted = (await worker.request('todos.evidence', { id: 'ev-0' })) as { untracked: number }
+    assert.equal(evicted.untracked, 2, 'LRU evicted oldest entry beyond 64')
+
+    // 5. workspace.list failure returns null cleanly.
+    worker.host.respond('workspace.list', () => {
+      throw hostError('action_failed', 'ws list failed')
+    })
+    assert.equal(await worker.request('todos.evidence', { id: 'ev-65' }), null)
+
+    // 6. deactivate() while workspace.list is pending returns null without spawning git.
+    worker.host.respond('workspace.list', async () => {
+      await new Promise<void>((r) => {
+        holdWsList = r
+      })
+      return { workspaces: [{ id: 'ws-local', kind: 'worktree', name: 'real', projectId: 'p-real', path: realRepo, hostId: 'local', branch: 'main', project: 'real' }], truncated: false }
+    })
+    const pending = worker.request('todos.evidence', { id: 'ev-65', refresh: true })
+    await new Promise((r) => setTimeout(r, 20))
+    // Resolve workspace.list right after deactivate starts (mockHost serializes host calls behind pending ones).
+    const stopping = worker.deactivate()
+    holdWsList?.()
+    await stopping
+    assert.equal(await pending, null, 'stopped worker returns null after workspace.list resolves')
+  } finally {
+    await rm(repoDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  }
+})
+
+test('deactivate disposes all 5 Orca listeners and suppresses post-shutdown host calls and poll timers', async () => {
+  const disposed: string[] = []
+  let storageListener: ((change: { key: string }) => void) | undefined
+  let statusBarResolve: ((v: { ok: true }) => void) | undefined
+  let statusBarCalls = 0
+  workerModule.hostTiming.ms = 40
+  const spyModule = {
+    ...workerModule,
+    default: (orca: OrcaWorkerApi) => {
+      const origHookOn = orca.hooks.on.bind(orca.hooks)
+      const origEventOn = orca.events.on.bind(orca.events)
+      const origSettingsOn = orca.settings.onDidChange.bind(orca.settings)
+      const origStorageOn = orca.storage.onDidChange.bind(orca.storage)
+      const origHostCall = orca.host.call.bind(orca.host)
+      const wrapped: OrcaWorkerApi = {
+        ...orca,
+        host: {
+          ...orca.host,
+          call: ((method: string, params?: unknown, options?: unknown) => {
+            if (method === 'statusBar.update') {
+              statusBarCalls++
+              if (statusBarCalls === 1) {
+                return new Promise<{ ok: true }>((resolve) => {
+                  statusBarResolve = resolve
+                })
+              }
+              return Promise.resolve({ ok: true })
+            }
+            return origHostCall(method as never, params as never, options as never)
+          }) as OrcaWorkerApi['host']['call']
+        },
+        hooks: {
+          ...orca.hooks,
+          on: (hook, handler) => {
+            const d = origHookOn(hook, handler)
+            return {
+              dispose: () => {
+                disposed.push(`hook:${hook}`)
+                d.dispose()
+              }
+            }
+          }
+        },
+        events: {
+          ...orca.events,
+          on: (ev, handler) => {
+            const d = origEventOn(ev, handler)
+            return {
+              dispose: () => {
+                disposed.push(`event:${ev}`)
+                d.dispose()
+              }
+            }
+          }
+        },
+        settings: {
+          ...orca.settings,
+          onDidChange: (listener) => {
+            const d = origSettingsOn(listener)
+            return {
+              dispose: () => {
+                disposed.push('settings')
+                d.dispose()
+              }
+            }
+          }
+        },
+        storage: {
+          ...orca.storage,
+          onDidChange: (listener) => {
+            storageListener = listener
+            const d = origStorageOn(listener)
+            return {
+              dispose: () => {
+                disposed.push('storage')
+                d.dispose()
+              }
+            }
+          }
+        }
+      }
+      workerModule.default(wrapped)
+    }
+  }
+  worker = await mountWorker(spyModule, {
+    host: mockHost({
+      results: {
+        'workspace.list': WORKSPACES,
+        'agents.list': { agents: [] }
+      }
+    })
+  })
+  // Wait for first statusBar.update to time out (40 ms) and trigger a second statusBar.update via todos.add.
+  await new Promise((r) => setTimeout(r, 80))
+  await worker.request('todos.add', { text: 'Second bar update' })
+  await new Promise((r) => setTimeout(r, 40))
+  assert.ok(statusBarCalls >= 2, `expected >= 2 statusBar.update calls, got ${statusBarCalls}`)
+  await worker.deactivate()
+  assert.deepEqual(
+    disposed.sort(),
+    ['event:agent.status.changed', 'hook:agent.tool.after', 'hook:agent.tool.before', 'settings', 'storage'],
+    'all 5 subscriptions disposed on deactivate'
+  )
+
+  const beforeStatus = statusBarCalls
+  const beforeNotify = worker.host.callsOf('notifications.show').length
+  const beforeAgents = worker.host.callsOf('agents.list').length
+  // Resolve the earlier out-of-order statusBar.update (triggering lastSentWins stale callback) and fire a late storage callback.
+  statusBarResolve?.({ ok: true })
+  storageListener?.({ key: 'todos' })
+  await new Promise((r) => setTimeout(r, 60))
+  assert.equal(statusBarCalls, beforeStatus, 'stale callback after deactivate emits no new statusBar.update')
+  assert.equal(worker.host.callsOf('notifications.show').length, beforeNotify)
+  assert.equal(worker.host.callsOf('agents.list').length, beforeAgents)
+})
+
+test('codeFolderOf matches local WSL workspaces for todos.folder/worktree while omitting Windows UNC path in non-worktree WSL prompts', async () => {
+  const wslRoot = '\\\\wsl.localhost\\Ubuntu\\home\\me\\app'
+  const wslSub = '\\\\wsl.localhost\\Ubuntu\\home\\me\\app\\sub'
+  worker = await mountWorker(workerModule, {
+    host: mockHost({
+      results: {
+        'workspace.list': {
+          workspaces: [{ id: 'w-wsl', kind: 'worktree', name: 'app', project: 'app', projectId: 'p-wsl', path: wslRoot, branch: 'main', hostId: 'local' }],
+          truncated: false
+        },
+        'project.list': {
+          projects: [{ id: 'p-wsl', name: 'app', kind: 'git', hostId: 'local', path: wslRoot }],
+          truncated: false
+        },
+        'agent.launch': { terminalId: 'term_wsl' }
+      }
+    })
+  })
+  const added = (await worker.request('todos.add', { text: 'WSL task' })) as Todo
+  await worker.request('todos.update', { id: added.id, codeFolder: wslSub })
+  const folder = (await worker.request('todos.folder', { id: added.id })) as {
+    folder: string | null
+    workspaceId: string | null
+    worktree: { projectId: string | null; project: string | null; reason: string | null } | null
+  }
+  assert.equal(folder.workspaceId, 'w-wsl')
+  assert.equal(folder.worktree?.projectId, 'p-wsl')
+  assert.equal(folder.worktree?.reason, null)
+
+  // Non-worktree Start into the WSL workspace must still omit the Windows UNC path from the prompt.
+  await worker.request('todos.start', { id: added.id, workspaceId: 'w-wsl', agent: 'claude' })
+  const [{ prompt }] = worker.host.callsOf('agent.launch') as { prompt: string }[]
+  assert.ok(!prompt.includes('wsl.localhost'), prompt)
+})
+
+test('todos.attach validates part/parts as integers in range and scopes upload buffers by to-do and metadata', async () => {
+  const repoDir = await mkdtemp(`${tmpdir()}/dandori-attach-`)
+  try {
+    await mkdir(`${repoDir}/web/.dandori/todos`, { recursive: true })
+    worker = await mountWorker(workerModule, {
+      host: mockHost({
+        results: {
+          'workspace.list': {
+            workspaces: [{ id: 'wt1', kind: 'worktree', name: 'main', project: 'web', projectId: 'p1', path: `${repoDir}/web`, branch: 'main', hostId: 'local' }],
+            truncated: false
+          }
+        }
+      })
+    })
+    await worker.request('projects.add', { name: 'web' })
+    await worker.request('projects.connect', { name: 'web', folder: '.dandori/todos' })
+    const a = (await worker.request('todos.add', { text: 'Task A +web' })) as Todo
+    const b = (await worker.request('todos.add', { text: 'Task B +web' })) as Todo
+
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+    const invalid = (e: unknown): boolean => e instanceof Error && 'code' in e && e.code === 'invalid_params'
+
+    // Bad part / parts values must reject with invalid_params and write no image file.
+    for (const [part, parts] of [
+      [0, 0],
+      [0, -1],
+      [0, Number.NaN],
+      [0, 1.5],
+      [-1, 1],
+      [1, 1],
+      [0.5, 2]
+    ] as const) {
+      await assert.rejects(
+        worker.request('todos.attach', { id: a.id, upload: 'bad', part, parts, type: 'image/png', data: png }),
+        invalid
+      )
+    }
+    const imgDir = `${repoDir}/web/.dandori/images`
+    assert.deepEqual(await readdir(imgDir).catch(() => []), [], 'no image written for invalid part/parts')
+
+    // Start a 2-part upload on A, then send part 1 on B with the same upload id -> must reject.
+    const half = Math.floor(png.length / 2)
+    await worker.request('todos.attach', { id: a.id, upload: 'u1', part: 0, parts: 2, type: 'image/png', data: png.slice(0, half) })
+    await assert.rejects(
+      worker.request('todos.attach', { id: b.id, upload: 'u1', part: 1, parts: 2, type: 'image/png', data: png.slice(half) }),
+      invalid
+    )
+    // Mismatched type or parts on A must also reject.
+    await assert.rejects(
+      worker.request('todos.attach', { id: a.id, upload: 'u1', part: 1, parts: 3, type: 'image/png', data: png.slice(half) }),
+      invalid
+    )
+    await assert.rejects(
+      worker.request('todos.attach', { id: a.id, upload: 'u1', part: 1, parts: 2, type: 'image/jpeg', data: png.slice(half) }),
+      invalid
+    )
+    // Completing on A with matching metadata succeeds.
+    const saved = (await worker.request('todos.attach', { id: a.id, upload: 'u1', part: 1, parts: 2, type: 'image/png', data: png.slice(half) })) as { path?: string }
+    assert.match(saved.path ?? '', /^\/\.dandori\/images\//)
+  } finally {
+    await rm(repoDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  }
+})
+
+test('reserved project name constructor does not crash projects.makeList or todos.moveToFile, and folders.connectOffers rolls back failed connects', async () => {
+  const repoDir = await mkdtemp(`${tmpdir()}/dandori-proto-`)
+  try {
+    const todoDir = `${repoDir}/ctor/.dandori/todos`
+    await mkdir(todoDir, { recursive: true })
+    await writeFile(`${todoDir}/todo-list.md`, '---\ndandori: list\n---\n\n## Ready\n- [ ] CON-1 Task one\n')
+    worker = await mountWorker(workerModule, {
+      host: mockHost({
+        results: {
+          'workspace.list': {
+            workspaces: [{ id: 'wt1', kind: 'worktree', name: 'main', project: 'ctor', projectId: 'p1', path: `${repoDir}/ctor`, branch: 'main', hostId: 'local' }],
+            truncated: false
+          }
+        }
+      })
+    })
+    await worker.request('projects.add', { name: 'constructor', repo: 'ctor' })
+    await worker.request('projects.connect', { name: 'constructor', folder: '.dandori/todos' })
+    // Clear stored folders.status to exercise prototype lookup on 'constructor'.
+    worker.host.data().storage['folders.status'] = {}
+    const invalid = (e: unknown): boolean => e instanceof Error && 'code' in e && e.code === 'invalid_params'
+    await assert.rejects(worker.request('projects.makeList', { name: 'constructor', file: 'todo-list.md' }), invalid)
+    const [t] = (await worker.request('todos.list')) as Todo[]
+    const moved = (await worker.request('todos.moveToFile', { id: t.id })) as { file: string }
+    assert.match(moved.file, /CON-1\.md$/)
+    await worker.deactivate()
+
+    // folders.connectOffers: if the offered folder becomes a regular file before connect, no orphaned project is left in storage.
+    const offerRepo = `${repoDir}/offer-repo`
+    await mkdir(`${offerRepo}/.dandori/todos`, { recursive: true })
+    await writeFile(`${offerRepo}/.dandori/config.json`, JSON.stringify({ todos: '.dandori/todos' }))
+    worker = await mountWorker(workerModule, {
+      host: mockHost({
+        results: {
+          'workspace.list': {
+            workspaces: [{ id: 'wt2', kind: 'worktree', name: 'main', project: 'offer-repo', projectId: 'p2', path: offerRepo, branch: 'main', hostId: 'local' }],
+            truncated: false
+          }
+        }
+      })
+    })
+    const { offers } = (await worker.request('folders.offers')) as { offers: { repo: string }[] }
+    assert.equal(offers.length, 1)
+    // Turn the offered folder into a file right after offers() would see it by racing with projects.add on the same repo!
+    // Even simpler: fail storage.set on files during connectOffers so readFolders throws after PROJECTS_KEY write -> rollback must leave 0 projects!
+    const bridge = (worker.host as unknown as { worker: { call: (m: string, p: { key?: string }) => Promise<unknown> } }).worker
+    const orig = bridge.call.bind(bridge)
+    bridge.call = async (m, p) => {
+      if (m === 'storage.set' && p?.key === 'folders.status') throw new Error('status write failed')
+      return orig(m, p)
+    }
+    await assert.rejects(worker.request('folders.connectOffers', { repos: ['offer-repo'] }), /status write failed/)
+    bridge.call = orig
+    assert.deepEqual(worker.host.data().storage.projects, [], 'no orphaned project left after failed connectOffers')
+  } finally {
+    await rm(repoDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  }
+})
+
+test('showNotice clips long queue notification bodies to 200 chars while leaving short notices unchanged', async () => {
+  const longReason = 'x'.repeat(260)
+  worker = await mountWorker(workerModule, {
+    host: mockHost({
+      settings: { 'reports.enabled': true },
+      results: {
+        'workspace.list': WORKSPACES,
+        'project.list': {
+          projects: [{ id: 'p1', name: 'web', kind: 'git', hostId: 'local', path: '/w/web' }],
+          truncated: false
+        },
+        'workspace.create': () => {
+          throw hostError('action_failed', longReason)
+        }
+      }
+    })
+  })
+  await worker.request('projects.add', { name: 'web', repo: 'web' })
+  const added = (await worker.request('todos.add', { text: 'Long notice test +web' })) as Todo
+  await worker.request('queue.add', { id: added.id, agent: 'claude' })
+  await worker.request('queue.start', { limit: 1 })
+  const deadline = Date.now() + 3000
+  while (Date.now() < deadline && worker.host.callsOf('notifications.show').length === 0) {
+    await new Promise((r) => setTimeout(r, 20))
+  }
+  const notices = worker.host.callsOf('notifications.show') as { title: string; body: string }[]
+  assert.ok(notices.length > 0, 'queue failure emitted a notification')
+  assert.ok(notices[0].body.length <= 200, `body length was ${notices[0].body.length}`)
+  assert.ok(notices[0].body.endsWith('…'), notices[0].body)
 })

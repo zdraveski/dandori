@@ -7,7 +7,7 @@
   --text: #1b1c21;
   --text-2: #5d616c;
   /* Muted text (refs, counts, times, done titles): 4.5:1 or more on the page, a card and a hovered row (WCAG 1.4.3). */
-  --text-3: #686c77;
+  --text-3: #656974;
   --border: #ececef;
   --border-strong: #dcdde2;
   --box: #878a94; /* 3:1 on the page: a checkbox or a field edge is seen */
@@ -29,7 +29,7 @@
   --waiting-ink: #9a4a0f;
   --review: #7c5cd6;
   --ready: #5b8bea;
-  --success: #3d8a57;
+  --success: #2c7244;
   --column: #f6f6f8;
   --card: #ffffff;
   --card-shadow: 0 1px 2px rgba(16, 17, 20, 0.03);
@@ -50,7 +50,18 @@
   --notes-hover: #eeeef2;
   --notes-active: #e7e7ec;
   --notes-edge: 0 -6px 14px -10px rgba(16, 17, 20, 0.16);
+  --scroll-shadow-top: rgba(16, 17, 20, 0.12);
+  --scroll-shadow-bottom: rgba(16, 17, 20, 0.15);
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --radius-sm: 4px;
   --radius: 6px;
+  --radius-lg: 8px;
+  --radius-pill: 999px;
   /* The panel's side inset, shared by the to-dos and the Notes pane. */
   --inset: 14px;
   --done: #3d8a57;
@@ -65,23 +76,14 @@
   /* For exits. An ease-out on purpose: an ease-in starts slowly, which reads as lag. */
   --ease-in: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
-  /* A damped spring that overshoots by about 4% and settles: for what arrives (a tick, a dropped card, the tab pill). Set below
-     where linear() is read; until then the ease-out curve. */
-  --ease-spring: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* Smooth exponential ease-out for arrivals (a tick, a dropped card): no bounce or elastic overshoot. */
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
   /* A lifted item's shadow: a dragged card, a row on its way to Done. */
   --lift-shadow: 0 12px 28px -8px rgba(16, 17, 20, 0.28), 0 2px 6px rgba(16, 17, 20, 0.08);
   --scrollbar-thumb: color-mix(in srgb, var(--text-3) 36%, transparent);
   --scrollbar-thumb-hover: var(--box);
   --font-mono: var(--orca-font-mono, ui-monospace, 'SF Mono', Menlo, monospace);
   color-scheme: light;
-}
-
-/* A custom property takes any text, so a browser without linear() would keep it and then drop every animation that uses it:
-   the spring is set only where linear() is read, over the ease-out curve above. flip.ts checks the same before using it. */
-@supports (animation-timing-function: linear(0, 1)) {
-  :root {
-    --ease-spring: linear(0, 0.037 3.6%, 0.128 7.1%, 0.249 10.7%, 0.38 14.3%, 0.509 17.9%, 0.628 21.4%, 0.732 25%, 0.818 28.6%, 0.888 32.1%, 0.941 35.7%, 0.98 39.3%, 1.007 42.9%, 1.025 46.4%, 1.034 50%, 1.038 53.6%, 1.038 57.1%, 1.035 60.7%, 1.031 64.3%, 1.026 67.9%, 1.021 71.4%, 1.016 75%, 1.012 78.6%, 1.008 82.1%, 1.005 85.7%, 1.003 89.3%, 1.001 92.9%, 1);
-  }
 }
 
 /* Dark follows Orca's theme. A frame gets 22 --orca-* variables (16 colours: background, card, popover, primary, secondary, muted,
@@ -98,23 +100,24 @@
 html.dark[data-appearance='auto'] {
   --bg: var(--orca-background, #0d1117);
   --text: var(--orca-foreground, #e6edf3);
-  /* A dim theme's muted colour (One Dark, Solarized Dark) is lifted to a lightness that reads; a brighter one is kept as it is. */
-  --text-2: oklch(from var(--orca-muted-foreground, #9198a1) max(l, 0.69) c h);
+  /* A dim theme's muted colour (One Dark, Solarized Dark) is lifted to a lightness that reads; a brighter one is kept as it is.
+     OKLab (a, b) avoids Chromium's powerless-hue oklch none->0deg rose drift on near-achromatic neutrals. */
+  --text-2: oklab(from var(--orca-muted-foreground, #9198a1) max(l, 0.69) a b);
   /* Muted text is Orca's muted colour less 2% toward the page (it was 6%): Orca derives that colour as 70% of the foreground, and
-     6% off it left One Dark and Tokyo Night under 4.5:1 on a raised row. The fallback is a slightly dimmer constant, so the
-     GitHub Dark look moves by 2 of 255 in one channel at most (#899099 before, #89919b now). */
-  --text-3: oklch(from color-mix(in srgb, var(--orca-muted-foreground, #8c949e) 98%, var(--bg)) max(l, 0.685) c h);
+     6% off it left One Dark and Tokyo Night under 4.5:1 on a raised row. Floor 0.685 holds 4.5:1 in dim themes while staying under --text-2. */
+  --text-3: oklab(from color-mix(in srgb, var(--orca-muted-foreground, #8c949e) 98%, var(--bg)) max(l, 0.685) a b);
   --hover: color-mix(in srgb, var(--text) 4%, var(--bg));
   --active: color-mix(in srgb, var(--text) 10%, var(--bg));
   --border: color-mix(in srgb, var(--text) 10%, var(--bg));
   --border-strong: var(--orca-border, #30363d);
-  --box: color-mix(in srgb, var(--text) 42%, var(--bg));
+  --box: oklab(from color-mix(in srgb, var(--orca-foreground, #a2a7ad) 58%, var(--bg)) max(l, 0.58) a b);
   --accent: color-mix(in srgb, #2f81f7 80%, var(--orca-foreground, #2f81f7));
   --accent-ink: oklch(from var(--accent) max(l, 0.72) c h);
-  --ring: rgba(31, 111, 235, 0.4);
+  --on-accent: var(--bg);
+  --ring: color-mix(in srgb, var(--accent) 40%, transparent);
   /* A dim theme's text is too faint on the light theme's tint: half the tint, under lifted text. */
   --mark: color-mix(in srgb, var(--accent) 14%, transparent);
-  --mark-ink: oklch(from var(--text) max(l, 0.82) c h);
+  --mark-ink: oklab(from var(--text) max(l, 0.82) a b);
   --danger: oklch(from color-mix(in srgb, var(--orca-destructive, #f85149) 88%, var(--orca-foreground, #f85149)) max(l, 0.74) c h);
   --danger-soft: color-mix(in srgb, var(--danger) 10%, transparent);
   --doing: #d29922;
@@ -122,6 +125,7 @@ html.dark[data-appearance='auto'] {
   --waiting: #db6d28;
   --waiting-ink: oklch(from color-mix(in srgb, #db6d28 40%, var(--text)) max(l, 0.77) c h);
   --review: #a371f7;
+  --ready: #58a6ff;
   --success: #3fb950;
   --column: color-mix(in srgb, var(--card) 60%, transparent);
   --card: color-mix(in srgb, var(--text) 4%, var(--bg));
@@ -140,6 +144,8 @@ html.dark[data-appearance='auto'] {
   --notes-hover: color-mix(in srgb, var(--text) 10%, var(--bg));
   --notes-active: color-mix(in srgb, var(--text) 16%, var(--bg));
   --notes-edge: 0 -6px 14px -10px rgba(1, 4, 9, 0.6);
+  --scroll-shadow-top: rgba(0, 0, 0, 0.55);
+  --scroll-shadow-bottom: color-mix(in srgb, var(--text) 10%, var(--bg));
   --done: #3fb950;
   --gold: #e3b341;
   --lift-shadow: 0 14px 32px -8px rgba(1, 4, 9, 0.7), 0 2px 6px rgba(1, 4, 9, 0.4);
@@ -156,6 +162,10 @@ html.dark[data-appearance='auto'] {
   display: none !important;
 }
 
+html {
+  height: 100%;
+}
+
 html,
 body {
   margin: 0;
@@ -169,12 +179,22 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+::selection {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--text);
+}
+
 button,
 input,
 textarea {
   font: inherit;
   color: inherit;
   letter-spacing: inherit;
+}
+
+input,
+textarea {
+  caret-color: var(--accent);
 }
 
 button {
@@ -307,9 +327,11 @@ svg {
   font-weight: 500;
 }
 
-.brand-release:hover {
-  color: var(--text);
-  text-decoration-color: currentColor;
+@media (hover: hover) {
+  .brand-release:hover {
+    color: var(--text);
+    text-decoration-color: currentColor;
+  }
 }
 
 /* The repository link: quiet text with a gold star, so it never outweighs the to-dos. Its hover box hangs past the edge,
@@ -333,6 +355,10 @@ svg {
       background-color 120ms ease-out,
       transform 120ms ease-out;
   }
+
+  .brand-star:active {
+    transform: scale(0.97);
+  }
 }
 
 .brand-star svg {
@@ -342,13 +368,11 @@ svg {
   fill: currentColor;
 }
 
-.brand-star:hover {
-  background: color-mix(in srgb, var(--gold) 11%, transparent);
-  color: var(--text);
-}
-
-.brand-star:active {
-  transform: scale(0.97);
+@media (hover: hover) {
+  .brand-star:hover {
+    background: color-mix(in srgb, var(--gold) 11%, transparent);
+    color: var(--text);
+  }
 }
 
 /* Header */
@@ -360,6 +384,11 @@ svg {
   justify-content: space-between;
   gap: 6px 8px;
   margin-bottom: 10px;
+}
+
+.head-text {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .head h1 {
@@ -374,15 +403,16 @@ svg {
   flex: 1 0 100%;
 }
 
-/* The board tab is wide: the progress sits in the header row, before the buttons. */
+/* The board tab is wide: the progress sits in the header row, before the buttons, wrapping when content exceeds one line. */
 .mode-board .head {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 24px;
+  gap: var(--space-2) var(--space-6);
 }
 
 .mode-board .summary {
-  flex: 0 1 440px;
+  flex: 1 1 180px;
+  max-width: 440px;
   order: 1;
   margin-left: auto;
 }
@@ -392,7 +422,7 @@ svg {
 }
 
 /* A narrow tab: the progress goes under the title, as in the panel. */
-@media (max-width: 640px) {
+@media (max-width: 779px) {
   .mode-board .head {
     flex-wrap: wrap;
     gap: 8px;
@@ -400,6 +430,7 @@ svg {
 
   .mode-board .summary {
     flex: 1 0 100%;
+    max-width: none;
     order: 3;
     margin-left: 0;
   }
@@ -434,6 +465,7 @@ svg {
 
 .summary-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -462,16 +494,18 @@ svg {
   font-variant-numeric: tabular-nums;
 }
 
+/* Legend: a short status name beside each count, so colour is not the only key; it wraps rather than cuts. */
 .legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 10px;
+  gap: 0 var(--space-2);
 }
 
 .legend-item {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 3px;
+  white-space: nowrap;
 }
 
 .legend-dot {
@@ -531,10 +565,16 @@ svg {
   height: 15px;
 }
 
-.icon-btn:hover,
 .icon-btn.is-on {
   background: var(--hover);
   color: var(--text);
+}
+
+@media (hover: hover) {
+  .icon-btn:not(:disabled, [aria-disabled='true']):hover {
+    background: var(--hover);
+    color: var(--text);
+  }
 }
 
 .error {
@@ -563,15 +603,18 @@ svg {
   color: inherit;
 }
 
-.error-dismiss:hover {
-  background: color-mix(in srgb, var(--danger) 14%, transparent);
-  color: inherit;
+@media (hover: hover) {
+  .error-dismiss:hover {
+    background: color-mix(in srgb, var(--danger) 14%, transparent);
+    color: inherit;
+  }
 }
 
 .error .text-btn {
-  margin-left: 8px;
+  margin-left: var(--space-2);
   color: inherit;
   text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .error summary {
@@ -585,11 +628,11 @@ svg {
   display: flex;
   align-items: center;
   flex: none;
-  gap: 8px;
-  height: 34px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  gap: var(--space-2);
+  min-height: 34px;
+  padding: var(--space-1) 10px;
+  border: 1px solid var(--field);
+  border-radius: var(--radius-lg);
   color: var(--text-3);
   transition:
     border-color var(--dur-1),
@@ -597,9 +640,8 @@ svg {
 }
 
 .search {
-  height: 30px;
-  margin-top: 8px;
-  border-color: transparent;
+  min-height: 30px;
+  margin-top: var(--space-2);
   background: var(--hover);
 }
 
@@ -673,14 +715,16 @@ input[type='search']::-webkit-search-cancel-button {
 .filter-count {
   display: inline-grid;
   place-items: center;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
+  min-width: 1rem;
+  height: auto;
+  min-height: 1rem;
+  padding: 0.125rem var(--space-1);
+  border-radius: var(--radius-pill);
   background: var(--accent);
-  color: var(--bg);
+  color: var(--on-accent);
   font-size: 0.6875rem;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   line-height: 1;
 }
 
@@ -747,6 +791,39 @@ html.dark[data-appearance='auto'] .filter-count {
   margin: 10px 0 0;
 }
 
+/* At <=460px the filter tray is right-aligned and board-bar menus can sit near the right edge: anchor their lists to the row's right edge. */
+@media (max-width: 460px) {
+  .toolbar .priority-menu,
+  .board-bar .priority-menu {
+    position: relative;
+  }
+
+  .toolbar .priority-menu .menu,
+  .board-bar .priority-menu .menu {
+    position: static;
+  }
+
+  .toolbar .priority-menu .menu-list,
+  .board-bar .priority-menu .menu-list {
+    right: 0;
+    left: auto;
+    max-width: min(260px, calc(100vw - 28px));
+    transform-origin: top right;
+  }
+
+  .mode-panel .toolbar {
+    position: relative;
+  }
+
+  .mode-panel .toolbar .priority-menu {
+    display: contents;
+  }
+
+  .mode-panel .toolbar .priority-menu > .filter-toggle {
+    margin-left: auto;
+  }
+}
+
 .tabs {
   display: flex;
   flex-wrap: wrap;
@@ -754,28 +831,27 @@ html.dark[data-appearance='auto'] .filter-count {
 }
 
 .tab {
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 26px;
-  padding: 0 8px;
+  min-height: 26px;
+  padding: 3px var(--space-2);
   border-radius: var(--radius);
   color: var(--text-2);
   font-size: 0.7813rem;
   font-weight: 500;
 }
 
-.tab:hover {
-  background: var(--hover);
-  color: var(--text);
+@media (hover: hover) {
+  .tab:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
 }
 
 /* The selected tab's fill is a pill of its own, so a switch can slide it from the old tab to the new one (flip.ts slidePill). */
-.tab {
-  position: relative;
-  isolation: isolate;
-}
-
 .tab::before {
   content: '';
   position: absolute;
@@ -786,6 +862,7 @@ html.dark[data-appearance='auto'] .filter-count {
 }
 
 .tab[aria-selected='true'] {
+  --text-3: var(--text-2);
   color: var(--text);
 }
 
@@ -809,11 +886,11 @@ html.dark[data-appearance='auto'] .filter-count {
 .menu-button {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   min-width: 24px;
-  max-width: 180px;
-  height: 26px;
-  padding: 0 6px 0 8px;
+  max-width: min(11.25rem, 100%);
+  min-height: 26px;
+  padding: 3px 6px 3px var(--space-2);
   border-radius: var(--radius);
   color: var(--text-2);
   font-size: 0.7813rem;
@@ -835,19 +912,25 @@ html.dark[data-appearance='auto'] .filter-count {
   transform: rotate(180deg);
 }
 
-.menu-button:hover,
 .menu-button[aria-expanded='true'],
 .menu.is-on .menu-button {
   background: var(--hover);
   color: var(--text);
 }
 
+@media (hover: hover) {
+  .menu-button:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+
 .menu-list {
   position: absolute;
-  top: calc(100% + 4px);
+  top: calc(100% + var(--space-1));
   left: 0;
   z-index: 20;
-  min-width: 180px;
+  min-width: min(180px, calc(100vw - 28px));
   max-width: min(280px, calc(100vw - 28px));
   max-height: 300px;
   padding: 4px;
@@ -901,6 +984,7 @@ html.dark[data-appearance='auto'] .menu-list {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
 }
 
 .views-label {
@@ -913,7 +997,10 @@ html.dark[data-appearance='auto'] .menu-list {
   }
 
   .views-label {
-    display: inline;
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
 
@@ -937,6 +1024,7 @@ html.dark[data-appearance='auto'] .menu-list {
 }
 
 .views-icon {
+  flex: none;
   width: 14px;
   height: 14px;
   fill: none;
@@ -967,6 +1055,7 @@ html.dark[data-appearance='auto'] .menu-list {
 
 .view-note-actions {
   display: inline-flex;
+  flex: none;
   gap: 8px;
 }
 
@@ -984,19 +1073,24 @@ html.dark[data-appearance='auto'] .menu-list {
 .menu-item {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   width: 100%;
-  height: 28px;
-  padding: 0 8px 0 4px;
-  border-radius: 6px;
+  min-height: 28px;
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-1);
+  border-radius: var(--radius);
   color: var(--text);
   text-align: left;
   white-space: nowrap;
 }
 
-.menu-item:hover,
 .menu-item.is-active {
   background: var(--hover);
+}
+
+@media (hover: hover) {
+  .menu-item:hover {
+    background: var(--hover);
+  }
 }
 
 .menu-item:active {
@@ -1038,6 +1132,7 @@ html.dark[data-appearance='auto'] .menu-list {
 .menu-item:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+  animation: none;
 }
 
 .menu-mark {
@@ -1081,9 +1176,14 @@ html.dark[data-appearance='auto'] .menu-list {
   background: none;
 }
 
-.priority.is-on .menu-button:hover,
 .priority.is-on .menu-button[aria-expanded='true'] {
   background: var(--hover);
+}
+
+@media (hover: hover) {
+  .priority.is-on .menu-button:hover {
+    background: var(--hover);
+  }
 }
 
 .menu-label {
@@ -1094,9 +1194,12 @@ html.dark[data-appearance='auto'] .menu-list {
 }
 
 .menu-hint {
+  min-width: 0;
+  overflow: hidden;
   color: var(--text-3);
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
 }
 
 /* Rows */
@@ -1125,19 +1228,34 @@ html.dark[data-appearance='auto'] .menu-list {
   margin-top: 4px;
 }
 
-.row > .row-kin,
-.row > .links,
-.row > .row-ref {
+/* A row's actions: the ⋯ after the priority pill, shown with the row's hover or focus; a right-click opens it too. */
+.row > .row-actions {
+  flex: none;
+  margin-top: 4px;
+}
+
+.row > .row-kin {
   height: 20px;
   margin-top: 7px;
 }
 
+.row > .links,
 .row > .row-ref {
-  line-height: 20px;
+  height: auto;
+  min-height: 1.25rem;
+  margin-top: 7px;
 }
 
-.row:hover {
-  background: var(--hover);
+.row > .row-ref {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1.35;
+}
+
+@media (hover: hover) {
+  .row:hover {
+    background: var(--hover);
+  }
 }
 
 /* A press on the row itself, not on one of the controls in it. */
@@ -1166,6 +1284,7 @@ html.dark[data-appearance='auto'] .menu-list {
 
 /* Checklist items in descriptions and notes. */
 .check {
+  position: relative;
   display: grid;
   place-items: center;
   flex: none;
@@ -1188,18 +1307,16 @@ html.dark[data-appearance='auto'] .menu-list {
 }
 
 /* A miss next to the small box would open the editor: the box takes clicks a few pixels around it. */
-.check {
-  position: relative;
-}
-
 .check::after {
   content: '';
   position: absolute;
   inset: -4px -6px;
 }
 
-.check:hover {
-  border-color: var(--text-3);
+@media (hover: hover) {
+  .check:hover {
+    border-color: var(--text-3);
+  }
 }
 
 .check[aria-checked='true'] {
@@ -1315,25 +1432,27 @@ html.dark[data-appearance='auto'] .menu-list {
 }
 
 /* Hovering an open status hints the tick. Under an Orca theme --text-3 is 98% of --text-2, so the colour alone shows nothing: the circle gets a fill, one step stronger than the row's own hover (--hover). */
-.status-icon:not([data-status='done']):hover {
-  background: var(--active);
-  color: var(--text-2);
-}
+@media (hover: hover) {
+  .status-icon:not([data-status='done']):hover {
+    background: var(--active);
+    color: var(--text-2);
+  }
 
-.status-icon[data-status='doing']:hover {
-  color: var(--doing);
-}
+  .status-icon[data-status='doing']:hover {
+    color: var(--doing);
+  }
 
-.status-icon[data-status='review']:hover {
-  color: var(--review);
-}
+  .status-icon[data-status='review']:hover {
+    color: var(--review);
+  }
 
-.status-icon:not([data-status='done']):hover .s-pie {
-  opacity: 0;
-}
+  .status-icon:not([data-status='done']):hover .s-pie {
+    opacity: 0;
+  }
 
-.status-icon:not([data-status='done']):hover .s-tick {
-  stroke-dashoffset: 0;
+  .status-icon:not([data-status='done']):hover .s-tick {
+    stroke-dashoffset: 0;
+  }
 }
 
 /* Waiting: the ring turns dashed in the waiting colour; the status's pie stays, since the status does. */
@@ -1363,7 +1482,7 @@ html.dark[data-appearance='auto'] .menu-list {
   overflow: hidden;
   color: var(--text-3);
   font-size: 0.7188rem;
-  line-height: 16px;
+  line-height: 1.4;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -1396,9 +1515,10 @@ html.dark[data-appearance='auto'] .menu-list {
 .progress {
   display: inline-block;
   flex: none;
-  height: 20px;
+  height: auto;
+  min-height: 1.25rem;
   align-content: center;
-  line-height: 1;
+  line-height: 1.3;
   text-box: trim-both cap alphabetic;
   color: var(--text-3);
   font-size: 0.7188rem;
@@ -1457,9 +1577,10 @@ html.dark[data-appearance='auto'] .menu-list {
   font-size: 0.7188rem;
   font-variant-numeric: tabular-nums;
   flex: none;
-  height: 20px;
+  height: auto;
+  min-height: 1.25rem;
   align-content: center;
-  line-height: 1;
+  line-height: 1.3;
   white-space: nowrap;
   color: var(--text-3);
 }
@@ -1484,12 +1605,13 @@ html.dark[data-appearance='auto'] .menu-list {
 
 .due.is-today,
 .due.is-overdue {
-  padding: 0 5px;
+  min-height: 20px;
+  padding: 0 7px;
   border: 1px solid currentColor;
-  border-radius: 6px;
+  border-radius: var(--radius-pill);
   color: var(--text);
   font-weight: 600;
-  line-height: 16px;
+  line-height: 1;
 }
 
 .due.is-overdue {
@@ -1584,11 +1706,11 @@ html.dark[data-appearance='auto'] .menu-list {
 
 .title-text {
   display: -webkit-box;
-  max-height: 40px;
+  max-height: 3em;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  line-height: 20px;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
@@ -1596,8 +1718,7 @@ html.dark[data-appearance='auto'] .menu-list {
   display: contents;
 }
 
-.title-chips > *,
-.title-chips .label {
+.title-chips > * {
   flex: none;
 }
 
@@ -1670,10 +1791,10 @@ html.dark[data-appearance='auto'] [data-color] {
   --c-fg: color-mix(in srgb, var(--c-dot) 60%, var(--text));
 }
 
-/* A pill's word is on its own colour: a fill on the page background and text lifted with white hold 4.5:1 in every dark theme. */
+/* A pill's word is on its own colour: a fill on the page background and text lifted to an OKLCH lightness floor hold 4.5:1 in every dark theme. */
 html.dark[data-appearance='auto'] .chip[data-color] {
   --c-bg: color-mix(in srgb, var(--c-dot) 15%, var(--bg));
-  --c-fg: color-mix(in srgb, var(--c-dot) 60%, #ffffff);
+  --c-fg: oklch(from color-mix(in srgb, var(--c-dot) 60%, var(--text)) max(l, 0.78) c h);
 }
 
 .labels {
@@ -1688,10 +1809,10 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   display: inline-block;
   align-content: center;
   flex: none;
-  height: 20px;
-  padding: 0 8px 0 6px;
+  min-height: 20px;
+  padding: 3px var(--space-2) 3px 6px;
   border: 1px solid var(--border-strong);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--text-2);
   font-size: 0.75rem;
   line-height: 1;
@@ -1700,8 +1821,19 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   white-space: nowrap;
 }
 
-.label:hover {
-  border-color: var(--text-3);
+@media (hover: hover) {
+  .label:hover {
+    border-color: var(--text-3);
+  }
+}
+
+.title-chips .label,
+.pick-body .label {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(16em, 100%);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* A lowercase pill drops a pixel, so its small letters keep the baseline of the text beside it. */
@@ -1712,11 +1844,6 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 .terms-menu .chip {
   position: relative;
   top: 1px;
-}
-
-/* The taller pill of the details needs one more to meet the words beside it. */
-.labels-edit .label {
-  top: 2px;
 }
 
 /* A label with a capital or a digit ("1.9.4", "Q4") is centred on its capitals, like every other pill; the small-letter trim left it 1.5px high. */
@@ -1754,9 +1881,9 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   display: inline-block;
   align-content: center;
   flex: none;
-  height: 20px;
-  padding: 0 8px;
-  border-radius: 999px;
+  min-height: 20px;
+  padding: 3px var(--space-2);
+  border-radius: var(--radius-pill);
   background: var(--c-bg);
   color: var(--c-fg);
   font-size: 0.7188rem;
@@ -1768,7 +1895,10 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 
 /* The agent or label picked as a filter is a lowercase word, like a label. */
 .terms-menu .chip {
+  max-width: 100%;
+  overflow: hidden;
   text-box: trim-both ex alphabetic;
+  text-overflow: ellipsis;
 }
 
 /* A done row or card dims its labels with colour, not opacity: faded text dropped under 4.5:1 (its ref went the same way).
@@ -1792,12 +1922,12 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   place-items: center;
   min-width: 26px;
   max-width: none;
-  height: 26px;
+  height: auto;
+  min-height: 1.625rem;
   padding: 0 2px;
   border-radius: 999px;
 }
 
-.prio .menu-button:hover,
 .prio .menu-button[aria-expanded='true'] {
   background: none;
 }
@@ -1808,17 +1938,23 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   transform-origin: top right;
 }
 
-.prio .menu-button:hover:not(:disabled) .chip {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-dot) 55%, transparent);
-}
-
 .chip-none {
   color: var(--text-3);
   font-size: 0.75rem;
 }
 
-.prio .menu-button:hover:not(:disabled) .chip-none {
-  color: var(--text);
+@media (hover: hover) {
+  .prio .menu-button:hover {
+    background: none;
+  }
+
+  .prio .menu-button:hover:not(:disabled) .chip {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-dot) 55%, transparent);
+  }
+
+  .prio .menu-button:hover:not(:disabled) .chip-none {
+    color: var(--text);
+  }
 }
 
 .prio .menu-button:disabled {
@@ -1854,6 +1990,18 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   margin-right: 1px;
 }
 
+.group-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: plaintext;
+}
+
+.group .n {
+  flex: none;
+}
+
 /* Projects */
 
 .project {
@@ -1878,6 +2026,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 .project-name {
   min-width: 0;
   overflow: hidden;
+  line-height: 1.4;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1888,7 +2037,8 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
-  height: 20px;
+  height: auto;
+  min-height: 1.25rem;
 }
 
 .project.is-none .dot {
@@ -1919,22 +2069,32 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 
 .project-input {
   width: 100%;
-  height: 26px;
+  height: auto;
+  min-height: 1.625rem;
   margin-left: -4px;
   padding: 0 4px;
   border-radius: var(--radius);
 }
 
-.project-input:hover,
 .project-input:focus {
   background: var(--hover);
 }
 
+@media (hover: hover) {
+  .project-input:hover {
+    background: var(--hover);
+  }
+}
+
 /* Focus picker */
 
+.scope {
+  max-width: calc(100% + var(--space-2));
+  margin-left: calc(-1 * var(--space-2));
+}
+
 .scope .menu-button {
-  max-width: 240px;
-  margin-left: -8px;
+  max-width: min(240px, 100%);
   color: var(--text);
   font-size: 0.9375rem;
   font-weight: 600;
@@ -1946,7 +2106,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 }
 
 .scope .menu-list {
-  left: -8px;
+  left: 0;
   /* Grows with the view before it scrolls, never past the bottom of the frame. */
   max-height: min(520px, calc(100vh - 96px));
 }
@@ -1989,12 +2149,14 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   margin: 0;
   color: var(--text-2);
   font-weight: 500;
+  overflow-wrap: anywhere;
 }
 
 .empty-hint {
   margin: 4px 0 0;
   color: var(--text-3);
   font-size: 0.75rem;
+  overflow-wrap: anywhere;
 }
 
 /* First run: the empty list's two ways on, the line under the very first to-do, the way down to its agent. */
@@ -2022,6 +2184,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 
 .foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -2045,11 +2208,13 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 }
 
 .confirm-text {
+  min-width: 0;
   color: var(--text-2);
 }
 
 .confirm-actions {
   display: flex;
+  flex: none;
   gap: 6px;
 }
 
@@ -2057,27 +2222,31 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 24px;
-  padding: 0 8px;
+  min-height: 24px;
+  padding: 2px var(--space-2);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   color: var(--text-2);
   font-size: 0.75rem;
 }
 
-.text-btn:hover {
-  border-color: transparent;
-  background: var(--hover);
-  color: var(--text);
+@media (hover: hover) {
+  .text-btn:not(:disabled, [aria-disabled='true']):hover {
+    border-color: transparent;
+    background: var(--hover);
+    color: var(--text);
+  }
 }
 
 .text-btn.danger {
   color: var(--danger);
 }
 
-.text-btn.danger:hover {
-  background: var(--danger-soft);
-  color: var(--danger);
+@media (hover: hover) {
+  .text-btn.danger:not(:disabled, [aria-disabled='true']):hover {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
 }
 
 /* Bulk edit: the bar over the list, and the rows while selecting. */
@@ -2101,6 +2270,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   margin: 0 auto 0 0;
   font-size: 0.75rem;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 /* The menus drop from the row of triggers, not from each one, so none runs off a narrow panel. */
@@ -2134,7 +2304,8 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 }
 
 .pick-date input {
-  height: 24px;
+  height: auto;
+  min-height: 1.5rem;
   font-size: 0.75rem;
 }
 
@@ -2143,14 +2314,25 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 }
 
 /* A shade and a ticked box: the mark does not rest on colour alone. */
-.row.is-picked,
-.row.is-picked:hover {
+.row.is-picked {
   background: var(--active);
+}
+
+@media (hover: hover) {
+  .row.is-picked:hover {
+    background: var(--active);
+  }
 }
 
 /* The muted text is under 4.5:1 on a selected fill in light: it reads as secondary text there. */
 .row.is-picked,
 .note-row.is-on {
+  --text-3: var(--text-2);
+}
+
+html.dark[data-appearance='auto'] .note-row.is-on,
+html.dark[data-appearance='auto'] .tab[aria-selected='true'] {
+  --text-2: oklab(from var(--text) max(l, 0.78) a b);
   --text-3: var(--text-2);
 }
 
@@ -2164,6 +2346,11 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   padding: 7px 8px;
   border-radius: var(--radius);
   text-align: left;
+}
+
+.pick-row:focus-visible {
+  outline-offset: -2px;
+  animation: none;
 }
 
 .pick-box {
@@ -2190,7 +2377,7 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 [aria-checked='true'] > .pick-box {
   border-color: var(--accent);
   background: var(--accent);
-  color: var(--bg);
+  color: var(--on-accent);
 }
 
 [aria-checked='true'] > .pick-box svg {
@@ -2225,9 +2412,9 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 .back {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 28px;
-  padding: 0 10px 0 6px;
+  gap: var(--space-1);
+  min-height: 28px;
+  padding: 3px 10px 3px 6px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   color: var(--text-2);
@@ -2235,10 +2422,12 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   font-weight: 500;
 }
 
-.back:hover {
-  border-color: transparent;
-  background: var(--hover);
-  color: var(--text);
+@media (hover: hover) {
+  .back:hover {
+    border-color: transparent;
+    background: var(--hover);
+    color: var(--text);
+  }
 }
 
 .back svg {
@@ -2263,19 +2452,19 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   letter-spacing: -0.018em;
 }
 
-.d-title:hover,
 .d-title:focus {
   background: var(--hover);
 }
 
-.props {
-  display: grid;
-  gap: 2px;
+@media (hover: hover) {
+  .d-title:hover {
+    background: var(--hover);
+  }
 }
 
 .prop {
   display: grid;
-  grid-template-columns: 88px 1fr;
+  grid-template-columns: 5.5rem 1fr;
   align-items: center;
   min-height: 32px;
 }
@@ -2305,8 +2494,8 @@ html.dark[data-appearance='auto'] .chip[data-color] {
 }
 
 .chips .chip {
-  height: 24px;
-  padding: 0 10px;
+  min-height: 24px;
+  padding: 3px 10px;
   font-size: 0.75rem;
 }
 
@@ -2316,10 +2505,12 @@ html.dark[data-appearance='auto'] .chip[data-color] {
   color: var(--text-3);
 }
 
-.chip.is-off:hover {
-  border-color: var(--border);
-  background: var(--hover);
-  color: var(--text-2);
+@media (hover: hover) {
+  .chip.is-off:hover {
+    border-color: var(--border);
+    background: var(--hover);
+    color: var(--text-2);
+  }
 }
 
 input[type='date'].is-empty,
@@ -2345,11 +2536,12 @@ input[type='datetime-local'].is-empty:focus {
 }
 
 .labels-edit .label {
+  top: 0;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   max-width: 100%;
-  height: 26px;
+  min-height: 24px;
   padding: 0 2px 0 7px;
 }
 
@@ -2357,14 +2549,9 @@ input[type='datetime-local'].is-empty:focus {
   margin-right: 0;
 }
 
-/* The cross is drawn small in its button: pulled in, it stands as far from the name as the dot does. */
-.labels-edit .label-x {
-  margin-left: -5px;
-}
-
 .labels-edit .label-name {
   min-width: 24px;
-  height: 24px;
+  min-height: 24px;
   text-box: trim-both ex alphabetic;
 }
 
@@ -2381,11 +2568,11 @@ input[type='datetime-local'].is-empty:focus {
   display: grid;
   place-items: center;
   flex: none;
-  width: 16px;
-  height: 16px;
-  margin-left: 2px;
+  width: 20px;
+  height: 20px;
+  margin-left: 0;
   padding: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: inherit;
 }
 
@@ -2401,13 +2588,15 @@ input[type='datetime-local'].is-empty:focus {
 
 .label-x::before {
   position: absolute;
-  inset: -4px;
+  inset: -2px;
   content: '';
 }
 
-.label-x:hover {
-  opacity: 1;
-  background: var(--active);
+@media (hover: hover) {
+  .label-x:hover {
+    opacity: 1;
+    background: var(--active);
+  }
 }
 
 .label.is-picking {
@@ -2416,7 +2605,9 @@ input[type='datetime-local'].is-empty:focus {
 
 .tag-add {
   width: 96px;
-  height: 24px;
+  height: auto;
+  min-height: 24px;
+  min-height: 1.5rem;
   padding: 0 2px;
   border: 0;
   background: none;
@@ -2448,18 +2639,10 @@ input[type='datetime-local'].is-empty:focus {
   content: '';
 }
 
-.swatch:hover {
-  transform: scale(1.12);
-}
-
 .swatch.is-on {
   box-shadow:
     0 0 0 2px var(--bg),
     0 0 0 3.5px var(--c-dot);
-}
-
-.status-text {
-  color: var(--text);
 }
 
 .d-foot {
@@ -2472,9 +2655,11 @@ input[type='datetime-local'].is-empty:focus {
   color: var(--text-3);
 }
 
-.d-foot .text-btn:hover {
-  color: var(--danger);
-  background: var(--danger-soft);
+@media (hover: hover) {
+  .d-foot .text-btn:not(:disabled, [aria-disabled='true']):hover {
+    color: var(--danger);
+    background: var(--danger-soft);
+  }
 }
 
 /* Description and notes (markdown) */
@@ -2497,11 +2682,14 @@ input[type='datetime-local'].is-empty:focus {
 }
 
 .md-empty {
+  color: var(--text-3);
   cursor: text;
 }
 
-.md-empty:hover {
-  background: var(--hover);
+@media (hover: hover) {
+  .md-empty:hover {
+    background: var(--hover);
+  }
 }
 
 /* A filled field opens its editor by double-click or this pencil, not by a single click. */
@@ -2530,18 +2718,19 @@ input[type='datetime-local'].is-empty:focus {
   stroke-width: 1.5;
 }
 
-.md-field:hover .md-edit,
 .md-edit:focus-visible {
   opacity: 1;
 }
 
-.md-edit:hover {
-  color: var(--text);
-  background: var(--hover);
-}
+@media (hover: hover) {
+  .md-field:hover .md-edit {
+    opacity: 1;
+  }
 
-.md-empty {
-  color: var(--text-3);
+  .md-edit:hover {
+    color: var(--text);
+    background: var(--hover);
+  }
 }
 
 .md > :last-child {
@@ -2608,8 +2797,10 @@ input[type='datetime-local'].is-empty:focus {
 }
 
 .md-line.is-needs {
-  padding-left: 6px;
-  border-left: 2px solid var(--waiting);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--waiting) 32%, var(--border));
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--waiting) 10%, transparent);
 }
 
 .md-line.is-needs > .md-label,
@@ -2640,6 +2831,7 @@ input[type='datetime-local'].is-empty:focus {
 }
 
 .md-task {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -2671,8 +2863,11 @@ input[type='datetime-local'].is-empty:focus {
   text-decoration: none;
 }
 
-.md a:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  .md a:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
 }
 
 .md code,
@@ -2722,7 +2917,6 @@ input[type='datetime-local'].is-empty:focus {
   color: var(--text);
   font: inherit;
   line-height: 1.6;
-  caret-color: var(--accent);
 }
 
 .md-editor::placeholder {
@@ -2742,7 +2936,7 @@ input[type='datetime-local'].is-empty:focus {
     transform: scale(0.4);
     transition:
       opacity var(--dur-1),
-      transform var(--dur-3) var(--ease-spring);
+      transform var(--dur-3) var(--ease-out);
   }
 
   .check[aria-checked='true'] svg {
@@ -2750,7 +2944,6 @@ input[type='datetime-local'].is-empty:focus {
   }
 
   /* Colours ease; a press dips and a keyboard focus ring grows in. */
-  .row,
   .tab,
   .chip,
   .icon-btn,
@@ -2767,31 +2960,35 @@ input[type='datetime-local'].is-empty:focus {
       background-color var(--dur-1),
       color var(--dur-1),
       border-color var(--dur-1),
-      box-shadow var(--dur-2) var(--ease-out),
       transform var(--dur-1) var(--ease-out);
   }
 
   .tab:active,
   .chip:active,
-  .icon-btn:active,
-  .text-btn:active,
+  .icon-btn:not(:disabled, [aria-disabled='true']):active,
+  .text-btn:not(:disabled, [aria-disabled='true']):active,
   .back:active,
   .label-x:active,
   .session-chip:active,
   .menu-button:active,
-  .link-btn:active,
+  .link-btn:not(:disabled, [aria-disabled='true']):active,
   .start-btn:not([aria-disabled='true']):active,
   .split-btn:not([aria-disabled='true']):active,
-  .pick-chip:not([aria-disabled='true']):active,
+  .pick-chip:not(:disabled, [aria-disabled='true']):active,
   .ref-chip:active,
   .link-chip:active,
   .parent-link:active,
   .notes-toggle:active,
-  .notes-btn:active,
+  .notes-btn:not(:disabled, [aria-disabled='true']):active,
   .offers-dismiss:active,
   .sec-more:active,
   .lo-make:active,
-  .swatch:active {
+  .swatch:active,
+  .starter-pill:active,
+  .cal-day:active,
+  .guide-toc button:active,
+  .guide-up:active,
+  .notes-undo .undo-dismiss:active {
     transform: scale(0.96);
   }
 
@@ -2799,23 +2996,31 @@ input[type='datetime-local'].is-empty:focus {
     transition: transform var(--dur-1);
   }
 
+  @media (hover: hover) {
+    .swatch:hover {
+      transform: scale(1.12);
+    }
+  }
+
   button:focus-visible,
   .title-box:has(> .title:focus-visible),
-  .card:focus-visible,
+  .card:has(.card-open:focus-visible),
   .md-edit:focus-visible {
     animation: ring-in var(--dur-2) var(--ease-out);
   }
 
-  /* The status icon answers the pointer: it swells a little on hover and dips on a press, on the spring. */
+  /* The status icon answers the pointer: it swells a little on hover and dips on a press. */
   .status-icon {
     transition:
       color var(--dur-1),
       background-color var(--dur-1),
-      transform var(--dur-2) var(--ease-spring);
+      transform var(--dur-2) var(--ease-out);
   }
 
-  .status-icon:hover {
-    transform: scale(1.12);
+  @media (hover: hover) {
+    .status-icon:hover {
+      transform: scale(1.12);
+    }
   }
 
   .status-icon:active {
@@ -2843,7 +3048,7 @@ input[type='datetime-local'].is-empty:focus {
   .group-items {
     transition:
       background-color var(--dur-2) var(--ease-out),
-      box-shadow var(--dur-2) var(--ease-out);
+      outline-color var(--dur-2) var(--ease-out);
   }
 
   .drop-before::before,
@@ -2892,7 +3097,7 @@ input[type='datetime-local'].is-empty:focus {
   }
 
   .is-leaving .s-fill {
-    animation: status-fill var(--dur-3) var(--ease-spring);
+    animation: status-fill var(--dur-3) var(--ease-out);
   }
 
   .is-leaving .s-tick {
@@ -3013,11 +3218,17 @@ input[type='datetime-local'].is-empty:focus {
 @keyframes land-glow {
   from {
     background-color: color-mix(in srgb, var(--land) 12%, var(--land-bg));
-    box-shadow: var(--lift-shadow);
+    outline: 1px solid color-mix(in srgb, var(--land) 45%, transparent);
+    outline-offset: -1px;
   }
 
   60% {
     background-color: color-mix(in srgb, var(--land) 7%, var(--land-bg));
+    outline-color: color-mix(in srgb, var(--land) 25%, transparent);
+  }
+
+  to {
+    outline-color: transparent;
   }
 }
 
@@ -3025,7 +3236,12 @@ input[type='datetime-local'].is-empty:focus {
   0%,
   40% {
     background-color: color-mix(in srgb, var(--success) 14%, transparent);
-    box-shadow: inset 2px 0 0 var(--success);
+    outline: 1px solid color-mix(in srgb, var(--success) 45%, transparent);
+    outline-offset: -1px;
+  }
+
+  to {
+    outline-color: transparent;
   }
 }
 
@@ -3137,13 +3353,19 @@ input[type='datetime-local'].is-empty:focus {
 
 .d-nav {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  row-gap: var(--space-1);
 }
 
 .mode-board .d-nav {
   justify-content: flex-start;
   gap: 2px;
   margin: -6px -10px 6px 0;
+}
+
+.mode-board .d-nav:not(:has(.d-ref, .back)) {
+  justify-content: flex-end;
 }
 
 .d-nav-sep {
@@ -3206,7 +3428,8 @@ input[type='datetime-local'].is-empty:focus {
 /* The place a drop would land: the column (or list group) under the pointer lights up. */
 .column:has(> .column-items.is-drop-zone) {
   background: color-mix(in srgb, var(--accent) 7%, var(--column));
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 35%, transparent);
+  outline: 1.5px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  outline-offset: -1.5px;
 }
 
 .group-items.is-drop-zone {
@@ -3251,6 +3474,8 @@ input[type='datetime-local'].is-empty:focus {
 /* Board */
 
 .mode-board .app {
+  max-width: 1600px;
+  margin: 0 auto;
   padding: 18px 20px 24px;
 }
 
@@ -3264,9 +3489,30 @@ input[type='datetime-local'].is-empty:focus {
 }
 
 .board-bar .composer {
+  position: relative;
   flex: 1 1 240px;
   min-width: 0;
   max-width: 460px;
+}
+
+.board-bar .composer:not(:focus-within) .hint {
+  display: none;
+}
+
+.board-bar .composer .hint {
+  position: absolute;
+  z-index: 15;
+  right: 0;
+  top: calc(100% + 4px);
+  max-width: 100%;
+  overflow: hidden;
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: var(--shadow-menu);
+  pointer-events: none;
+  white-space: nowrap;
 }
 
 .board-bar .search {
@@ -3281,6 +3527,24 @@ input[type='datetime-local'].is-empty:focus {
   justify-content: flex-end;
   gap: 6px;
   margin-left: auto;
+}
+
+/* Wide Board toolbar: chunk filters (Due, Priority, Agent · Label) | Sort | Views. */
+@media (min-width: 461px) {
+  .board-bar .priority-menu > [data-menu='sort'],
+  .board-bar .priority-menu > .views-menu:not(:first-child) {
+    align-items: center;
+  }
+
+  .board-bar .priority-menu > [data-menu='sort']::before,
+  .board-bar .priority-menu > .views-menu:not(:first-child)::before {
+    content: '';
+    flex: none;
+    width: 1px;
+    height: 14px;
+    margin-right: 6px;
+    background: var(--border-strong);
+  }
 }
 
 /* The large view's list: one centred column, the header, bar and rows sharing its edges. */
@@ -3300,6 +3564,11 @@ input[type='datetime-local'].is-empty:focus {
   overscroll-behavior-x: contain;
   scroll-snap-type: x proximity;
   padding-bottom: 10px;
+  background:
+    linear-gradient(to right, var(--bg) 30%, transparent) left / 24px 100% no-repeat local,
+    linear-gradient(to left, var(--bg) 30%, transparent) right / 24px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, var(--scroll-shadow-top), transparent) left / 10px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, var(--scroll-shadow-top), transparent) right / 10px 100% no-repeat scroll;
 }
 
 /* A card's menus (actions and priority) float over the page, where the board's sideways scrolling cannot clip them, and open
@@ -3316,9 +3585,9 @@ input[type='datetime-local'].is-empty:focus {
   position: fixed;
   position-anchor: --card-menu;
   inset: anchor(bottom) anchor(right) auto auto;
-  margin: 4px 0;
+  margin: var(--space-1) 0;
   max-height: calc(100vh - 8px);
-  position-try-fallbacks: flip-block, --card-menu-top;
+  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --card-menu-top;
 }
 
 .board .card-meta .prio {
@@ -3333,9 +3602,9 @@ input[type='datetime-local'].is-empty:focus {
   position: fixed;
   position-anchor: --card-prio;
   inset: anchor(bottom) auto auto anchor(left);
-  margin: 4px 0;
+  margin: var(--space-1) 0;
   max-height: calc(100vh - 8px);
-  position-try-fallbacks: flip-block, --card-menu-top;
+  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --card-menu-top;
 }
 
 /* A window too short for either side: from the top. */
@@ -3381,6 +3650,15 @@ input[type='datetime-local'].is-empty:focus {
   font-size: 0.75rem;
 }
 
+.filter-note > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.filter-note > .text-btn {
+  flex: none;
+}
+
 .filter-note strong {
   color: var(--text);
   font-weight: 500;
@@ -3394,6 +3672,7 @@ input[type='datetime-local'].is-empty:focus {
 
 .column-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
@@ -3417,15 +3696,18 @@ input[type='datetime-local'].is-empty:focus {
   color: var(--text-3);
 }
 
-.column-clear:hover {
-  color: var(--text);
+@media (hover: hover) {
+  .column-clear:hover {
+    color: var(--text);
+  }
 }
 
 .column-head {
   display: flex;
   align-items: center;
   gap: 7px;
-  height: 24px;
+  height: auto;
+  min-height: 1.5rem;
   padding: 0 4px;
   margin: 0 0 8px;
   color: var(--text-2);
@@ -3434,6 +3716,7 @@ input[type='datetime-local'].is-empty:focus {
 }
 
 .dot {
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 999px;
@@ -3475,9 +3758,11 @@ input[type='datetime-local'].is-empty:focus {
   }
 }
 
-.card:hover {
-  border-color: var(--border-strong);
-  background: var(--card-hover);
+@media (hover: hover) {
+  .card:hover {
+    border-color: var(--border-strong);
+    background: var(--card-hover);
+  }
 }
 
 /* Done: no surface of its own, so it recedes into the column. */
@@ -3486,8 +3771,10 @@ input[type='datetime-local'].is-empty:focus {
   box-shadow: none;
 }
 
-.card.is-done:hover {
-  background: var(--card);
+@media (hover: hover) {
+  .card.is-done:hover {
+    background: var(--card);
+  }
 }
 
 .card-head {
@@ -3500,7 +3787,7 @@ input[type='datetime-local'].is-empty:focus {
 .card-head .status-icon {
   position: relative;
   z-index: 1;
-  margin: -1px 0 -3px -5px;
+  margin: -2px 0 -2px -5px;
 }
 
 .card-open {
@@ -3540,7 +3827,7 @@ input[type='datetime-local'].is-empty:focus {
   -webkit-line-clamp: 2;
   font-size: 0.8438rem;
   font-weight: 500;
-  line-height: 20px;
+  line-height: 1.45;
   letter-spacing: -0.006em;
   overflow-wrap: anywhere;
 }
@@ -3587,7 +3874,6 @@ input[type='datetime-local'].is-empty:focus {
 
 /* A quiet last line: checklist progress, links and the agent session. */
 /* What the agent asks, and the next checklist line: two lines and one. */
-.card-ask,
 .card-next {
   display: -webkit-box;
   margin: 6px 0 0;
@@ -3595,7 +3881,7 @@ input[type='datetime-local'].is-empty:focus {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 1;
   font-size: 0.75rem;
-  line-height: 16px;
+  line-height: 1.4;
   overflow-wrap: anywhere;
   color: var(--text-3);
 }
@@ -3604,12 +3890,15 @@ input[type='datetime-local'].is-empty:focus {
   display: flex;
   align-items: flex-start;
   gap: 5px;
-  padding: 4px 6px;
+  margin: 6px 0 0;
+  padding: var(--space-1) 6px;
   border-radius: 5px;
   background: color-mix(in srgb, var(--waiting) 14%, transparent);
   color: var(--waiting-ink);
+  font-size: 0.75rem;
   font-weight: 500;
-  -webkit-line-clamp: 2;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .card-ask svg {
@@ -3647,7 +3936,7 @@ input[type='datetime-local'].is-empty:focus {
   margin: -3px -5px -3px 0;
 }
 
-/* An open menu lies over the cards after it and above the sticky board summary bar (z-index: 5), while staying under the scrim (9) and drawer (10). Its card takes no transform meanwhile: that would hold the floating menu inside the card. */
+/* An open menu lies over the cards after it and above the sticky board summary bar (z-index: 5), while staying under the scrim (25) and drawer (26). Its card takes no transform meanwhile: that would hold the floating menu inside the card. */
 .card:has(.row-actions.is-open, .prio.is-open) {
   position: relative;
   z-index: 6;
@@ -3662,6 +3951,11 @@ input[type='datetime-local'].is-empty:focus {
   position: relative;
   z-index: 1;
   margin: -3px 0 -3px -2px;
+}
+
+.card-head > .row-actions.is-open,
+.card-meta .prio.is-open {
+  z-index: 2;
 }
 
 .card-meta .prio .menu-list {
@@ -3700,6 +3994,8 @@ input[type='datetime-local'].is-empty:focus {
 .card-foot .session-chip {
   position: relative;
   z-index: 1;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .card .row-wait {
@@ -3719,12 +4015,6 @@ input[type='datetime-local'].is-empty:focus {
   max-width: 100%;
 }
 
-.card-foot .link-chip,
-.card-foot .session-chip {
-  min-width: 0;
-  max-width: 100%;
-}
-
 .card-foot .session-where {
   max-width: none;
   min-width: 0;
@@ -3733,7 +4023,7 @@ input[type='datetime-local'].is-empty:focus {
 .scrim {
   position: fixed;
   inset: 0;
-  z-index: 9;
+  z-index: 25;
   background: var(--scrim);
 }
 
@@ -3742,12 +4032,19 @@ input[type='datetime-local'].is-empty:focus {
   top: 0;
   right: 0;
   bottom: 0;
-  z-index: 10;
+  z-index: 26;
+  container-type: inline-size;
   width: min(440px, 100%);
-  padding: 16px 20px 24px;
+  padding: var(--space-4) var(--space-5) var(--space-6);
   overflow: auto;
+  scrollbar-gutter: stable;
   border-left: 1px solid var(--border);
-  background: var(--bg);
+  background:
+    linear-gradient(var(--bg) 30%, transparent) top / 100% 28px no-repeat local,
+    linear-gradient(transparent, var(--bg) 70%) bottom / 100% 28px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, var(--scroll-shadow-top), transparent) top / 100% 10px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, var(--scroll-shadow-bottom), transparent) bottom / 100% 10px no-repeat scroll,
+    var(--bg);
   box-shadow: var(--shadow-drawer);
 }
 
@@ -3760,7 +4057,7 @@ input[type='datetime-local'].is-empty:focus {
   right: 0;
   bottom: 16px;
   left: 0;
-  z-index: 11;
+  z-index: 27;
   width: fit-content;
   max-width: calc(100% - 40px);
   margin: 0 auto;
@@ -3784,21 +4081,25 @@ input[type='datetime-local'].is-empty:focus {
 }
 
 .link-chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
+  gap: var(--space-1);
+  min-width: 24px;
   max-width: 180px;
-  height: 20px;
-  border-radius: 4px;
+  min-height: 20px;
+  padding: 2px 0;
+  border-radius: var(--radius-sm);
   color: var(--text-3);
   font-size: 0.7188rem;
   white-space: nowrap;
 }
 
 .link-chip span {
-  height: 16px;
+  min-height: 16px;
   align-content: center;
-  line-height: 1;
+  line-height: 1.25;
   text-box: trim-both cap alphabetic;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3809,10 +4110,12 @@ input[type='datetime-local'].is-empty:focus {
   height: 12px;
 }
 
-.link-chip:hover {
-  background: var(--hover);
-  box-shadow: 0 0 0 4px var(--hover);
-  color: var(--text);
+@media (hover: hover) {
+  .link-chip:hover {
+    background: var(--hover);
+    box-shadow: 0 0 0 4px var(--hover);
+    color: var(--text);
+  }
 }
 
 .links .more {
@@ -3861,12 +4164,14 @@ input[type='datetime-local'].is-empty:focus {
 .links-edit .link-chip {
   min-width: 0;
   max-width: 230px;
-  height: 22px;
+  height: auto;
+  min-height: 1.375rem;
 }
 
 .link-item {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
   min-width: 0;
   max-width: 100%;
 }
@@ -3942,10 +4247,12 @@ input[type='datetime-local'].is-empty:focus {
   inset: -2px 0;
 }
 
-.session-chip:hover {
-  background: var(--hover);
-  box-shadow: 0 0 0 4px var(--hover);
-  color: var(--text);
+@media (hover: hover) {
+  .session-chip:hover {
+    background: var(--hover);
+    box-shadow: 0 0 0 4px var(--hover);
+    color: var(--text);
+  }
 }
 
 /* Needs you: darker text next to the orange or red dot. */
@@ -3967,11 +4274,13 @@ input[type='datetime-local'].is-empty:focus {
   inset: -3px -1px;
 }
 
-.session-chip.is-stuck:hover {
-  border-color: var(--danger);
-  background: var(--bg);
-  box-shadow: none;
-  color: var(--danger);
+@media (hover: hover) {
+  .session-chip.is-stuck:hover {
+    border-color: var(--danger);
+    background: var(--bg);
+    box-shadow: none;
+    color: var(--danger);
+  }
 }
 
 .session-chip.is-stuck .session-where {
@@ -3992,6 +4301,7 @@ input[type='datetime-local'].is-empty:focus {
 }
 
 .session-where {
+  min-width: 0;
   max-width: 120px;
   overflow: hidden;
   color: var(--text-3);
@@ -4012,8 +4322,9 @@ input[type='datetime-local'].is-empty:focus {
 .card-foot .session-agent {
   flex: 0 1 auto;
   min-width: 0;
+  min-height: 16px;
   overflow: hidden;
-  line-height: 16px;
+  line-height: 1.4;
   text-overflow: ellipsis;
 }
 
@@ -4025,7 +4336,9 @@ input[type='datetime-local'].is-empty:focus {
   padding: 4px 0 2px;
 }
 
+/* In a narrow panel Open and × go under the text, which gets the row's width for the agent's name and the branch. */
 .sessions {
+  container-type: inline-size;
   display: grid;
   gap: 1px;
   margin: 0 0 2px -8px;
@@ -4047,11 +4360,6 @@ input[type='datetime-local'].is-empty:focus {
   margin-top: 6px;
 }
 
-/* In a narrow panel Open and × go under the text, which gets the row's width for the agent's name and the branch. */
-.sessions {
-  container-type: inline-size;
-}
-
 @container (max-width: 280px) {
   .session {
     flex-wrap: wrap;
@@ -4063,8 +4371,10 @@ input[type='datetime-local'].is-empty:focus {
   }
 }
 
-.session:hover {
-  background: var(--hover);
+@media (hover: hover) {
+  .session:hover {
+    background: var(--hover);
+  }
 }
 
 .session-text {
@@ -4129,8 +4439,10 @@ input[type='datetime-local'].is-empty:focus {
   justify-self: start;
 }
 
-.session-open:hover {
-  background: var(--active);
+@media (hover: hover) {
+  .session-open:hover {
+    background: var(--active);
+  }
 }
 
 .session .label-x {
@@ -4139,14 +4451,19 @@ input[type='datetime-local'].is-empty:focus {
   opacity: 1;
 }
 
-.session:hover .label-x,
 .session .label-x:focus-visible {
   opacity: 1;
 }
 
-.session .label-x:hover {
-  background: var(--active);
-  color: var(--text);
+@media (hover: hover) {
+  .session:hover .label-x {
+    opacity: 1;
+  }
+
+  .session .label-x:hover {
+    background: var(--active);
+    color: var(--text);
+  }
 }
 
 .agent-empty {
@@ -4159,9 +4476,9 @@ input[type='datetime-local'].is-empty:focus {
 .agent-start {
   position: relative;
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .agent-in {
@@ -4174,9 +4491,14 @@ input[type='datetime-local'].is-empty:focus {
   color: var(--text);
 }
 
-.agent-start .menu-button:hover,
 .agent-start .menu-button[aria-expanded='true'] {
   border-color: var(--border-strong);
+}
+
+@media (hover: hover) {
+  .agent-start .menu-button:hover {
+    border-color: var(--border-strong);
+  }
 }
 
 .agent-start > :not(.workspace-pick) {
@@ -4206,6 +4528,7 @@ input[type='datetime-local'].is-empty:focus {
   min-width: 0;
   color: var(--text-3);
   font-size: 0.75rem;
+  overflow-wrap: anywhere;
 }
 
 .agent-worktree[aria-disabled='true'] {
@@ -4287,25 +4610,29 @@ input[type='datetime-local'].is-empty:focus {
   flex: none;
   align-items: center;
   gap: 5px;
-  height: 26px;
-  padding: 0 10px 0 8px;
+  min-height: 26px;
+  padding: 3px 10px 3px var(--space-2);
   border-radius: var(--radius);
   background: var(--accent);
-  color: var(--bg);
+  color: var(--on-accent);
   font-size: 0.7813rem;
   font-weight: 500;
 }
 
-.start-btn:hover:not(:disabled) {
-  filter: brightness(0.92);
+@media (hover: hover) {
+  .start-btn:hover:not(:disabled) {
+    filter: brightness(0.92);
+  }
 }
 
 html.dark[data-appearance='auto'] .start-btn {
   background: var(--accent-ink);
 }
 
-html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
-  filter: brightness(1.08);
+@media (hover: hover) {
+  html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
 }
 
 .start-btn:disabled {
@@ -4336,7 +4663,8 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 26px;
+  height: auto;
+  min-height: 1.625rem;
   padding: 0 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -4344,8 +4672,10 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   font-weight: 500;
 }
 
-.split-btn:hover:not(:disabled, [aria-disabled='true']) {
-  background: var(--hover);
+@media (hover: hover) {
+  .split-btn:hover:not(:disabled, [aria-disabled='true']) {
+    background: var(--hover);
+  }
 }
 
 .split-btn:disabled,
@@ -4357,6 +4687,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 .agent-split-why {
   color: var(--text-3);
   font-size: 0.75rem;
+  overflow-wrap: anywhere;
 }
 
 /* Triage with agent: what it suggested, one row each, applied only on Accept. */
@@ -4371,6 +4702,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   margin: 0;
   color: var(--text-3);
   font-size: 0.75rem;
+  overflow-wrap: anywhere;
 }
 
 .suggest-list {
@@ -4393,6 +4725,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   flex: 1 1 auto;
   min-width: 0;
   color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 
 .props .agent-suggest {
@@ -4453,8 +4786,10 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   cursor: pointer;
 }
 
-.note-send-item:hover {
-  background: var(--hover);
+@media (hover: hover) {
+  .note-send-item:hover {
+    background: var(--hover);
+  }
 }
 
 .note-send-name {
@@ -4497,7 +4832,8 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 
 .agent-run .confirm-text {
   flex: 1;
-  min-width: 12em;
+  min-width: min(12em, 100%);
+  overflow-wrap: anywhere;
 }
 
 .link-pick .menu-button-label {
@@ -4538,7 +4874,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 
 .card-ref {
   margin-left: 6px;
-  line-height: 20px;
+  line-height: 1.35;
 }
 
 /* A done row's ref keeps full opacity: it already reads as --text-3 like the struck title, and any fade drops it under 4.5:1. */
@@ -4589,17 +4925,20 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 /* The ref stays put; "Copied" shows beside it. */
 .ref-chip {
   position: relative;
-  height: 22px;
+  height: auto;
+  min-height: 1.375rem;
   padding: 0 7px;
   border: 1px solid var(--border);
   border-radius: 5px;
   color: var(--text-2);
 }
 
-.ref-chip:hover {
-  border-color: var(--border-strong);
-  background: var(--hover);
-  color: var(--text);
+@media (hover: hover) {
+  .ref-chip:hover {
+    border-color: var(--border-strong);
+    background: var(--hover);
+    color: var(--text);
+  }
 }
 
 .ref-chip.is-copied,
@@ -4667,9 +5006,11 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   font-weight: 500;
 }
 
-.send-pick .menu-button:hover:not(:disabled) {
-  border-color: var(--success);
-  background: color-mix(in srgb, var(--success) 22%, transparent);
+@media (hover: hover) {
+  .send-pick .menu-button:hover:not(:disabled) {
+    border-color: var(--success);
+    background: color-mix(in srgb, var(--success) 22%, transparent);
+  }
 }
 
 .send-pick .menu-button[aria-expanded='true'] {
@@ -4679,7 +5020,8 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 
 .send-pick .menu-list {
   right: 0;
-  max-width: none;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .send-pick .menu-button-label {
@@ -4717,6 +5059,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   overflow: hidden;
   color: var(--text-2);
   font-size: 0.75rem;
+  overflow-wrap: anywhere;
   transition: opacity var(--dur-2) var(--ease-out);
 }
 
@@ -4740,8 +5083,11 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
     animation: rise-in var(--dur-2) var(--ease-out);
     transition:
       opacity var(--dur-2) var(--ease-out),
-      height var(--dur-2) var(--ease-out),
-      margin var(--dur-2) var(--ease-out);
+      transform var(--dur-2) var(--ease-out);
+  }
+
+  .send-note.is-leaving {
+    transform: translateY(-4px);
   }
 
   /* Whole eased turns; app.ts stops it on a turn's end. */
@@ -4780,7 +5126,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   }
 
   .toolbar .priority-menu {
-    gap: 0;
+    gap: 4px;
   }
 
   .toolbar .priority-menu .menu-button,
@@ -4911,7 +5257,7 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 .mode-panel:has(#list-view:not([hidden]) > #list:not([hidden])) {
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  height: 100%;
   overflow: hidden;
 }
 
@@ -4922,6 +5268,10 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   flex-direction: column;
   min-height: 120px;
   overflow: auto;
+}
+
+.split-top:has(#list-view[hidden]) {
+  scrollbar-gutter: stable;
 }
 
 .mode-panel .split-top:has(#list-view:not([hidden]) > #list:not([hidden])) > .app {
@@ -4941,22 +5291,28 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
 
 /* The list runs to the panel's edge, its scrollbar in the inset; the gutter is kept, so rows never change width as it comes and goes.
    A wheel at the list's end passes on (no overscroll-behavior), so a scrolling .split-top still reaches the footer and sections.
-   3px of padding, taken back by the margin (the left one on top of .list's -6px), keeps a row's 2px focus ring from being
+   4px of padding, taken back by the margin (the left one on top of .list's -6px), keeps a row's 2px focus ring + 2px offset from being
    clipped at the list's edges. */
 .mode-panel #list-view > #list {
   flex: 1 1 0;
   min-height: 180px; /* about three rows */
-  margin: -3px calc(-1 * var(--inset)) -3px -9px;
-  padding: 3px 0 3px 3px;
+  margin: -4px calc(-1 * var(--inset)) -4px -10px;
+  padding: 4px 0 4px 4px;
   overflow-x: hidden;
   overflow-y: auto;
-  scroll-padding-block: 3px;
+  scroll-padding-block: 4px;
   scrollbar-gutter: stable;
+  container-type: inline-size;
 }
 
 .mode-panel #list-view > .foot,
 .mode-panel #list-view > .sections {
   flex: none;
+}
+
+.mode-panel #list-view > .foot {
+  margin-top: 6px;
+  padding-top: 6px;
 }
 
 /* Many live agents do not squeeze the to-dos out: past this the sections scroll on their own. */
@@ -4965,6 +5321,12 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   min-height: 30px; /* its heading stays; the sections give way before the to-dos do */
   max-height: 25vh;
   overflow-y: auto;
+}
+
+.mode-panel #list-view > .sections:not(:has(.sum-body:not([hidden]))) {
+  flex: none;
+  min-height: fit-content;
+  overflow-y: visible;
 }
 
 /* A short panel: the counts line goes, so the to-dos keep their room. */
@@ -4980,28 +5342,58 @@ html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
   .mode-panel #list-view > #list {
     min-height: 140px;
   }
+
+  .mode-panel .offers,
+  .mode-board .offers {
+    position: static;
+    box-shadow: none;
+  }
+
+  .notes:not(.is-collapsed, .is-empty) {
+    height: clamp(120px, calc(var(--notes-split, 0.5) * 100%), calc(100% - 240px));
+  }
+
+  .notes > .notes-head {
+    padding: 6px var(--inset) 4px;
+  }
+
+  .note-view:has(.note-editor) .note-agent {
+    display: none;
+  }
 }
 
 /* Subtle, always-discoverable scrollbars using standard scrollbar-color + scrollbar-width with WebKit fallback. */
 html,
+textarea,
 .drawer,
 .mode-panel #list,
+.split-top,
 .board,
+.board-sections .sum-body,
 .notes-body,
 .menu-list,
-.sections {
+.sections,
+.md-code pre,
+.md-table,
+.keys-body {
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 @supports not (scrollbar-color: auto) {
   html,
+  textarea,
   .drawer,
   .mode-panel #list,
+  .split-top,
   .board,
+  .board-sections .sum-body,
   .notes-body,
   .menu-list,
-  .sections {
+  .sections,
+  .md-code pre,
+  .md-table,
+  .keys-body {
     scrollbar-width: auto;
   }
 
@@ -5021,33 +5413,21 @@ html,
     background: var(--scrollbar-thumb) padding-box;
   }
 
-  ::-webkit-scrollbar-thumb:hover {
-    background-color: var(--scrollbar-thumb-hover);
+  @media (hover: hover) {
+    ::-webkit-scrollbar-thumb:hover {
+      background-color: var(--scrollbar-thumb-hover);
+    }
   }
 }
 
 /* Vertical scrollability shadows on the list and details drawer (legible rows all the way to the edge, no text-washing fade). */
 .mode-panel #list-view > #list,
-.drawer {
-  container-type: inline-size;
-}
-
-.mode-panel #list-view > #list,
 .mode-panel .split-top {
   background:
     linear-gradient(var(--bg) 30%, transparent) top / 100% 24px no-repeat local,
     linear-gradient(transparent, var(--bg) 70%) bottom / 100% 24px no-repeat local,
-    radial-gradient(farthest-side at 50% 0, rgba(16, 17, 20, 0.12), transparent) top / 100% 8px no-repeat scroll,
-    radial-gradient(farthest-side at 50% 100%, rgba(16, 17, 20, 0.14), transparent) bottom / 100% 8px no-repeat scroll,
-    var(--bg);
-}
-
-.drawer {
-  background:
-    linear-gradient(var(--bg) 30%, transparent) top / 100% 28px no-repeat local,
-    linear-gradient(transparent, var(--bg) 70%) bottom / 100% 28px no-repeat local,
-    radial-gradient(farthest-side at 50% 0, rgba(16, 17, 20, 0.12), transparent) top / 100% 10px no-repeat scroll,
-    radial-gradient(farthest-side at 50% 100%, rgba(16, 17, 20, 0.16), transparent) bottom / 100% 10px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 0, var(--scroll-shadow-top), transparent) top / 100% 8px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, var(--scroll-shadow-bottom), transparent) bottom / 100% 8px no-repeat scroll,
     var(--bg);
 }
 
@@ -5057,8 +5437,8 @@ html.dark[data-appearance='auto'] .drawer {
   background:
     linear-gradient(var(--bg) 30%, transparent) top / 100% 24px no-repeat local,
     linear-gradient(transparent, var(--bg) 70%) bottom / 100% 24px no-repeat local,
-    radial-gradient(farthest-side at 50% 0, rgba(0, 0, 0, 0.55), transparent) top / 100% 10px no-repeat scroll,
-    linear-gradient(to top, color-mix(in srgb, var(--text) 10%, var(--bg)), transparent 14px) bottom / 100% 16px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 0, var(--scroll-shadow-top), transparent) top / 100% 10px no-repeat scroll,
+    linear-gradient(to top, var(--scroll-shadow-bottom), transparent 14px) bottom / 100% 16px no-repeat scroll,
     var(--bg);
 }
 
@@ -5121,6 +5501,7 @@ html.dark[data-appearance='auto'] .drawer {
 /* The bar fills the scrolling box it sits in, which would cut off a ring drawn outside it. */
 .sum-bar:focus-visible {
   outline-offset: -2px;
+  animation: none;
 }
 
 .sum-said {
@@ -5215,7 +5596,7 @@ html.dark[data-appearance='auto'] .drawer {
   .d-prompt summary::before,
   .d-activity summary::before,
   .d-more summary::before {
-    transition: transform var(--dur-1) var(--ease-out);
+    transition: transform var(--dur-2) var(--ease-out);
   }
 }
 
@@ -5223,10 +5604,12 @@ details[open] > summary::before {
   transform: rotate(45deg);
 }
 
-.d-prompt summary:hover,
-.d-activity summary:hover,
-.d-more summary:hover {
-  color: var(--text);
+@media (hover: hover) {
+  .d-prompt summary:hover,
+  .d-activity summary:hover,
+  .d-more summary:hover {
+    color: var(--text);
+  }
 }
 
 .d-activity {
@@ -5248,6 +5631,12 @@ details[open] > summary::before {
   justify-content: space-between;
   gap: 12px;
   color: var(--text-2);
+}
+
+.activity-what {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .activity-by,
@@ -5280,7 +5669,7 @@ details[open] > summary::before {
 .d-prompt select:focus,
 .d-prompt input:focus,
 .d-reply textarea:focus {
-  border-color: var(--text-3);
+  border-color: var(--accent);
 }
 
 .d-prompt input::placeholder,
@@ -5291,7 +5680,10 @@ details[open] > summary::before {
 .d-prompt textarea,
 .d-prompt select {
   width: 100%;
-  margin: 4px 0;
+  margin: var(--space-1) 0;
+}
+
+.d-prompt textarea {
   resize: vertical;
 }
 
@@ -5348,17 +5740,17 @@ details[open] > summary::before {
   border: 1px solid var(--border);
 }
 
-.agent-reviewer,
 .agent-retry {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin: 4px 0;
+  margin: var(--space-1) 0;
 }
 
 .agent-reviewer-line {
   color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 
 .queue-head,
@@ -5466,6 +5858,7 @@ details[open] > summary::before {
 /* The fold cuts off what is drawn outside it, so a ring here is drawn inside; the rows reach 4px past their text to hold it. */
 .sec-in :focus-visible {
   outline-offset: -2px;
+  animation: none;
 }
 
 .sec-in :is(.dn-row, .ag-row) {
@@ -5488,8 +5881,10 @@ details[open] > summary::before {
   font-size: 0.75rem;
 }
 
-button.sec-more:hover {
-  color: var(--accent-ink);
+@media (hover: hover) {
+  button.sec-more:hover {
+    color: var(--accent-ink);
+  }
 }
 
 /* Done today: a quiet check, the ref and title cut to one line, the time done (and who) on the right. */
@@ -5506,8 +5901,10 @@ button.sec-more:hover {
   text-align: left;
 }
 
-.dn-row:hover .dn-title {
-  color: var(--text);
+@media (hover: hover) {
+  .dn-row:hover .dn-title {
+    color: var(--text);
+  }
 }
 
 .dn-mark svg {
@@ -5532,7 +5929,21 @@ button.sec-more:hover {
   font-variant-numeric: tabular-nums;
 }
 
-/* A title reads in the direction of its own first letter, so a right-to-left one keeps its word order. */
+/* A title or user text block reads in the direction of its own first letter, so a right-to-left one keeps its word order. */
+.md p,
+.md li,
+.md blockquote,
+.md-line,
+.md-point,
+.md-editor,
+.note-title-input,
+.note-snippet,
+.agent-report-text,
+.queue-name,
+.card-ask span,
+.card-next,
+.wait-part,
+.suggest-text,
 .title-text,
 .card-title,
 .dn-title,
@@ -5569,8 +5980,10 @@ button.sec-more:hover {
   text-align: left;
 }
 
-.ag-row:hover .ag-title {
-  color: var(--text);
+@media (hover: hover) {
+  .ag-row:hover .ag-title {
+    color: var(--text);
+  }
 }
 
 .ag-chip {
@@ -5578,7 +5991,7 @@ button.sec-more:hover {
   border-radius: 999px;
   font-size: 0.6875rem;
   font-weight: 500;
-  line-height: 16px;
+  line-height: 1.35;
   white-space: nowrap;
 }
 
@@ -5646,8 +6059,10 @@ button.sec-more:hover {
   white-space: nowrap;
 }
 
-.lo-make:hover {
-  color: var(--accent-ink);
+@media (hover: hover) {
+  .lo-make:hover {
+    color: var(--accent-ink);
+  }
 }
 
 @media (forced-colors: active) {
@@ -5672,7 +6087,7 @@ button.sec-more:hover {
 body.has-notes {
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  height: 100%;
   overflow: hidden;
 }
 
@@ -5690,7 +6105,7 @@ body.has-notes .split-top {
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
-  height: clamp(140px, calc(var(--notes-split, 0.5) * 100vh), calc(100vh - 120px));
+  height: clamp(140px, calc(var(--notes-split, 0.5) * 100%), calc(100% - 120px));
   border-top: 1px solid var(--border-strong);
   background: var(--notes-bg);
   box-shadow: var(--notes-edge);
@@ -5730,11 +6145,17 @@ body.has-notes .split-top {
   background: transparent;
 }
 
-.notes-divider:hover::after,
 .notes-divider:focus-visible::after,
 .notes-divider.is-dragging::after {
   background: var(--accent);
   opacity: 0.5;
+}
+
+@media (hover: hover) {
+  .notes-divider:hover::after {
+    background: var(--accent);
+    opacity: 0.5;
+  }
 }
 
 /* The pane shares the panel's side inset (--inset) and spaces on a 4/8/12/16 scale. */
@@ -5750,7 +6171,8 @@ body.has-notes .split-top {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 24px;
+  height: auto;
+  min-height: 1.5rem;
   margin-left: -4px;
   padding: 0 8px 0 2px;
   border-radius: var(--radius);
@@ -5759,9 +6181,11 @@ body.has-notes .split-top {
   font-weight: 600;
 }
 
-.notes-toggle:hover {
-  background: var(--hover);
-  color: var(--text);
+@media (hover: hover) {
+  .notes-toggle:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
 }
 
 .notes-toggle svg {
@@ -5777,33 +6201,34 @@ body.has-notes .split-top {
   margin-left: 2px;
   color: var(--text-3);
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .notes-actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  margin-right: -4px;
+  gap: var(--space-1);
 }
 
 .notes-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
   border-radius: var(--radius);
   color: var(--text-3);
 }
 
-.notes-btn:hover {
-  background: var(--hover);
-  color: var(--text);
+@media (hover: hover) {
+  .notes-btn:not(:disabled, [aria-disabled='true']):hover {
+    background: var(--hover);
+    color: var(--text);
+  }
 }
 
 .notes-btn svg {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
 }
 
 /* Over a note's text while it is edited; it stays in reach down a long note. */
@@ -5848,17 +6273,28 @@ body.has-notes .split-top {
 }
 
 .pick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   min-height: 24px;
-  padding: 0 10px;
+  padding: 2px 10px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--text-2);
   font-size: 0.75rem;
 }
 
-.pick-chip:hover {
-  background: var(--hover);
-  color: var(--text);
+.pick-chip svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+@media (hover: hover) {
+  .pick-chip:not(:disabled, [aria-disabled='true']):hover {
+    background: var(--hover);
+    color: var(--text);
+  }
 }
 
 .pick-chip[aria-pressed='true'] {
@@ -5867,7 +6303,7 @@ body.has-notes .split-top {
   color: var(--text);
 }
 
-.pick-chip[aria-pressed='true']::before {
+.pick-chip[aria-pressed='true']:not(:has(svg))::before {
   content: '✓ ';
   content: '✓ ' / '';
 }
@@ -5882,8 +6318,10 @@ body.has-notes .split-top {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
-  padding: 0 var(--inset) 24px;
+  padding: 4px var(--inset) 24px;
   overflow: auto;
+  scrollbar-gutter: stable;
+  scroll-padding-top: 4px;
   outline: none;
 }
 
@@ -5895,11 +6333,13 @@ body.has-notes .split-top {
   margin: 0 -8px;
 }
 
-/* A row: its open button (title, snippet, dates) with the pin button beside it. */
+/* A row: its open button (title, snippet, dates) with the pin button beside it. Skip offscreen paint/layout on long note lists. */
 .note-line {
   display: flex;
   align-items: flex-start;
   gap: 2px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
 }
 
 .note-row {
@@ -5913,8 +6353,10 @@ body.has-notes .split-top {
   text-align: left;
 }
 
-.note-row:hover {
-  background: var(--hover);
+@media (hover: hover) {
+  .note-row:hover {
+    background: var(--hover);
+  }
 }
 
 .note-row.is-on {
@@ -5931,13 +6373,14 @@ body.has-notes .split-top {
 /* Pinned is said in words, in a box: colour is not the only cue. */
 .note-pinned {
   flex: none;
-  height: 18px;
-  padding: 0 5px;
+  height: auto;
+  min-height: 1.125rem;
+  padding: 0.125rem 5px;
   border: 1px solid currentcolor;
   border-radius: 4px;
   color: var(--text-2);
   font-size: 0.6875rem;
-  line-height: 1;
+  line-height: 1.2;
   align-content: center;
   text-box: trim-both cap alphabetic;
 }
@@ -5984,18 +6427,45 @@ body.has-notes .split-top {
 }
 
 .notes-search {
+  display: flex;
+  align-items: center;
   flex: none;
-  padding: 0 var(--inset) 8px;
+  gap: var(--space-2);
+  min-height: 28px;
+  margin: 0 var(--inset) var(--space-2);
+  padding: 0 10px;
+  border: 1px solid var(--field);
+  border-radius: var(--radius-lg);
+  background: var(--notes-bg);
+  color: var(--text-3);
+  transition:
+    border-color var(--dur-1),
+    box-shadow var(--dur-1);
+}
+
+.notes-search:focus-within {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 1px var(--accent),
+    0 0 0 4px var(--ring);
+  background: var(--bg);
+}
+
+.notes-search svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
 }
 
 .notes-search input {
   box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
   width: 100%;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--field);
-  border-radius: 8px;
-  background: var(--notes-bg);
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--text);
 }
 
@@ -6016,6 +6486,7 @@ body.has-notes .split-top {
 .note-meta {
   color: var(--text-3);
   font-size: 0.7188rem;
+  font-variant-numeric: tabular-nums;
   line-height: 1.35;
 }
 
@@ -6038,12 +6509,36 @@ body.has-notes .split-top {
 }
 
 .note-action {
-  padding: 0 10px 0 8px;
+  padding: 3px 10px 3px var(--space-2);
 }
 
-.note-action.is-danger:hover {
-  background: var(--danger-soft);
-  color: var(--danger);
+.note-tools .text-btn {
+  min-height: 28px;
+  padding: 3px 10px 3px var(--space-2);
+  font-size: 0.7813rem;
+  font-weight: 500;
+}
+
+@media (max-width: 420px) {
+  .note-nav {
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+
+  .note-tools .text-btn {
+    min-height: 24px;
+    padding: 2px 6px;
+    font-size: 0.75rem;
+  }
+}
+
+@media (hover: hover) {
+  .note-action.is-danger:hover,
+  .note-tools .text-btn.danger:not(:disabled, [aria-disabled='true']):hover {
+    border-color: transparent;
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
 }
 
 .note-action.is-copied {
@@ -6055,13 +6550,18 @@ body.has-notes .split-top {
 }
 
 .note-dates {
-  margin: 0 0 8px;
+  margin: 0 0 var(--space-2);
   overflow: hidden;
   color: var(--text-3);
   font-size: 0.7188rem;
+  font-variant-numeric: tabular-nums;
   line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.note-view:has(.note-editor) .note-dates {
+  display: none;
 }
 
 .note-title {
@@ -6093,9 +6593,10 @@ body.has-notes .split-top {
 
 /* Words and characters, under the text. */
 .note-stats {
-  margin: 8px 0 0;
+  margin: var(--space-2) 0 0;
   color: var(--text-3);
   font-size: 0.7188rem;
+  font-variant-numeric: tabular-nums;
   line-height: 1.35;
 }
 
@@ -6134,8 +6635,10 @@ body.has-notes .split-top {
   min-height: 96px;
 }
 
-.notes .md:hover {
-  background: none;
+@media (hover: hover) {
+  .notes .md:hover {
+    background: none;
+  }
 }
 
 .note-md p,
@@ -6198,7 +6701,8 @@ body.has-notes .split-top {
 .md-code-bar {
   display: flex;
   align-items: center;
-  height: 24px;
+  height: auto;
+  min-height: 1.5rem;
   padding: 2px 3px 0 12px;
 }
 
@@ -6211,15 +6715,15 @@ body.has-notes .split-top {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   margin-left: auto;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--text-3);
-  opacity: 0.55;
+  opacity: 1;
   cursor: pointer;
 }
 
@@ -6228,18 +6732,28 @@ body.has-notes .split-top {
   height: 13px;
 }
 
-.md-code:hover .md-copy,
 .md-copy:focus-visible,
 .md-copy.is-copied {
   opacity: 1;
 }
 
-.md-copy:hover {
-  color: var(--text);
+@media (hover: hover) {
+  .md-code:hover .md-copy {
+    opacity: 1;
+  }
+
+  .md-copy:hover {
+    color: var(--text);
+  }
 }
 
 .md-copy.is-copied {
   color: var(--success);
+}
+
+.md-copy.is-failed {
+  color: var(--danger);
+  opacity: 1;
 }
 
 .md-table {
@@ -6284,8 +6798,11 @@ body.has-notes .split-top {
   color: var(--accent-ink);
 }
 
-.notes-empty button:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  .notes-empty button:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
 }
 
 /* Files over the pane: a quiet dashed outline. */
@@ -6327,9 +6844,10 @@ body.has-notes .split-top {
 
 .notes-undo button {
   flex: 0 0 auto;
+  min-height: 24px;
   padding: 2px 6px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: none;
   color: inherit;
   font: inherit;
@@ -6337,8 +6855,10 @@ body.has-notes .split-top {
   cursor: pointer;
 }
 
-.notes-undo button:hover {
-  background: var(--toast-hover);
+@media (hover: hover) {
+  .notes-undo button:hover {
+    background: var(--toast-hover);
+  }
 }
 
 /* A note that could not be saved: stays until a save works, with the draft kept in the editor above it. */
@@ -6361,13 +6881,15 @@ body.has-notes .split-top {
 
 .notes-alert .notes-undo-text {
   white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .notes-alert button {
   flex: 0 0 auto;
+  min-height: 24px;
   padding: 2px 6px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: none;
   color: inherit;
   font: inherit;
@@ -6375,8 +6897,15 @@ body.has-notes .split-top {
   cursor: pointer;
 }
 
-.notes-alert button:hover {
-  background: var(--toast-hover);
+@media (hover: hover) {
+  .notes-alert button:hover {
+    background: var(--toast-hover);
+  }
+}
+
+.notes-undo :focus-visible,
+.notes-alert :focus-visible {
+  outline-color: var(--bg);
 }
 
 /* Retry or Save as new note while one runs: it does nothing until it answers. */
@@ -6400,6 +6929,16 @@ body.has-notes .split-top {
 .todo-undo {
   position: fixed;
   z-index: 40;
+}
+
+.mode-board > .todo-undo {
+  left: 0;
+  right: 0;
+  bottom: 16px;
+  width: fit-content;
+  min-width: min(280px, calc(100% - 40px));
+  max-width: min(460px, calc(100% - 40px));
+  margin: 0 auto;
 }
 
 body:has(#notes-undo:not([hidden])) .todo-undo {
@@ -6447,12 +6986,14 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 
 .report {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   justify-items: start;
 }
 
 .report .tab[aria-pressed='true'] {
-  background: var(--hover);
+  --text-3: var(--text-2);
+  background: var(--active);
   color: var(--text);
 }
 
@@ -6469,6 +7010,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 
 .report-period {
   flex: 1;
+  min-width: 0;
   margin: 0;
   font-size: 0.7813rem;
   font-weight: 600;
@@ -6478,8 +7020,10 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 .cal-grid {
   display: grid;
   justify-self: stretch;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(24px, 1fr));
   gap: 2px;
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 .cal-head {
@@ -6494,7 +7038,8 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   grid-template-rows: auto 6px;
   justify-items: center;
   gap: 3px;
-  min-width: 0;
+  min-width: 24px;
+  min-height: 24px;
   padding: 6px 0 5px;
   border: 1px solid transparent;
   border-radius: var(--radius);
@@ -6506,8 +7051,10 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   cursor: pointer;
 }
 
-.cal-day:hover {
-  background: var(--hover);
+@media (hover: hover) {
+  .cal-day:hover {
+    background: var(--hover);
+  }
 }
 
 .cal-day.is-out {
@@ -6548,9 +7095,12 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 
 .report-hint,
 .report-empty {
+  min-width: 0;
+  max-width: 100%;
   margin: 0;
   color: var(--text-2);
   font-size: 0.75rem;
+  overflow-wrap: anywhere;
 }
 
 .report-totals {
@@ -6578,6 +7128,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 }
 
 .report-list {
+  min-width: 0;
   justify-self: stretch;
 }
 
@@ -6598,6 +7149,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 }
 
 .report-project .n {
+  flex: none;
   color: var(--text-2);
   font-weight: 400;
 }
@@ -6682,7 +7234,11 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 }
 
 .settings-head:first-child {
-  padding-top: 0;
+  padding-top: 8px;
+}
+
+.settings-head + .setting {
+  padding-top: 8px;
 }
 
 .setting-note {
@@ -6731,8 +7287,10 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   user-select: all;
 }
 
-.setting-link:hover {
-  background: var(--hover);
+@media (hover: hover) {
+  .setting-link:not(:disabled, [aria-disabled='true']):hover {
+    background: var(--hover);
+  }
 }
 
 .setting-value {
@@ -6814,7 +7372,9 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 
 .segment {
   position: relative;
-  height: 24px;
+  height: auto;
+  min-height: 24px;
+  min-height: 1.5rem;
   padding: 0 12px;
   border-radius: 5px;
   color: var(--text-2);
@@ -6843,15 +7403,20 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   border-radius: var(--radius);
 }
 
-.proj-row:hover,
 .proj-row.is-picking,
 .proj-row:has(.menu-button[aria-expanded='true']) {
   background: var(--hover);
 }
 
+@media (hover: hover) {
+  .proj-row:hover {
+    background: var(--hover);
+  }
+}
+
 .proj-name {
   flex: 1;
-  min-width: 0;
+  min-width: 48px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -6868,11 +7433,13 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 }
 
 .proj-n {
+  flex: none;
   min-width: 16px;
   color: var(--text-3);
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
   text-align: right;
+  white-space: nowrap;
 }
 
 .proj-more .menu-button {
@@ -6882,10 +7449,15 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   color: var(--text-3);
 }
 
-.proj-row:hover .proj-more .menu-button,
 .proj-more .menu-button:focus-visible,
 .proj-more .menu-button[aria-expanded='true'] {
   opacity: 1;
+}
+
+@media (hover: hover) {
+  .proj-row:hover .proj-more .menu-button {
+    opacity: 1;
+  }
 }
 
 .proj-more .menu-chevron {
@@ -6925,19 +7497,22 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 .proj-input {
   flex: 1;
   min-width: 0;
-  height: 26px;
-  margin: 0 6px 0 -4px;
-  padding: 0 6px;
-  border: 0;
+  min-height: 26px;
+  margin: 0 6px 0 calc(-1 * var(--space-1));
+  padding: 2px 6px;
+  border: 1px solid var(--field);
   border-radius: var(--radius);
   background: var(--bg);
-  box-shadow:
-    0 0 0 1px var(--border-strong),
-    0 0 0 3px var(--ring);
+}
+
+.proj-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--ring);
 }
 
 .proj-row.is-confirm {
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: var(--space-1) 10px;
   background: var(--danger-soft);
 }
 
@@ -6945,6 +7520,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   flex: 1;
   min-width: 0;
   font-size: 0.7813rem;
+  overflow-wrap: anywhere;
 }
 
 /* A connected project's quiet status line; files to convert open into a list with Send and Copy. */
@@ -6985,16 +7561,19 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 .proj-prefix-input {
   flex: 0 1 88px;
   min-width: 48px;
-  height: 24px;
-  padding: 0 6px;
-  border: 0;
+  min-height: 24px;
+  padding: 2px 6px;
+  border: 1px solid var(--field);
   border-radius: var(--radius);
   background: var(--bg);
   color: var(--text);
   font: inherit;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  box-shadow: 0 0 0 1px var(--border);
+}
+
+.proj-prefix-input:focus {
+  border-color: var(--accent);
 }
 
 .proj-prefix-next {
@@ -7022,8 +7601,8 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   overflow-wrap: anywhere;
 }
 
-/* Open, the line still truncates while the Send menu floats over the rows below. */
-.proj-status.is-open .proj-problems {
+/* Open or closed, the line still truncates while the Send menu floats over the rows below. */
+.proj-status .proj-problems {
   display: block;
   max-width: 100%;
   overflow: hidden;
@@ -7034,7 +7613,9 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 .proj-status .send-pick .menu-list {
   z-index: 20;
   left: 0;
-  right: auto;
+  right: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .proj-import {
@@ -7062,7 +7643,8 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 
 .proj-more .menu-hint,
 .connect-pick .menu-hint {
-  flex: none;
+  flex: 0 1 auto;
+  max-width: 55%;
   margin-left: 8px;
 }
 
@@ -7075,8 +7657,15 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   text-underline-offset: 2px;
 }
 
-.link-btn:hover {
-  color: var(--text);
+@media (hover: hover) {
+  .link-btn:not(:disabled, [aria-disabled='true']):hover {
+    color: var(--text);
+  }
+}
+
+:is(.text-btn, .icon-btn, .notes-btn, .pick-chip, .link-btn, .setting-link):is(:disabled, [aria-disabled='true']) {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .proj-status .link-btn {
@@ -7086,6 +7675,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 /* The status line cuts off what is drawn outside it. */
 .proj-status .link-btn:focus-visible {
   outline-offset: -2px;
+  animation: none;
 }
 
 .convert-files {
@@ -7132,7 +7722,8 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 34px;
+  height: auto;
+  min-height: 2.125rem;
   padding: 0 8px;
   border-radius: var(--radius);
   color: var(--text-3);
@@ -7144,9 +7735,11 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   margin-left: -3px;
 }
 
-.proj-add:hover {
-  background: var(--hover);
-  color: var(--text-2);
+@media (hover: hover) {
+  .proj-add:hover {
+    background: var(--hover);
+    color: var(--text-2);
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -7155,11 +7748,11 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   }
 
   .switch-knob {
-    transition: transform var(--dur-3) var(--ease-spring);
+    transition: transform var(--dur-3) var(--ease-out);
   }
 
   .segmented::before {
-    transition: transform var(--dur-3) var(--ease-spring);
+    transition: transform var(--dur-3) var(--ease-out);
   }
 
   .segment,
@@ -7198,7 +7791,8 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 }
 
 .guide-toc button {
-  height: 26px;
+  height: auto;
+  min-height: 1.625rem;
   padding: 0 10px;
   border: 1px solid var(--border-strong);
   border-radius: 999px;
@@ -7207,8 +7801,10 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   white-space: nowrap;
 }
 
-.guide-toc button:hover {
-  background: var(--hover);
+@media (hover: hover) {
+  .guide-toc button:hover {
+    background: var(--hover);
+  }
 }
 
 /* The one thing to do first for an agent, above the reading. */
@@ -7228,7 +7824,8 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 }
 
 .guide-setup .guide-copy {
-  height: 28px;
+  height: auto;
+  min-height: 1.75rem;
   border: 1px solid var(--border-strong);
   background: var(--bg);
   color: var(--text);
@@ -7285,16 +7882,19 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 
 .guide-up {
   flex: none;
-  height: 24px;
+  height: auto;
+  min-height: 1.5rem;
   padding: 0 6px;
   border-radius: var(--radius);
   color: var(--text-3);
   font-size: 0.6875rem;
 }
 
-.guide-up:hover {
-  background: var(--hover);
-  color: var(--text);
+@media (hover: hover) {
+  .guide-up:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
 }
 
 .guide-sub {
@@ -7369,7 +7969,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 
 .guide-syntax li {
   display: grid;
-  grid-template-columns: minmax(0, 116px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 7.25rem) minmax(0, 1fr);
   gap: 10px;
   align-items: baseline;
 }
@@ -7415,7 +8015,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 
 .guide-keys li {
   display: grid;
-  grid-template-columns: 84px minmax(0, 1fr);
+  grid-template-columns: minmax(min-content, auto) minmax(0, 1fr);
   gap: 10px;
   align-items: baseline;
 }
@@ -7461,8 +8061,10 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   display: none;
 }
 
-.guide-fold summary:hover {
-  background: var(--hover);
+@media (hover: hover) {
+  .guide-fold summary:hover {
+    background: var(--hover);
+  }
 }
 
 /* Inside the fold's edge, so the ring is not cut off. */
@@ -7472,11 +8074,12 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 
 .guide-fold summary::before {
   content: '';
+  display: inline-block;
   flex: none;
-  width: 5px;
-  height: 5px;
-  border: solid var(--text-3);
-  border-width: 0 1.5px 1.5px 0;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid var(--text-3);
+  border-bottom: 1.5px solid var(--text-3);
   transform: rotate(-45deg);
 }
 
@@ -7585,8 +8188,10 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   border-radius: 0;
 }
 
-.guide-brief .guide-fold summary:hover {
-  background: var(--active);
+@media (hover: hover) {
+  .guide-brief .guide-fold summary:hover {
+    background: var(--active);
+  }
 }
 
 .guide-brief .guide-code {
@@ -7596,8 +8201,17 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   font-size: 0.7188rem;
 }
 
-.guide-brief .guide-copy:hover {
-  background: var(--active);
+@media (hover: hover) {
+  .guide-brief .guide-copy:hover {
+    background: var(--active);
+  }
+}
+
+/* Very narrow panel: free room for the scope picker; Shortcuts remains in More and via ?. */
+@media (max-width: 300px) {
+  .head .help-btn {
+    display: none;
+  }
 }
 
 /* Narrowest panel: keep >=2px spacing between 24px icons while keeping Help (?) accessible at 200% zoom. */
@@ -7687,7 +8301,9 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 
 .connect-agent .menu-list {
   left: 0;
-  right: auto;
+  right: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .connect-result {
@@ -7720,10 +8336,14 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   font-size: 0.75rem;
 }
 
-/* The list's bottom fade would take the bar with it; a focused row scrolls clear of it. */
+/* A focused row scrolls clear of the sticky offers banner. */
 .mode-panel #list-view > #list:has(> .offers) {
-  mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top));
   scroll-padding-bottom: 56px;
+}
+
+body.has-notes:has(.notes:not(.is-collapsed)) .offers {
+  position: static;
+  box-shadow: none;
 }
 
 .offers-text {
@@ -7749,20 +8369,22 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   font-size: 0.75rem;
 }
 
-.offers-dismiss:hover {
-  background: var(--hover);
-  color: var(--text);
+@media (hover: hover) {
+  .offers-dismiss:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
 }
 
-/* Lines a connected folder could not read, or read with a warning: visible warning banner with Show toggle. */
+/* Lines a connected folder could not read, or read with a warning: neutral card surface so live agent alerts dominate. */
 .problems {
   min-width: 0;
   margin: 4px 0 8px;
   padding: 5px 8px;
-  border: 1px solid color-mix(in srgb, var(--waiting) 38%, var(--border));
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  background: color-mix(in srgb, var(--waiting) 10%, transparent);
-  color: var(--waiting-ink);
+  background: var(--column);
+  color: var(--text-2);
   font-size: 0.75rem;
 }
 
@@ -7793,7 +8415,6 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   flex: none;
   min-height: 24px;
   padding: 0 4px;
-  color: var(--waiting-ink);
 }
 
 .problem-list {
@@ -7943,6 +8564,11 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   row-gap: 8px;
 }
 
+.setting:has(.setting-sub) > .setting-text {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 .setting-sub {
   display: flex;
   flex: 1 0 100%;
@@ -7956,14 +8582,31 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   font-size: 0.75rem;
 }
 
+.setting-status:empty {
+  display: none;
+}
+
 .setting-status.is-warn {
   color: var(--waiting-ink);
+}
+
+.setting-control {
+  display: inline-flex;
+  flex: 0 1 220px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.setting-control .setting-input {
+  flex: 1 1 auto;
 }
 
 .setting-input {
   flex: 0 1 220px;
   min-width: 0;
-  height: 26px;
+  height: auto;
+  min-height: 1.625rem;
   padding: 0 8px;
   border: 1px solid var(--field);
   border-radius: var(--radius);
@@ -7978,7 +8621,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 }
 
 .setting-input:focus {
-  border-color: var(--text-3);
+  border-color: var(--accent);
 }
 
 /* A to-do's file, cut from the left so its name stays. */
@@ -8011,7 +8654,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 }
 
 .prop:has(.file-actions) .prop-name {
-  line-height: 32px;
+  line-height: 1.4;
 }
 
 .file-edit:has(.file-actions) {
@@ -8021,13 +8664,13 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 }
 
 .file-edit:has(.file-actions) .file-path {
-  line-height: 32px;
+  line-height: 1.4;
 }
 
 .file-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 14px;
+  gap: 4px 6px;
   min-width: 0;
   padding-bottom: 6px;
   font-size: 0.7813rem;
@@ -8043,9 +8686,10 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 .sub-chip {
   display: inline-block;
   flex: none;
-  height: 20px;
+  height: auto;
+  min-height: 1.25rem;
   align-content: center;
-  line-height: 1;
+  line-height: 1.3;
   text-box: trim-both cap alphabetic;
   color: var(--text-3);
   font-size: 0.7188rem;
@@ -8066,17 +8710,31 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 }
 
 .card-foot .sub-chip {
-  height: 20px;
+  height: auto;
+  min-height: 1.25rem;
 }
 
-/* `↳ WEB-12` on a sub-issue: quiet monospace that truncates. */
+/* `↳ WEB-12` on a sub-issue: quiet monospace that truncates, aligned like .sub-chip. */
 .parent-label {
+  display: inline-block;
+  height: auto;
+  min-height: 1.25rem;
   max-width: 9em;
+  align-content: center;
   overflow: hidden;
   color: var(--text-3);
-  font: 0.6875rem/20px var(--font-mono);
+  font: 0.6875rem/1.3 var(--font-mono);
+  text-box: trim-both cap alphabetic;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.parent-label svg {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 2px;
+  vertical-align: calc((1cap - 12px) / 2);
 }
 
 .card-meta .parent-label {
@@ -8119,8 +8777,11 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 /* Dropping here makes the dragged to-do a sub-issue. */
 .is-nest-target {
   background: var(--hover);
-  box-shadow: inset 0 0 0 1.5px var(--accent);
-  transition: box-shadow 0.15s ease, background 0.15s ease;
+  outline: 1.5px solid var(--accent);
+  outline-offset: -1.5px;
+  transition:
+    outline-color 0.15s ease,
+    background-color 0.15s ease;
 }
 
 /* Details: the Sub-issues section. */
@@ -8163,8 +8824,10 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   border-radius: var(--radius);
 }
 
-.sub-row:hover {
-  background: var(--hover);
+@media (hover: hover) {
+  .sub-row:hover {
+    background: var(--hover);
+  }
 }
 
 .sub-title {
@@ -8182,7 +8845,8 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
+  height: auto;
+  min-height: 1.75rem;
   color: var(--text-3);
   cursor: text;
 }
@@ -8228,8 +8892,10 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   text-align: left;
 }
 
-.parent-link:hover {
-  background: var(--hover);
+@media (hover: hover) {
+  .parent-link:hover {
+    background: var(--hover);
+  }
 }
 
 .parent-ref {
@@ -8247,7 +8913,8 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 
 .parent-input {
   width: 100%;
-  height: 26px;
+  height: auto;
+  min-height: 1.625rem;
 }
 
 /* Details: Waiting on. Its parts sit one under another, the last two after a short name. */
@@ -8300,10 +8967,6 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 }
 
 /* Turn a checklist item into a sub-issue: shows on hover. */
-.md-task {
-  position: relative;
-}
-
 .promote {
   display: grid;
   place-items: center;
@@ -8325,14 +8988,19 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   stroke-width: 1.5;
 }
 
-.md-task:hover .promote,
 .promote:focus-visible {
   opacity: 1;
 }
 
-.promote:hover {
-  color: var(--text);
-  background: var(--hover);
+@media (hover: hover) {
+  .md-task:hover .promote {
+    opacity: 1;
+  }
+
+  .promote:hover {
+    color: var(--text);
+    background: var(--hover);
+  }
 }
 
 /* The same dip under a press as the other buttons. It comes after their own rules, so these transitions are the ones used. */
@@ -8368,6 +9036,11 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   }
 }
 
+:is(.text-btn, .icon-btn, .notes-btn, .pick-chip, .link-btn, .setting-link):is(:disabled, [aria-disabled='true']):active {
+  transform: none;
+  opacity: 0.45;
+}
+
 /* Settings: a two-choice control with longer labels; it moves under its text when narrow. */
 .setting:has(.segmented.is-wide) {
   flex-wrap: wrap;
@@ -8393,7 +9066,8 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 /* Code folder: where a to-do's or a project's code is; Start's agent works there. */
 .folder-input {
   width: 100%;
-  height: 26px;
+  height: auto;
+  min-height: 1.625rem;
   margin-left: -4px;
   padding: 0 4px;
   border-radius: var(--radius);
@@ -8401,9 +9075,14 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   text-overflow: ellipsis;
 }
 
-.folder-input:hover,
 .folder-input:focus {
   background: var(--hover);
+}
+
+@media (hover: hover) {
+  .folder-input:hover {
+    background: var(--hover);
+  }
 }
 
 .agent-folder {
@@ -8416,7 +9095,10 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 }
 
 .agent-folder-label {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* One line; too wide, it loses its start (dir="rtl" puts the ellipsis there) and keeps its last folder. */
@@ -8447,7 +9129,8 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 .proj-path {
   width: 100%;
   min-width: 0;
-  height: 24px;
+  height: auto;
+  min-height: 1.5rem;
   margin-left: -4px;
   padding: 0 4px;
   border: 0;
@@ -8458,9 +9141,14 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   text-overflow: ellipsis;
 }
 
-.proj-path:hover,
 .proj-path:focus {
   background: var(--hover);
+}
+
+@media (hover: hover) {
+  .proj-path:hover {
+    background: var(--hover);
+  }
 }
 
 .proj-path::placeholder {
@@ -8489,6 +9177,9 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
  */
 .meta-ref {
   display: none;
+  flex: none;
+  color: var(--text-3);
+  font: 0.6875rem/1 var(--font-mono);
 }
 
 .title-chips.is-ref-only {
@@ -8545,7 +9236,6 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 
   .row .title-chips .session-chip {
     order: -2;
-    overflow: hidden;
   }
 
   .row .title-chips .session-where {
@@ -8563,7 +9253,83 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   .row .title-chips .label {
     flex: 0 1 auto;
     min-width: 0;
-    max-width: 110px;
+    max-width: min(9.5em, 100%);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .row .title-chips .label:nth-of-type(n + 2) {
+    display: none;
+  }
+}
+
+/* Subpixel band strictly between 250px and 251px (e.g. 250.5px at 90%/110%/125% zoom): apply the same narrow-row rules so there is no dead zone. */
+@container (width > 250px) and (width < 251px) {
+  .row > .title-box > .title {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .row .title-text {
+    display: block;
+    overflow: hidden;
+    max-height: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .row .title-chips,
+  .row .title-chips.is-ref-only {
+    display: flex;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    row-gap: 3px;
+    overflow: visible;
+  }
+
+  .row > .row-ref {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .row .meta-ref {
+    display: inline;
+    order: -4;
+  }
+
+  .row .title-chips > *,
+  .row .title-chips .title-meta > * {
+    flex: none;
+  }
+
+  .row .title-chips .due {
+    order: -3;
+  }
+
+  .row .title-chips .session-chip {
+    order: -2;
+  }
+
+  .row .title-chips .session-where {
+    max-width: none;
+  }
+
+  .row .title-chips .project {
+    order: -1;
+  }
+
+  .row .title-chips .progress {
+    order: -1;
+  }
+
+  .row .title-chips .label {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: min(9.5em, 100%);
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -8580,6 +9346,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   }
 
   .row {
+    position: relative;
     flex-wrap: wrap;
     row-gap: 0;
   }
@@ -8606,7 +9373,11 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 
   .row > .row-kin,
   .row > .links,
-  .row > .row-ref,
+  .row > .row-ref {
+    margin-top: 3px;
+    margin-bottom: 6px;
+  }
+
   .row > .prio {
     margin-top: 0;
     margin-bottom: 6px;
@@ -8626,10 +9397,6 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   }
 
   /* The pill sits mid-row here: its menu hangs from the row, under the title, so it stays on the page. */
-  .row {
-    position: relative;
-  }
-
   .row > .prio {
     position: static;
   }
@@ -8641,12 +9408,15 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
     transform-origin: top left;
   }
 
-  .title-box {
-    padding-bottom: 3px;
+  .row > .prio .menu-list {
+    left: 4px;
+    min-width: min(180px, calc(100% - 8px));
+    max-width: calc(100% - 8px);
   }
 
   .title-box {
     flex-wrap: wrap;
+    padding-bottom: 6px;
     overflow: visible;
   }
 
@@ -8671,6 +9441,34 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
     background: none;
     text-decoration: line-through;
     text-decoration-color: var(--text-3);
+  }
+}
+
+@container (max-width: 220px) {
+  .row {
+    gap: 2px;
+  }
+
+  .row > .title-box + * {
+    margin-left: 22px;
+  }
+
+  .row > .row-kin:has(~ .row-ref) {
+    padding-inline-end: 5px;
+  }
+}
+
+@container (width > 250px) and (max-width: 315px) {
+  .row .title-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+
+  .row .title-chips .label,
+  .row .title-chips .progress {
+    display: none;
   }
 }
 
@@ -8751,12 +9549,18 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
     padding: 4px 0;
   }
 
+  .guide-keys li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+
   .prop-top .prop-name {
     padding-top: 0;
   }
 
   .menu,
   .menu-button,
+  .scope .menu-button,
   .send-pick .menu-button {
     max-width: 100%;
   }
@@ -8768,6 +9572,62 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
     padding-block: 3px;
     text-align: left;
     white-space: normal;
+  }
+
+  .mode-panel .head {
+    gap: 4px;
+  }
+
+  .mode-panel .head-text {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .mode-panel .scope {
+    max-width: calc(100% + 4px);
+    margin-left: -4px;
+  }
+
+  .mode-panel .scope .menu-button {
+    gap: 2px;
+    padding: 3px 4px;
+    font-size: 0.875rem;
+  }
+
+  .proj-row {
+    flex-wrap: wrap;
+  }
+
+  .proj-repo {
+    order: 5;
+    flex: 1 0 100%;
+    max-width: none;
+    padding-left: 16px;
+    margin-top: -2px;
+  }
+
+  .d-nav .d-step {
+    margin-left: auto;
+  }
+
+  .report .dn-row {
+    grid-template-columns: 12px minmax(0, 1fr);
+  }
+
+  .report .dn-when {
+    grid-column: 2;
+    justify-self: start;
+    font-size: 0.6875rem;
+  }
+}
+
+@media (max-width: 260px) {
+  .mode-panel {
+    --inset: 10px;
+  }
+
+  .mode-panel #list-view > #list .row {
+    padding-right: 0;
   }
 }
 
@@ -8786,8 +9646,10 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
    and a rule between the groups. The groups are the to-do's state, its schedule, where it belongs, its links, its agent and its
    dates. These come last and are scoped to .props, over the looser rules above. */
 .props {
-  --label-col: 70px;
-  --row: 30px;
+  --label-col: clamp(4.375rem, 6.2em, 42%);
+  --row: 1.875rem;
+  display: grid;
+  gap: 2px;
   container-type: inline-size;
   /* The container makes its own stacking context: keep its menus over what follows. */
   position: relative;
@@ -8806,10 +9668,13 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 
 /* The label sits on the first line of its value, however many lines the value takes. */
 .props .prop-name,
-.props .prop-top .prop-name,
-.props .prop:has(.file-actions) .prop-name {
+.props .prop-top .prop-name {
   padding: 0;
   line-height: var(--row);
+}
+
+.props .prop:has(> .links-edit .links:not(:empty)) .prop-name {
+  line-height: 1.375rem;
 }
 
 .props .prop-value {
@@ -8834,11 +9699,17 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 }
 
 .props .chips .chip.is-off {
-  border-color: color-mix(in srgb, var(--border) 70%, transparent);
+  border-color: transparent;
 }
 
-.props .chips .chip.is-off:hover {
+.props .chips .chip.is-off:focus-visible {
   border-color: var(--border-strong);
+}
+
+@media (hover: hover) {
+  .props .chips .chip.is-off:hover {
+    border-color: var(--border-strong);
+  }
 }
 
 .toolbar .pick-start,
@@ -8847,9 +9718,11 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   background: transparent;
 }
 
-.toolbar .pick-start:hover,
-.board-bar .pick-start:hover {
-  background: var(--hover);
+@media (hover: hover) {
+  .toolbar .pick-start:hover,
+  .board-bar .pick-start:hover {
+    background: var(--hover);
+  }
 }
 
 .props .due-edit {
@@ -8868,10 +9741,10 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 /* Every details field shares one consistent outlined affordance with >= 3:1 edge contrast (WCAG 1.4.11). */
 .props .tag-add,
 .props .folder-input,
-.props .project-input,
 .props .parent-input,
 .props .link-add {
-  height: 26px;
+  height: auto;
+  min-height: 1.625rem;
   margin: 2px 0;
   padding: 0 8px;
   border: 1px solid var(--field);
@@ -8879,18 +9752,18 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   background: transparent;
 }
 
-.props .tag-add:hover,
-.props .folder-input:hover,
-.props .project-input:hover,
-.props .parent-input:hover,
-.props .link-add:hover {
-  border-color: var(--border-strong);
-  background: var(--hover);
+@media (hover: hover) {
+  .props .tag-add:hover,
+  .props .folder-input:hover,
+  .props .parent-input:hover,
+  .props .link-add:hover {
+    border-color: var(--border-strong);
+    background: var(--hover);
+  }
 }
 
 .props .tag-add:focus,
 .props .folder-input:focus,
-.props .project-input:focus,
 .props .parent-input:focus,
 .props .link-add:focus {
   border-color: var(--accent);
@@ -8901,6 +9774,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 .props .due-edit .folder-input {
   flex: none;
   width: auto;
+  max-width: 100%;
 }
 
 /* Today and the rest keep their own line under the date. */
@@ -8924,11 +9798,6 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   padding-left: 8px;
 }
 
-.props .tag-add:hover,
-.props .tag-add:focus {
-  background: var(--hover);
-}
-
 .props .text-btn,
 .props .wait-clear,
 .props .agent-handoff {
@@ -8948,6 +9817,12 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 .props .agent-empty {
   line-height: var(--row);
   padding-block: 0;
+}
+
+.props .prop-value.muted {
+  flex-wrap: wrap;
+  line-height: 1.5;
+  padding-block: 5px;
 }
 
 /* Until and After are labels of the label column too, so their fields keep the value edge. */
@@ -8990,9 +9865,16 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   background: transparent;
 }
 
-.props .project-edit:hover {
-  border-color: var(--border-strong);
-  background: var(--hover);
+.props .project-edit {
+  height: auto;
+  min-height: 1.625rem;
+}
+
+@media (hover: hover) {
+  .props .project-edit:hover {
+    border-color: var(--border-strong);
+    background: var(--hover);
+  }
 }
 
 .props .project-edit:focus-within {
@@ -9003,17 +9885,24 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 .props .project-input {
   flex: 1;
   min-width: 0;
-  height: 24px;
+  height: auto;
+  min-height: 1.5rem;
   margin: 0;
   border: 0;
   padding: 0 8px;
   background: transparent;
 }
 
-.props .project-input:hover,
 .props .project-input:focus {
   border: 0;
   background: transparent;
+}
+
+@media (hover: hover) {
+  .props .project-input:hover {
+    border: 0;
+    background: transparent;
+  }
 }
 
 .props #d-project-dot:empty {
@@ -9064,7 +9953,7 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
 }
 
 .props .agent-empty {
-  line-height: 26px;
+  line-height: 1.4;
 }
 
 .props .agent-worktree-row {
@@ -9174,12 +10063,6 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   justify-content: center;
 }
 
-.props .agent-reviewer {
-  flex-wrap: nowrap;
-  margin: 0;
-  font-size: 0.75rem;
-}
-
 .props .agent-reviewer-line {
   flex: 1;
   min-width: 0;
@@ -9221,12 +10104,13 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   .props .prop-name,
   .props .prop-top .prop-name,
   .props .prop:has(.file-actions) .prop-name {
-    line-height: 22px;
+    line-height: 1.4;
   }
 
   .props .wait-name {
     position: static;
-    width: 44px;
+    width: auto;
+    min-width: 2.75rem;
     padding-left: 8px;
   }
 
@@ -9245,6 +10129,799 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
   margin: 6px 0 0;
   color: var(--text-3);
   font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.ag-work svg {
+  width: 11px;
+  height: 11px;
+  margin-right: 4px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  vertical-align: -1px;
+}
+
+/* A project path field shows where to type before it is pointed at; details fields use the unified .props border above. */
+.proj-path:not(:focus) {
+  border-bottom: 1px solid var(--field);
+  border-radius: 0;
+}
+
+/* 24px to the pointer (WCAG 2.5.8) without taking room. */
+.link-btn,
+.offers-dismiss,
+.sub-title {
+  position: relative;
+}
+
+.link-btn::after,
+.offers-dismiss::after,
+.sub-title::after,
+.link-chip::after,
+.ref-chip::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, 24px);
+  height: 24px;
+  transform: translate(-50%, -50%);
+}
+
+.notes-divider::before {
+  content: '';
+  position: absolute;
+  inset: -7px 0 -8px; /* 24px over the 9px line, without reaching the buttons below */
+}
+
+/* An agent whose terminal is gone: muted words, kept on one line. */
+.session-where.is-gone {
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+/* An agent that has worked too long, in words on its row. */
+.session-where.is-long {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* The Agent section, under the description: its name over its controls, and its menus over the fields below. */
+.d-agent-sec {
+  position: relative;
+  z-index: 2;
+}
+
+.d-agent-sec .prop {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Needs you tab: its count takes the waiting ink, so the tab reads as a call without a colour of its own. */
+.tab-needs .n {
+  color: var(--waiting-ink);
+  font-weight: 600;
+}
+
+/* The newest agent report, at the top of the Agent section. */
+.agent-report {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 8px;
+  --report: var(--success);
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--report) 7%, transparent);
+  font-size: 0.7813rem;
+}
+
+.agent-report.is-needs,
+.agent-report.is-held {
+  --report: var(--waiting);
+}
+
+.agent-report.is-review {
+  --report: var(--review);
+}
+
+/* The kind as a dot before the head, not a stripe down the side. */
+.agent-report-head::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 6px 1px 0;
+  border-radius: 50%;
+  background: var(--report);
+  vertical-align: middle;
+}
+
+.agent-report-head {
+  color: var(--text-2);
+  font-size: 0.7188rem;
+  font-weight: 600;
+}
+
+.agent-report-text {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+
+/* Completed: who ticked it, when an agent did. */
+.done-by {
+  min-width: 0;
+  /* The row is a flex box, which drops the space written before this. */
+  margin-left: 0.3em;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+/* Checklist progress under the description. */
+.d-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 8px;
+  color: var(--text-3);
+  font-size: 0.7188rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.d-progress-bar {
+  flex: 0 1 120px;
+  height: 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 2px;
+  background: var(--active);
+  appearance: none;
+}
+
+.d-progress-bar::-webkit-progress-bar {
+  border-radius: 2px;
+  background: var(--active);
+}
+
+.d-progress-bar::-webkit-progress-value {
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.d-progress.is-complete {
+  color: var(--success);
+}
+
+.d-progress.is-complete .d-progress-bar::-webkit-progress-value {
+  background: var(--success);
+}
+
+.row-more {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--radius);
+  color: var(--text-3);
+}
+
+.row-more .dots {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+}
+
+.row-more .menu-chevron {
+  display: none;
+}
+
+.row-more[aria-expanded='true'] {
+  background: var(--hover);
+  color: var(--text);
+}
+
+@media (hover: hover) {
+  .row-more:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+
+.row-actions .menu-list {
+  right: 0;
+  left: auto;
+  max-height: min(520px, calc(100vh - 24px));
+  transform-origin: top right;
+}
+
+.row-actions .menu-group {
+  padding: 4px 8px 2px;
+}
+
+.row-actions .menu-item {
+  min-height: 26px;
+  padding-block: 3px;
+}
+
+/* Details: where the to-do sits in the list, and the steps to the one above and below. */
+.d-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+}
+
+.d-step:empty {
+  display: none;
+}
+
+.d-step-at {
+  margin-right: 2px;
+  color: var(--text-3);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.d-step-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* Due: Today, Tomorrow, Next week, after the date field. */
+.due-picks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.due-pick {
+  height: auto;
+  min-height: 1.5rem;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  color: var(--text-2);
+  font-size: 0.75rem;
+}
+
+.due-pick:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+
+@media (hover: hover) {
+  .due-pick:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+
+.due-pick:active {
+  background: var(--active);
+}
+
+.due-pick[aria-pressed='true'] {
+  border-color: var(--border-strong);
+  background: var(--active);
+  color: var(--text);
+  font-weight: 500;
+}
+
+/* A press shows without movement too: the controls that only scale under a press also fade for those who ask for less motion. */
+.sec-head:active,
+.switch:not([aria-disabled='true']):active {
+  opacity: 0.7;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .brand-star:active,
+  .tab:active,
+  .chip:active,
+  .icon-btn:not(:disabled, [aria-disabled='true']):active,
+  .text-btn:not(:disabled, [aria-disabled='true']):active,
+  .back:active,
+  .label-x:active,
+  .session-chip:active,
+  .menu-button:active,
+  .link-btn:not(:disabled, [aria-disabled='true']):active,
+  .status-icon:active,
+  .card:active:not(.is-dragging, :has(.row-actions:active, .prio:active, .row-actions.is-open, .prio.is-open)),
+  .segment:active,
+  .setting-link:not(:disabled, [aria-disabled='true']):active,
+  .md-copy:active,
+  .promote:active,
+  .start-btn:not([aria-disabled='true']):active,
+  .split-btn:not([aria-disabled='true']):active,
+  .pick-chip:not(:disabled, [aria-disabled='true']):active,
+  .ref-chip:active,
+  .link-chip:active,
+  .parent-link:active,
+  .notes-toggle:active,
+  .notes-btn:not(:disabled, [aria-disabled='true']):active,
+  .offers-dismiss:active,
+  .sec-more:active,
+  .lo-make:active,
+  .swatch:active,
+  .note-row:active,
+  .note-send-item:active,
+  .proj-add:active,
+  .starter-pill:active,
+  .cal-day:active,
+  .guide-toc button:active,
+  .guide-up:active,
+  .notes-undo .undo-dismiss:active {
+    opacity: 0.7;
+  }
+}
+
+/* More contrast asked for: stronger edges and muted text. Three times :root, so it wins over every theme's own values. */
+@media (prefers-contrast: more) {
+  :root:root:root {
+    --text-2: var(--text);
+    --text-3: color-mix(in srgb, var(--text) 82%, var(--bg));
+    --border: color-mix(in srgb, var(--text) 45%, var(--bg));
+    --border-strong: color-mix(in srgb, var(--text) 60%, var(--bg));
+  }
+}
+
+/* The details editor's format bar sits over the textarea, as in notes. */
+.md-field > .format-bar {
+  margin: 0 0 4px;
+}
+
+/* Paint containment on .note-line clips outward focus rings; draw them inside the button edge. */
+.note-line :focus-visible {
+  outline-offset: -2px;
+  animation: none;
+}
+
+/* Touchscreens get larger hit targets without changing desktop pointer density. */
+@media (pointer: coarse) {
+  .notes-divider {
+    height: 24px;
+    margin: -6px 0;
+  }
+
+  .notes-divider::after {
+    left: 50%;
+    right: auto;
+    top: 50%;
+    width: 36px;
+    height: 4px;
+    transform: translate(-50%, -50%);
+    border-radius: 999px;
+    background: var(--border-strong);
+    opacity: 1;
+  }
+
+  .head-actions {
+    flex-wrap: wrap;
+  }
+
+  .icon-btn,
+  .notes-btn,
+  .row-more,
+  .status-icon,
+  .md-copy,
+  .md-edit,
+  .promote,
+  .error-dismiss,
+  .evidence-refresh,
+  .undo-dismiss,
+  .cal-day,
+  .head-more .menu-button,
+  .proj-more .menu-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .menu-button,
+  .menu-item,
+  .tab,
+  .chip,
+  .text-btn,
+  .back,
+  .start-btn,
+  .split-btn,
+  .pick-chip,
+  .due-pick,
+  .segment,
+  .notes-toggle,
+  .starter-pill,
+  .dn-row,
+  .ag-row,
+  .sec-more {
+    min-height: 44px;
+  }
+
+  .label-x::before {
+    inset: -12px;
+  }
+
+  .check::before {
+    content: '';
+    position: absolute;
+    inset: -14px;
+  }
+
+  .check.sm::before {
+    inset: -15px;
+  }
+
+  .switch::before {
+    inset: -13px -7px;
+  }
+
+  .swatch::before {
+    inset: -14px;
+  }
+
+  .session-chip::before,
+  .row-kin::before {
+    inset: -12px 0;
+  }
+}
+
+/* Overrun estimate warning in Details. */
+.effort-over {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--waiting-ink);
+  font-weight: 500;
+}
+
+.effort-over svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+.effort-tokens {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.evidence-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--text-2);
+  font-size: 0.75rem;
+}
+
+.evidence-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.evidence-none {
+  color: var(--text-3);
+}
+
+.evidence-refresh {
+  width: 24px;
+  height: 24px;
+  margin: -2px -4px -2px auto;
+  color: var(--text-3);
+}
+
+.evidence-refresh svg {
+  width: 13px;
+  height: 13px;
+}
+
+.from-agent {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 0.7188rem;
+  line-height: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Undo toast dismiss button. */
+.notes-undo .undo-dismiss {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  margin-right: -4px;
+  color: inherit;
+  opacity: 0.75;
+}
+
+@media (hover: hover) {
+  .notes-undo .undo-dismiss:hover {
+    opacity: 1;
+  }
+}
+
+.notes-undo .undo-dismiss svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* First-run inline starter card with clickable sample tasks. */
+.starter {
+  max-width: 340px;
+  margin: 12px auto;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--column);
+  text-align: left;
+}
+
+.starter .empty-title {
+  margin-bottom: 4px;
+}
+
+.starter-steps {
+  margin: 10px 0;
+  padding-left: 18px;
+  color: var(--text-2);
+  font-size: 0.7813rem;
+  line-height: 1.5;
+}
+
+.starter-steps strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.starter-syntax {
+  margin: 0 0 8px;
+  color: var(--text-3);
+  font-size: 0.7188rem;
+}
+
+.starter-syntax code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text-2);
+  font: 0.6875rem/1.2 var(--font-mono);
+}
+
+.starter-samples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.starter-pill {
+  min-height: 26px;
+  padding: 3px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text);
+  font: 0.75rem/1.2 var(--font-mono);
+}
+
+@media (hover: hover) {
+  .starter-pill:hover {
+    border-color: var(--accent);
+    background: var(--hover);
+  }
+}
+
+/* Settings: filterable, grouped Agents to show. */
+.agent-filter {
+  width: 100%;
+  margin: 4px 0 8px;
+}
+
+.agent-picks-common,
+.agent-picks-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.agents-more {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.agents-more summary {
+  cursor: pointer;
+  color: var(--text-2);
+  font-size: 0.75rem;
+  font-weight: 500;
+  margin-bottom: 6px;
+}
+
+/* Native <dialog> modals for destructive delete confirmations and ? keyboard shortcuts. */
+dialog.modal-dialog {
+  width: min(400px, calc(100vw - 24px));
+  max-height: min(80vh, 540px);
+  padding: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: var(--shadow-float);
+}
+
+dialog.modal-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+dialog.modal-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.modal-dialog::backdrop {
+  background: var(--scrim);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.modal-head h1 {
+  min-width: 0;
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
+
+.modal-body {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.keys-body {
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.keys-group {
+  margin: 10px 0 4px;
+  color: var(--text-3);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.keys-group:first-child {
+  margin-top: 0;
+}
+
+.keys-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.keys-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.7813rem;
+}
+
+.keys-list li:last-child {
+  border-bottom: 0;
+}
+
+.keys-desc {
+  color: var(--text-2);
+}
+
+.keys-combo {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+}
+
+.keys-combo kbd {
+  padding: 2px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--text);
+  font: 0.6875rem/1.2 var(--font-mono);
+}
+
+.keys-dialog .modal-foot {
+  justify-content: space-between;
+}
+
+/* Quiet autosave whisper in Details header. */
+.d-saved {
+  margin-left: 8px;
+  color: var(--text-3);
+  font-size: 0.7188rem;
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .d-saved {
+    transition: opacity var(--dur-2) var(--ease-out);
+  }
+}
+
+.d-saved.is-shown {
+  opacity: 1;
+}
+
+/* Narrowest sidebar: keep status tabs on one horizontal scroll row with room for focus rings and a subtle scrollbar only when overflowing. */
+@media (max-width: 300px) {
+  .mode-panel .toolbar > .tabs:not([hidden]) {
+    flex-wrap: nowrap;
+    padding: 4px 2px;
+    margin: -4px 0;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+
+  .mode-panel .toolbar > .tabs:not([hidden]) .tab {
+    flex: none;
+  }
+
+  .connect-step {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .connect-control {
+    max-width: 100%;
+    justify-content: flex-start;
+  }
+
+  .connect-pick .menu-list {
+    left: 0;
+    right: auto;
+    transform-origin: top left;
+  }
 }
 
 /*
@@ -9360,19 +11037,29 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
     outline-offset: 2px;
   }
 
-  /* The failed-save banner is a filled box with buttons that are bare text: a border draws the box, a border and an outline the buttons. */
+  /* The failed-save and undo banners are filled boxes with buttons that are bare text: a border draws the box, a border and an outline the buttons. */
+  .notes-undo,
   .notes-alert {
     border: 1px solid CanvasText;
   }
 
+  .notes-undo button,
   .notes-alert button {
     border: 1px solid ButtonText;
   }
 
-  .notes-alert button:hover,
+  .notes-undo button:focus-visible,
   .notes-alert button:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 1px;
+  }
+
+  @media (hover: hover) {
+    .notes-undo button:hover,
+    .notes-alert button:hover {
+      outline: 2px solid Highlight;
+      outline-offset: 1px;
+    }
   }
 
   /* Search matches keep their underline and weight; the tint becomes the system highlight. A pinned note keeps its word, its box and the filled pin. */
@@ -9383,713 +11070,126 @@ body:has(#notes-undo:not([hidden])) .todo-undo {
     forced-color-adjust: none;
   }
 
+  .notes-search {
+    border-color: ButtonText;
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  .notes-search:focus-within {
+    outline: 2px solid Highlight;
+  }
+
   .notes-search input {
     border-color: ButtonText;
     background: Canvas;
     color: CanvasText;
   }
 
+  .composer,
+  .search {
+    border-color: ButtonText;
+  }
+
+  ::selection {
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .start-btn {
+    border: 1px solid ButtonText;
+  }
+
+  .start-btn:not(:disabled, [aria-disabled='true']),
+  html.dark[data-appearance='auto'] .start-btn:not(:disabled, [aria-disabled='true']) {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .note-row.is-on {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .filter-count {
+    border: 1px solid ButtonText;
+  }
+
+  .d-progress-bar {
+    border: 1px solid CanvasText;
+  }
+
+  .d-progress-bar::-webkit-progress-value,
+  .d-progress.is-complete .d-progress-bar::-webkit-progress-value {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+
+  .due-pick[aria-pressed='true'] {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  :is(.text-btn, .icon-btn, .notes-btn, .pick-chip, .link-btn, .setting-link, .start-btn, .split-btn):is(:disabled, [aria-disabled='true']),
+  :is(.text-btn, .icon-btn, .notes-btn, .pick-chip, .link-btn, .setting-link, .start-btn, .split-btn):is(:disabled, [aria-disabled='true']):active,
+  html.dark[data-appearance='auto'] :is(.start-btn, .split-btn):is(:disabled, [aria-disabled='true']) {
+    forced-color-adjust: none;
+    opacity: 1;
+    background: ButtonFace;
+    color: GrayText;
+    border-color: GrayText;
+  }
+
+  .agent-report {
+    border: 1px solid CanvasText;
+  }
+
+  .agent-report-head::before {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+
+  .check[aria-checked='true'],
+  [aria-checked='true'] > .pick-box {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .row.is-picked,
+  .card.is-picked,
+  .cal-day.is-picked {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .cal-dot,
+  .agent-dot,
+  .label::before {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+
+  .cal-dot:not(.is-done),
+  .agent-dot.is-working,
+  .agent-dot.is-waiting,
+  .agent-dot.is-blocked,
+  .agent-dot.is-stopped {
+    background: Highlight;
+  }
+
+  .agent-dot.is-idle {
+    background: Canvas;
+    border: 1.5px solid CanvasText;
+    box-shadow: none;
+  }
+
   .note-pin[aria-pressed='true'] {
     color: Highlight;
-  }
-}
-
-/* Legend: a short status name beside each count, so colour is not the only key; it wraps rather than cuts. */
-.legend {
-  flex-wrap: wrap;
-  gap: 0 8px;
-}
-
-.legend-item {
-  gap: 3px;
-  white-space: nowrap;
-}
-
-/* Repeat and Waiting on, folded while unset. */
-.d-more summary {
-  min-height: 24px;
-  color: var(--text-2);
-  font-size: 0.75rem;
-  line-height: 24px;
-  cursor: pointer;
-}
-
-.ag-work svg {
-  width: 11px;
-  height: 11px;
-  margin-right: 4px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  vertical-align: -1px;
-}
-
-/* A project path field shows where to type before it is pointed at; details fields use the unified .props border above. */
-.proj-path:not(:focus) {
-  border-bottom: 1px solid var(--field);
-  border-radius: 0;
-}
-
-/* 24px to the pointer (WCAG 2.5.8) without taking room. */
-.link-btn,
-.offers-dismiss,
-.sub-title,
-.link-chip {
-  position: relative;
-}
-
-.link-btn::after,
-.offers-dismiss::after,
-.sub-title::after,
-.link-chip::after,
-.ref-chip::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: max(100%, 24px);
-  height: 24px;
-  transform: translate(-50%, -50%);
-}
-
-.link-chip {
-  justify-content: center;
-  min-width: 24px;
-}
-
-.notes-divider::before {
-  content: '';
-  position: absolute;
-  inset: -7px 0 -8px; /* 24px over the 9px line, without reaching the buttons below */
-}
-
-/* An agent whose terminal is gone: muted words, kept on one line. */
-.session-where.is-gone {
-  color: var(--text-3);
-  white-space: nowrap;
-}
-
-/* An agent that has worked too long, in words on its row. */
-.session-where.is-long {
-  color: var(--text);
-  font-weight: 600;
-}
-
-.meta-ref {
-  flex: none;
-  color: var(--text-3);
-  font: 0.6875rem/1 var(--font-mono);
-}
-
-/* The Agent section, under the description: its name over its controls, and its menus over the fields below. */
-.d-agent-sec {
-  position: relative;
-  z-index: 2;
-}
-
-.d-agent-sec .prop {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-/* Needs you tab: its count takes the waiting ink, so the tab reads as a call without a colour of its own. */
-.tab-needs .n {
-  color: var(--waiting-ink);
-  font-weight: 600;
-}
-
-/* The newest agent report, at the top of the Agent section. */
-.agent-report {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0 0 8px;
-  --report: var(--success);
-  padding: 6px 8px;
-  border-radius: var(--radius);
-  background: color-mix(in srgb, var(--report) 7%, transparent);
-  font-size: 0.7813rem;
-}
-
-.agent-report.is-needs,
-.agent-report.is-held {
-  --report: var(--waiting);
-}
-
-.agent-report.is-review {
-  --report: var(--review);
-}
-
-/* The kind as a dot before the head, not a stripe down the side. */
-.agent-report-head::before {
-  content: '';
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin: 0 6px 1px 0;
-  border-radius: 50%;
-  background: var(--report);
-  vertical-align: middle;
-}
-
-.agent-report-head {
-  color: var(--text-2);
-  font-size: 0.7188rem;
-  font-weight: 600;
-}
-
-.agent-report-text {
-  display: -webkit-box;
-  overflow: hidden;
-  color: var(--text);
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
-  line-clamp: 4;
-}
-
-/* Completed: who ticked it, when an agent did. */
-.done-by {
-  /* The row is a flex box, which drops the space written before this. */
-  margin-left: 0.3em;
-  color: var(--text-2);
-}
-
-/* Checklist progress under the description. */
-.d-progress {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 2px 0 8px;
-  color: var(--text-3);
-  font-size: 0.7188rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.d-progress-bar {
-  flex: 0 1 120px;
-  height: 4px;
-  overflow: hidden;
-  border: 0;
-  border-radius: 2px;
-  background: var(--active);
-  appearance: none;
-}
-
-.d-progress-bar::-webkit-progress-bar {
-  border-radius: 2px;
-  background: var(--active);
-}
-
-.d-progress-bar::-webkit-progress-value {
-  border-radius: 2px;
-  background: var(--accent);
-}
-
-.d-progress.is-complete {
-  color: var(--success);
-}
-
-.d-progress.is-complete .d-progress-bar::-webkit-progress-value {
-  background: var(--success);
-}
-
-/* A row's actions: the ⋯ after the priority pill, shown with the row's hover or focus; a right-click opens it too. */
-.row > .row-actions {
-  flex: none;
-  margin-top: 4px;
-}
-
-.row-more {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  min-width: 26px;
-  height: 26px;
-  padding: 0;
-  border-radius: var(--radius);
-  color: var(--text-3);
-}
-
-.row-more .dots {
-  width: 16px;
-  height: 16px;
-  fill: currentColor;
-}
-
-.row-more .menu-chevron {
-  display: none;
-}
-
-.row-more:hover,
-.row-more[aria-expanded='true'] {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.row-actions .menu-list {
-  right: 0;
-  left: auto;
-  transform-origin: top right;
-}
-
-/* Details: where the to-do sits in the list, and the steps to the one above and below. */
-.d-step {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  margin-left: 6px;
-}
-
-.d-step:empty {
-  display: none;
-}
-
-.d-step-at {
-  margin-right: 2px;
-  color: var(--text-3);
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.d-step-btn:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-
-/* Due: Today, Tomorrow, Next week, after the date field. */
-.due-picks {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 2px;
-}
-
-.due-pick {
-  height: 24px;
-  padding: 0 6px;
-  border-radius: var(--radius);
-  color: var(--text-2);
-  font-size: 0.75rem;
-}
-
-.due-pick:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-
-.due-pick:active {
-  background: var(--active);
-}
-
-/* A press shows without movement too: the controls that only scale under a press also fade for those who ask for less motion. */
-.sec-head:active,
-.switch:not([aria-disabled='true']):active {
-  opacity: 0.7;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .brand-star:active,
-  .tab:active,
-  .chip:active,
-  .icon-btn:active,
-  .text-btn:active,
-  .back:active,
-  .label-x:active,
-  .session-chip:active,
-  .menu-button:active,
-  .link-btn:active,
-  .status-icon:active,
-  .card:active:not(:has(.row-actions:active)),
-  .segment:active,
-  .setting-link:active,
-  .md-copy:active,
-  .promote:active,
-  .start-btn:not([aria-disabled='true']):active,
-  .split-btn:not([aria-disabled='true']):active,
-  .pick-chip:not([aria-disabled='true']):active,
-  .ref-chip:active,
-  .link-chip:active,
-  .parent-link:active,
-  .notes-toggle:active,
-  .notes-btn:active,
-  .offers-dismiss:active,
-  .sec-more:active,
-  .lo-make:active,
-  .swatch:active,
-  .note-row:active,
-  .note-send-item:active,
-  .proj-add:active {
-    opacity: 0.7;
-  }
-}
-
-/* More contrast asked for: stronger edges and muted text. Three times :root, so it wins over every theme's own values. */
-@media (prefers-contrast: more) {
-  :root:root:root {
-    --text-2: var(--text);
-    --text-3: color-mix(in srgb, var(--text) 82%, var(--bg));
-    --border: color-mix(in srgb, var(--text) 45%, var(--bg));
-    --border-strong: color-mix(in srgb, var(--text) 60%, var(--bg));
-  }
-}
-
-/* The details editor's format bar sits over the textarea, as in notes. */
-.md-field > .format-bar {
-  margin: 0 0 4px;
-}
-
-/* Skip offscreen paint/layout on long note lists (rows host absolute menus, so .row cannot clip paint). */
-.note-line {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 56px;
-}
-
-/* Paint containment on .note-line clips outward focus rings; draw them inside the button edge. */
-.note-line :focus-visible {
-  outline-offset: -2px;
-}
-
-/* Touchscreens get larger hit targets without changing desktop pointer density. */
-@media (pointer: coarse) {
-  .icon-btn,
-  .notes-btn,
-  .status-icon {
-    min-width: 36px;
-    min-height: 36px;
-  }
-
-  .menu-button,
-  .tab,
-  .chip,
-  .text-btn,
-  .pick-chip,
-  .due-pick,
-  .segment {
-    min-height: 36px;
-  }
-}
-
-/* Overrun estimate warning in Details. */
-.effort-over {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--waiting-ink);
-  font-weight: 500;
-}
-
-.effort-over svg {
-  width: 12px;
-  height: 12px;
-  flex: none;
-}
-
-.effort-tokens {
-  color: var(--text-3);
-  font-variant-numeric: tabular-nums;
-}
-
-.evidence-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 8px;
-  padding: 5px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--card);
-  color: var(--text-2);
-  font-size: 0.75rem;
-}
-
-.evidence-summary {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-variant-numeric: tabular-nums;
-}
-
-.evidence-none {
-  color: var(--text-3);
-}
-
-.evidence-refresh {
-  width: 24px;
-  height: 24px;
-  margin: -2px -4px -2px 0;
-  color: var(--text-3);
-}
-
-.evidence-refresh svg {
-  width: 13px;
-  height: 13px;
-}
-
-.from-agent {
-  flex: none;
-  color: var(--text-3);
-  font-size: 0.7188rem;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-/* Undo toast dismiss button. */
-.notes-undo .undo-dismiss {
-  display: inline-grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  margin-right: -4px;
-  color: inherit;
-  opacity: 0.75;
-}
-
-.notes-undo .undo-dismiss:hover {
-  opacity: 1;
-}
-
-.notes-undo .undo-dismiss svg {
-  width: 13px;
-  height: 13px;
-}
-
-/* First-run inline starter card with clickable sample tasks. */
-.starter {
-  max-width: 340px;
-  margin: 12px auto;
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--column);
-  text-align: left;
-}
-
-.starter .empty-title {
-  margin-bottom: 4px;
-}
-
-.starter-steps {
-  margin: 10px 0;
-  padding-left: 18px;
-  color: var(--text-2);
-  font-size: 0.7813rem;
-  line-height: 1.5;
-}
-
-.starter-steps strong {
-  color: var(--text);
-  font-weight: 600;
-}
-
-.starter-syntax {
-  margin: 0 0 8px;
-  color: var(--text-3);
-  font-size: 0.7188rem;
-}
-
-.starter-syntax code {
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: var(--bg);
-  color: var(--text-2);
-  font: 0.6875rem/1.2 var(--font-mono);
-}
-
-.starter-samples {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 10px 0;
-}
-
-.starter-pill {
-  min-height: 26px;
-  padding: 3px 9px;
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
-  background: var(--bg);
-  color: var(--text);
-  font: 0.75rem/1.2 var(--font-mono);
-}
-
-.starter-pill:hover {
-  border-color: var(--accent);
-  background: var(--hover);
-}
-
-/* Settings: filterable, grouped Agents to show. */
-.agent-filter {
-  width: 100%;
-  margin: 4px 0 8px;
-}
-
-.agent-picks-common,
-.agent-picks-more {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.agents-more {
-  width: 100%;
-  margin-top: 8px;
-}
-
-.agents-more summary {
-  cursor: pointer;
-  color: var(--text-2);
-  font-size: 0.75rem;
-  font-weight: 500;
-  margin-bottom: 6px;
-}
-
-/* Native <dialog> modals for destructive delete confirmations and ? keyboard shortcuts. */
-dialog.modal-dialog {
-  width: min(400px, calc(100vw - 24px));
-  max-height: min(80vh, 540px);
-  padding: 16px;
-  border: 1px solid var(--border-strong);
-  border-radius: 12px;
-  background: var(--bg);
-  color: var(--text);
-  box-shadow: var(--shadow-float);
-}
-
-dialog.modal-dialog[open] {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-dialog.modal-dialog:modal {
-  overscroll-behavior: contain;
-}
-
-dialog.modal-dialog::backdrop {
-  background: var(--scrim);
-  overflow: hidden;
-  overscroll-behavior: contain;
-}
-
-.modal-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.modal-head h1 {
-  margin: 0;
-  font-size: 0.9375rem;
-  font-weight: 600;
-}
-
-.modal-body {
-  margin: 0;
-  color: var(--text-2);
-  font-size: 0.8125rem;
-  line-height: 1.5;
-}
-
-.modal-foot {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 4px;
-}
-
-.keys-body {
-  overflow-y: auto;
-  padding-right: 4px;
-}
-
-.keys-group {
-  margin: 10px 0 4px;
-  color: var(--text-3);
-  font-size: 0.6875rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.keys-group:first-child {
-  margin-top: 0;
-}
-
-.keys-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.keys-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 4px 0;
-  border-bottom: 1px solid var(--border);
-  font-size: 0.7813rem;
-}
-
-.keys-list li:last-child {
-  border-bottom: 0;
-}
-
-.keys-desc {
-  color: var(--text-2);
-}
-
-.keys-combo {
-  display: inline-flex;
-  flex: none;
-  gap: 4px;
-}
-
-.keys-combo kbd {
-  padding: 2px 6px;
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  background: var(--hover);
-  color: var(--text);
-  font: 0.6875rem/1.2 var(--font-mono);
-}
-
-.keys-dialog .modal-foot {
-  justify-content: space-between;
-}
-
-/* Quiet autosave whisper in Details header. */
-.d-saved {
-  margin-left: 8px;
-  color: var(--text-3);
-  font-size: 0.7188rem;
-  opacity: 0;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .d-saved {
-    transition: opacity var(--dur-2) var(--ease-out);
-  }
-}
-
-.d-saved.is-shown {
-  opacity: 1;
-}
-
-/* Narrowest sidebar: keep status tabs on one horizontal scroll row with room for focus rings and a subtle scrollbar only when overflowing. */
-@media (max-width: 300px) {
-  .mode-panel .toolbar > .tabs:not([hidden]) {
-    flex-wrap: nowrap;
-    padding: 4px;
-    margin: -4px;
-    overflow-x: auto;
-    scrollbar-width: thin;
-    scrollbar-color: color-mix(in srgb, var(--text-3) 35%, transparent) transparent;
-  }
-
-  .mode-panel .toolbar > .tabs:not([hidden]) .tab {
-    flex: none;
   }
 }

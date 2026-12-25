@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { readFile } from 'node:fs/promises'
 import { makeNote, setPinned, updateNote } from '../notes'
-import { noteMetaHtml, notesFold, notesHeadHtml, notesListHtml, noteViewHtml, pinLabel, undoHtml } from './notes-view'
+import { noteAgentHtml, noteMetaHtml, notesFold, notesHeadHtml, notesListHtml, noteViewHtml, pinLabel, undoHtml } from './notes-view'
 
 const HOUR = 3_600_000
 
@@ -15,6 +15,8 @@ test('notes are bars with created and edited dates; the note just left stays hig
   assert.match(notesListHtml([], null, 0), /notes-empty[^]*data-note-action="new"/)
   assert.match(notesHeadHtml(3, true), /aria-expanded="false" title="Show scratchpad"[\s\S]*notes-count">3</)
   assert.match(notesHeadHtml(0, false), /aria-expanded="true" title="Hide scratchpad"[\s\S]*notes-count" hidden>0</, 'the count is kept, hidden, to update in place')
+  assert.match(notesHeadHtml(1, false), /data-note-action="open-file" title="Import \.md file" aria-label="Import \.md file"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5\.5 6V2\.5H10L13\.5 6v7\.5h-8V12M10 2\.5V6h3\.5M2 9h7\.5M7\.5 7 9\.5 9 7\.5 11"\/><\/svg><\/button>/)
+  assert.ok(!notesHeadHtml(1, false).includes('M8 9.5v-7'), 'import icon uses entering-document glyph, not upload tray')
 })
 
 test('an open note: back to the notes, Copy and Delete as labelled buttons, its dates, then the markdown', () => {
@@ -75,7 +77,7 @@ test('the pin button is named for the note and never changes its name: aria-pres
   assert.match(on, /aria-pressed="true" title="Pin note: [^"]+" aria-label="Pin note: /)
   assert.ok(!on.includes('Unpin'), 'no "Unpin" name for a pressed button')
   // The toolbar's pin has a visible word, "Pin" always (the state is the pressed look and aria-pressed), and its name contains it (WCAG 2.5.3).
-  const toolbar = /<button class="back note-action note-pin" type="button" data-note-action="pin" data-id="a" aria-pressed="(true|false)" title="Pin note: ([^"]*)" aria-label="Pin note: ([^"]*)"><svg[^]*?<\/svg><span>([^<]*)<\/span><\/button>/
+  const toolbar = /<button class="text-btn note-action note-pin" type="button" data-note-action="pin" data-id="a" aria-pressed="(true|false)" title="Pin note: ([^"]*)" aria-label="Pin note: ([^"]*)"><svg[^]*?<\/svg><span>([^<]*)<\/span><\/button>/
   const closed = toolbar.exec(noteViewHtml(plain, 0))
   assert.ok(closed && closed[1] === 'false' && closed[4] === 'Pin')
   const view = noteViewHtml(pinned, 0)
@@ -116,4 +118,42 @@ test('the Notes pane markup: a labelled search box, the polite status, and CSS f
   // The open note's Pin has the same class: a margin meant for the list row would set it below Copy and Delete.
   assert.match(css, /\n\.note-line > \.note-pin \{\n {2}margin-top: 6px;\n\}/)
   assert.ok(!/\n\.note-pin \{[^}]*margin/.test(css), 'no margin on every pin button')
+})
+
+test('notesListHtml renders Loading… while unloaded, and a Clear search button on zero-match search', () => {
+  const loading = notesListHtml([], null, 0, '', false)
+  assert.match(loading, /<p class="notes-empty" role="status">Loading…<\/p>/)
+  assert.ok(!loading.includes('start a note'))
+
+  const noMatch = notesListHtml([], null, 0, 'missing')
+  assert.match(noMatch, /No notes match “missing”\./)
+  assert.match(noMatch, /<button class="text-btn" type="button" data-note-action="clear-search">Clear search<\/button>/)
+})
+
+test('noteAgentHtml Send menu renders runningError and Retry instead of No agents running', () => {
+  const note = makeNote({ body: 'Draft spec' }, 'n1', 0)
+  const html = noteAgentHtml(note, null, {
+    open: true,
+    busy: false,
+    running: [],
+    runningError: 'Could not list <agents>.',
+    agents: ['claude'],
+    workspace: { id: 'w1', name: 'web' }
+  })
+  assert.match(html, /Could not list &lt;agents&gt;\./)
+  assert.match(html, /<button class="text-btn" type="button" data-note-action="send-retry">Retry<\/button>/)
+  assert.ok(!html.includes('No agents running'))
+})
+
+test('polish pass 5: noteMetaHtml uses day-first D Mon (and D Mon YYYY across years) for created and old edited dates (VIEWS-05)', () => {
+  const dec1 = new Date(2026, 11, 1, 9, 0).getTime()
+  const dec5 = new Date(2026, 11, 5, 14, 0).getTime()
+  const dec25 = new Date(2026, 11, 25, 12, 0).getTime()
+  const feb10NextYear = new Date(2027, 1, 10, 12, 0).getTime()
+
+  const sameYear = makeNote({ body: 'Draft' }, 'n1', dec25)
+  assert.match(noteMetaHtml(sameYear, dec25), />Created 25 Dec<\/span>$/)
+
+  const diffYear = updateNote(makeNote({ body: 'Old' }, 'n2', dec1), { body: 'Old 2' }, dec5)
+  assert.match(noteMetaHtml(diffYear, feb10NextYear), />Created 1 Dec 2026 · Edited 5 Dec 2026<\/span>$/)
 })

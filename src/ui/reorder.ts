@@ -75,7 +75,8 @@ export function dragMove(
 ): { status: Status; beforeId: string | null } | null {
   if (child && !slots.some((s) => s.id === id)) return null
   const todo = find(id)
-  if (!child || !todo?.parentId) return { status: zone, beforeId: besideGroup(slots, id, over) }
+  if (!todo) return null
+  if (!child || !todo.parentId) return { status: zone, beforeId: besideGroup(slots, id, over) }
   const kin = slots.filter((s) => {
     if (s.leaving || !s.child) return false
     const other = find(s.id)

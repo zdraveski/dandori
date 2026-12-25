@@ -1,7 +1,12 @@
 /** A 16×16 mark, drawn by app.css's `svg` rule: a stroke in the text's colour, no fill. */
 export const icon16 = (paths: string, className = ''): string => `<svg${className ? ` class="${className}"` : ''} viewBox="0 0 16 16" aria-hidden="true">${paths}</svg>`
 
-const line = (d: string): string => icon16(`<path d="${d}"/>`)
+const line = (d: string, className = ''): string => icon16(`<path d="${d}"/>`, className)
+
+const CHEVRON_DOWN = 'm5 6.5 3 3 3-3'
+
+/** Downward chevron, optionally carrying a class such as `menu-chevron`. */
+export const chevronDownIcon = (className = ''): string => line(CHEVRON_DOWN, className)
 
 const CIRCLE = '<circle cx="8" cy="8" r="5.5"/>'
 const CALENDAR_HEAD = 'M3 7.5h10M5.5 3v3M10.5 3v3'
@@ -9,8 +14,19 @@ const CALENDAR_HEAD = 'M3 7.5h10M5.5 3v3M10.5 3v3'
 const CALENDAR_OPEN = `M3 4.5h10v4M3 4.5v9h5${CALENDAR_HEAD}`
 const VIEW = 'M4.5 2.5h7v11l-3.5-2.6-3.5 2.6z'
 
-/** The marks of menu items, group headings and buttons that no other part of the panel draws. */
+/** Shared 16×16 stroke-1.5 icons used across the panel, board, scratchpad and pages. */
 export const MARK = {
+  close: line('m4 4 8 8M12 4l-8 8'),
+  chevronLeft: line('M10 3.5 5.5 8l4.5 4.5'),
+  chevronRight: line('M6 3.5 10.5 8 6 12.5'),
+  chevronDown: line(CHEVRON_DOWN),
+  plus: line('M8 3v10M3 8h10'),
+  trash: line('M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5'),
+  search: icon16('<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>'),
+  copy: icon16('<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h.5"/>'),
+  check: line('M3.5 8.4 6.6 11.5 12.5 4.8'),
+  subIssue: line('M4 3v5.5a2 2 0 0 0 2 2h6.5M10 8l2.5 2.5L10 13'),
+  arrowUp: line('M8 12.5v-9M4.5 7 8 3.5 11.5 7'),
   duplicate: icon16('<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5V3a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h.5M9.5 7.8v3.4M7.8 9.5h3.4"/>'),
   tomorrow: line(`${CALENDAR_OPEN}M10 12h4M12.5 10.5 14 12l-1.5 1.5`),
   week: line(`M3 4.5h10v9H3z${CALENDAR_HEAD}M5 10.5h6`),

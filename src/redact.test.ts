@@ -24,6 +24,52 @@ test('redactSecrets masks Bearer tokens, vendor keys, URL creds, PEM blocks and 
   assert.equal(redactSecrets('{"api_key": "sk-proj-abcdef1234567890abcdef"}'), '{"api_key": "[redacted]"}')
   assert.equal(redactSecrets('api_key=https://alice:s3cr3tpass@example.com/repo'), 'api_key=https://alice:[redacted]@example.com/repo')
   assert.equal(redactSecrets(redactSecrets('api_key=supersecret99')), 'api_key=[redacted]')
+  assert.equal(redactSecrets('Authorization: Basic dXNlcjpwYXNzd29yZA=='), 'Authorization: Basic [redacted]')
+  assert.equal(redactSecrets(redactSecrets('Authorization: Basic dXNlcjpwYXNzd29yZA==')), 'Authorization: Basic [redacted]')
+})
+
+test('redactSecrets masks prefixed snake_case env assignments while leaving mid-word keys intact', () => {
+  assert.equal(redactSecrets('DB_PASSWORD=mySuperSecret12345'), 'DB_PASSWORD=[redacted]')
+  assert.equal(redactSecrets('OPENAI_API_KEY=1234567890abcdef'), 'OPENAI_API_KEY=[redacted]')
+  assert.equal(redactSecrets('AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'), 'AWS_SECRET_ACCESS_KEY=[redacted]')
+  assert.equal(redactSecrets('STRIPE_CLIENT_SECRET=mySecretValue12345'), 'STRIPE_CLIENT_SECRET=[redacted]')
+  assert.equal(redactSecrets('MY_AUTH_TOKEN=abcdef1234567890'), 'MY_AUTH_TOKEN=[redacted]')
+  assert.equal(redactSecrets('JWT_SECRET=supersecretjwtvalue123'), 'JWT_SECRET=[redacted]')
+  assert.equal(redactSecrets('nosecret=123456789'), 'nosecret=123456789')
+  assert.equal(redactSecrets('OPENAI_API_KEY=<your_api_key>'), 'OPENAI_API_KEY=<your_api_key>')
+})
+
+test('redactSecrets masks quoted secrets with special chars, spaces, or embedded [redacted]', () => {
+  assert.equal(redactSecrets('password="P@ss#w0rd!2026"'), 'password="[redacted]"')
+  assert.equal(redactSecrets('password="supersecret#9999"'), 'password="[redacted]"')
+  assert.equal(redactSecrets('{"api_key": "abc&def12345678"}'), '{"api_key": "[redacted]"}')
+  assert.equal(redactSecrets('password="correct horse battery staple"'), 'password="[redacted]"')
+  assert.equal(redactSecrets("password='P@ss#w0rd!2026'"), "password='[redacted]'")
+  assert.equal(redactSecrets('{\\"password\\": \\"P@ss#w0rd!2026\\"}'), '{\\"password\\": \\"[redacted]\\"}')
+  assert.equal(redactSecrets('{"api_key": "realSecret12345[redacted]"}'), '{"api_key": "[redacted]"}')
+  assert.equal(redactSecrets(redactSecrets('password="P@ss#w0rd!2026"')), 'password="[redacted]"')
+  assert.equal(redactSecrets(redactSecrets('{\\"password\\": \\"P@ss#w0rd!2026\\"}')), '{\\"password\\": \\"[redacted]\\"}')
+  assert.equal(redactSecrets(redactSecrets('api_key=https://alice:s3cr3tpass@example.com/repo')), 'api_key=https://alice:[redacted]@example.com/repo')
+})
+
+test('redactSecrets masks non-HTTP URLs, empty-username URLs, and @ inside URL passwords', () => {
+  assert.equal(redactSecrets('postgres://admin:s3cr3tP4ss@db.prod.internal:5432/app'), 'postgres://admin:[redacted]@db.prod.internal:5432/app')
+  assert.equal(redactSecrets('postgresql://admin:s3cr3tP4ss@db.prod.internal:5432/app'), 'postgresql://admin:[redacted]@db.prod.internal:5432/app')
+  assert.equal(redactSecrets('redis://:s3cr3tP4ss@redis.internal:6379/0'), 'redis://:[redacted]@redis.internal:6379/0')
+  assert.equal(redactSecrets('mongodb+srv://user:p4ssw0rd@cluster0.example.net/db'), 'mongodb+srv://user:[redacted]@cluster0.example.net/db')
+  assert.equal(redactSecrets('https://:myBasicPass123@example.com/api'), 'https://:[redacted]@example.com/api')
+  assert.equal(redactSecrets('https://user:p@ssword123@example.com/repo'), 'https://user:[redacted]@example.com/repo')
+  assert.equal(redactSecrets('https://example.com:8080/path'), 'https://example.com:8080/path')
+  assert.equal(redactSecrets('https://example.com:8080/user@domain'), 'https://example.com:8080/user@domain')
+})
+
+test('redactSecrets avoids false-positive prose corruption after password: or secret:', () => {
+  assert.equal(redactSecrets('password: validation failed on login'), 'password: validation failed on login')
+  assert.equal(redactSecrets('secret: implementation detail'), 'secret: implementation detail')
+  assert.equal(redactSecrets('password: supersecret'), 'password: [redacted]')
+  assert.equal(redactSecrets('password: mySecretPass1'), 'password: [redacted]')
+  assert.equal(redactSecrets('password=validation'), 'password=[redacted]')
+  assert.equal(redactSecrets('{"password": "validation"}'), '{"password": "[redacted]"}')
 })
 
 test('redactSecrets keeps normal prose, hyphenated identifiers and placeholders intact', () => {
@@ -48,4 +94,12 @@ test('amendPatch redacts secrets in CLI appended notes', () => {
   const patch = amendPatch(todo, { append: 'Used token ghp_1234567890abcdefghij1234567890abcd' })
   assert.equal(typeof patch, 'object')
   assert.equal((patch as Record<string, unknown>).notes, 'Used token [redacted]')
+})
+
+test('redactSecrets masks prefixed *_TOKEN env vars and JSON strings with escaped quotes', () => {
+  assert.equal(redactSecrets('GITHUB_TOKEN=mySecretToken123456'), 'GITHUB_TOKEN=[redacted]')
+  assert.equal(redactSecrets('NPM_TOKEN=mySecretToken123456'), 'NPM_TOKEN=[redacted]')
+  assert.equal(redactSecrets('API_TOKEN=mySecretToken123456'), 'API_TOKEN=[redacted]')
+  assert.equal(redactSecrets('SLACK_TOKEN=mySecretToken123456'), 'SLACK_TOKEN=[redacted]')
+  assert.equal(redactSecrets('{"password": "mySecretPass\\"123456"}'), '{"password": "[redacted]"}')
 })

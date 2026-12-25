@@ -335,3 +335,56 @@ test('a list at Orca’s storage cap can still be changed and deleted from; grow
   assert.deepEqual(await readChunked(storage, 'todos'), done, 'nothing changed')
   assert.ok((await storage.keys()).length === data.size && data.size < 12, 'no parts left behind')
 })
+
+test('stale orphaned parts from crashed writes are swept on plain and chunked writes, while fresh concurrent parts stay', async () => {
+  const storage = fake()
+  const staleGen = gen(Date.now() - 120_000)
+  const freshGen = gen(Date.now() - 5_000)
+
+  // Plain (unchunked) current value: stale orphan is swept, fresh part stays.
+  await writeChunked(storage, 'todos', list(3))
+  storage.data.set(`todos.${staleGen}.0`, list(10))
+  storage.data.set(`todos.${freshGen}.0`, list(10))
+  await writeChunked(storage, 'todos', list(4))
+  assert.equal(storage.data.has(`todos.${staleGen}.0`), false, 'stale orphan swept on plain write')
+  assert.equal(storage.data.has(`todos.${freshGen}.0`), true, 'fresh concurrent part kept on plain write')
+
+  // Chunked write where stale orphan has a timestamp newer than current index (e.g. crashed newer write).
+  const olderCurrent = gen(Date.now() - 180_000)
+  storage.data.clear()
+  storage.data.set('todos', { chunked: 1, gen: olderCurrent, parts: 1 })
+  storage.data.set(`todos.${olderCurrent}.0`, list(10))
+  storage.data.set(`todos.${staleGen}.0`, list(10))
+  storage.data.set(`todos.${freshGen}.0`, list(10))
+  await writeChunked(storage, 'todos', list(700))
+  assert.equal(storage.data.has(`todos.${staleGen}.0`), false, 'stale newer orphan swept on chunked write')
+  assert.equal(storage.data.has(`todos.${freshGen}.0`), true, 'fresh concurrent part kept on chunked write')
+  assert.deepEqual(await readChunked(storage, 'todos'), list(700))
+})
+
+test('a chunked write recovers near storage cap by reclaiming stale crashed orphans before writing new parts', async () => {
+  const { storage, data } = plain()
+  const sizeOf = (value: JsonValue): number => new TextEncoder().encode(JSON.stringify(value)).length
+  const olderCurrent = gen(Date.now() - 180_000)
+  const crashedGen = gen(Date.now() - 120_000)
+  const currentList = list(300)
+  const nextList = list(300)
+  data.set('todos', { chunked: 1, gen: olderCurrent, parts: 2 })
+  data.set(`todos.${olderCurrent}.0`, currentList.slice(0, 150))
+  data.set(`todos.${olderCurrent}.1`, currentList.slice(150))
+  // Crashed newer generation occupying quota alongside current.
+  data.set(`todos.${crashedGen}.0`, currentList.slice(0, 150))
+  data.set(`todos.${crashedGen}.1`, currentList.slice(150))
+  const cap = [...data.values()].reduce((sum: number, v) => sum + sizeOf(v), 0) + 5000
+  const rawSet = storage.set
+  storage.set = async (key, value) => {
+    const others = [...data].reduce((sum, [k, v]) => sum + (k === key ? 0 : sizeOf(v)), 0)
+    if (others + sizeOf(value) > cap) throw new Error('storage exceeds 5242880 bytes')
+    return rawSet(key, value)
+  }
+
+  await writeChunked(storage, 'todos', nextList)
+  assert.equal(data.has(`todos.${crashedGen}.0`), false)
+  assert.equal(data.has(`todos.${crashedGen}.1`), false)
+  assert.deepEqual(await readChunked(storage, 'todos'), nextList)
+})

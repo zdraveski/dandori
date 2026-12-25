@@ -2,7 +2,7 @@
 // Not covered here: real layout, CSS, and how the animations look; the frame captures in the motion harness cover those.
 
 import { assert, test } from 'orca/testing'
-import { measure, play, type KeyOf } from './flip'
+import { barShot, exitGhost, measure, play, prepareGrowBar, preparePlay, type KeyOf } from './flip'
 import { springOr } from './motion'
 
 type Rect = { left: number; top: number; width: number; height: number }
@@ -17,14 +17,25 @@ class Fake {
   played: Played[] = []
   style: Record<string, string> = {}
   inert = false
+  hidden = false
   isConnected = true
   scrollLeft = 0
   scrollTop = 0
   clientLeft = 0
   clientTop = 0
+  offsetLeft = 0
+  offsetTop = 0
+  offsetWidth = 0
+  offsetHeight = 0
+  offsetParent: Fake | null = null
+  listeners = new Map<string, Set<(e: Event) => void>>()
   rect: Rect
   constructor(rect: Rect, attrs: Record<string, string> = {}) {
     this.rect = rect
+    this.offsetLeft = rect.left
+    this.offsetTop = rect.top
+    this.offsetWidth = rect.width
+    this.offsetHeight = rect.height
     for (const [k, v] of Object.entries(attrs)) this.attrs.set(k, v)
   }
   get classList() {
@@ -39,6 +50,30 @@ class Fake {
   }
   append(kid: Fake): void {
     this.add(kid)
+  }
+  after(sibling: Fake): void {
+    if (!this.parentElement) return
+    const at = this.parentElement.children.indexOf(this)
+    sibling.parentElement = this.parentElement
+    this.parentElement.children.splice(at + 1, 0, sibling)
+  }
+  remove(): void {
+    if (!this.parentElement) return
+    const at = this.parentElement.children.indexOf(this)
+    if (at >= 0) this.parentElement.children.splice(at, 1)
+    this.parentElement = null
+    this.isConnected = false
+  }
+  addEventListener(type: string, fn: (e: Event) => void): void {
+    let set = this.listeners.get(type)
+    if (!set) this.listeners.set(type, (set = new Set()))
+    set.add(fn)
+  }
+  removeEventListener(type: string, fn: (e: Event) => void): void {
+    this.listeners.get(type)?.delete(fn)
+  }
+  dispatch(type: string, event: Record<string, unknown>): void {
+    for (const fn of [...(this.listeners.get(type) ?? [])]) fn({ target: this, ...event } as unknown as Event)
   }
   all(): Fake[] {
     return this.children.flatMap((c) => [c, ...c.all()])
@@ -145,10 +180,18 @@ test('play: a settling element springs in and is marked landing; a landing one s
   const before = measure(asEl(root), '[k]', keyOf)
   a.rect = box(0, 60)
   play(before, asEl(root), '[k]', keyOf, { landing: { key: 'a', left: 50, top: 200 }, settle: new Set(['a', 'keep']) })
-  assert.equal(a.played[0]?.frames[0]?.transform, 'translate(50px, 140px) scale(1.03)', 'from under the pointer, not its old place')
+  assert.deepEqual(a.played[0]?.frames, [{ transform: 'translate(50px, 140px) scale(1.03)' }, { transform: 'none' }], 'two-keyframe settle from under the pointer')
   assert.ok(a.classes.has('is-landing'))
   assert.ok(keep.classes.has('is-landing'), 'settles where it is even without a move')
   assert.equal(keep.played.length, 0)
+
+  // Unrelated CSS animationend on el must not clear is-landing; only land-glow clears it.
+  a.dispatch('animationend', { animationName: 'ring-in' })
+  assert.ok(a.classes.has('is-landing'), 'ring-in keeps is-landing')
+  a.dispatch('animationend', { animationName: 'done-flush' })
+  assert.ok(a.classes.has('is-landing'), 'done-flush keeps is-landing')
+  a.dispatch('animationend', { animationName: 'land-glow' })
+  assert.ok(!a.classes.has('is-landing'), 'land-glow clears is-landing')
 })
 
 test('play: a glide still under way is stopped before the new place is measured, so it turns back without a jump', () => {
@@ -219,4 +262,99 @@ test('the spring easing is used only where the browser reads linear(); otherwise
   assert.equal(springOr(true, 'linear(0, 1)', 'ease'), 'linear(0, 1)')
   assert.equal(springOr(false, 'linear(0, 1)', 'ease'), 'ease')
   assert.equal(springOr(true, '', 'ease'), 'ease', 'no token: ease-out')
+})
+
+test('exitGhost positions fixed using getBoundingClientRect regardless of scroll container offsetTop', () => {
+  const host = new Fake(box(0, 0, 400, 600))
+  const search = new Fake(box(12, 48, 320, 34), { id: 'search-row', role: 'search' })
+  // Simulate a scrolled .split-top where offsetTop ignores scrollTop (180px vs 48px viewport top).
+  search.offsetParent = host
+  search.offsetTop = 180
+  search.offsetLeft = 12
+  host.add(search)
+
+  exitGhost(asEl(search), [{ opacity: 1 }, { opacity: 0 }])
+  const copy = host.children.find((c) => c.classes.has('flip-ghost'))
+  assert.ok(copy)
+  assert.equal(copy?.style.position, 'fixed')
+  assert.equal(copy?.style.left, '12px')
+  assert.equal(copy?.style.top, '48px')
+  assert.equal(copy?.style.width, '320px')
+  assert.equal(copy?.style.height, '34px')
+  assert.equal(copy?.style.zIndex, '4')
+  assert.equal(copy?.getAttribute('id'), null)
+  assert.equal(copy?.getAttribute('role'), null)
+
+  // Fixed element (no offsetParent) keeps stylesheet z-index (empty inline zIndex).
+  const fixedEl = new Fake(box(20, 500, 300, 40), { id: 'error', role: 'alert' })
+  fixedEl.offsetParent = null
+  host.add(fixedEl)
+  exitGhost(asEl(fixedEl), [{ opacity: 1 }, { opacity: 0 }])
+  const fixedCopy = host.children.filter((c) => c.classes.has('flip-ghost'))[1]
+  assert.equal(fixedCopy?.style.position, 'fixed')
+  assert.equal(fixedCopy?.style.top, '500px')
+  assert.equal(fixedCopy?.style.zIndex, '')
+})
+
+test('D2-perf-06: preparePlay hoists scrollTop/clientTop reads outside plan.moves and defers all writes until commit', () => {
+  const root = new Fake(box(0, 0, 400, 400))
+  const a = new Fake(box(0, 0), { k: 'a' })
+  const b = new Fake(box(0, 40), { k: 'b' })
+  const c = new Fake(box(0, 80), { k: 'c' })
+  root.add(a, b, c)
+  const before = measure(asEl(root), '[k]', keyOf)
+  a.rect = box(0, 40)
+  b.rect = box(0, 80)
+  root.children = [a, b]
+  c.isConnected = false
+
+  let scrollReads = 0
+  let clientTopReads = 0
+  Object.defineProperty(root, 'scrollTop', {
+    get() {
+      scrollReads++
+      return 0
+    }
+  })
+  Object.defineProperty(root, 'clientTop', {
+    get() {
+      clientTopReads++
+      return 0
+    }
+  })
+
+  const commit = preparePlay(before, asEl(root), '[k]', keyOf, { settle: new Set(['a', 'b']) })
+  assert.ok(commit, 'preparePlay returns write-phase runner')
+  assert.equal(a.played.length, 0, 'no animations started during read phase')
+  assert.equal(a.classes.has('is-landing'), false, 'no is-landing write during read phase')
+  assert.equal(root.children.filter((n) => n.classes.has('flip-ghost')).length, 0, 'no ghost appended during read phase')
+  const readsBeforeCommit = scrollReads
+  const clientReadsBeforeCommit = clientTopReads
+  assert.equal(readsBeforeCommit, 2, 'scrollTop read once in measure() and once in preparePlay()')
+  assert.equal(clientReadsBeforeCommit, 2, 'clientTop read once in measure() and once in preparePlay()')
+
+  commit()
+  assert.equal(scrollReads, readsBeforeCommit, 'zero scrollTop reads during write/markLanding loop')
+  assert.equal(clientTopReads, clientReadsBeforeCommit, 'zero clientTop reads during write/markLanding loop')
+  assert.equal(a.played.length, 1)
+  assert.equal(b.played.length, 1)
+  assert.ok(a.classes.has('is-landing'))
+  assert.ok(b.classes.has('is-landing'))
+  assert.equal(root.children.filter((n) => n.classes.has('flip-ghost')).length, 1)
+})
+
+test('D2-perf-06: prepareGrowBar measures segments without starting animations until commit', () => {
+  const bar = new Fake(box(0, 0, 200, 6))
+  const seg = new Fake(box(0, 0, 50, 6), { k: 'ready' })
+  ;(seg as unknown as { dataset: Record<string, string> }).dataset = { status: 'ready' }
+  bar.add(seg)
+  const before = barShot(asEl(bar))
+  seg.rect = box(0, 0, 100, 6)
+
+  const commit = prepareGrowBar(before, asEl(bar))
+  assert.ok(commit)
+  assert.equal(seg.played.length, 0, 'no bar animation started in read phase')
+  commit()
+  assert.equal(seg.played.length, 1)
+  assert.equal(seg.played[0]?.id, 'flip')
 })
