@@ -55,7 +55,7 @@ export function createQueue(deps: QueueDeps) {
 
   const persist = async (): Promise<void> => {
     // Your Pause or Start, another reason, or nothing left to start: it no longer resumes.
-    if (queue.on || queue.why !== LIMIT_WHY || !queue.items.length) hold = null
+    if (queue.on || queue.why !== LIMIT_WHY || !queue.items.length || queue.started >= QUEUE_STARTS_MAX) hold = null
     const at = hold?.at ?? null
     // Remembered only once stored, so a failed write is tried again.
     if (at !== shown) {
@@ -121,7 +121,7 @@ export function createQueue(deps: QueueDeps) {
     pause(LIMIT_WHY)
     const now = Date.now()
     if (resetsAt === undefined || resetsAt <= now || resetsAt - now > RESUME_AHEAD_MS) hold = null
-    else if (paused) hold = !spent && (await resumeOn()) ? { at: resetsAt + RESUME_AFTER_MS, since: now, seen: now, causes: [cause] } : null
+    else if (paused) hold = !spent && queue.started < QUEUE_STARTS_MAX && (await resumeOn()) ? { at: resetsAt + RESUME_AFTER_MS, since: now, seen: now, causes: [cause] } : null
     // The latest reset counts: before it, one of them would hit the limit again.
     else if (hold) hold = { ...hold, at: Math.max(hold.at, resetsAt + RESUME_AFTER_MS), causes: [...hold.causes, cause] }
   }
@@ -178,11 +178,11 @@ export function createQueue(deps: QueueDeps) {
       const reported = isDone(todo) || (todo.status === 'review' && todo.notes.split(/\r?\n/).some((l) => l.startsWith(NEEDS_YOU_LINE)))
       // Orca cannot say what runs now: a reported to-do still holds its slot until it can.
       if (!agents || busy) return
-      const over = agent ? at.worked || late : late
+      const over = at.worked || late
       if (!over || deps.checking(at.id)) return
       if (reported) return free(at.id)
       // An agent is also `done` between its boot and its prompt: it must hold.
-      if (Date.now() - (at.quiet ??= Date.now()) < deps.timing.quietMs) return
+      if (agent && Date.now() - (at.quiet ??= Date.now()) < deps.timing.quietMs) return
       free(at.id)
       tell(`${nameOf(todo)}: its agent finished without reporting done and left the queue`)
     })

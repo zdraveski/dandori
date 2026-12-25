@@ -72,11 +72,12 @@ export const changesOf = (before: Todo, after: Todo, now: number): Entry[] => {
 export const recordChanges = (state: ActivityState, before: readonly Todo[], after: readonly Todo[], now: number, live: ReadonlySet<string> = new Set(after.map((t) => t.id))): ActivityState => {
   const old = new Map(before.map((t) => [t.id, t]))
   let next: ActivityState | null = null
-  const grown = (): ActivityState => (next ??= { ...state })
+  const grown = (): ActivityState => (next ??= Object.assign(Object.create(null) as ActivityState, state))
   for (const t of after) {
     const prev = old.get(t.id)
-    const lines = prev ? (prev === t ? [] : changesOf(prev, t, now)) : state[t.id]?.length ? [] : [{ at: t.createdAt, what: 'Created', ...(t.createdBy ? { by: t.createdBy } : {}) }]
-    if (lines.length) grown()[t.id] = [...(state[t.id] ?? []), ...lines].slice(-ACTIVITY_MAX)
+    const own = Object.hasOwn(state, t.id) ? state[t.id] : undefined
+    const lines = prev ? (prev === t ? [] : changesOf(prev, t, now)) : own?.length ? [] : [{ at: t.createdAt, what: 'Created', ...(t.createdBy ? { by: t.createdBy } : {}) }]
+    if (lines.length) grown()[t.id] = [...(own ?? []), ...lines].slice(-ACTIVITY_MAX)
   }
   const ids = new Set(after.map((t) => t.id))
   if (before.some((t) => !ids.has(t.id))) for (const id of Object.keys(state)) if (!live.has(id)) delete grown()[id]
@@ -84,7 +85,9 @@ export const recordChanges = (state: ActivityState, before: readonly Todo[], aft
     const kept: [string, Entry[]][] = Object.entries(next)
     if (kept.length > ACTIVITY_TODOS_MAX) {
       kept.sort((a, b) => (b[1].at(-1)?.at ?? 0) - (a[1].at(-1)?.at ?? 0))
-      return Object.fromEntries(kept.slice(0, ACTIVITY_TODOS_MAX))
+      const trimmed: ActivityState = Object.create(null) as ActivityState
+      for (const [id, entries] of kept.slice(0, ACTIVITY_TODOS_MAX)) trimmed[id] = entries
+      return trimmed
     }
   }
   return next ?? state

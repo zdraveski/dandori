@@ -13,12 +13,12 @@
       <div class="board-bar">
         <label class="composer">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
-          <input id="add" autocomplete="off" maxlength="300" placeholder="Add a to-do" aria-label="New to-do" />
-          <kbd class="hint">#tag&nbsp;!high&nbsp;+project&nbsp;due:today</kbd>
+          <input id="add" autocomplete="off" maxlength="300" placeholder="Add a to-do" aria-label="Add a to-do" aria-describedby="add-hint" />
+          <kbd id="add-hint" class="hint">#tag&nbsp;!high&nbsp;+project&nbsp;due:today</kbd>
         </label>
         <label id="search-row" class="search" hidden>
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></svg>
-          <input id="search" type="search" autocomplete="off" placeholder="Search to-dos" aria-label="Search" />
+          <input id="search" type="search" autocomplete="off" placeholder="Search to-dos" aria-label="Search to-dos" />
         </label>
         <div id="tabs" class="tabs" role="tablist" aria-label="Show" hidden></div>
         <button id="pick-start" class="text-btn pick-start" type="button" data-action="pick-start" title="Select several to-dos (x on a card, or Ctrl/Cmd+click)" hidden>Select</button>
@@ -48,8 +48,8 @@
     </main>
     <div id="scrim" class="scrim" data-action="close" hidden></div>
     <aside id="details-view" class="details drawer" role="dialog" aria-modal="true" aria-label="To-do details" tabindex="-1" hidden></aside>
-    <div id="todo-undo" class="notes-undo todo-undo" role="status" hidden><span class="notes-undo-text">To-do deleted</span><button type="button" data-undo-delete>Undo</button><button type="button" class="undo-dismiss" data-action="undo-dismiss" aria-label="Dismiss" title="Dismiss"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>
-    <dialog id="confirm-dialog" class="modal-dialog" aria-labelledby="confirm-title"></dialog>
+    <div id="todo-undo" class="notes-undo todo-undo" hidden><span class="notes-undo-text">To-do deleted</span><button type="button" data-undo-delete>Undo</button><button type="button" class="undo-dismiss" data-action="undo-dismiss" aria-label="Dismiss" title="Dismiss"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>
+    <dialog id="confirm-dialog" class="modal-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-body"></dialog>
     <dialog id="keys-dialog" class="modal-dialog keys-dialog" closedby="any" aria-labelledby="keys-dialog-title"></dialog>
     <!-- Outside main.app, which the open drawer makes inert: an error from the drawer is still said and seen. -->
     <div id="error" class="error" role="alert" hidden></div>

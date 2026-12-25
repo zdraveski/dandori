@@ -295,3 +295,10 @@ test('a long name is cut between characters, never in half an emoji', () => {
   assert.ok(text.includes('w'.repeat(79)))
   assert.ok(!/[\ud800-\udbff](?![\udc00-\udfff])/.test(text), text)
 })
+
+test('continuationText does not throw when Session.agent matches an Object.prototype property name', () => {
+  for (const agent of ['toString', 'constructor', 'valueOf', '__proto__']) {
+    const text = continuationText(worked([session({ agent })]), { workspaceId: null }, NOW)
+    assert.ok(text.startsWith(`Earlier work on this to-do: ${agent} worked on it`), `${agent}: ${text}`)
+  }
+})

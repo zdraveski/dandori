@@ -188,8 +188,8 @@ test('P0+P1 pass 3: F1 Review icon stroke, F3 linkChip aria-label, F5 ARIA comma
   assert.match(rowOpen, /role="menu"/)
   assert.match(rowOpen, /role="menuitem"/)
 
-  // F6: Import .md arrow points upward (upload/import) and collapsed fleet bar rotates -90deg
-  assert.match(notesHeadHtml(1, true), /M8 9\.5v-7M5\.5 5 8 2\.5 10\.5 5/)
+  // F6: Import .md icon depicts a document with an entering arrow and collapsed fleet bar rotates -90deg
+  assert.match(notesHeadHtml(1, true), /M5\.5 6V2\.5H10L13\.5 6v7\.5h-8V12M10 2\.5V6h3\.5M2 9h7\.5M7\.5 7 9\.5 9 7\.5 11/)
   assert.match(css, /\.sum-bar > svg \{[^}]*transform: rotate\(-90deg\);/s)
 
   // F7: starter-sample prefills composer instead of immediately creating a real to-do

@@ -1,7 +1,7 @@
 // Time and token usage on a to-do: an estimate typed by hand, agent time added up as runs finish,
 // and cumulative token deltas snapshotted from Orca's session history.
 // Kept in Orca under its own key, never in a to-do's file; an older version ignores the key.
-import { sessionKey, type Session, type Todo } from './model'
+import type { Session, Todo } from './model'
 
 export const EFFORT_KEY = 'effort'
 /** An estimate is at most this many minutes: 40 working days of 8 hours. */
@@ -95,8 +95,8 @@ export const finishedRunMs = (before: Todo, after: Todo): number => {
   let total = 0
   for (const s of after.sessions) {
     if (s.state !== 'done' || !(s.startedAt > 0)) continue
-    const was = before.sessions.find((b) => sessionKey(b) === sessionKey(s))
-    if (!was || was.state === 'done') continue
+    const was = before.sessions.find((b) => sameSession(b, s))
+    if (!was || was.state === 'done' || was.state === null) continue
     const ms = s.at - s.startedAt
     if (ms > 0) total += Math.min(ms, RUN_MAX_MS)
   }
@@ -127,7 +127,7 @@ export const finishedRunSessions = (before: readonly Todo[], after: readonly Tod
     for (const s of t.sessions) {
       if (s.state !== 'done' || !s.sessionId) continue
       const was = prev.sessions.find((b) => sameSession(b, s))
-      if (!was || was.state === 'done') continue
+      if (!was || was.state === 'done' || was.state === null) continue
       if (!found.some((f) => f.sessionId === s.sessionId)) found.push({ sessionId: s.sessionId, workspaceId: s.workspaceId || null })
     }
     if (found.length) out.set(t.id, found)

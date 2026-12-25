@@ -269,7 +269,7 @@ import { patiently, readEach, together } from './startup'
 import { startLiveTools } from './livetools'
 import { controlsOf, needsRead, NO_READING, parseSince, WORKING_LONG_MS, workingFor, type WorkingReading } from './working'
 import { enteredRows, freedIds, keepEntering, waitingIds, type Entering } from './motion'
-import { arrive, barShot, calm, depart, dotStates, exitGhost, growBar, measure, play, popChangedDots, tokens, type KeyOf, type PlayOptions, type Shot } from './flip'
+import { arrive, barShot, calm, depart, dotStates, exitGhost, measure, play, popChangedDots, prepareGrowBar, preparePlay, tokens, type KeyOf, type PlayOptions, type Shot } from './flip'
 import { startSwipe, swipeArmed, swipeDirection, swipeProgress, swipeWheel, type Direction } from './swipe'
 
 /** Links in typed text, and the first word that is not one. */
@@ -280,6 +280,36 @@ function linksFrom(text: string): { urls: string[]; bad: string | null } {
 }
 
 export type Mode = 'panel' | 'board'
+
+/** Toggles `aria-invalid="true"` and keeps `errorId` synced in `aria-describedby` without clobbering other describedby ids. */
+export function setFieldError(field: Pick<Element, 'getAttribute' | 'setAttribute' | 'removeAttribute'> | null, errorId: string, invalid: boolean): void {
+  if (!field) return
+  if (invalid) field.setAttribute('aria-invalid', 'true')
+  else field.removeAttribute('aria-invalid')
+  const ids = (field.getAttribute('aria-describedby') ?? '').split(/\s+/).filter((id) => id && id !== errorId)
+  if (invalid) ids.push(errorId)
+  if (ids.length) field.setAttribute('aria-describedby', ids.join(' '))
+  else field.removeAttribute('aria-describedby')
+}
+
+/** Filters pre-dialog delete targets against current state; drops any missing, modified, or no longer eligible. */
+export function filterDeleteTargets(
+  snapshot: ReadonlyMap<string, number>,
+  current: readonly Pick<Todo, 'id' | 'updatedAt'>[],
+  eligibleIds?: ReadonlySet<string>
+): { kept: string[]; missing: number; changed: number } {
+  const byId = new Map(current.map((t) => [t.id, t.updatedAt]))
+  const kept: string[] = []
+  let missing = 0
+  let changed = 0
+  for (const [id, updatedAt] of snapshot) {
+    const now = byId.get(id)
+    if (now === undefined) missing++
+    else if (now !== updatedAt || (eligibleIds && !eligibleIds.has(id))) changed++
+    else kept.push(id)
+  }
+  return { kept, missing, changed }
+}
 
 /** Menus that float under a typed field, which keeps focus and handles its own keys. */
 const fieldMenu = (name: string | undefined): boolean => name === 'project' || name === 'parent' || name === 'wait-by'
@@ -526,12 +556,24 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       const r = d.getBoundingClientRect()
       return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom
     }
-    let pressedOutside = false
+    let pressedPointer: number | null = null
     keysDialog.addEventListener('pointerdown', (e) => {
-      pressedOutside = outside(e, keysDialog)
+      if (e.button !== 0 || e.isPrimary === false) return
+      pressedPointer = outside(e, keysDialog) ? e.pointerId : null
     })
     keysDialog.addEventListener('pointerup', (e) => {
-      if (pressedOutside && outside(e, keysDialog)) keysDialog.close()
+      const matched = pressedPointer !== null && e.pointerId === pressedPointer
+      if (matched) pressedPointer = null
+      if (matched && outside(e, keysDialog)) keysDialog.close()
+    })
+    keysDialog.addEventListener('pointercancel', (e) => {
+      if (e.pointerId === pressedPointer) pressedPointer = null
+    })
+    keysDialog.addEventListener('close', () => {
+      pressedPointer = null
+    })
+    window.addEventListener('blur', () => {
+      pressedPointer = null
     })
   }
   // Panel only.
@@ -569,6 +611,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let followSay: (() => void) | null = null
   const sendName = oneAtATime()
   const sendUndo = oneAtATime()
+  const sendViewRemove = oneAtATime()
   const narrow = (): Narrow => ({ priority, due, sort: ui.sort })
   const sortedSaid = (): string => `Sorted by ${SORT_NAME[ui.sort].toLowerCase()}. Choose Manual order under Sort to reorder.`
   /** A new to-do that landed out of view, until it shows. */
@@ -631,8 +674,16 @@ let menuAt: { name: string; x: number; y: number } | null = null
   let agentLoads = 0
   /** The Send menu's agents, loaded each time it opens; null while loading. */
   let running: RunningAgent[] | null = null
+  let runningError: string | null = null
   /** The to-dos being sent to a running agent. */
   const sendingIds = new Set<string>()
+  const duplicatingIds = new Set<string>()
+  const movingFileIds = new Set<string>()
+  const stoppingKeys = new Set<string>()
+  const stoppingRuns = new Set<string>()
+  const makingList = new Set<string>()
+  const attachingCounts = new Map<string, number>()
+  let queueBusy: 'start' | 'pause' | null = null
   let splittingId: string | null = null
   let reviewingId: string | null = null
   /** The reviewer the user picked, by to-do id, in memory only (gone when the panel reloads); a to-do without one: the suggestion. */
@@ -642,13 +693,15 @@ let menuAt: { name: string; x: number; y: number } | null = null
   const reviewPicks = new Map<string, string>()
   /** The agent the user picked to retry a to-do with, by to-do id, in memory only; none: the plan's default. */
   const retryPicks = new Map<string, string>()
-  /** The to-do a retry is starting for, and the retry whose warning is up (the session it was asked for and the agent). */
-  let retryingId: string | null = null
+  /** The to-dos a retry is starting for, and the retry whose warning is up (the session it was asked for and the agent). */
+  const retryingIds = new Set<string>()
   let confirmingRetry: { id: string; key: string; agent: string } | null = null
   /** The session whose Stop asks first: closing its terminal cannot be taken back. */
   let confirmingStop: { id: string; key: string } | null = null
   /** A typed folder that cannot be used, by its field: it stays there with why under it, until it is fixed or Escape. */
   const badFolders = new Map<string, FolderError>()
+  /** A project check command whose save was refused, by project name, kept across reload rollback. */
+  const badChecks = new Map<string, string>()
   let fleshingId: string | null = null
   let triagingId: string | null = null
   /** The workspaces as last read, kept when a details opening clears `workspaceList`, so the Notes pane can always ask. */
@@ -733,6 +786,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
   let prefixEntered = false
   /** The repos open in Orca, for a project's Repository menu; null until loaded. */
   let repos: string[] | null = null
+  let reposError: string | null = null
   /** Manage projects: the open row menu shows its Repository list. */
   let repoMenu = false
   /** The Connect page: the picks (null for the prefill), its inline fields, the request running and what Connect read. */
@@ -765,6 +819,9 @@ let menuAt: { name: string; x: number; y: number } | null = null
   let offerLoads = 0
   /** `folders.default`, shown on the Settings page. */
   let defaultFolder: string | null = null
+  let defaultFolderSaved = false
+  let defaultFolderSavedRun = 0
+  let defaultFolderSavedTimer: ReturnType<typeof setTimeout> | undefined
   /** The lower-case project showing its files to convert. */
   let problemsOpen: string | null = null
   let convertSending = false
@@ -831,6 +888,16 @@ let menuAt: { name: string; x: number; y: number } | null = null
   const press = startPress(document, () => render())
   // Window blur only: a capture listener on the document would also hear the blur a press itself causes.
   window.addEventListener('blur', () => press.release())
+  window.addEventListener('blur', () => {
+    cancelSwipe()
+    endDrag()
+  })
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      cancelSwipe()
+      endDrag()
+    }
+  })
   function paint(el: HTMLElement, html: string): void {
     if (drawn.get(el) === html || press.holds(el)) return
     if (shots?.from.has(el)) shots.taken.set(el, measure(el, ITEMS, itemKey))
@@ -965,7 +1032,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (name === 'terms') return { items: termItems(inTab(), listFilter(), query), current: '' }
     if (name === 'views') return { items: viewItems(views, viewNow(), appliedView, layoutNow() === 'board'), current: viewInEffectNow() }
     if (name === HEAD_MENU) return { items: headItems(ui.appearance, refreshOf(projects, refreshing)), current: '' }
-    if (name.startsWith('row:')) return { items: rowActionItems(findTodo(name.slice('row:'.length))), current: '' }
+    if (name.startsWith('row:')) {
+      const id = name.slice('row:'.length)
+      return { items: rowActionItems(findTodo(id), undefined, rowMoveOf(id)), current: '' }
+    }
     if (name.startsWith('prio:')) return { items: rowPriorityItems(), current: findTodo(name.slice('prio:'.length))?.priority ?? 'none' }
     if (name === 'link-session') {
       const todo = selected()
@@ -997,12 +1067,18 @@ let menuAt: { name: string; x: number; y: number } | null = null
       const typed = detailsView.querySelector<HTMLInputElement>('#d-wait-find')?.value ?? ''
       return { items: todo ? blockerItems(todos, todo.id, typed) : [], current: '' }
     }
-    // Project suggestions, narrowed by what is typed.
-    const typed = (projectInput()?.value ?? '').trim().toLowerCase()
-    const items = scopesOf(todos, projects)
-      .projects.filter((p) => p.name.toLowerCase().includes(typed))
-      .map((p) => ({ value: p.name, label: p.name }))
-    return { items, current: selected()?.project ?? '' }
+    if (name === 'agent') return { items: agentItems(ui.agents), current: ui.agent }
+    if (name === 'workspace') return { items: workspaceItems(folderPending() ? [] : (workspaceList?.workspaces ?? [])), current: startWorkspace() ?? '' }
+    if (name === CONVERT_MENU) return { items: runningItems(running ?? []), current: '' }
+    if (name === 'project') {
+      // Project suggestions, narrowed by what is typed.
+      const typed = (projectInput()?.value ?? '').trim().toLowerCase()
+      const items = scopesOf(todos, projects)
+        .projects.filter((p) => p.name.toLowerCase().includes(typed))
+        .map((p) => ({ value: p.name, label: p.name }))
+      return { items, current: selected()?.project ?? '' }
+    }
+    return { items: [], current: '' }
   }
 
   /**
@@ -1046,6 +1122,18 @@ let menuAt: { name: string; x: number; y: number } | null = null
 
   /** The scope, filters and layout last drawn; null before the first draw. */
   let viewingDrawn: string | null = null
+  /** Suppresses re-entrant renders from synchronous focusout handlers while showNext() leaves a view. */
+  let leavingView = false
+  /** Pending rAF handle for batched keystroke renders (`render(true)`). */
+  let typingRenderFrame = 0
+
+  function scheduleTypingRender(): void {
+    if (typingRenderFrame) return
+    typingRenderFrame = requestAnimationFrame(() => {
+      typingRenderFrame = 0
+      render(true)
+    })
+  }
 
   /**
    * Draws, then plays what changed: rows and cards glide to their new places, the blocks under an opening search row or error bar
@@ -1054,6 +1142,14 @@ let menuAt: { name: string; x: number; y: number } | null = null
    */
   function render(typing = false): void {
     pruneReviewPicks()
+    if (leavingView) return
+    if (typingRenderFrame) {
+      cancelAnimationFrame(typingRenderFrame)
+      typingRenderFrame = 0
+    }
+    // Deleted to-dos leave the history; an open one goes back to the view before it.
+    const live = prune(history, (id) => Boolean(findTodo(id)))
+    if (live !== history) return navigate(live)
     const viewing = `${scopeNow()}|${listFilter()}|${priority}|${due}|${layoutNow()}`
     // Another scope, filter or layout is another view of the same to-dos, not a change to them: it shows at once, nothing moves.
     const switched = viewingDrawn !== null && viewingDrawn !== viewing
@@ -1093,15 +1189,26 @@ let menuAt: { name: string; x: number; y: number } | null = null
       shots = null
     }
     clock.sync()
-    glowFreed()
     const options: PlayOptions = { landing, settle: new Set(settling) }
     landing = null
     settling.clear()
-    if (first) return
-    play(blocks, app, BLOCKS, blockKey)
-    for (const [el, shot] of taken) play(shot, el, ITEMS, itemKey, options)
-    growBar(bar, head.querySelector<HTMLElement>('.bar'))
+    if (first) {
+      glowFreed()
+      return
+    }
+    // Batch all after-rect reads before any FLIP ghost appends, .is-landing writes, or animation starts.
+    const commits: Array<() => void> = []
+    const commitBlocks = preparePlay(blocks, app, BLOCKS, blockKey)
+    if (commitBlocks) commits.push(commitBlocks)
+    for (const [el, shot] of taken) {
+      const commitRegion = preparePlay(shot, el, ITEMS, itemKey, options)
+      if (commitRegion) commits.push(commitRegion)
+    }
+    const commitBar = prepareGrowBar(bar, head.querySelector<HTMLElement>('.bar'))
+    if (commitBar) commits.push(commitBar)
+    for (const commit of commits) commit()
     popChangedDots(dots, document)
+    glowFreed()
   }
 
   /** Rows shown per list group or board column (`col-` keys) past the first PAGE_ROWS; kept while the panel is open, never saved. */
@@ -1168,9 +1275,6 @@ let menuAt: { name: string; x: number; y: number } | null = null
 
   function draw(): void {
     document.documentElement.dataset.appearance = ui.appearance
-    // Deleted to-dos leave the history; an open one goes back to the view before it.
-    const live = prune(history, (id) => Boolean(findTodo(id)))
-    if (live !== history) return navigate(live)
     // Reopened, moved or deleted meanwhile: no longer held.
     for (const id of leaving.keys()) {
       const held = findTodo(id)
@@ -1262,6 +1366,19 @@ let menuAt: { name: string; x: number; y: number } | null = null
       listView.hidden = mode === 'panel' ? !detailsView.hidden : asBoard
       tabs.hidden = asBoard
       list.hidden = asBoard
+      if (asBoard) {
+        foot.hidden = true
+        // Clear stale list/tabs DOM once on transition into board mode so duplicate [data-drag-id] nodes do not remain.
+        if (list.childElementCount > 0 || tabs.childElementCount > 0 || foot.childElementCount > 0) {
+          paint(tabs, '')
+          paint(list, '')
+          paint(foot, '')
+        }
+        markHeld()
+        followDrag()
+        placeMenu()
+        return
+      }
       if (mode === 'panel' && !detailsView.hidden) return placeMenu()
       paint(tabs, tabsHtml(inScope, ui.filter, stale()))
       list.setAttribute('aria-labelledby', `tab-${ui.filter}`)
@@ -1276,28 +1393,26 @@ let menuAt: { name: string; x: number; y: number } | null = null
       // The offers bar arrives late: after the rows, and stuck to the list's foot, so it moves none of them.
       // The offers line arrives when it is new to a list already on show, not with the first drawing.
       const unoffered = list.childElementCount > 0 && !list.querySelector('.offers')
-      paintHeld(list, (l) => problemsBarHtml(scopedProblems(scope), problemsShown) + listHtml(inScope, ui.filter, query, narrow(), colors, showProject, l, marks, ui.subs === 'parent', todos, offer, undefined, asBoard ? null : menu, limits, picked, chips(), byProject()) + offersBarHtml(offers, offersBusy))
+      paintHeld(list, (l) => problemsBarHtml(scopedProblems(scope), problemsShown) + listHtml(inScope, ui.filter, query, narrow(), colors, showProject, l, marks, ui.subs === 'parent', todos, offer, undefined, menu, limits, picked, chips(), byProject()) + offersBarHtml(offers, offersBusy))
       if (unoffered) arrive(list.querySelector('.offers'))
       if (focusedPick && picked && document.activeElement === document.body) focusPick(focusedPick)
-      if (!asBoard) drawPicks()
+      drawPicks()
       const doneRows = filter === 'done' || filter === 'all' ? clearable(inScope, query, narrow()) : []
       const connectedCount = (list: readonly Todo[]): number =>
         list.filter((t) => Boolean(t.project && projects.some((p) => p.name.toLowerCase() === t.project!.toLowerCase() && isConnected(p)))).length
       const noneRows = scope === 'none' ? inScope : []
-      const footer = asBoard
-        ? ''
-        : footHtml({
-            done: doneRows.length,
-            doneFiles: connectedCount(doneRows),
-            clearing: confirmingClear,
-            none: noneRows.length,
-            noneFiles: connectedCount(noneRows),
-            confirmingNone: confirmingDeleteAll,
-            snoozed: filter === 'waiting' || filter === 'done' || query.trim() ? 0 : counts(inScope).snoozed
-          })
+      const footer = footHtml({
+        done: doneRows.length,
+        doneFiles: connectedCount(doneRows),
+        clearing: confirmingClear,
+        none: noneRows.length,
+        noneFiles: connectedCount(noneRows),
+        confirmingNone: confirmingDeleteAll,
+        snoozed: filter === 'waiting' || filter === 'done' || query.trim() ? 0 : counts(inScope).snoozed
+      })
       paint(foot, footer)
       foot.hidden = footer === ''
-      if (!asBoard) drawSections(inScope)
+      drawSections(inScope)
     }
     markHeld()
     followDrag()
@@ -1403,7 +1518,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
   function drawSections(inScope: readonly Todo[] = scoped()): void {
     if (!sectionsBox) return
     if (mode === 'panel' && (!listView || listView.hidden)) return
-    const html = drawerHtml(queue, todos, resumeAt, inScope, { tools: liveTools.now(), stale: stale(), working, loose: looseAgents(listed, todos, scopeNow(), projects, Date.now()) }, Date.now(), isSectionShut, ui.drawer === true)
+    const html = drawerHtml(queue, todos, resumeAt, inScope, { tools: liveTools.now(), stale: stale(), working, loose: looseAgents(listed, todos, scopeNow(), projects, Date.now()) }, Date.now(), isSectionShut, ui.drawer === true, queueBusy)
     // The same controls, new times: morphed in place, so a focused row is not rebuilt under the keyboard.
     const before = drawn.get(sectionsBox)
     if (before !== undefined && before !== html && controlsOf(before) === controlsOf(html)) {
@@ -1422,6 +1537,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
   }
 
   /** An answer that arrives while the pointer is over the sections or footer waits: its rows would move what is under it. */
+  const canHover = (): boolean => typeof matchMedia !== 'function' || matchMedia('(hover: hover)').matches
   const underSections = waitWhileOver(() => [sectionsBox, foot].some((el) => el?.matches(':hover')))
   for (const el of [sectionsBox, foot]) {
     el?.addEventListener('pointerleave', () => underSections.left())
@@ -1439,7 +1555,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
         liveBusy = false
         const live = parseLive(result)
         if (!live) return
-        underSections.run(() => {
+        const apply = (): void => {
           const stuck = stuckNow()
           working = { asked, since: parseSince(result) }
           listed = { asked, agents: parseLoose(result) }
@@ -1459,7 +1575,9 @@ let menuAt: { name: string; x: number; y: number } | null = null
             if (stuck !== stuckNow() || goneChanged) render()
             else drawSections()
           }
-        })
+        }
+        if (canHover()) underSections.run(apply)
+        else apply()
       },
       () => {
         liveBusy = false
@@ -1527,7 +1645,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
               })()
             : kind === 'connect'
             ? connectHtml(nav)
-            : settingsHtml({ notes: notesEnabled, notify: notifyEnabled, notifyTest, reports: reportsEnabled, resume: resumeEnabled, tick: tickEnabled, gate: gateEnabled, review: reviewEnabled, data: dataView, cli: cliEnabled, cliCommand, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder, folderError: badFolders.get('default'), agents: ui.agents, agentsOpen, agentFilter }, nav)
+            : settingsHtml({ notes: notesEnabled, notify: notifyEnabled, notifyTest, reports: reportsEnabled, resume: resumeEnabled, tick: tickEnabled, gate: gateEnabled, review: reviewEnabled, data: dataView, cli: cliEnabled, cliCommand, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder, folderError: badFolders.get('default'), folderSaved: defaultFolderSaved, agents: ui.agents, agentsOpen, agentFilter }, nav)
       if (fresh) {
         detailsView.innerHTML = html
       } else if (drawn.get(detailsView) !== html) {
@@ -1556,15 +1674,17 @@ let menuAt: { name: string; x: number; y: number } | null = null
       const convert = {
         open: true,
         running,
+        runningError,
         active: menu?.name === CONVERT_MENU ? menu.active : null,
         sending: convertSending,
+        makingList: makingFor(problemsOpen),
         copied: copied?.what === 'convert' ? copied.result : null,
         note: sendNote
       }
       paint(
         rows,
         projectRowsHtml({
-          projects: infos(),
+          projects: infos().map((p) => (badChecks.has(p.name) ? { ...p, check: badChecks.get(p.name) } : p)),
           menu: open,
           renaming,
           palette: projectPalette,
@@ -1581,6 +1701,13 @@ let menuAt: { name: string; x: number; y: number } | null = null
       )
     }
     paint(element('#p-add', detailsView), newProjectHtml(adding))
+  }
+
+  const makingFor = (projectName: string | null): string | null => {
+    if (!projectName) return null
+    const prefix = `${projectName.toLowerCase()}:`
+    for (const entry of makingList) if (entry.toLowerCase().startsWith(prefix)) return entry.slice(prefix.length)
+    return null
   }
 
   /** The Connect page's repo, folder and project: the picks, else the prefill; `list` is the folder scan, null while scanning; `name` is the new project Connect creates when `p` is null. */
@@ -1604,7 +1731,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const key = p?.name.toLowerCase() ?? null
     const convert =
       key && problemsOpen === key
-        ? { open: true, running, active: menu?.name === CONVERT_MENU ? menu.active : null, sending: convertSending, copied: copied?.what === 'convert' ? copied.result : null, note: null }
+        ? { open: true, running, runningError, active: menu?.name === CONVERT_MENU ? menu.active : null, sending: convertSending, makingList: makingFor(problemsOpen), copied: copied?.what === 'convert' ? copied.result : null, note: null }
         : null
     return connectPageHtml(
       {
@@ -1613,6 +1740,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
         naming: c?.naming ?? false,
         repo,
         repos,
+        reposError,
         folder,
         suggestions: list,
         scanError: error,
@@ -1658,6 +1786,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     return {
       stale: gone,
       stopAsked: confirmingStop?.id === todo.id ? confirmingStop.key : null,
+      stopping: todo.sessions.map(sessionKey).find((k) => stoppingKeys.has(`${todo.id}:${k}`)) ?? null,
       replying: !!target && (target.state === 'waiting' || target.state === 'blocked' || needsYou(todo)),
       intro,
       hasHistory: activityLog?.id === todo.id && ((activityLog.spent ?? 0) > 0 || (activityLog.tokens ?? 0) > 0),
@@ -1670,6 +1799,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       recent,
       menu,
       running,
+      runningError,
       sending: sendingIds.has(todo.id),
       split: todo.parentId ? undefined : { reports: reportsEnabled, busy: splittingId === todo.id },
       review: {
@@ -1703,13 +1833,23 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const rebuilt = detailsView.dataset.id !== todo.id
     if (rebuilt) {
       detailsView.dataset.id = todo.id
-      detailsView.innerHTML = detailsHtml(todo, mode, fromReport)
+      detailsView.innerHTML = detailsHtml(todo, mode, fromReport, duplicatingIds.has(todo.id))
       editing = null
     } else if (mode === 'panel' && (detailsView.querySelector('.d-nav [data-action="page-back"]') !== null) !== (fromReport !== null)) {
       // The same to-do reached another way: only its way out changes, what is being typed stays.
       const back = detailsView.querySelector('.d-nav .back')
       if (back) back.outerHTML = detailsBackHtml(fromReport)
     }
+    const dupBtn = detailsView.querySelector<HTMLButtonElement>('[data-action="duplicate"]')
+    if (dupBtn) {
+      const dupBusy = duplicatingIds.has(todo.id)
+      dupBtn.disabled = dupBusy
+      if (dupBusy) dupBtn.setAttribute('aria-disabled', 'true')
+      else dupBtn.removeAttribute('aria-disabled')
+      const dupLabel = dupBusy ? 'Duplicating…' : 'Duplicate'
+      if (dupBtn.lastChild && dupBtn.lastChild.textContent !== dupLabel) dupBtn.lastChild.textContent = dupLabel
+    }
+    syncAttachStatus(todo.id)
     const title = element<HTMLTextAreaElement>('#d-title', detailsView)
     const heading = detailsView.querySelector<HTMLElement>('#d-heading')
     if (heading && heading.textContent !== (todo.title || 'To-do details')) heading.textContent = todo.title || 'To-do details'
@@ -1724,19 +1864,36 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const shown = shownFile?.id === todo.id ? shownFile.file : null
     const file = detailsFileHtml(todo, record, shown?.path ?? null, shown?.list ?? false)
     paint(element('#d-file', detailsView), file)
+    const moveBtn = detailsView.querySelector<HTMLButtonElement>('#d-file [data-action="file-move"]')
+    if (moveBtn) {
+      const moving = movingFileIds.has(todo.id)
+      moveBtn.disabled = moving
+      if (moving) moveBtn.setAttribute('aria-disabled', 'true')
+      else moveBtn.removeAttribute('aria-disabled')
+      const moveLabel = moving ? 'Moving…' : 'Move to its own file'
+      if (moveBtn.textContent !== moveLabel) moveBtn.textContent = moveLabel
+    }
     element('#d-file-row', detailsView).hidden = file === ''
     const problems = record && isConnected(record) ? (statuses[record.name.toLowerCase()]?.problems ?? []) : []
     paint(element('#d-sync', detailsView), conflictNoticeHtml(todo.id, conflicts[todo.id] ?? null) + detailsProblemHtml(todo, problems))
+    const refusedTitle = refusedEdits.get(`${todo.id}:title`)
     if (document.activeElement !== title) {
-      if (title.value !== todo.title) title.value = todo.title
-      titleBase = todo.title
+      if (refusedTitle) {
+        if (title.value !== refusedTitle.typed) title.value = refusedTitle.typed
+        titleBase = refusedTitle.base
+      } else {
+        if (title.value !== todo.title) title.value = todo.title
+        titleBase = todo.title
+      }
     } else {
       // Focused: kept as typed, but untouched it follows a rename made elsewhere.
       const synced = syncEditor({ typed: title.value, base: titleBase }, todo.title)
       if (title.value !== synced.typed) title.value = synced.typed
       titleBase = synced.base
     }
-    autosize(title)
+    const sized = sizedTextareas.get(title)
+    const widthNow = hasResizeObserver ? detailsWidth : title.clientWidth
+    if (!sized || sized.value !== title.value || sized.width !== widthNow) autosize(title)
     paint(element('#d-status', detailsView), detailsStatusHtml(todo))
     paint(element('#d-priority', detailsView), detailsPriorityHtml(todo))
     if (paletteTag && !todo.tags.includes(paletteTag)) paletteTag = null
@@ -1803,6 +1960,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const codeError = element('#d-code-folder-error', detailsView)
     codeError.textContent = badCode?.why ?? ''
     codeError.hidden = !badCode
+    setFieldError(codeField, 'd-code-folder-error', Boolean(badCode))
     codeField.placeholder = codeFolderPlaceholder(folderInfo?.folder ?? null)
     const stamp = folderStamp(todo)
     if (workspaceList && stamp !== folderFor) loadFolder(todo, stamp)
@@ -1818,6 +1976,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const estimateError = element('#d-estimate-error', detailsView)
     estimateError.textContent = badEstimate?.why ?? ''
     estimateError.hidden = !badEstimate
+    setFieldError(estimateField, 'd-estimate-error', Boolean(badEstimate))
     paint(element('#d-spent', detailsView), effort?.failed ? esc('The estimate and agent time could not be read.') : spentHtml(effort?.spent ?? 0, effort?.estimate ?? null, todo.sessions.length > 0, effort?.tokens ?? 0))
     const parent = parentOf(todos, todo)
     const children = childrenOf(todos, todo.id)
@@ -1853,15 +2012,43 @@ let menuAt: { name: string; x: number; y: number } | null = null
     }
   }
 
+  function clearDueError(): void {
+    const err = detailsView.querySelector<HTMLElement>('#d-due-error')
+    if (err) {
+      err.textContent = ''
+      err.hidden = true
+    }
+    setFieldError(detailsView.querySelector<HTMLElement>('#d-due'), 'd-due-error', false)
+  }
+
+  function clearRepeatError(clearField = false): void {
+    const err = detailsView.querySelector<HTMLElement>('#d-repeat-error')
+    if (err) {
+      err.textContent = ''
+      err.hidden = true
+    }
+    const field = detailsView.querySelector<HTMLInputElement>('#d-repeat-custom')
+    if (clearField && field) field.value = ''
+    setFieldError(field, 'd-repeat-error', false)
+  }
+
   function renderDue(todo: Todo): void {
     const row = element('#d-due-row', detailsView)
-    if (row.dataset.todo !== todo.id) element('#d-due-error', detailsView).hidden = true
-    row.dataset.todo = todo.id
     const field = element<HTMLInputElement>('#d-due', detailsView)
+    if (row.dataset.todo !== todo.id) {
+      element('#d-due-error', detailsView).hidden = true
+      setFieldError(field, 'd-due-error', false)
+    }
+    row.dataset.todo = todo.id
     if (document.activeElement !== field) showStored(field, todo.due ?? '')
     field.classList.toggle('is-empty', !field.value)
     element('#d-due-clear', detailsView).hidden = !todo.due
-    for (const pick of row.querySelectorAll<HTMLButtonElement>('.due-pick')) pick.title = dueTip(pick.dataset.value ?? '', Date.now())
+    const now = Date.now()
+    for (const pick of row.querySelectorAll<HTMLButtonElement>('.due-pick')) {
+      const value = pick.dataset.value ?? ''
+      pick.title = dueTip(value, now)
+      pick.setAttribute('aria-pressed', String(Boolean(todo.due && dueInput(value, now) === todo.due)))
+    }
   }
 
   /** On leaving the field or Enter, not on each change: a half-typed year is a change too. */
@@ -1872,6 +2059,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const error = element('#d-due-error', detailsView)
     error.textContent = bad ? 'Fill in a whole date.' : ''
     error.hidden = !bad
+    setFieldError(field, 'd-due-error', bad)
     if (bad) field.value = todo.due ?? ''
     // Untouched: a date set elsewhere while the field had focus is not overwritten by the old one still in it, and shows.
     else if (field.value === field.dataset.shown) showStored(field, todo.due ?? '')
@@ -1900,6 +2088,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (row.dataset.todo !== todo.id) {
       field.value = ''
       element('#d-repeat-error', detailsView).hidden = true
+      setFieldError(field, 'd-repeat-error', false)
     }
     row.hidden = isDone(todo)
     row.dataset.todo = todo.id
@@ -1916,8 +2105,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const typed = field.value.trim()
     const rule = typed ? repeatInput(typed) : null
     const error = element('#d-repeat-error', detailsView)
-    error.textContent = typed && !rule ? 'Use a count and d, w, m or y, such as 2w.' : ''
-    error.hidden = !typed || rule !== null
+    const bad = Boolean(typed && !rule)
+    error.textContent = bad ? 'Use a count and d, w, m or y, such as 2w.' : ''
+    error.hidden = !bad
+    setFieldError(field, 'd-repeat-error', bad)
     if (!rule) return
     field.value = ''
     update(todo.id, { repeat: rule })
@@ -1952,6 +2143,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const line = element('#d-wait-error', detailsView)
     line.textContent = message ?? ''
     line.hidden = message === null
+    const invalid = message !== null
+    for (const selector of ['#d-wait-for', '#d-wait-until', '#d-wait-find']) {
+      setFieldError(detailsView.querySelector<HTMLElement>(selector), 'd-wait-error', invalid)
+    }
   }
 
   /** Puts a stored value in a "Waiting on" field, and keeps what was put there: a field left as it was saves nothing. */
@@ -2039,11 +2234,38 @@ let menuAt: { name: string; x: number; y: number } | null = null
     area.placeholder = field === 'description' ? 'Write a description… Markdown and - [ ] checklists work.' : 'Notes…'
     area.setAttribute('aria-label', field === 'description' ? 'Description' : 'Notes')
     // The toolbar over the text, as in Notes; focus moving into it keeps the editor open (focusout below).
-    box.replaceChildren(formatBar(() => box.querySelector('textarea')), area)
+    const bar = formatBar(() => box.querySelector('textarea'))
+    if (isMac) {
+      for (const [format, label] of [
+        ['bold', 'Bold (⌘B)'],
+        ['italic', 'Italic (⌘I)']
+      ] as const) {
+        const btn = bar.querySelector<HTMLElement>(`[data-format="${format}"]`)
+        if (btn) {
+          btn.title = label
+          btn.setAttribute('aria-label', label)
+        }
+      }
+    }
+    box.replaceChildren(bar, area)
     autosize(area)
     area.focus()
     const at = caretLine === null ? area.value.length : lineEndOffset(area.value, caretLine)
     area.setSelectionRange(at, at)
+  }
+
+  /** Last value & container width measured by `autosize`, so steady-state redraws avoid forced synchronous reflow. */
+  const sizedTextareas = new WeakMap<HTMLTextAreaElement, { value: string; width: number }>()
+  const hasResizeObserver = typeof ResizeObserver === 'function'
+  let detailsWidth = 0
+  if (hasResizeObserver) {
+    new ResizeObserver((entries) => {
+      const width = Math.round(entries[0]?.contentRect.width ?? 0)
+      if (!width || width === detailsWidth) return
+      detailsWidth = width
+      const title = detailsView.querySelector<HTMLTextAreaElement>('#d-title')
+      if (title && !detailsView.hidden) autosize(title)
+    }).observe(detailsView)
   }
 
   /** Fits a textarea to its text. Measuring folds it for a moment, which would scroll a long one back: what scrolls around it stays put. */
@@ -2053,6 +2275,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     area.style.height = 'auto'
     area.style.height = `${area.scrollHeight}px`
     for (const [el, top] of scrolled) el.scrollTop = top
+    sizedTextareas.set(area, { value: area.value, width: hasResizeObserver ? detailsWidth : area.clientWidth })
   }
 
   /** The open to-do's folder is still being looked up, so where its agent starts is not known. */
@@ -2121,11 +2344,17 @@ let menuAt: { name: string; x: number; y: number } | null = null
         (result) => {
           if (run !== evidenceRun || evidenceFor !== stamp) return
           evidenceState = { id, data: parseEvidence(result), busy: false }
+          if (opts.refresh || opts.includePr) showError(null)
           render()
         },
-        () => {
+        (error: unknown) => {
           if (run !== evidenceRun || evidenceFor !== stamp) return
           if (evidenceState?.id === id) evidenceState = { ...evidenceState, busy: false }
+          if (opts.refresh || opts.includePr) {
+            showFailure(error, opts.includePr ? 'Could not check PR status.' : 'Could not refresh review evidence.', () => {
+              if (selectedId === id && evidenceFor === stamp) loadEvidence(id, stamp, opts)
+            })
+          }
           render()
         }
       )
@@ -2228,17 +2457,21 @@ let menuAt: { name: string; x: number; y: number } | null = null
   function loadRunning(): void {
     const load = agentLoads
     running = null
+    runningError = null
     orca.plugin.request('agents.running').then(
       (result) => {
         if (load !== agentLoads) return
         running = parseRunning(result)
+        runningError = null
         render()
         revealMenu()
       },
       (error: unknown) => {
         if (load !== agentLoads) return
-        running = []
-        say(error instanceof Error ? error.message : 'Could not list the running agents.', true)
+        running = null
+        runningError = error instanceof Error && error.message ? error.message : 'Could not list the running agents.'
+        render()
+        revealMenu()
       }
     )
   }
@@ -2315,8 +2548,24 @@ let menuAt: { name: string; x: number; y: number } | null = null
 
   /** Takes a list item out of its list into `<REF>.md`; the storage echo reloads the File row. */
   function moveToFile(todo: Todo): void {
-    todoFile = null
-    run(orca.plugin.request('todos.moveToFile', { id: todo.id }))
+    if (movingFileIds.has(todo.id)) return
+    movingFileIds.add(todo.id)
+    render()
+    run(
+      orca.plugin
+        .request('todos.moveToFile', { id: todo.id })
+        .then(() => {
+          announce('Moved to its own file.')
+        })
+        .finally(() => {
+          todoFile = null
+          movingFileIds.delete(todo.id)
+          render()
+        }),
+      undefined,
+      undefined,
+      'Could not move the to-do to its own file.'
+    )
   }
 
   /** Asks which repos can be connected from their declared or default folder; the panel only. */
@@ -2365,6 +2614,14 @@ let menuAt: { name: string; x: number; y: number } | null = null
     render()
   }
 
+  const FOLDER_SAVED_MS = 2000
+  function clearDefaultFolderSaved(): void {
+    clearTimeout(defaultFolderSavedTimer)
+    defaultFolderSavedTimer = undefined
+    defaultFolderSaved = false
+    defaultFolderSavedRun++
+  }
+
   /** Saves the Default folder field (empty clears it); the field shows the folder as the worker kept it. */
   function saveDefaultFolder(field: HTMLInputElement): void {
     const folder = field.value.trim() || null
@@ -2372,17 +2629,33 @@ let menuAt: { name: string; x: number; y: number } | null = null
       if (badFolders.delete('default')) render()
       return
     }
+    clearDefaultFolderSaved()
+    const run = defaultFolderSavedRun
     orca.plugin.request('folders.setDefault', { folder }).then(
       (result) => {
+        if (run !== defaultFolderSavedRun) return
         const saved = fieldsOf(result).folder
         defaultFolder = typeof saved === 'string' ? saved : null
         badFolders.delete('default')
         if (document.activeElement !== field) field.value = defaultFolder ?? ''
         showError(null)
+        defaultFolderSaved = true
+        announce('Default folder saved.')
         render()
+        defaultFolderSavedTimer = setTimeout(() => {
+          if (run !== defaultFolderSavedRun) return
+          defaultFolderSaved = false
+          defaultFolderSavedTimer = undefined
+          const status = detailsView.querySelector('#s-folder-status')
+          if (status) status.textContent = ''
+          drawn.delete(detailsView)
+          render()
+        }, FOLDER_SAVED_MS)
         loadOffers()
       },
       (error: unknown) => {
+        if (run !== defaultFolderSavedRun) return
+        clearDefaultFolderSaved()
         badFolders.set('default', { typed: field.value, why: error instanceof Error ? error.message : 'The default folder could not be saved.' })
         render()
       }
@@ -2397,7 +2670,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const prefix = field.value.trim().toUpperCase()
     field.value = prefix
     if (prefix === (refState.prefixes[key] ?? '')) {
-      prefixing = null
+      if (prefixing === key) prefixing = null
       render()
       return
     }
@@ -2416,7 +2689,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
           const next = typeof reply.next === 'number' ? reply.next : 1
           refState = { ...refState, prefixes: { ...refState.prefixes, [key]: saved }, next: { ...refState.next, [saved]: next } }
           delete prefixErrors[key]
-          prefixing = null
+          if (prefixing === key) prefixing = null
           render()
         },
         (error: unknown) => refusePrefix(key, prefix, error instanceof Error ? error.message : 'The prefix could not be saved.', entered)
@@ -2510,7 +2783,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
   /** Opens the Restore field with the newest export in it, unless a path was typed. */
   function toggleRestore(): void {
     departing('.setting-restore', () => {
-      dataView = { ...dataView, open: !dataView.open }
+      const nextOpen = !dataView.open
+      dataView = { ...dataView, open: nextOpen, ...(nextOpen ? {} : { error: undefined }) }
       render()
     })
     if (dataView.open) arrive(detailsView.querySelector('.setting-restore'))
@@ -2603,6 +2877,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (name === CONNECT_PROJECT) connectPage = { ...c, project: value }
     else if (name === CONNECT_REPO) connectPage = { ...c, repo: value, folder: null, otherField: false }
     else connectPage = { ...c, folder: value }
+    showError(null)
     render()
     focusTrigger(name)
   }
@@ -2653,7 +2928,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     render()
     connectProject(token, p, name, repo)
       .then((target) => orca.plugin.request('projects.connect', { name: target.name, repo, folder }).then((result) => connected(token, target, result)))
-      .catch((error: unknown) => connectFailed(token, error instanceof Error ? error.message : 'Could not connect the folder.'))
+      .catch((error: unknown) => connectFailed(token, error, 'Could not connect the folder.'))
   }
 
   /** The picked project, else the new one named after the repo, created with it first; `token`: the page that asked. */
@@ -2687,10 +2962,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
       .then((target) =>
         orca.plugin.request('projects.setup', { name: target.name, repo, folder, terminalId }).then((result) => {
           connected(token, target, result)
-          say(`Sent to ${agent}`, false)
+          if (connectPage?.token === token) say(`Sent to ${agent}`, false)
         })
       )
-      .catch((error: unknown) => connectFailed(token, error instanceof Error ? error.message : `Could not send to ${agent}.`))
+      .catch((error: unknown) => connectFailed(token, error, `Could not send to ${agent}.`))
   }
 
   function connected(token: number, p: Project, result: unknown): void {
@@ -2704,9 +2979,9 @@ let menuAt: { name: string; x: number; y: number } | null = null
     reloadTodos()
   }
 
-  function connectFailed(token: number, message: string): void {
+  function connectFailed(token: number, error: unknown, fallback: string): void {
     if (connectPage?.token === token) connectPage = { ...connectPage, busy: null }
-    showError(message)
+    showFailure(error, fallback)
     render()
   }
 
@@ -2737,6 +3012,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (convertSending) return render()
     const p = projects.find((r) => r.name.toLowerCase() === problemsOpen)
     if (!p) return render()
+    const load = agentLoads
     const name = agentName(running?.find((a) => a.terminalId === terminalId)?.agent ?? null)
     convertSending = true
     importFor = null
@@ -2744,8 +3020,12 @@ let menuAt: { name: string; x: number; y: number } | null = null
     orca.plugin
       .request('projects.convert', { name: p.name, terminalId })
       .then(
-        () => say(`Sent to ${name}`, false),
-        (error: unknown) => say(error instanceof Error ? error.message : `Could not send to ${name}.`, true)
+        () => {
+          if (load === agentLoads && (page() === 'projects' || page() === 'connect')) say(`Sent to ${name}`, false)
+        },
+        (error: unknown) => {
+          if (load === agentLoads && (page() === 'projects' || page() === 'connect')) say(error instanceof Error ? error.message : `Could not send to ${name}.`, true)
+        }
       )
       .finally(() => {
         convertSending = false
@@ -2756,6 +3036,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
   /** Imports a todo.txt into the project's folder; the status reloads without it. */
   function importTodoTxt(name: string, file: string): void {
     if (importFile) return
+    const load = agentLoads
     importFor = name.toLowerCase()
     importFile = file
     render()
@@ -2766,7 +3047,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
           const n = fieldsOf(result).written
           const written = typeof n === 'number' ? n : 0
           showError(keptText(fieldsOf(result).read) || null)
-          say(`Imported ${written} to-do${written === 1 ? '' : 's'}`, false)
+          if (load === agentLoads && (page() === 'projects' || page() === 'connect')) say(`Imported ${written} to-do${written === 1 ? '' : 's'}`, false)
         },
         (error: unknown) => {
           importFor = null
@@ -2786,7 +3067,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (!p || !isConnected(p) || problems.length === 0) return
     // Only the files that fail, as Send to agent lists them: a warned file reads already.
     const files = briefFiles(problems)
-    if (files.length === 0) return showError(`${p.folder} has no files that need converting`)
+    if (files.length === 0) return showError(`${p.folder} has no files that need converting.`)
     const brief = convertBrief({ repo: p.repo, folder: p.folder, project: p.name, files })
     void copyText(brief).then((ok) => {
       flashCopied('convert', ok)
@@ -2796,9 +3077,12 @@ let menuAt: { name: string; x: number; y: number } | null = null
 
   /** Once per Manage projects opening, for the Repository menus. */
   function loadRepos(): void {
+    const load = agentLoads
     repos = null
+    reposError = null
     orca.plugin.request('projects.list').then(
       (result) => {
+        if (load !== agentLoads) return
         codeFound = parseFound(result)
         render()
       },
@@ -2806,11 +3090,16 @@ let menuAt: { name: string; x: number; y: number } | null = null
     )
     orca.plugin.request('workspaces.list').then(
       (result) => {
+        if (load !== agentLoads) return
         repos = parseRepos(result)
+        reposError = null
         render()
       },
-      () => {
+      (error: unknown) => {
+        if (load !== agentLoads) return
         repos = []
+        reposError = error instanceof Error && error.message ? error.message : 'Could not list the open repositories.'
+        if (page() === 'projects' || page() === 'connect') showFailure(error, 'Could not list the open repositories.', loadRepos)
         render()
       }
     )
@@ -2978,7 +3267,11 @@ let menuAt: { name: string; x: number; y: number } | null = null
       () => {
         const said = unread()
         if (said) showError(said)
-      }
+      },
+      () => {
+        if (failed) showFailure(failed.error, failed.fallback, () => refresh())
+      },
+      'Could not refresh the folders.'
     )
   }
 
@@ -3025,15 +3318,22 @@ let menuAt: { name: string; x: number; y: number } | null = null
   }
 
   /** `run` for a change that does no harm when sent twice: its failure offers Retry. */
-  function retriable(send: () => Promise<unknown>, then?: () => void, undo?: () => void): void {
-    run(send(), then, () => {
-      undo?.()
-      if (failed) showFailure(failed.error, failed.fallback, () => retriable(send, then, undo))
-    })
+  function retriable(send: () => Promise<unknown>, then?: () => void, undo?: () => void, fallback = 'The change could not be saved.'): void {
+    run(
+      send(),
+      then,
+      () => {
+        undo?.()
+        if (failed) showFailure(failed.error, failed.fallback, () => retriable(send, then, undo, fallback))
+      },
+      fallback
+    )
   }
 
   /** On refusal, shows the error and reloads; storage echoes wait for the last write. */
-  function run(request: Promise<unknown>, then?: () => void, failed?: () => void): void {
+  function run(request: Promise<unknown>, then?: () => void, failed?: () => void): void
+  function run(request: Promise<unknown>, then?: () => void, onFail?: () => void, fallback?: string): void
+  function run(request: Promise<unknown>, then?: () => void, onFail?: () => void, fallback = 'The change could not be saved.'): void {
     pending++
     request
       .then(
@@ -3042,9 +3342,9 @@ let menuAt: { name: string; x: number; y: number } | null = null
           then?.()
         },
         (error: unknown) => {
-          showFailure(error, 'The change could not be saved.')
+          showFailure(error, fallback)
           staleWhilePending = true
-          failed?.()
+          onFail?.()
         }
       )
       .finally(() => {
@@ -3065,9 +3365,22 @@ let menuAt: { name: string; x: number; y: number } | null = null
 
   /** Brief quiet autosave whisper in Details `.d-nav` after a successful field save. */
   let savedTimer: ReturnType<typeof setTimeout> | undefined
+  function syncAttachStatus(id: string): void {
+    const el = detailsView.querySelector<HTMLElement>('#d-saved')
+    if (!el || detailsView.hidden || page() !== null || selectedId !== id) return
+    if ((attachingCounts.get(id) ?? 0) > 0) {
+      clearTimeout(savedTimer)
+      el.textContent = 'Uploading image…'
+      el.classList.add('is-shown')
+    } else if (el.textContent === 'Uploading image…') {
+      el.classList.remove('is-shown')
+      el.textContent = ''
+    }
+  }
   function flashSaved(): void {
     const el = detailsView.querySelector<HTMLElement>('#d-saved')
     if (!el || detailsView.hidden || page() !== null) return
+    if (selectedId && (attachingCounts.get(selectedId) ?? 0) > 0) return
     clearTimeout(savedTimer)
     el.textContent = 'Saved'
     el.classList.add('is-shown')
@@ -3142,23 +3455,56 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (focused) icon?.focus()
   }
 
-  /** Folds an element to nothing as it slides out to the right; `gap` is the flex gap it leaves behind. */
-  function fold(el: HTMLElement, gap: number): Animation {
-    const s = getComputedStyle(el)
-    el.style.overflow = 'hidden'
-    return el.animate(
-      [
-        { height: s.height, minHeight: '0px', paddingTop: s.paddingTop, paddingBottom: s.paddingBottom, borderTopWidth: s.borderTopWidth, borderBottomWidth: s.borderBottomWidth, marginTop: '0px' },
-        { height: '0px', minHeight: '0px', paddingTop: '0px', paddingBottom: '0px', borderTopWidth: '0px', borderBottomWidth: '0px', marginTop: `${-gap}px`, opacity: 0, transform: 'translateX(14px)' }
-      ],
-      { duration: FOLD_MS, easing: tokens().out, fill: 'forwards' }
-    )
+  /** Clones exiting elements at their fixed viewport rects and fades/slides them out on compositor-only properties while FLIP glides siblings up. */
+  function slideExit(exiting: readonly HTMLElement[]): void {
+    const t = tokens()
+    // Read phase: capture all rects before any DOM mutations.
+    const boxes = exiting.map((el) => ({ el, rect: el.getBoundingClientRect() }))
+    // Write phase: append inert fixed ghosts and animate opacity + transform only.
+    for (const { el, rect } of boxes) {
+      if (!rect.width && !rect.height) continue
+      const copy = el.cloneNode(true) as HTMLElement
+      for (const node of [copy, ...copy.querySelectorAll<HTMLElement>('*')]) {
+        node.removeAttribute('id')
+        node.removeAttribute('role')
+        for (const name of node.getAttributeNames()) if (name.startsWith('data-') && name !== 'data-color' && name !== 'data-status') node.removeAttribute(name)
+      }
+      copy.classList.add('flip-ghost')
+      copy.inert = true
+      copy.setAttribute('aria-hidden', 'true')
+      copy.style.animation = 'none'
+      Object.assign(copy.style, {
+        position: 'fixed',
+        boxSizing: 'border-box',
+        left: `${rect.left}px`,
+        top: `${rect.top}px`,
+        width: `${rect.width}px`,
+        height: `${rect.height}px`,
+        margin: '0',
+        pointerEvents: 'none',
+        zIndex: '4'
+      })
+      document.body.append(copy)
+      const out = copy.animate(
+        [
+          { opacity: 1, transform: 'none' },
+          { opacity: 0, transform: 'translateX(14px)' }
+        ],
+        { duration: FOLD_MS, easing: t.out, fill: 'forwards' }
+      )
+      out.finished.then(
+        () => copy.remove(),
+        () => copy.remove()
+      )
+      // Mark the live node as a ghost so FLIP's measure() skips it (no duplicate ghost) while gliding remaining siblings up.
+      el.classList.add('flip-ghost')
+    }
   }
 
-  /** After the beat the row or card folds away (its group too when it was the last), so what is below slides up; then it is drawn where done to-dos go, if this view shows them. */
+  /** After the beat the row or card slides out (its group header too when it was the last) while FLIP glides what is below up; then it is drawn where done to-dos go, if this view shows them. */
   function leave(id: string): void {
     leaveTimers.delete(id)
-    // Mid-drag, a fold and redraw would pull rows from under the pointer (and the dragged row from its dragend): wait it out.
+    // Mid-drag, a removal and redraw would pull rows from under the pointer (and the dragged row from its dragend): wait it out.
     if (dragId !== null) {
       leaveTimers.set(
         id,
@@ -3173,19 +3519,19 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const icons = [...document.querySelectorAll<HTMLElement>('.status-icon')].filter((b) => b.offsetParent && !b.closest('.flip-ghost'))
     const at = icons.findIndex((b) => b.dataset.id === id)
     const nextId = at < 0 ? undefined : (icons[at + 1] ?? icons[at - 1])?.dataset.id
-    // `fadeIn`: it folded away and reappears among the done ones; a row that stayed glides there in view instead (render).
+    // `fadeIn`: it exited and reappears among the done ones; a row that stayed glides there in view instead (render).
     const finish = (fadeIn = true): void => {
       if (!leaving.delete(id)) return
       render()
       const back = itemOf(id)
-      // The last row has folded away: what stands in its place arrives.
+      // The last row has left: what stands in its place arrives.
       if (fadeIn && item && !back) arrive(list?.querySelector('.empty'), undefined, tokens().d3)
       if (fadeIn && back && !reducedMotion.matches) back.animate([{ opacity: 0 }, { opacity: 1 }], { duration: tokens().d2, easing: tokens().out })
       if (hadFocus && nextId) itemOf(nextId)?.querySelector<HTMLElement>('.status-icon')?.focus()
     }
     if (!item || !zone) return finish()
     // This view shows done to-dos (the board's Done column, the list's All or Done): the row glides there and settles, by
-    // render's layout motion, instead of folding away. Without motion it just shows there.
+    // render's layout motion, instead of exiting. Without motion it just shows there.
     const stays = visibleTodos(scoped(), listFilter(), query, narrow()).some((t) => t.id === id)
     if (stays) {
       settling.add(`id:${id}`)
@@ -3196,7 +3542,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     item.inert = true
     item.removeAttribute('draggable')
     delete item.dataset.dragId
-    // Any redraw from here on leaves the row out, so it cannot stand up again at full height mid-fold.
+    // Any redraw from here on leaves the row out, so it cannot reappear mid-exit.
     const entry = leaving.get(id)
     if (entry) entry.gone = true
     if (reducedMotion.matches) {
@@ -3204,11 +3550,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
       return
     }
     const header = zone.childElementCount === 1 ? zone.previousElementSibling : null
-    const folds =
-      header instanceof HTMLElement && header.matches('.group')
-        ? [fold(header, 0), fold(zone, 0)]
-        : [fold(item, Number.parseFloat(getComputedStyle(zone).rowGap) || 0)]
-    Promise.all(folds.map((a) => a.finished)).then(() => finish(), () => finish())
+    slideExit(header instanceof HTMLElement && header.matches('.group') ? [header, item] : [item])
+    finish()
   }
 
   function saveUi(next: Partial<Ui>): void {
@@ -3330,7 +3673,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (confirmDialog.open) return
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const openerMenu = opener?.closest<HTMLElement>('.menu[data-menu]')?.dataset.menu ?? null
-    confirmDialog.innerHTML = `<div class="modal-head"><h1 id="confirm-title">${esc(title)}</h1></div><p class="modal-body">${esc(body)}</p><form method="dialog" class="modal-foot"><button class="text-btn" value="cancel" autofocus>Cancel</button><button class="text-btn danger" value="delete">${esc(confirmLabel)}</button></form>`
+    confirmDialog.innerHTML = `<div class="modal-head"><h1 id="confirm-title">${esc(title)}</h1></div><p id="confirm-body" class="modal-body">${esc(body)}</p><form method="dialog" class="modal-foot"><button class="text-btn" value="cancel" autofocus>Cancel</button><button class="text-btn danger" value="delete">${esc(confirmLabel)}</button></form>`
     confirmDialog.returnValue = ''
     confirmDialog.addEventListener(
       'close',
@@ -3368,11 +3711,25 @@ let menuAt: { name: string; x: number; y: number } | null = null
     return { title, body: `${detail}You can still undo for 8 seconds after confirming.`, label: list.length === 1 ? 'Delete to-do' : `Delete ${list.length}` }
   }
 
-  function openKeysDialog(): void {
+  function openKeysDialog(fromMenu: string | null = null): void {
     if (!keysDialog || typeof keysDialog.showModal !== 'function') return openPage('guide', 'keys')
     if (keysDialog.open) return keysDialog.close()
+    const active = document.activeElement
+    const opener = active instanceof HTMLElement && active !== document.body && active !== document.documentElement ? active : null
+    const openerMenu = fromMenu ?? opener?.closest<HTMLElement>('.menu[data-menu]')?.dataset.menu ?? null
     keysDialog.innerHTML = shortcutsDialogHtml(isMac)
     keysDialog.returnValue = ''
+    keysDialog.addEventListener(
+      'close',
+      () => {
+        const picked = keysDialog.returnValue
+        keysDialog.returnValue = ''
+        if (picked === 'guide') return
+        if (opener?.isConnected) opener.focus()
+        else if (openerMenu) focusTrigger(openerMenu)
+      },
+      { once: true }
+    )
     keysDialog.showModal()
   }
 
@@ -3383,7 +3740,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     render()
     deletedFrom = { before, after: history }
     undone = 'Delete undone.'
-    if (undoText) undoText.textContent = 'To-do deleted'
+    if (undoText) undoText.textContent = `Deleted ${todo.ref || todo.title}`
     undoBar.hidden = false
     if (byKey) undoButton?.focus()
     announce(`Deleted ${todo.title}. Undo is available.`)
@@ -3391,7 +3748,18 @@ let menuAt: { name: string; x: number; y: number } | null = null
 
   function deleteTodo(todo: Todo, byKey: boolean): void {
     const risk = riskyDeleteCopy([todo])
-    if (risk) return confirmDeleteModal(risk.title, risk.body, risk.label, () => commitDeleteTodo(todo, byKey))
+    if (risk) {
+      const seenAt = todo.updatedAt
+      return confirmDeleteModal(risk.title, risk.body, risk.label, () => {
+        const current = findTodo(todo.id)
+        if (!current) return
+        if (current.updatedAt !== seenAt) {
+          showError(KEPT)
+          return
+        }
+        commitDeleteTodo(current, byKey)
+      })
+    }
     commitDeleteTodo(todo, byKey)
   }
 
@@ -3417,7 +3785,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     render()
     deletedFrom = null
     undone = `Undone. ${todo.title} is ${STATUS_NAME[todo.status]} again.`
-    if (undoText) undoText.textContent = 'To-do done'
+    if (undoText) undoText.textContent = `Marked ${todo.ref || todo.title} done`
     undoBar.hidden = false
     // Focus is not taken: ticking down a list by keyboard goes on. Ctrl/Cmd+Z reaches the Undo.
     announce(said ? `${said} Undo is available.` : `Marked ${todo.title} done. Undo is available.`)
@@ -3441,7 +3809,18 @@ let menuAt: { name: string; x: number; y: number } | null = null
     hideUndo()
     const refocus = byKey || (onBox && !!itemOf(id)?.contains(document.activeElement))
     if (tick) release(id)
-    await loadTodos()
+    const retryReload = (): void => {
+      void loadTodos().then(
+        () => showError(null),
+        (err: unknown) => showFailure(err, 'Could not restore the view.', retryReload)
+      )
+    }
+    try {
+      await loadTodos()
+    } catch (error: unknown) {
+      showFailure(error, 'Could not restore the view.', retryReload)
+      return
+    }
     if (tick) {
       if (uncap(id)) render()
       // With a to-do open the row is under it: its own status, or that of the sub-issue, takes the focus.
@@ -3489,13 +3868,25 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if ('delete' in change) {
       const targets = ids.map((id) => findTodo(id)).filter((t): t is Todo => Boolean(t))
       const risk = riskyDeleteCopy(targets)
-      if (risk) return confirmDeleteModal(risk.title, risk.body, risk.label, () => holdMany(ids, change, byKey))
+      if (risk) {
+        const snapshot = new Map(targets.map((t) => [t.id, t.updatedAt]))
+        return confirmDeleteModal(risk.title, risk.body, risk.label, () => {
+          const { kept, missing, changed } = filterDeleteTargets(snapshot, todos)
+          if (kept.length) {
+            holdMany(kept, change, byKey, missing, changed)
+          } else {
+            if (picked) endPicks()
+            render()
+            if (missing || changed) showError(leftText(change, missing, changed, 0))
+          }
+        })
+      }
     }
     holdMany(ids, change, byKey)
   }
 
   /** Holds `change` to `ids` as one action that one Undo drops: a bulk change, or Delete all. */
-  function holdMany(ids: string[], change: BulkChange, byKey: boolean): void {
+  function holdMany(ids: string[], change: BulkChange, byKey: boolean, preMissing = 0, preChanged = 0): void {
     /** How many the panel saw change elsewhere and left out of the request. */
     let left = 0
     // Another status answers a held tick: dropped, not sent first, or a repeating to-do would make its next one.
@@ -3514,22 +3905,23 @@ let menuAt: { name: string; x: number; y: number } | null = null
           answered = answer as typeof answered
         })
         run(sent, () => {
-          const missing = answered?.missing?.length ?? 0
-          const skipped = answered?.skipped?.length ?? 0
-          if (missing || skipped || left) showError(leftText(change, missing, left + skipped, answered?.changed ?? 0))
+          const missing = preMissing + (answered?.missing?.length ?? 0)
+          const skipped = preChanged + left + (answered?.skipped?.length ?? 0)
+          if (missing || skipped) showError(leftText(change, missing, skipped, answered?.changed ?? 0))
           // Those the worker skipped are still drawn with the held value.
-          if (skipped) staleWhilePending = true
+          if (answered?.skipped?.length) staleWhilePending = true
         })
         return sent
       },
       (count, remaining) => {
         left = count
-        showError(leftText(change, 0, count, 0))
+        showError(leftText(change, preMissing, preChanged + count, 0))
         if (remaining && undoText) undoText.textContent = bulkText(change, remaining)
       }
     )
     if (picked) endPicks()
     render()
+    if (preMissing || preChanged) showError(leftText(change, preMissing, preChanged, ids.length))
     // The next occurrence a dropped tick drew goes with it.
     if (ticked.length) reloadTodos()
     deletedFrom = null
@@ -3584,14 +3976,23 @@ let menuAt: { name: string; x: number; y: number } | null = null
       syncUndoPause()
     }
   })
-  undoBar.addEventListener('pointerenter', () => {
+  undoBar.addEventListener('pointerenter', (event) => {
+    if (event.pointerType === 'touch') return
     undoHovered = true
     syncUndoPause()
   })
-  undoBar.addEventListener('pointerleave', () => {
+  undoBar.addEventListener('pointerleave', (event) => {
+    if (event.pointerType === 'touch') return
     undoHovered = false
     syncUndoPause()
   })
+  const resetUndoHover = (): void => {
+    if (!undoHovered) return
+    undoHovered = false
+    syncUndoPause()
+  }
+  undoBar.addEventListener('pointercancel', resetUndoHover)
+  window.addEventListener('blur', resetUndoHover)
   // The panel or tab is closing: the delete that was asked for is sent now.
   addEventListener('pagehide', () => deletion.commit())
 
@@ -3648,7 +4049,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
   function saveTemplates(next: Template[]): void {
     templates = next
     render()
-    run(orca.storage.set(TEMPLATES_KEY, next))
+    run(orca.storage.set(TEMPLATES_KEY, next), undefined, () => void loadTemplates().catch(() => undefined))
   }
 
   /** The prompt box follows the to-do until you type in it; your text goes with the next Start only. */
@@ -3691,7 +4092,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       line: plan.line,
       key: plan.key,
       stoppedAgent: plan.stoppedAgent,
-      busy: retryingId === todo.id,
+      busy: retryingIds.has(todo.id),
       gone: plan.workspaceOpen ? null : plan.session.workspace,
       canResume: plan.canResume,
       blocked: plan.blocked,
@@ -3720,7 +4121,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
   /** A click in Retry with another agent: `retryStep` says what happens, this does it. */
   function retryClick(todo: Todo, action: RetryAction): void {
     const asked = confirmingRetry && confirmingRetry.id === todo.id ? confirmingRetry : null
-    const step = retryStep({ plan: retryOf(todo), asked, action, busy: retryingId === todo.id })
+    const step = retryStep({ plan: retryOf(todo), asked, action, busy: retryingIds.has(todo.id) })
     confirmingRetry = step.ask ? { id: todo.id, ...step.ask } : null
     if (step.launch) retryNow(todo, step.launch.key, step.launch.agent)
     else render()
@@ -3730,18 +4131,21 @@ let menuAt: { name: string; x: number; y: number } | null = null
 
   /** Starts `agent` on `todo` in its stopped session's workspace (the worker checks the session `key` is still the newest). */
   function retryNow(todo: Todo, key: string, agent: string): void {
+    if (retryingIds.has(todo.id)) return
     const load = agentLoads
     const name = todo.ref || todo.title
-    retryingId = todo.id
+    retryingIds.add(todo.id)
     render()
     run(
       orca.plugin.request('todos.retry', { id: todo.id, key, agent }).finally(() => {
-        retryingId = null
+        retryingIds.delete(todo.id)
         render()
         // Retry is gone once the new agent is the newest session: the focus it had goes to the details, not to nothing.
         if (!detailsView.hidden && (!document.activeElement || document.activeElement === document.body)) focusRetry('session-retry')
       }),
-      () => load === agentLoads && say(`${agentName(agent)} is retrying ${name}`, false)
+      () => load === agentLoads && say(`${agentName(agent)} is retrying ${name}`, false),
+      undefined,
+      'Could not retry with that agent.'
     )
   }
 
@@ -3751,7 +4155,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const c = confirmingRun
     const same = c?.id === todo.id && c.agent === ui.agent && c.workspaceId === startWorkspace() && c.limit === runLimit(openSteps(todo.id))
     const check = projects.find((p) => p.name.toLowerCase() === todo.project?.toLowerCase())?.check
-    return { reports: reportsEnabled, busy: runningAsk === todo.id, open: openSteps(todo.id), view: runs[todo.id] ?? null, check, confirming: same ? c : null }
+    return { reports: reportsEnabled, busy: runningAsk === todo.id, stopping: stoppingRuns.has(todo.id), open: openSteps(todo.id), view: runs[todo.id] ?? null, check, confirming: same ? c : null }
   }
 
   async function loadColors(): Promise<void> {
@@ -3841,7 +4245,14 @@ let menuAt: { name: string; x: number; y: number } | null = null
   function showNext(next: History, from: string, to: string, direction?: Direction): void {
     // A title still being typed is saved now, while its to-do is the open one.
     // So is any other field of the view (Project, Code folder): its change would else be read for the to-do shown next.
-    if (to !== from) leaveField(document.activeElement as HTMLElement | null, detailsView)
+    if (to !== from) {
+      leavingView = true
+      try {
+        leaveField(document.activeElement as HTMLElement | null, detailsView)
+      } finally {
+        leavingView = false
+      }
+    }
     // Read while the list still shows.
     if (from === viewKey(LIST) && to !== from) {
       const opened = currentId(next)
@@ -3853,10 +4264,15 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (to === viewKey(LIST) && to !== from && backRow) uncap(backRow)
     if (to !== from) {
       if (openFailed) showError(null)
+      cancelSwipe()
+      endDrag()
       if (editing) saveEditor()
+      agentLoads++
       selectedId = id
       menu = null
       running = null
+      runningError = null
+      clearTimeout(noteTimer)
       sendNote = null
       copied = null
       paletteTag = null
@@ -3868,13 +4284,18 @@ let menuAt: { name: string; x: number; y: number } | null = null
       if (to !== 'connect') connectPage = null
       else if (!connectPage) connectPage = freshConnect(null)
       shownFile = null
+      if (activityLog?.failed) activityLog = null
       activityFor = ''
       evidenceFor = ''
       evidenceState = null
       evidenceRun++
-      if (to === 'report') reportEffortFor = ''
+      if (to === 'report') {
+        if (reportEffort === 'failed') reportEffort = undefined
+        reportEffortFor = ''
+      }
       confirmingStop = null
       badFolders.clear()
+      badChecks.clear()
       problemsOpen = null
       renaming = null
       prefixing = null
@@ -3884,6 +4305,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
       if (to !== 'settings') {
         notifyTest = 'idle'
         notifyTestRun++
+        clearDefaultFolderSaved()
+        dataView = { ...dataView, exportError: undefined, error: undefined, exported: undefined, report: undefined }
       }
       if (id) loadWorkspaces()
       if (to === 'projects' || to === 'connect') loadRepos()
@@ -3945,16 +4368,29 @@ let menuAt: { name: string; x: number; y: number } | null = null
 
   /** A copy right after the original (worker `todos.duplicate`); `open`: its details open, in place of the original's. */
   function duplicate(id: string, open: boolean): void {
+    if (duplicatingIds.has(id)) return
+    duplicatingIds.add(id)
+    const load = agentLoads
     if (open && editing) saveEditor()
+    render()
     run(
-      orca.plugin.request('todos.duplicate', { id }).then((answer) => {
-        const copy = answer as Todo | null
-        if (!copy?.id) return
-        if (!findTodo(copy.id)) todos = [...todos, copy]
-        announce(`Duplicated: ${copy.title}`)
-        if (open) openDetails(copy.id)
-        else render()
-      })
+      orca.plugin
+        .request('todos.duplicate', { id })
+        .then((answer) => {
+          const copy = answer as Todo | null
+          if (!copy?.id) return
+          if (!findTodo(copy.id)) todos = [...todos, copy]
+          announce(`Duplicated: ${copy.title}`)
+          if (open && load === agentLoads && selectedId === id && page() === null) openDetails(copy.id)
+          else render()
+        })
+        .finally(() => {
+          duplicatingIds.delete(id)
+          render()
+        }),
+      undefined,
+      undefined,
+      'Could not duplicate the to-do.'
     )
   }
 
@@ -4058,7 +4494,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
   function cancelClear(): void {
     confirmingClear = false
     render()
-    document.querySelector<HTMLElement>('[data-action="clear"]')?.focus()
+    shownAll('[data-action="clear"]')[0]?.focus()
   }
 
   /** Closed by keyboard, focus goes to the field's pencil, not to the page. */
@@ -4072,15 +4508,33 @@ let menuAt: { name: string; x: number; y: number } | null = null
   function saveTitle(area: HTMLTextAreaElement): void {
     const todo = selected()
     if (!todo) return
+    const key = `${todo.id}:title`
     // Nothing typed since the field matched storage: a rename made elsewhere stays.
     if (typedEdit({ typed: area.value, base: titleBase }) === null) return
     const title = area.value.replace(/\s+/g, ' ').trim()
     if (!title) {
+      holdRefused(refusedEdits, key, null)
       area.value = todo.title
       titleBase = todo.title
     } else {
-      titleBase = area.value
-      if (title !== todo.title) update(todo.id, { title })
+      const typed = area.value
+      const base = titleBase
+      titleBase = typed
+      holdRefused(refusedEdits, key, null)
+      if (title !== todo.title) {
+        update(
+          todo.id,
+          { title },
+          () => {
+            if (selectedId === todo.id && document.activeElement === area) titleBase = base
+            holdRefused(refusedEdits, key, { typed, base })
+          },
+          () => {
+            const saved = refusedEdits.get(key)
+            if (saved && saved.typed === typed && saved.base === base) holdRefused(refusedEdits, key, null)
+          }
+        )
+      }
     }
   }
 
@@ -4089,16 +4543,22 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const error = element('#d-link-error', detailsView)
     error.textContent = message ?? ''
     error.hidden = message === null
+    setFieldError(detailsView.querySelector<HTMLElement>('#d-link-add'), 'd-link-error', message !== null)
   }
 
   /** Non-links stay in the field and say so under it. */
   function addLinks(todo: Todo, field: HTMLInputElement): void {
-    const { urls, bad } = linksFrom(field.value)
+    const raw = field.value
+    const { urls, bad } = linksFrom(raw)
     sayLink(bad ? `Not a link: ${bad}. Paste a URL, or write owner/repo#123.` : null)
     if (bad) return
     field.value = ''
     const added = urls.filter((url) => !todo.links.includes(url))
-    if (added.length) update(todo.id, { links: [...todo.links, ...added] })
+    if (added.length) {
+      update(todo.id, { links: [...todo.links, ...added] }, () => {
+        if (field.isConnected && !field.value) field.value = raw
+      })
+    }
   }
 
   function saveProject(field: HTMLInputElement): void {
@@ -4113,9 +4573,14 @@ let menuAt: { name: string; x: number; y: number } | null = null
   function addLabels(field: HTMLInputElement): void {
     const todo = selected()
     if (!todo) return
-    const added = parseTagInput(field.value).filter((t) => !todo.tags.includes(t))
+    const raw = field.value
+    const added = parseTagInput(raw).filter((t) => !todo.tags.includes(t))
     field.value = ''
-    if (added.length) update(todo.id, { tags: [...todo.tags, ...added] })
+    if (added.length) {
+      update(todo.id, { tags: [...todo.tags, ...added] }, () => {
+        if (field.isConnected && !field.value) field.value = raw
+      })
+    }
   }
 
   function addSubIssue(field: HTMLInputElement): void {
@@ -4132,48 +4597,84 @@ let menuAt: { name: string; x: number; y: number } | null = null
   function saveCodeFolder(field: HTMLInputElement): void {
     const todo = selected()
     if (!todo) return
-    const path = field.value.trim()
+    const raw = field.value
+    const path = raw.trim()
     const cleaned = cleanCodeFolder(path)
     if (cleaned !== null && typeof cleaned === 'object') {
-      badFolders.set(`todo:${todo.id}`, { typed: field.value, why: cleaned.error.replace(/^codeFolder/, 'The code folder') })
+      badFolders.set(`todo:${todo.id}`, { typed: raw, why: cleaned.error.replace(/^codeFolder/, 'The code folder') })
       render()
       return
     }
     badFolders.delete(`todo:${todo.id}`)
-    if (path !== (todo.codeFolder ?? '')) update(todo.id, { codeFolder: path || null })
-    else render()
+    if (path !== (todo.codeFolder ?? '')) {
+      update(
+        todo.id,
+        { codeFolder: path || null },
+        () => {
+          const why = failed ? reasonOf(failed.error, 'The code folder could not be saved.') : 'The code folder could not be saved.'
+          badFolders.set(`todo:${todo.id}`, { typed: raw, why })
+          render()
+        },
+        () => {
+          if (badFolders.get(`todo:${todo.id}`)?.typed === raw) {
+            badFolders.delete(`todo:${todo.id}`)
+            render()
+          }
+        }
+      )
+    } else render()
     field.value = selected()?.codeFolder ?? ''
   }
 
   function saveProjectCheck(input: HTMLInputElement): void {
     const p = projects.find((r) => r.name === input.dataset.tag)
-    const check = input.value.trim()
-    if (!p || check === (p.check ?? '')) return
+    const raw = input.value
+    const check = raw.trim()
+    if (!p || check === (p.check ?? '')) {
+      if (p) badChecks.delete(p.name)
+      return
+    }
+    badChecks.delete(p.name)
     const { check: _old, ...rest } = p
     projects = projects.map((r) => (r === p ? { ...rest, ...(check ? { check } : {}) } : r))
     render()
-    run(orca.plugin.request('projects.update', { name: p.name, check }))
+    run(
+      orca.plugin.request('projects.update', { name: p.name, check }),
+      undefined,
+      () => {
+        badChecks.set(p.name, raw)
+        render()
+      }
+    )
   }
 
   /** Writes or clears the reason under a project's folder field by hand: the rows are not redrawn while the Check field beside it is typed in. */
   function sayProjectFolder(field: HTMLInputElement, why: string | null): void {
     const row = field.closest('.proj-code')
     const shown = row?.nextElementSibling?.classList.contains('proj-code-error') ? row.nextElementSibling : null
-    if (why === null) return void shown?.remove()
+    const errId = `proj-path-error-${menuId((field.dataset.tag ?? '').toLowerCase())}`
+    if (why === null) {
+      shown?.remove()
+      setFieldError(field, errId, false)
+      return
+    }
     const line = shown ?? Object.assign(document.createElement('p'), { className: 'error proj-code-error' })
+    line.id = errId
     line.setAttribute('role', 'alert')
     line.textContent = why
     if (!shown) row?.after(line)
+    setFieldError(field, errId, true)
   }
 
   /** A project's code folder from the Projects page; the worker says whether it finds it. */
   function saveProjectFolder(field: HTMLInputElement): void {
     const p = projects.find((r) => r.name === field.dataset.tag)
     if (!p) return
-    const cleaned = cleanCodeFolder(field.value)
+    const raw = field.value
+    const cleaned = cleanCodeFolder(raw)
     if (cleaned !== null && typeof cleaned === 'object') {
       const why = cleaned.error.replace(/^codeFolder/, 'The code folder')
-      badFolders.set(`project:${p.name}`, { typed: field.value, why })
+      badFolders.set(`project:${p.name}`, { typed: raw, why })
       sayProjectFolder(field, why)
       return
     }
@@ -4193,7 +4694,13 @@ let menuAt: { name: string; x: number; y: number } | null = null
         const found = parseFound([info])
         if (Object.hasOwn(found, key)) codeFound = { ...codeFound, [key]: found[key] }
         render()
-      })
+      }),
+      undefined,
+      () => {
+        const why = failed ? reasonOf(failed.error, 'The code folder could not be saved.') : 'The code folder could not be saved.'
+        badFolders.set(`project:${p.name}`, { typed: raw, why })
+        render()
+      }
     )
   }
 
@@ -4245,38 +4752,65 @@ let menuAt: { name: string; x: number; y: number } | null = null
   function placeMenu(): void {
     if (menuAt && menu?.name !== menuAt.name) menuAt = null
     if (!menu) return
+    // Read phase: gather all geometry before any inline style writes.
     // A menu lined up with its button's right edge starts off the frame when the button is at the left: it opens to the right.
-    const opened = document.querySelector<HTMLElement>('.menu-list:not(.is-closing)')
-    if (!menuAt && opened?.offsetParent && opened.offsetParent.getBoundingClientRect().left + opened.offsetLeft < 0) {
-      Object.assign(opened.style, { left: '0', right: 'auto', transformOrigin: 'top left' })
-    }
+    const opened = shownAll('.menu-list:not(.is-closing)')[0] ?? null
+    const flipOpened = Boolean(!menuAt && opened?.offsetParent && opened.offsetParent.getBoundingClientRect().left + opened.offsetLeft < 0)
     // The list view stays drawn, hidden, under the board, with a copy of the same row: the menu is in the drawn one.
     const host = [...document.querySelectorAll<HTMLElement>(`.row-actions[data-menu="${CSS.escape(menu.name)}"]`)].find((h) => h.querySelector(':scope > .menu-list:not(.is-closing)'))
-    const list = host?.querySelector<HTMLElement>(':scope > .menu-list:not(.is-closing)')
-    if (!host || !list) return
-    if (!menuAt) {
-      if (host.closest('.board')) list.style.transformOrigin = list.offsetTop < host.getBoundingClientRect().top ? 'bottom right' : ''
-      // A list row's menu takes what the list has room for, so no action hides below a scroll of its own.
-      const scroller = host.closest('.row') && host.closest('#list')
-      if (scroller) list.style.maxHeight = `${Math.max(300, scroller.clientHeight - 8)}px`
+    const list = host?.querySelector<HTMLElement>(':scope > .menu-list:not(.is-closing)') ?? null
+    let boardOrigin: string | null = null
+    let listMaxHeight: number | null = null
+    let fixedBox: { left: number; top: number; maxHeight: number; origin: string } | null = null
+    if (host && list) {
+      if (!menuAt) {
+        if (host.closest('.board')) boardOrigin = list.offsetTop < host.getBoundingClientRect().top ? 'bottom right' : ''
+        // A list row's menu takes what the list has room for, so no action hides below a scroll of its own.
+        const scroller = host.closest('.row') && host.closest('#list')
+        if (scroller) listMaxHeight = Math.max(120, scroller.clientHeight - 12)
+      } else {
+        const { x, y } = menuAt
+        const maxHeight = innerHeight - 8
+        const width = list.offsetWidth
+        const borderY = list.offsetHeight - list.clientHeight
+        const height = Math.min(Math.max(list.offsetHeight, list.scrollHeight + borderY), maxHeight)
+        const leftward = x + width > innerWidth - 4
+        const upward = y + height > innerHeight - 4
+        fixedBox = {
+          left: Math.max(4, Math.min(leftward ? x - width : x, innerWidth - width - 4)),
+          top: Math.max(4, Math.min(upward ? y - height : y, innerHeight - height - 4)),
+          maxHeight,
+          origin: `${upward ? 'bottom' : 'top'} ${leftward ? 'right' : 'left'}`
+        }
+      }
+    }
+    // Write phase: apply all style mutations without interleaved reads.
+    if (flipOpened && opened) Object.assign(opened.style, { left: '0', right: 'auto', transformOrigin: 'top left' })
+    if (!list) return
+    if (fixedBox) {
+      Object.assign(list.style, {
+        position: 'fixed',
+        positionTryFallbacks: 'none',
+        margin: '0',
+        right: 'auto',
+        bottom: 'auto',
+        maxHeight: `${fixedBox.maxHeight}px`,
+        left: `${fixedBox.left}px`,
+        top: `${fixedBox.top}px`,
+        transformOrigin: fixedBox.origin
+      })
       return
     }
-    Object.assign(list.style, { position: 'fixed', positionTryFallbacks: 'none', margin: '0', right: 'auto', bottom: 'auto', maxHeight: `${innerHeight - 8}px` })
-    const { x, y } = menuAt
-    const { offsetWidth: width, offsetHeight: height } = list
-    const leftward = x + width > innerWidth - 4
-    const upward = y + height > innerHeight - 4
-    list.style.left = `${Math.max(4, Math.min(leftward ? x - width : x, innerWidth - width - 4))}px`
-    list.style.top = `${Math.max(4, Math.min(upward ? y - height : y, innerHeight - height - 4))}px`
-    list.style.transformOrigin = `${upward ? 'bottom' : 'top'} ${leftward ? 'right' : 'left'}`
+    if (boardOrigin !== null) list.style.transformOrigin = boardOrigin
+    if (listMaxHeight !== null) list.style.maxHeight = `${listMaxHeight}px`
   }
 
   /** Under a last row the menu starts below the fold; its rows may arrive later. */
   function revealMenu(): void {
-    if (menu) document.querySelector('.menu-list:not(.is-closing)')?.scrollIntoView({ block: 'nearest' })
-    // The entrance starts raised and small, so that scroll can stop short of the end: again once it has landed.
-    const list = menu && document.querySelector('.menu-list:not(.is-closing)')
+    const list = menu ? shownAll('.menu-list:not(.is-closing)')[0] ?? null : null
     if (!list) return
+    list.scrollIntoView({ block: 'nearest' })
+    // The entrance starts raised and small, so that scroll can stop short of the end: again once it has landed.
     void Promise.allSettled(list.getAnimations().map((a) => a.finished)).then(() => {
       if (list.isConnected && !list.classList.contains('is-closing')) list.scrollIntoView({ block: 'nearest' })
     })
@@ -4291,7 +4825,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (name === 'agent-actions') return pickAgentAction(value)
     if (name === HEAD_MENU && value === 'shortcuts') {
       render()
-      return openKeysDialog()
+      return openKeysDialog(HEAD_MENU)
     }
     if (name === HEAD_MENU && (value === 'guide' || value === 'connect' || value === 'report' || value === 'calendar' || value === 'settings')) return openPage(value)
     if (name === HEAD_MENU && value === 'refresh') {
@@ -4416,14 +4950,20 @@ let menuAt: { name: string; x: number; y: number } | null = null
     } else if (mine && value === 'update') {
       run(orca.plugin.request('views.save', { id: mine.id, ...updatedFilters(mine, viewNow(), layoutNow() === 'board') }), () => announce(`Updated view ${mine.name}.`))
     } else if (mine && value === 'delete') {
-      run(
-        orca.plugin.request('views.remove', { id: mine.id }).then((answer) => {
-          const { view, index } = answer as { view: SavedView; index: number }
-          appliedView = ''
-          showViewNote({ kind: 'deleted', view, index }, '[data-action="view-undo"]')
-          announce(`Deleted view ${view.name}. Undo is below the filters.`)
-        })
-      )
+      const request = sendViewRemove(() => orca.plugin.request('views.remove', { id: mine.id }))
+      if (request) {
+        run(
+          request.then((answer) => {
+            const { view, index } = answer as { view: SavedView; index: number }
+            if (appliedView === mine.id) appliedView = ''
+            showViewNote({ kind: 'deleted', view, index }, '[data-action="view-undo"]')
+            announce(`Deleted view ${view.name}. Undo is below the filters.`)
+          }),
+          undefined,
+          undefined,
+          'Could not delete the view.'
+        )
+      }
     }
     render()
     focusTrigger('views')
@@ -4524,6 +5064,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       }
     } else if (kind === 'snooze') snoozeRow(todo, arg)
     else if (kind === 'start') void startFromRow(id)
+    else if (kind === 'move' && (arg === 'up' || arg === 'down')) moveRowStep(id, arg === 'up' ? -1 : 1)
     else if (kind === 'duplicate') duplicate(id, false)
     else if (kind === 'markdown') void copyText(todoMarkdown(todo, todos)).then((ok) => announce(ok ? 'Copied as Markdown.' : 'Could not copy the to-do.'))
     else if (kind === 'delete') {
@@ -4586,7 +5127,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
             announce(`Started ${agentName(ui.agent)} on ${name}.`)
             resolve()
           },
-          resolve
+          resolve,
+          'Could not start the agent.'
         )
       })
     } catch (error: unknown) {
@@ -4649,7 +5191,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     event.preventDefault()
     menu = { name: m.name, active }
     render()
-    const list = document.querySelector<HTMLElement>('.menu-list:not(.is-closing)')
+    const list = shownAll('.menu-list:not(.is-closing)')[0] ?? null
     const item = list?.querySelector<HTMLElement>('.menu-item.is-active')
     if (item?.getAttribute('role')?.startsWith('menuitem')) item.focus({ preventScroll: true })
     item?.scrollIntoView({ block: 'nearest' })
@@ -4811,11 +5353,13 @@ let menuAt: { name: string; x: number; y: number } | null = null
         break
       }
       case 'due-pick': {
+        clearDueError()
         const day = current && value ? dueInput(value, Date.now()) : null
         if (current && day && day !== current.due) update(current.id, { due: day })
         break
       }
       case 'due-clear':
+        clearDueError()
         if (current) {
           update(current.id, { due: null })
           // The button hides itself: focus goes to the date.
@@ -4924,7 +5468,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
         openKeysDialog()
         break
       case 'keys-open-guide':
-        keysDialog?.close()
+        keysDialog?.close('guide')
         openPage('guide')
         break
       case 'starter-sample': {
@@ -4950,7 +5494,29 @@ let menuAt: { name: string; x: number; y: number } | null = null
       case 'set-priority':
         if (current) keepFocus(target, () => update(current.id, { priority: value === 'high' || value === 'med' || value === 'low' ? value : null }))
         break
+      case 'clear-search':
+        openSearch(false)
+        break
+      case 'activity-retry': {
+        if (!current) break
+        activityLog = null
+        activityFor = ''
+        render()
+        break
+      }
+      case 'report-effort-retry': {
+        if (page() !== 'report') break
+        reportEffort = undefined
+        reportEffortFor = ''
+        render()
+        break
+      }
+      case 'send-retry':
+        loadRunning()
+        render()
+        break
       case 'set-repeat':
+        clearRepeatError(true)
         if (current) keepFocus(target, () => update(current.id, { repeat: value && value !== 'none' ? value : null }))
         break
       case 'edit-field':
@@ -5034,7 +5600,14 @@ let menuAt: { name: string; x: number; y: number } | null = null
         if (layoutNow() === 'board' && hasConnected) {
           const risk = riskyDeleteCopy(doneList)
           if (risk) {
-            confirmDeleteModal(risk.title, risk.body, risk.label, () => holdMany(doneList.map((t) => t.id), { delete: true }, event.detail === 0))
+            const snapshot = new Map(doneList.map((t) => [t.id, t.updatedAt]))
+            const byKey = event.detail === 0
+            confirmDeleteModal(risk.title, risk.body, risk.label, () => {
+              const eligible = new Set(clearable(scoped(), query, narrow()).map((t) => t.id))
+              const { kept, missing, changed } = filterDeleteTargets(snapshot, todos, eligible)
+              if (kept.length) holdMany(kept, { delete: true }, byKey, missing, changed)
+              else if (missing || changed) showError(leftText({ delete: true }, missing, changed, 0))
+            })
             break
           }
         }
@@ -5042,7 +5615,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
         confirmingClear = true
         render()
         // The question takes focus on Cancel: else it falls to the first to-do and Esc does nothing.
-        document.querySelector<HTMLElement>('[data-action="clear-cancel"]')?.focus()
+        shownAll('[data-action="clear-cancel"]')[0]?.focus()
         break
       }
       case 'clear-cancel':
@@ -5162,10 +5735,21 @@ let menuAt: { name: string; x: number; y: number } | null = null
       case 'stop-confirm': {
         const key = target.dataset.key
         if (!todo || !key) break
+        const guard = `${todo.id}:${key}`
+        if (stoppingKeys.has(guard)) break
+        stoppingKeys.add(guard)
         confirmingStop = null
         render()
         detailsView.focus()
-        run(orca.plugin.request('todos.stopSession', { id: todo.id, key }), () => announce('Stopped the agent.'))
+        run(
+          orca.plugin.request('todos.stopSession', { id: todo.id, key }).finally(() => {
+            stoppingKeys.delete(guard)
+            render()
+          }),
+          () => announce('Stopped the agent.'),
+          undefined,
+          'Could not stop the agent.'
+        )
         break
       }
       case 'worktree-toggle': {
@@ -5207,7 +5791,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
           started.finally(() => {
             startingIds.delete(todo.id)
             render()
-          })
+          }),
+          undefined,
+          undefined,
+          'Could not start the agent.'
         )
         break
       }
@@ -5223,7 +5810,9 @@ let menuAt: { name: string; x: number; y: number } | null = null
             splittingId = null
             render()
           }),
-          () => load === agentLoads && say(`Agent is splitting ${name}`, false)
+          () => load === agentLoads && say(`Agent is splitting ${name}`, false),
+          undefined,
+          'Could not split the to-do.'
         )
         break
       }
@@ -5239,7 +5828,9 @@ let menuAt: { name: string; x: number; y: number } | null = null
             reviewingId = null
             render()
           }),
-          () => load === agentLoads && say(`Agent is reviewing ${name}`, false)
+          () => load === agentLoads && say(`Agent is reviewing ${name}`, false),
+          undefined,
+          'Could not start the review.'
         )
         break
       }
@@ -5255,7 +5846,9 @@ let menuAt: { name: string; x: number; y: number } | null = null
             triagingId = null
             render()
           }),
-          () => load === agentLoads && say(`Agent is triaging ${name}`, false)
+          () => load === agentLoads && say(`Agent is triaging ${name}`, false),
+          undefined,
+          'Could not triage the to-do.'
         )
         break
       }
@@ -5292,7 +5885,9 @@ let menuAt: { name: string; x: number; y: number } | null = null
             fleshingId = null
             render()
           }),
-          () => load === agentLoads && say(`Agent is fleshing out ${name}`, false)
+          () => load === agentLoads && say(`Agent is fleshing out ${name}`, false),
+          undefined,
+          'Could not flesh out the to-do.'
         )
         break
       }
@@ -5333,7 +5928,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
           orca.plugin.request('runs.start', { ...asked }).finally(() => {
             runningAsk = null
             render()
-          })
+          }),
+          undefined,
+          undefined,
+          'Could not start the run.'
         )
         break
       }
@@ -5393,7 +5991,10 @@ let menuAt: { name: string; x: number; y: number } | null = null
             .finally(() => {
               replying.delete(id)
               render()
-            })
+            }),
+          undefined,
+          undefined,
+          'Could not send the reply.'
         )
         break
       }
@@ -5406,15 +6007,52 @@ let menuAt: { name: string; x: number; y: number } | null = null
       case 'queue-after':
         if (todo) run(orca.plugin.request('queue.after', { id: todo.id, agent: value === 'off' ? null : ui.agent }))
         break
-      case 'queue-start':
-        run(orca.plugin.request('queue.start', {}))
+      case 'queue-start': {
+        if (queueBusy) break
+        queueBusy = 'start'
+        render()
+        run(
+          orca.plugin.request('queue.start', {}).finally(() => {
+            queueBusy = null
+            render()
+          }),
+          undefined,
+          undefined,
+          'Could not start the queue.'
+        )
         break
-      case 'queue-pause':
-        run(orca.plugin.request('queue.pause', {}))
+      }
+      case 'queue-pause': {
+        if (queueBusy) break
+        queueBusy = 'pause'
+        render()
+        run(
+          orca.plugin.request('queue.pause', {}).finally(() => {
+            queueBusy = null
+            render()
+          }),
+          undefined,
+          undefined,
+          'Could not pause the queue.'
+        )
         break
-      case 'run-stop':
-        if (todo) run(orca.plugin.request('runs.stop', { id: todo.id }))
+      }
+      case 'run-stop': {
+        if (!todo || stoppingRuns.has(todo.id)) break
+        const id = todo.id
+        stoppingRuns.add(id)
+        render()
+        run(
+          orca.plugin.request('runs.stop', { id }).finally(() => {
+            stoppingRuns.delete(id)
+            render()
+          }),
+          undefined,
+          undefined,
+          'Could not stop the run.'
+        )
         break
+      }
       case 'layout': {
         const next: Layout = value === 'board' ? 'board' : 'list'
         const focused = document.activeElement === target
@@ -5592,9 +6230,25 @@ let menuAt: { name: string; x: number; y: number } | null = null
       case 'project-import':
         if (target.dataset.tag && target.dataset.value) importTodoTxt(target.dataset.tag, target.dataset.value)
         break
-      case 'make-list':
-        if (target.dataset.tag && target.dataset.value) run(orca.plugin.request('projects.makeList', { name: target.dataset.tag, file: target.dataset.value }))
+      case 'make-list': {
+        const name = target.dataset.tag
+        const file = target.dataset.value
+        if (!name || !file) break
+        const key = `${name}:${file}`
+        if (makingList.has(key)) break
+        makingList.add(key)
+        render()
+        run(
+          orca.plugin.request('projects.makeList', { name, file }).finally(() => {
+            makingList.delete(key)
+            render()
+          }),
+          undefined,
+          undefined,
+          'Could not convert the file to a list.'
+        )
         break
+      }
       case 'copy-convert':
         copyConvert()
         break
@@ -5670,7 +6324,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       case 'copy-brief':
         void copyText(agentBrief(cliEnabled ? cliCommand : null)).then((ok) => {
           flashCopied('brief', ok)
-          announce(ok ? 'Instructions copied' : 'Could not copy the instructions.')
+          announce(ok ? 'Instructions copied.' : 'Could not copy the instructions.')
         })
         break
       case 'copy-markdown':
@@ -5825,6 +6479,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
         event.preventDefault()
         event.stopPropagation()
         badFolders.delete('default')
+        clearDefaultFolderSaved()
         field.value = defaultFolder ?? ''
         field.blur()
         render()
@@ -5839,6 +6494,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
         if (!field.classList.contains('proj-check')) {
           badFolders.delete(`project:${field.dataset.tag}`)
           sayProjectFolder(field, null)
+        } else if (field.dataset.tag) {
+          badChecks.delete(field.dataset.tag)
         }
         field.value = projects.find((p) => p.name === field.dataset.tag)?.[field.classList.contains('proj-check') ? 'check' : 'codeFolder'] ?? ''
         field.blur()
@@ -5857,6 +6514,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
         event.preventDefault()
         event.stopPropagation()
         // Escape in the name field leaves an open folder field open, so its text is still checked at Connect.
+        if (field.id === 'c-folder') showError(null)
         connectPage =
           escapeField(connectPage, field.id === 'c-folder' ? 'c-folder' : 'c-new')
         render()
@@ -5906,6 +6564,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     }
     if (field instanceof HTMLInputElement && field.id === 'd-wait-for') {
       if (event.key === 'Escape' && !event.isComposing) {
+        sayWait(null)
         showStored(field, todo.wait?.for ?? '')
         field.blur()
         // A text set elsewhere while the field had focus is not overwritten by the old one still in it.
@@ -5914,8 +6573,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     }
     if (field instanceof HTMLInputElement && field.id === 'd-repeat-custom') {
       if (event.key === 'Escape') {
-        field.value = ''
-        element('#d-repeat-error', detailsView).hidden = true
+        clearRepeatError(true)
         field.blur()
       } else if (event.key === 'Enter' && !event.isComposing) {
         event.preventDefault()
@@ -5925,6 +6583,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     }
     if (field instanceof HTMLInputElement && field.id === 'd-due') {
       if (event.key === 'Escape') {
+        clearDueError()
         field.value = todo.due ?? ''
         field.blur()
       } else if (event.key === 'Enter') {
@@ -5935,6 +6594,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     }
     if (field instanceof HTMLInputElement && field.id === 'd-wait-until') {
       if (event.key === 'Escape') {
+        sayWait(null)
         showStored(field, localInput(todo.wait?.until))
         field.blur()
       } else if (event.key === 'Enter') {
@@ -5988,7 +6648,9 @@ let menuAt: { name: string; x: number; y: number } | null = null
       }
       if (event.key === 'Escape' && !event.isComposing) {
         event.stopPropagation()
+        holdRefused(refusedEdits, `${todo.id}:title`, null)
         field.value = todo.title
+        titleBase = todo.title
         field.blur()
       }
       return
@@ -6044,36 +6706,45 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (!(target === document.body || (target instanceof Node && detailsView.contains(target)))) return
     event.preventDefault()
     announce('Saving the image')
-    run(attachImage(todo.id, file))
+    run(attachImage(todo.id, file), undefined, undefined, 'Could not attach the image.')
   })
 
   /** Sends the image in parts (see `IMAGE_PART_CHARS`), then links it where you type, else at the end of the description. */
   async function attachImage(id: string, file: File): Promise<void> {
-    const { type, data } = await imageData(file)
-    const upload = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-    const parts = Math.ceil(data.length / IMAGE_PART_CHARS)
-    let path = ''
-    for (let part = 0; part < parts; part++) {
-      await partSlot()
-      const reply = await orca.plugin.request('todos.attach', { id, upload, part, parts, type, data: data.slice(part * IMAGE_PART_CHARS, (part + 1) * IMAGE_PART_CHARS) })
-      path = (reply as { path?: string }).path ?? path
-    }
-    // Its thumbnail is drawn from what was just sent, not fetched back.
-    const key = `${findTodo(id)?.project}/${path.slice(path.lastIndexOf('/') + 1)}`
-    await thumbnailUrl(type, data).then((url) => thumbnails.set(key, url), () => {})
-    const link = `![screenshot](${path})`
-    const area = editing && selected()?.id === id ? element(`#d-${editing}`, detailsView).querySelector('textarea') : null
-    if (area) {
-      area.setRangeText(link, area.selectionStart, area.selectionEnd, 'end')
-      area.dispatchEvent(new Event('input', { bubbles: true }))
-    } else {
-      const todo = findTodo(id)
-      if (todo) {
-        const kept = todo.description.replace(/\s+$/, '')
-        update(id, { description: kept ? `${kept}\n\n${link}` : link, descriptionBase: todo.description })
+    attachingCounts.set(id, (attachingCounts.get(id) ?? 0) + 1)
+    syncAttachStatus(id)
+    try {
+      const { type, data } = await imageData(file)
+      const upload = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+      const parts = Math.ceil(data.length / IMAGE_PART_CHARS)
+      let path = ''
+      for (let part = 0; part < parts; part++) {
+        await partSlot()
+        const reply = await orca.plugin.request('todos.attach', { id, upload, part, parts, type, data: data.slice(part * IMAGE_PART_CHARS, (part + 1) * IMAGE_PART_CHARS) })
+        path = (reply as { path?: string }).path ?? path
       }
+      // Its thumbnail is drawn from what was just sent, not fetched back.
+      const key = `${findTodo(id)?.project}/${path.slice(path.lastIndexOf('/') + 1)}`
+      await thumbnailUrl(type, data).then((url) => thumbnails.set(key, url), () => {})
+      const link = `![screenshot](${path})`
+      const area = editing && selected()?.id === id ? element(`#d-${editing}`, detailsView).querySelector('textarea') : null
+      if (area) {
+        area.setRangeText(link, area.selectionStart, area.selectionEnd, 'end')
+        area.dispatchEvent(new Event('input', { bubbles: true }))
+      } else {
+        const todo = findTodo(id)
+        if (todo) {
+          const kept = todo.description.replace(/\s+$/, '')
+          update(id, { description: kept ? `${kept}\n\n${link}` : link, descriptionBase: todo.description })
+        }
+      }
+      announce('Image saved')
+    } finally {
+      const left = (attachingCounts.get(id) ?? 1) - 1
+      if (left > 0) attachingCounts.set(id, left)
+      else attachingCounts.delete(id)
+      syncAttachStatus(id)
     }
-    announce('Image saved')
   }
 
   /** Orca takes 120 messages in 10 seconds: image parts keep under that, leaving room for the rest of the panel. */
@@ -6231,18 +6902,35 @@ let menuAt: { name: string; x: number; y: number } | null = null
     const field = event.target
     if (field instanceof HTMLInputElement && field.id === 'd-wait-until') field.toggleAttribute('data-empty', !field.value)
     if (field instanceof HTMLInputElement && field.id === 'd-link-add') sayLink(null)
+    if (field instanceof HTMLInputElement && field.id === 'd-repeat-custom') clearRepeatError(false)
+    if (field instanceof HTMLInputElement && field.id === 's-folder') {
+      const wasSaved = defaultFolderSaved
+      clearDefaultFolderSaved()
+      if (wasSaved) {
+        const status = detailsView.querySelector('#s-folder-status')
+        if (status) status.textContent = ''
+        drawn.delete(detailsView)
+      }
+      return
+    }
     if (field instanceof HTMLInputElement && field.id === 's-restore') {
-      dataView = { ...dataView, path: field.value }
+      const hadError = dataView.error !== undefined
+      dataView = { ...dataView, path: field.value, error: undefined }
+      if (hadError) {
+        detailsView.querySelector('#s-restore-error')?.remove()
+        setFieldError(field, 's-restore-error', false)
+        drawn.delete(detailsView)
+      }
       return
     }
     if (field instanceof HTMLInputElement && (field.id === 'd-project' || Object.hasOwn(TODO_PICKERS, field.id))) {
       menu = { name: TODO_PICKERS[field.id] ?? 'project', active: -1 }
-      render()
+      scheduleTypingRender()
       return
     }
     if (field instanceof HTMLInputElement && field.id === 's-agent-filter') {
       agentFilter = field.value
-      render()
+      scheduleTypingRender()
       return
     }
     if (field instanceof HTMLInputElement && field.classList.contains('proj-prefix-input')) {
@@ -6371,24 +7059,56 @@ let menuAt: { name: string; x: number; y: number } | null = null
   function reorderKey(event: KeyboardEvent): boolean {
     const target = event.target instanceof HTMLElement ? event.target : null
     const item = target?.closest<HTMLElement>('#list .row[data-drag-id], #board [data-drag-id]')
-    const zone = item?.parentElement
     const id = item?.dataset.dragId
+    if (!target || !item || !id) return false
+    const mark = target === item ? null : markOf(target)
+    // Taken before the redraw, which may replace the item.
+    const region = item.closest('#board') ? '#board' : '#list'
+    if (!moveRowStep(id, event.key === 'ArrowUp' ? -1 : 1, item)) return false
+    event.preventDefault()
+    const again = document.querySelector<HTMLElement>(`${region} [data-drag-id="${CSS.escape(id)}"]`)
+    const focus = mark ? (again?.querySelector<HTMLElement>(focusSelector(mark) ?? '.title, .card-open') ?? again?.querySelector<HTMLElement>('.title, .card-open')) : (again?.querySelector<HTMLElement>('.card-open') ?? again)
+    if (focus && document.activeElement !== focus) focus.focus()
+    return true
+  }
+
+  /** Drop zone status and ordered slots for a drawn row or card; null outside a status drop zone. */
+  function zoneSlotsOf(item: HTMLElement | null): { status: Status; slots: { id: string; child: boolean; leaving: boolean }[] } | null {
+    const zone = item?.parentElement
     const status = zone?.dataset.dropStatus
+    if (!zone || !isStatus(status)) return null
     const slots =
-      (zone && status ? groupSlots(zone, status) : null) ??
-      [...(zone?.children ?? [])]
+      groupSlots(zone, status) ??
+      [...zone.children]
         .filter((el): el is HTMLElement => el instanceof HTMLElement && el.dataset.dragId !== undefined)
         .map((el) => ({ id: el.dataset.dragId ?? '', child: el.classList.contains('is-child'), leaving: el.classList.contains('is-leaving') }))
-    const step = event.key === 'ArrowUp' ? -1 : 1
-    const key = id && isStatus(status) ? keyMove(slots, id, status, step, findTodo) : null
+    return { status, slots }
+  }
+
+  /** Whether `id` can move up or down in its active manual status zone, matching rowActionsHtml(). */
+  function rowMoveOf(id: string): { up: boolean; down: boolean } | undefined {
+    if (ui.sort !== 'manual') return undefined
+    const item = itemOf(id)
+    if (!item || (item.closest('#list') && byProject())) return undefined
+    const zoneSlots = zoneSlotsOf(item)
+    if (!zoneSlots) return undefined
+    const up = Boolean(keyMove(zoneSlots.slots, id, zoneSlots.status, -1, findTodo)?.move)
+    const down = Boolean(keyMove(zoneSlots.slots, id, zoneSlots.status, 1, findTodo)?.move)
+    return up || down ? { up, down } : undefined
+  }
+
+  /** Moves a row or card one step up or down in its manual status zone; returns true when handled. */
+  function moveRowStep(id: string, step: -1 | 1, item: HTMLElement | null = itemOf(id)): boolean {
+    if (!item) return false
+    const status = item.parentElement?.dataset.dropStatus
     // A project group takes no reorder: its rows are not one status's manual order.
-    if (target && item && id && !status && byProject() && item.closest('#list')) {
-      event.preventDefault()
+    if (!status && byProject() && item.closest('#list')) {
       announce('Grouped by project. Group by status under Sort to reorder.')
       return true
     }
-    if (!target || !item || !id || !key) return false
-    event.preventDefault()
+    const zoneSlots = zoneSlotsOf(item)
+    const key = zoneSlots ? keyMove(zoneSlots.slots, id, zoneSlots.status, step, findTodo) : null
+    if (!key) return false
     if (ui.sort !== 'manual') {
       announce(sortedSaid())
       return true
@@ -6398,9 +7118,6 @@ let menuAt: { name: string; x: number; y: number } | null = null
       announce(key.said)
       return true
     }
-    const mark = target === item ? null : markOf(target)
-    // Taken before the redraw, which may replace the item.
-    const region = item.closest('#board') ? '#board' : '#list'
     release(id)
     const ticks = move.status === 'done' && findTodo(id)?.status !== 'done'
     if (ticks) tickDone(id, { beforeId: move.beforeId }, key.said)
@@ -6414,9 +7131,6 @@ let menuAt: { name: string; x: number; y: number } | null = null
       }
       retriable(() => own(orca.plugin.request('todos.move', { id, status: move.status, beforeId: move.beforeId })))
     }
-    const again = document.querySelector<HTMLElement>(`${region} [data-drag-id="${CSS.escape(id)}"]`)
-    const focus = mark ? (again?.querySelector<HTMLElement>(focusSelector(mark) ?? '.title, .card-open') ?? again?.querySelector<HTMLElement>('.title, .card-open')) : (again?.querySelector<HTMLElement>('.card-open') ?? again)
-    if (focus && document.activeElement !== focus) focus.focus()
     // A tick has said it already, with the word about Undo.
     if (!ticks) announce(key.said)
     return true
@@ -6654,6 +7368,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
   // Mouse back and forward buttons.
   document.addEventListener('mouseup', (event) => {
     if (event.button !== 3 && event.button !== 4) return
+    if (confirmDialog?.open || keysDialog?.open) return
     event.preventDefault()
     const pane = navPane('button', { pointer: paneOf(event.target), focus: paneOf(document.activeElement), last: lastPane })
     navFor(pane).go(event.button === 3 ? 'back' : 'forward')
@@ -6677,8 +7392,16 @@ let menuAt: { name: string; x: number; y: number } | null = null
     swipeHint.style.setProperty('--p', '0')
   }
 
+  /** Cancels an in-flight trackpad swipe (e.g. when the window loses focus). */
+  function cancelSwipe(): void {
+    clearTimeout(swipeTimer)
+    hideSwipeHint()
+    swipe = startSwipe()
+  }
+
   /** The fingers lifted: an armed swipe goes, anything else eases out. */
   function endSwipe(): void {
+    if (confirmDialog?.open || keysDialog?.open || isTyping(document.activeElement)) return cancelSwipe()
     const direction = swipeArmed(swipe)
     if (!direction || !swipeNav.canGo(direction)) return hideSwipeHint()
     swipeHint.classList.remove('is-tracking', 'is-armed')
@@ -6697,8 +7420,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
         swipe = startSwipe()
       }, SWIPE_IDLE_MS)
       if (swipe.phase === 'ignore' || swipe.phase === 'lifted') return
-      // Shift turns a mouse wheel sideways, which is no swipe.
-      if (event.ctrlKey || event.shiftKey || isTyping(document.activeElement)) {
+      // Shift turns a mouse wheel sideways, which is no swipe; open modal dialogs block navigation behind them.
+      if (event.ctrlKey || event.shiftKey || isTyping(document.activeElement) || confirmDialog?.open || keysDialog?.open) {
         if (swipe.phase === 'track') hideSwipeHint()
         swipe = { ...swipe, phase: 'ignore' }
         return
@@ -6743,6 +7466,40 @@ let menuAt: { name: string; x: number; y: number } | null = null
   let nestHover: string | null = null
   let nestId: string | null = null
   let nestTimer: ReturnType<typeof setTimeout> | undefined
+  /** Cached item midpoints for the active drop zone; invalidated on scroll, resize, redraw, or drag end. */
+  type DragItemRect = { el: HTMLElement; id: string; top: number; height: number; mid: number }
+  let dragCacheZone: HTMLElement | null = null
+  let dragCacheItems: DragItemRect[] = []
+  let dragOverFrame = 0
+  let pendingDragOver: { over: HTMLElement | null; zone: HTMLElement | null; clientY: number } | null = null
+  let dragScrollWatch: AbortController | null = null
+
+  function invalidateDragCache(): void {
+    dragCacheZone = null
+    dragCacheItems = []
+  }
+
+  function cancelDragOverFrame(): void {
+    if (dragOverFrame) {
+      cancelAnimationFrame(dragOverFrame)
+      dragOverFrame = 0
+    }
+    pendingDragOver = null
+  }
+
+  function zoneItems(zone: HTMLElement): readonly DragItemRect[] {
+    if (dragCacheZone === zone) return dragCacheItems
+    const items: DragItemRect[] = []
+    for (const el of zone.querySelectorAll<HTMLElement>('[data-drag-id]')) {
+      const id = el.dataset.dragId ?? ''
+      if (!id || id === dragId) continue
+      const r = el.getBoundingClientRect()
+      items.push({ el, id, top: r.top, height: r.height, mid: r.top + r.height / 2 })
+    }
+    dragCacheZone = zone
+    dragCacheItems = items
+    return items
+  }
 
   function clearDropMarks(): void {
     for (const el of document.querySelectorAll('.drop-before, .drop-end, .is-drop-zone')) el.classList.remove('drop-before', 'drop-end', 'is-drop-zone')
@@ -6785,10 +7542,8 @@ let menuAt: { name: string; x: number; y: number } | null = null
 
   /** The item a drop at `y` lands before; null for the end. */
   function dropTarget(zone: HTMLElement, y: number): HTMLElement | null {
-    for (const item of zone.querySelectorAll<HTMLElement>('[data-drag-id]')) {
-      if (item.dataset.dragId === dragId) continue
-      const box = item.getBoundingClientRect()
-      if (y < box.top + box.height / 2) return item
+    for (const item of zoneItems(zone)) {
+      if (y < item.mid) return item.el
     }
     return null
   }
@@ -6797,6 +7552,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
     event.target instanceof Element ? event.target.closest<HTMLElement>('[data-drop-status]') : null
 
   document.addEventListener('dragstart', (event) => {
+    if (dragId !== null) endDrag()
     const item = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-drag-id]') : null
     if (!item || !event.dataTransfer) return
     const held = grabbed(item)
@@ -6805,53 +7561,90 @@ let menuAt: { name: string; x: number; y: number } | null = null
     dragNode = item
     dragWatch?.abort()
     dragWatch = null
+    dragScrollWatch?.abort()
+    dragScrollWatch = new AbortController()
+    document.addEventListener('scroll', invalidateDragCache, { capture: true, passive: true, signal: dragScrollWatch.signal })
+    window.addEventListener('resize', invalidateDragCache, { passive: true, signal: dragScrollWatch.signal })
+    invalidateDragCache()
     event.dataTransfer.effectAllowed = 'move'
     event.dataTransfer.setData('text/plain', dragId ?? '')
     const box = item.getBoundingClientRect()
+    const startZone = item.closest<HTMLElement>('[data-drop-status]')
+    if (startZone) zoneItems(startZone)
     grab = { x: event.clientX - box.left, y: event.clientY - box.top }
     liftImage(item, event.dataTransfer)
     item.classList.add('is-dragging')
   })
   document.addEventListener('dragover', (event) => {
+    if (!dragId) return
     // The middle half of another to-do, held for a beat, nests; its edges reorder as before.
     const over = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-drag-id]') : null
-    const box = over?.getBoundingClientRect()
+    const zone = zoneOf(event)
     const overId = over?.dataset.dragId ?? null
+    if (nestId || zone || (overId && canNest(todos, dragId, overId))) event.preventDefault()
+    pendingDragOver = { over, zone, clientY: event.clientY }
+    if (!dragOverFrame) dragOverFrame = requestAnimationFrame(flushDragOver)
+  })
+  function flushDragOver(): void {
+    dragOverFrame = 0
+    const state = pendingDragOver
+    pendingDragOver = null
+    if (!state || !dragId) return
+    const { over, zone, clientY } = state
+    // Read phase: resolve all geometry before mutating nest or drop-mark classes.
+    const items = zone ? zoneItems(zone) : null
+    const overId = over?.dataset.dragId ?? null
+    const overRect =
+      over && overId && overId !== dragId
+        ? (items?.find((item) => item.el === over) ?? (() => {
+            const r = over.getBoundingClientRect()
+            return { top: r.top, height: r.height, mid: r.top + r.height / 2 }
+          })())
+        : null
     const body =
-      dragId && overId && box && Math.abs(event.clientY - (box.top + box.height / 2)) < box.height / 4 && canNest(todos, dragId, overId) ? overId : null
+      overId && overRect && Math.abs(clientY - overRect.mid) < overRect.height / 4 && canNest(todos, dragId, overId) ? overId : null
+    const before = zone && items ? (items.find((item) => clientY < item.mid)?.el ?? null) : null
+    // Write phase: apply nest timer and drop-zone classes with zero further layout reads.
     if (body !== nestHover) {
       clearNest()
       nestHover = body
-      if (body && over) {
+      if (body) {
         nestTimer = setTimeout(() => {
+          if (dragId === null || nestHover !== body || !canNest(todos, dragId, body)) return
+          const live = itemOf(body)
+          if (!live) return
           nestId = body
           clearDropMarks()
-          over.classList.add('is-nest-target')
+          live.classList.add('is-nest-target')
         }, NEST_MS)
       }
     }
-    if (nestId && dragId) {
-      event.preventDefault()
-      return
-    }
-    const zone = zoneOf(event)
-    if (!zone || !dragId) return
-    event.preventDefault()
-    const before = dropTarget(zone, event.clientY)
+    if (nestId || !zone) return
     // Dragover fires all the time: marks rewritten unchanged would restyle the whole list each time.
     if (zone.classList.contains('is-drop-zone') && (before ? before.classList.contains('drop-before') : zone.classList.contains('drop-end'))) return
     clearDropMarks()
     zone.classList.add('is-drop-zone')
     if (before) before.classList.add('drop-before')
     else zone.classList.add('drop-end')
+  }
+  document.addEventListener('dragleave', (event) => {
+    if (event.relatedTarget !== null) return
+    cancelDragOverFrame()
+    clearTimeout(nestTimer)
+    clearNest()
+    clearDropMarks()
   })
   /** The drag is over, however it ended (a drop, the browser's `dragend`, or the first mouse or key event after a redraw replaced the dragged item). */
   function endDrag(): void {
+    cancelDragOverFrame()
     dragId = null
     dragChild = false
     dragNode = null
     dragWatch?.abort()
     dragWatch = null
+    dragScrollWatch?.abort()
+    dragScrollWatch = null
+    invalidateDragCache()
     clearNest()
     clearDropMarks()
     for (const el of document.querySelectorAll('.is-dragging')) el.classList.remove('is-dragging')
@@ -6865,6 +7658,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
    * drag is on, so the first one (`mousemove`, `pointerdown`, `keydown`) means the drag is over.
    */
   function followDrag(): void {
+    invalidateDragCache()
     if (dragId === null || dragNode?.isConnected) return
     dragNode = itemOf(dragId)
     dragNode?.classList.add('is-dragging')
@@ -6874,20 +7668,34 @@ let menuAt: { name: string; x: number; y: number } | null = null
     for (const type of ['mousemove', 'pointerdown', 'keydown']) document.addEventListener(type, endDrag, { signal: watch.signal })
   }
 
+  /** Verifies the drop event still lands inside the live middle half of the armed nest target. */
+  function canNestDrop(event: DragEvent): boolean {
+    if (!nestId || !dragId) return false
+    const target = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-drag-id]') : null
+    if (target?.dataset.dragId !== nestId) return false
+    const rect = target.getBoundingClientRect()
+    return Math.abs(event.clientY - (rect.top + rect.height / 2)) < rect.height / 4 && canNest(todos, dragId, nestId)
+  }
+
   /** The drop's work; the listener ends the drag after it, since the redraw it causes removes the dragged item and with it the `dragend`. */
   function dropped(event: DragEvent): void {
+    cancelDragOverFrame()
+    invalidateDragCache()
     if (nestId && dragId) {
-      event.preventDefault()
-      const child = dragId
-      const parent = nestId
+      if (canNestDrop(event)) {
+        event.preventDefault()
+        const child = dragId
+        const parent = nestId
+        clearNest()
+        setParent(child, parent)
+        return
+      }
       clearNest()
-      setParent(child, parent)
-      return
     }
     const zone = zoneOf(event)
     const id = dragId
     const status: Status | undefined = isStatus(zone?.dataset.dropStatus) ? zone?.dataset.dropStatus : undefined
-    if (!zone || !id || !status) return
+    if (!zone || !id || !status || !findTodo(id)) return
     event.preventDefault()
     const drawnSlots = [...zone.querySelectorAll<HTMLElement>('[data-drag-id]')].map((el) => ({
       id: el.dataset.dragId ?? '',
@@ -6947,7 +7755,9 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (key === TAG_COLORS_KEY) void loadColors().catch(() => undefined)
     // An estimate set in the other view, or a run that ended: neither changes the to-do itself.
     if (key === EFFORT_KEY) {
+      if (activityLog?.failed) activityLog = null
       activityFor = ''
+      if (reportEffort === 'failed') reportEffort = undefined
       reportEffortFor = ''
       render()
     }
@@ -6997,7 +7807,13 @@ let menuAt: { name: string; x: number; y: number } | null = null
   }
 
   /** Agents now: the tools open right now, then live posts; and the agents that are gone since their last status. */
+  let agentsWatched = false
   function watchAgents(): void {
+    if (agentsWatched) {
+      readLive()
+      return
+    }
+    agentsWatched = true
     // Read now when the list shows, else when it next does.
     orca.plugin.on('agents.changed', () => {
       liveDirty = true
@@ -7056,6 +7872,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       prefsIn = ready
       return loadTodos()
     })
+    await started
     void orca.plugin.request('cli.info').then(
       (result) => {
         const { command } = fieldsOf(result)
@@ -7064,8 +7881,7 @@ let menuAt: { name: string; x: number; y: number } | null = null
       },
       () => undefined
     )
-    await started
-    void loadRuns()
+    void loadRuns().catch(() => undefined)
     // Read once at the start, so an open note can offer its agent buttons before any to-do is opened.
     void orca.plugin.request('workspaces.list').then(
       (result) => {
@@ -7075,9 +7891,9 @@ let menuAt: { name: string; x: number; y: number } | null = null
       () => undefined
     )
     void loadTriage().catch(() => undefined)
-    void loadQueue()
-    void loadTemplates()
-    void loadViews()
+    void loadQueue().catch(() => undefined)
+    void loadTemplates().catch(() => undefined)
+    void loadViews().catch(() => undefined)
     watchAgents()
     loadOffers()
     void loadDefaultFolder()
@@ -7085,5 +7901,15 @@ let menuAt: { name: string; x: number; y: number } | null = null
     if (mode === 'panel') void orca.plugin.request('guide.firstRun').catch(() => null)
   }
 
-  start().catch((error: unknown) => showFailure(error, prefsLost ? 'Could not load the settings.' : 'Could not load the to-dos.'))
+  const runStart = (): Promise<void> => {
+    prefsLost = false
+    return start().catch((error: unknown) =>
+      showFailure(error, prefsLost ? 'Could not load the settings.' : 'Could not load the to-dos.', () => {
+        showError(null)
+        void runStart()
+      })
+    )
+  }
+
+  void runStart()
 }

@@ -326,3 +326,12 @@ test('app: the drag ends in the drop itself and on dragend; a redraw that replac
   const draw = app.slice(app.indexOf('function draw()'), app.indexOf('function markHeld()'))
   assert.match(draw, /markHeld\(\)\s*followDrag\(\)/, 'every redraw checks it')
 })
+
+test('CTRL-20: dragMove returns null when find(id) is undefined (deleted item)', () => {
+  const todos = family()
+  const missing = (): undefined => undefined
+  const readySlots = slotsIn(nested(todos), 'ready')
+  const doingSlots = slotsIn(nested(todos), 'doing')
+  assert.equal(dragMove(readySlots, 'o', false, null, 'ready', missing), null, 'deleted top-level item produces no move')
+  assert.equal(dragMove(doingSlots, 'k1', true, 'k3', 'doing', missing), null, 'deleted nested sub-issue produces no move')
+})

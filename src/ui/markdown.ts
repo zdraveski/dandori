@@ -1,6 +1,7 @@
 // A small, safe markdown renderer: text is escaped first; links allow only http(s) and mailto.
 import { ANSWERED_LINE, CHECK_LINE, NEEDS_YOU_LINE, closesFence, openFence, trimLinkEnd, type TextField } from '../model'
 import { esc, unesc } from './html'
+import { MARK } from './icons'
 import { describeLink } from './links'
 import { points } from './points'
 
@@ -53,8 +54,7 @@ export function inline(text: string): string {
 
 const depth = (indent: string): number => Math.min(3, Math.floor(indent.replace(/\t/g, '  ').length / 2))
 
-const COPY_ICON =
-  '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h.5"/></svg>'
+const COPY_ICON = MARK.copy
 
 // Each optional `|` takes the spaces after it, so no two `\s*` sit side by side: a long run of spaces stays linear.
 const TABLE_RULE = /^\s*(?:\|\s*)?:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*(?:\|\s*)?$/

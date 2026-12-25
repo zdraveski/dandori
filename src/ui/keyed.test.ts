@@ -79,3 +79,23 @@ test('patch: rows that change order keep their elements; a row with a field is a
   assert.equal(second, a)
   assert.notEqual(third, field)
 })
+
+test('patch: data-group keyed .group-items boxes keep identity and row elements when an earlier group disappears', () => {
+  const groupBox = (group: string, ...rows: Fake[]): Fake => new Fake('DIV', { class: 'group-items', role: 'group', 'data-group': group }, rows)
+  const heading = (id: string, text: string): Fake => new Fake('H2', { class: 'group', id, 'data-kind': text })
+  const [a1, b1, b2] = [row('a1'), row('b1'), row('b2')]
+  const alphaHead = heading('group-proj-proj%3Aalpha', 'proj:alpha')
+  const alphaBox = groupBox('proj:alpha', a1)
+  const betaHead = heading('group-proj-proj%3Abeta', 'proj:beta')
+  const betaBox = groupBox('proj:beta', b1, b2)
+  const root = list(alphaHead, alphaBox, betaHead, betaBox)
+
+  const next = list(heading('group-proj-proj%3Abeta', 'proj:beta'), groupBox('proj:beta', row('b1'), row('b2')))
+  const out = run(root, next)
+  assert.deepEqual(out.fresh, [], 'no new nodes inserted')
+  assert.deepEqual(out.gone, [alphaHead, alphaBox], 'only the removed group heading and container are gone')
+  assert.equal(root.childNodes[0], betaHead)
+  assert.equal(root.childNodes[1], betaBox)
+  assert.equal(betaBox.childNodes[0], b1)
+  assert.equal(betaBox.childNodes[1], b2)
+})

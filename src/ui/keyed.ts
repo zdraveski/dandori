@@ -11,7 +11,13 @@ const isElement = (node: Node): node is Element => node.nodeType === 1
 
 function keyOf(node: Node): string {
   if (!isElement(node)) return node.nodeName
-  const own = node.getAttribute('data-drag-id') ?? node.getAttribute('data-drop-status') ?? node.getAttribute('data-menu') ?? node.getAttribute('id') ?? ''
+  const own =
+    node.getAttribute('data-drag-id') ??
+    node.getAttribute('data-drop-status') ??
+    node.getAttribute('data-group') ??
+    node.getAttribute('data-menu') ??
+    node.getAttribute('id') ??
+    ''
   return `${node.nodeName} ${own} ${node.getAttribute('class')?.split(' ')[0] ?? ''}`
 }
 

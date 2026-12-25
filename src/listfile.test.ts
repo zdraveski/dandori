@@ -651,3 +651,30 @@ test('itemHash changes when a line moves to another section or under another par
   assert.ok(sameLines(now.split('-')[0], now) && sameLines(now, now))
   assert.ok(!sameLines(now, itemHash(doing, 'GEN-1')) && !sameLines('00000000', now) && !sameLines(undefined, now) && !sameLines(now, null))
 })
+
+test('removing a parent does not promote an invalid duplicate-ref sub-issue ahead of the real to-do', () => {
+  const list = `${LIST_HEAD}## Ready\n- [ ] GEN-1 Real item\n- [ ] GEN-2 Parent\n  - [ ] GEN-1 Dup sub @backlog\n`
+  const out = patchList(list, [{ kind: 'remove', key: 'GEN-2' }])
+  assert.ok(!out.includes('## Backlog'), out)
+  const parsed = parseList(out)
+  assert.deepEqual(parsed.items.map((i) => [i.ref, i.title, i.status]), [['GEN-1', 'Real item', 'ready']], out)
+  assert.ok(parsed.errors.some((e) => e.level === 'error'), 'duplicate line stays invalid')
+})
+
+test('removing a parent keeps an untitled invalid sub-issue in place instead of promoting it', () => {
+  const list = `${LIST_HEAD}## Ready\n- [ ] GEN-1 Parent\n  - [ ] @backlog\n- [ ] GEN-2 Other\n`
+  const out = patchList(list, [{ kind: 'remove', key: 'GEN-1' }])
+  assert.ok(!out.includes('## Backlog'), out)
+  assert.ok(out.includes(' - [ ] @backlog'), out)
+  const parsed = parseList(out)
+  assert.deepEqual(parsed.items.map((i) => i.ref), ['GEN-2'], out)
+})
+
+test('removing a parent whose valid sub-issue has a duplicate later keeps the valid sub-issue in place', () => {
+  const list = `${LIST_HEAD}## Doing\n- [ ] GEN-1 Parent\n  - [ ] GEN-2 Real sub @review\n\n## Ready\n- [ ] GEN-2 Duplicate later\n`
+  const out = patchList(list, [{ kind: 'remove', key: 'GEN-1' }])
+  assert.ok(!out.includes('## Review'), out)
+  const parsed = parseList(out)
+  assert.deepEqual(parsed.items.map((i) => [i.ref, i.title, i.status, i.parent]), [['GEN-2', 'Real sub', 'review', 'GEN-1']], out)
+  assert.ok(parsed.errors.some((e) => e.error.includes('GEN-2 is listed twice')))
+})

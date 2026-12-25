@@ -3,7 +3,7 @@
 // (bin/next.mjs). The runner holds the runs in memory and only shows them through storage: a run is never taken up
 // again from storage, so a restart of the worker or of Orca ends it.
 import { childrenOf, nextStep } from '../bin/next.mjs'
-import { heldCount } from './done-gate'
+import { heldCount, openItems } from './done-gate'
 import { cutText, isDone, type AgentState, type Todo } from './model'
 import { nextId } from './repeat'
 import type { Notice } from './notify'
@@ -206,7 +206,7 @@ export function createRunner(deps: RunDeps) {
       const was = before.find((t) => t.id === step.id)
       const now = after.find((t) => t.id === step.id)
       // The done gate (done-gate.ts) sent its done to review: the step is not done, and the run ends there.
-      const open = mine.some((r) => r.kind === 'done') && was && !isDone(was) && now?.status === 'review' ? heldCount(now.notes) : 0
+      const open = mine.some((r) => r.kind === 'done') && was && !isDone(was) && now?.status === 'review' ? heldCount(now.notes) || openItems(now.description).length : 0
       if (open) {
         await end(run, `held: ${open} checklist item${open === 1 ? '' : 's'} still open`)
         continue

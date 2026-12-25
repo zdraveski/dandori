@@ -75,10 +75,10 @@ test('a new session is a line with its agent; one already linked is not', () => 
 test('a new to-do is Created at its own time (recording createdBy when set); an unchanged one adds nothing and the same state comes back', () => {
   const a = todo('a')
   const first = recordChanges({}, [], [a], 1)
-  assert.deepEqual(first, { a: [{ at: 1000, what: 'Created' }] })
+  assert.deepEqual({ ...first }, { a: [{ at: 1000, what: 'Created' }] })
   assert.equal(recordChanges(first, [a], [a], 1), first)
   const filed = todo('b', { createdBy: 'claude' })
-  assert.deepEqual(recordChanges({}, [], [filed], 1), { b: [{ at: 1000, what: 'Created', by: 'claude' }] })
+  assert.deepEqual({ ...recordChanges({}, [], [filed], 1) }, { b: [{ at: 1000, what: 'Created', by: 'claude' }] })
   const next = recordChanges(first, [a], [todo('a', { status: 'done', updatedAt: 7, doneAt: 7 })], 7)
   assert.deepEqual(
     next.a!.map((e) => e.what),
@@ -125,4 +125,17 @@ test('a to-do whose file is away keeps its log, and is not Created again when it
   const later = recordChanges(away, [c], [todo('c', { status: 'done', updatedAt: 7, doneAt: 7 })], 7)
   assert.deepEqual(later.a, state.a, 'a change to another to-do drops nothing')
   assert.equal(recordChanges(away, [c], [a, c], 1), away)
+})
+
+test('recordChanges keeps a null prototype so __proto__ and reserved ids are stored as own properties', () => {
+  const next = recordChanges(parseActivity(null), [], [todo('__proto__')], 1)
+  assert.equal(Object.getPrototypeOf(next), null)
+  assert.equal(Object.hasOwn(next, '__proto__'), true)
+  assert.equal(next['__proto__'].length, 1)
+
+  const many = Array.from({ length: ACTIVITY_TODOS_MAX }, (_, i) => todo(`t${i}`, { createdAt: i + 1 }))
+  const trimmed = recordChanges(parseActivity(null), [], [...many, todo('__proto__', { createdAt: ACTIVITY_TODOS_MAX + 10 })], 1)
+  assert.equal(Object.getPrototypeOf(trimmed), null)
+  assert.equal(Object.hasOwn(trimmed, '__proto__'), true)
+  assert.equal(trimmed['__proto__'].length, 1)
 })

@@ -36,7 +36,13 @@ function resetAt(found: RegExpExecArray, now: number): number | undefined {
 
 export function parseStopped(lines: readonly string[], now: number): Stopped {
   const recent = lines.map((l) => l.replace(ANSI, '')).filter((l) => l.trim()).slice(-LIMIT_LINES)
-  const from = recent.findIndex((l) => LIMIT.test(l))
+  let from = -1
+  for (let i = recent.length - 1; i >= 0; i--) {
+    if (LIMIT.test(recent[i])) {
+      from = i
+      break
+    }
+  }
   if (from < 0) return { limit: false }
   const found = RESET.exec(recent.slice(from).join(' '))
   const resetsAt = found ? resetAt(found, now) : undefined

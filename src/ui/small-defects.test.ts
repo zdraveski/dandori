@@ -42,9 +42,9 @@ test('app: Escape in the label palette closes the palette alone, back to its lab
 
 test('app: the Clear done question takes focus, and Esc and Cancel give it back to Clear done', async () => {
   const source = await app()
-  assert.match(between(source, "case 'clear':", "case 'clear-cancel':"), /\[data-action="clear-cancel"\]'\)\?\.focus\(\)/)
+  assert.match(between(source, "case 'clear':", "case 'clear-cancel':"), /shownAll\('\[data-action="clear-cancel"\]'\)\[0\]\?\.focus\(\)/)
   assert.match(between(source, "case 'clear-cancel':", "case 'clear-confirm':"), /cancelClear\(\)/)
-  assert.match(between(source, 'function cancelClear(', '\n  }'), /confirmingClear = false\s+render\(\)\s+document\.querySelector<HTMLElement>\('\[data-action="clear"\]'\)\?\.focus\(\)/)
+  assert.match(between(source, 'function cancelClear(', '\n  }'), /confirmingClear = false\s+render\(\)\s+shownAll\('\[data-action="clear"\]'\)\[0\]\?\.focus\(\)/)
   assert.match(source, /else if \(confirmingClear\) cancelClear\(\)/)
 })
 

@@ -15,7 +15,8 @@ dandori: list
 `
 
 const every = workerModule.folderPoll.ms
-workerModule.filesDebounce.ms = 20
+const defaultDebounce = workerModule.filesDebounce.ms
+const isRoot = platform() !== 'win32' && (process as { getuid?: () => number }).getuid?.() === 0
 let worker: TestWorker | undefined
 let dir: string | undefined
 /** The file writes into which fail, as `lock` left it. */
@@ -53,13 +54,14 @@ async function stop(): Promise<void> {
 afterEach(async () => {
   await stop()
   workerModule.folderPoll.ms = every
+  workerModule.filesDebounce.ms = defaultDebounce
   Object.assign(workerModule.writeRetry, retry)
 })
 
 const wait = (ms: number): Promise<unknown> => new Promise((resolve) => setTimeout(resolve, ms))
 /** Past the pause before a write pass, then a request queued behind it: a queued pass has run. */
 const writePass = async (): Promise<void> => {
-  await wait(60)
+  await wait(120)
   await worker!.request('todos.list')
 }
 
@@ -75,6 +77,7 @@ type Project = { folder: string; file: string; id: string }
 
 /** One to-do `Fix login` in a connected project, as a file of its own or as a list line. `poll`: how often auto-reload looks. */
 async function connected(kind: 'file' | 'list', poll = 600_000): Promise<Project> {
+  workerModule.filesDebounce.ms = 20
   workerModule.folderPoll.ms = poll
   dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   const folder = `${dir}/web/agent/todos`
@@ -228,6 +231,7 @@ for (const kind of ['file', 'list'] as const) {
   })
 
   test(`Use mine on a ${kind} that cannot be written keeps Dandori's version through the next change outside`, async () => {
+    if (isRoot) return
     const { folder, file, id } = await titleConflict(kind)
     await lock(folder, file)
     await useMine(id)
@@ -255,6 +259,8 @@ test('Use mine leaves no second conflict when its read finds a newer one for the
 
 for (const kind of ['file', 'list'] as const) {
   test(`a ${kind} that cannot be written keeps the Dandori edit through Refresh and auto-reload, and is written after`, async () => {
+    if (isRoot) return
+    workerModule.writeRetry.ms = 600_000
     const { folder, file, id } = await connected(kind, 100)
     await update(id, { priority: 'low' })
     await lock(folder, file)
@@ -279,6 +285,7 @@ for (const kind of ['file', 'list'] as const) {
   })
 
   test(`an edit merged into a ${kind} that could not be written survives the next change outside`, async () => {
+    if (isRoot) return
     const { folder, file, id } = await connected(kind)
     await change(file, 'Fix login', 'Fix login on Safari')
     await update(id, { priority: 'low' })
@@ -299,6 +306,7 @@ for (const kind of ['file', 'list'] as const) {
   })
 
   test(`an edit merged into a ${kind} that could not be written survives a change outside with no other edit`, async () => {
+    if (isRoot) return
     const { folder, file, id } = await connected(kind)
     await change(file, 'Fix login', 'Fix login on Safari')
     await update(id, { priority: 'low' })
@@ -327,6 +335,7 @@ test('a Refresh still says an edited file of a moved to-do was kept', async () =
 
 for (const kind of ['file', 'list'] as const) {
   test(`a ${kind} write that fails is tried again by itself, logged once and with no copy or conflict`, async () => {
+    if (isRoot) return
     workerModule.writeRetry.ms = 100
     const { folder, file, id } = await connected(kind, 50)
     await lock(folder, file)
@@ -342,6 +351,7 @@ for (const kind of ['file', 'list'] as const) {
   })
 
   test(`a ${kind} changed outside while blocked is read before the write is tried again`, async () => {
+    if (isRoot) return
     workerModule.writeRetry.ms = 100
     const { folder, file, id } = await connected(kind, 50)
     await lock(folder, file)
@@ -359,29 +369,31 @@ for (const kind of ['file', 'list'] as const) {
 }
 
 test('a write that stays blocked is tried less and less often, and no more after deactivate', async () => {
+  if (isRoot) return
   workerModule.writeRetry.ms = 100
   workerModule.writeRetry.maxMs = 400
   const { folder, file, id } = await connected('file', 50)
-  let passes = 0
+  const times: number[] = []
   failing = (key) => {
-    if (key === 'folders.status') passes++
+    if (key === 'folders.status') times.push(Date.now())
     return false
   }
   await lock(folder, file)
   await update(id, { priority: 'low' })
   await writePass()
-  passes = 0
-  await wait(1600)
-  assert.ok(passes >= 2 && passes <= 7, `${passes} passes in 1.6 s`)
+  times.length = 0
+  await wait(2200)
+  assert.ok(times.length >= 2 && times.length <= 8, `${times.length} passes in 2.2 s`)
   await worker!.deactivate()
   await unlock()
-  passes = 0
+  times.length = 0
   await wait(700)
-  assert.equal(passes, 0)
+  assert.equal(times.length, 0)
   assert.ok(!PRIORITY.file.test(await readFile(file, 'utf8')))
 })
 
 test('an address that could not be written into its list is written by itself', async () => {
+  if (isRoot) return
   workerModule.writeRetry.ms = 100
   const { folder, file } = await connected('list', 50)
   await change(file, 'WEB-1 Fix login', 'WEB-1 Fix login\n- [ ] Fix logout')
@@ -486,6 +498,7 @@ test('Use mine after a restart keeps a title edited again since the conflict', a
 })
 
 test('a write that fails is shown as a problem of the folder until it lands', async () => {
+  if (isRoot) return
   workerModule.writeRetry.ms = 100
   const { folder, file, id } = await connected('file', 50)
   const problems = (): string[] => ((worker!.host.data().storage['folders.status'] ?? {}) as Record<string, { problems: { file: string; error: string }[] }>).web.problems.map((p) => `${p.file}: ${p.error}`)
@@ -498,3 +511,118 @@ test('a write that fails is shown as a problem of the folder until it lands', as
   await unlock()
   await until(async () => PRIORITY.file.test(await readFile(file, 'utf8')) && !problems().length, 'written, and the problem gone')
 })
+
+test('failed STORAGE_KEY write during project rename rolls back cleanly and keeps synced files intact', async () => {
+  const { folder, file } = await connected('file')
+  failing = (key) => key === 'todos'
+  await assert.rejects(worker!.request('projects.update', { name: 'web', rename: 'Beta' }), /storage is full/)
+  failing = null
+  const storage = worker!.host.data().storage
+  const projects = storage.projects as { name: string }[]
+  assert.deepEqual(projects.map((p) => p.name), ['web'])
+  assert.equal(storage['projects.renaming'], null)
+  const files = storage.files as Record<string, { project: string }>
+  assert.ok(Object.values(files).every((rec) => rec.project === 'web'))
+  // Trigger a writePass via a harmless edit: WEB-1.md must NOT be deleted.
+  await worker!.request('todos.add', { text: 'Second +web' })
+  await writePass()
+  assert.ok((await readdir(folder)).includes('WEB-1.md'), 'WEB-1.md was preserved')
+  assert.match(await readFile(file, 'utf8'), /Fix login/)
+})
+
+test('failed PROJECTS_KEY write whose rollback also fails completes on writePass without deleting files or duplicating projects', async () => {
+  const { folder, file, id } = await connected('file')
+  let todoWrites = 0
+  failing = (key) => key === 'projects' || (key === 'todos' && ++todoWrites > 1)
+  await assert.rejects(worker!.request('projects.update', { name: 'web', rename: 'Beta' }), /storage is full/)
+  failing = null
+  const beforePass = worker!.host.data().storage
+  assert.ok(beforePass['projects.renaming'], 'pending rename marker is kept when todos already moved and rollback could not revert them')
+  // Trigger a writePass: finishRename runs first so files are not deleted and projects has no duplicate Beta.
+  await update(id, { priority: 'low' })
+  await writePass()
+  const storage = worker!.host.data().storage
+  const projects = storage.projects as { name: string; folder: string | null }[]
+  assert.deepEqual(projects.map((p) => p.name), ['Beta'])
+  assert.equal(projects[0].folder, 'agent/todos')
+  assert.equal(storage['projects.renaming'], null)
+  assert.ok((await readdir(folder)).includes('WEB-1.md'), 'WEB-1.md was preserved')
+  assert.match(await readFile(file, 'utf8'), /priority: low/)
+})
+
+test('failed PROJECTS_KEY write whose rollback also fails completes on todos.refresh before writePass without deleting files or duplicating projects', async () => {
+  const { folder, file } = await connected('file')
+  let todoWrites = 0
+  failing = (key) => key === 'projects' || (key === 'todos' && ++todoWrites > 1)
+  await assert.rejects(worker!.request('projects.update', { name: 'web', rename: 'Beta' }), /storage is full/)
+  failing = null
+  assert.ok(worker!.host.data().storage['projects.renaming'])
+  await refresh()
+  const storage = worker!.host.data().storage
+  const projects = storage.projects as { name: string; folder: string | null }[]
+  assert.deepEqual(projects.map((p) => p.name), ['Beta'])
+  assert.equal(projects[0].folder, 'agent/todos')
+  assert.equal(storage['projects.renaming'], null)
+  assert.ok((await readdir(folder)).includes('WEB-1.md'), 'WEB-1.md was preserved')
+  assert.match(await readFile(file, 'utf8'), /Fix login/)
+})
+
+for (const kind of ['file', 'list'] as const) {
+  test(`Use mine resolves parent field conflicts on a ${kind}, including setting and clearing parent`, async () => {
+    const { folder, file } = await connected(kind)
+    const web1 = (await worker!.request('todos.list') as Todo[])[0]
+    const web2 = (await worker!.request('todos.add', { text: 'Second +web' })) as Todo
+    const web3 = (await worker!.request('todos.add', { text: 'Third +web' })) as Todo
+    await writePass()
+
+    // Concurrently reparent WEB-2 under WEB-3 in the file and under WEB-1 in Dandori.
+    if (kind === 'file') {
+      const f2 = `${folder}/WEB-2.md`
+      const text = await readFile(f2, 'utf8')
+      await writeFile(f2, text.replace(/^status:/m, 'parent: WEB-3\nstatus:'))
+    } else {
+      const text = await readFile(file, 'utf8')
+      const line2 = text.split('\n').find((l) => l.includes('WEB-2'))!
+      await writeFile(file, text.replace(`${line2}\n`, '').replace(/(WEB-3[^\n]*\n)/, `$1  ${line2}\n`))
+    }
+    await update(web2.id, { parent: web1.id })
+    await refresh()
+    assert.ok(conflicts()[web2.id]?.fields?.includes('parent'), 'parent conflict recorded')
+    assert.equal(conflicts()[web2.id]?.mine.parent, 'WEB-1')
+
+    await useMine(web2.id)
+    await writePass()
+    assert.equal((await get(web2.id)).parentId, web1.id)
+    assert.equal(web2.id in conflicts(), false)
+    if (kind === 'file') {
+      assert.match(await readFile(`${folder}/WEB-2.md`, 'utf8'), /^parent: WEB-1$/m)
+    } else {
+      const line2 = (await readFile(file, 'utf8')).split('\n').find((l) => l.includes('WEB-2'))!
+      assert.ok(line2.includes('^WEB-1'), line2)
+    }
+
+    // Now concurrently reparent WEB-2 under WEB-3 in the file and clear parent to null in Dandori.
+    if (kind === 'file') {
+      const f2 = `${folder}/WEB-2.md`
+      await writeFile(f2, (await readFile(f2, 'utf8')).replace(/^parent: WEB-1$/m, 'parent: WEB-3'))
+    } else {
+      const text = await readFile(file, 'utf8')
+      await writeFile(file, text.replace('^WEB-1', '^WEB-3'))
+    }
+    await update(web2.id, { parent: null })
+    await refresh()
+    assert.ok(conflicts()[web2.id]?.fields?.includes('parent'), 'clear-parent conflict recorded')
+    assert.equal(conflicts()[web2.id]?.mine.parent, null)
+
+    await useMine(web2.id)
+    await writePass()
+    assert.equal((await get(web2.id)).parentId, null)
+    assert.equal(web2.id in conflicts(), false)
+    if (kind === 'file') {
+      assert.ok(!/^parent:/m.test(await readFile(`${folder}/WEB-2.md`, 'utf8')))
+    } else {
+      const line2 = (await readFile(file, 'utf8')).split('\n').find((l) => l.includes('WEB-2'))!
+      assert.ok(line2.startsWith('- ') && !line2.includes('^WEB-'), line2)
+    }
+  })
+}

@@ -228,6 +228,43 @@ test('a project named constructor or __proto__ gets a stable prefix, the same af
     assert.equal(renamePrefix(empty, project, 'other'), empty)
     assert.deepEqual(retirePrefix(first.state, project).retired, [first.todos[0].ref.replace(/-1$/, '')])
   }
+
+  const renamed = renamePrefix({ prefixes: { web: 'WEB' }, next: { WEB: 2 }, former: { web: ['OLD'] } }, 'web', '__proto__')
+  assert.equal(Object.hasOwn(renamed.prefixes, '__proto__'), true)
+  assert.equal(renamed.prefixes['__proto__'], 'WEB')
+  assert.equal(Object.getPrototypeOf(renamed.prefixes), Object.prototype)
+  assert.equal(Object.hasOwn(renamed.former!, '__proto__'), true)
+  assert.deepEqual(renamed.former!['__proto__'], ['OLD'])
+  assert.equal(Object.getPrototypeOf(renamed.former), Object.prototype)
+
+  const changed = setPrefix(renamed, '__proto__', 'PRO')
+  assert.ok(!('error' in changed))
+  const nextState = changed as RefState
+  assert.equal(Object.hasOwn(nextState.former!, '__proto__'), true)
+  assert.deepEqual(nextState.former!['__proto__'], ['OLD', 'WEB'])
+  assert.equal(Object.getPrototypeOf(nextState.former), Object.prototype)
+
+  const roundTripped = parseRefState(JSON.parse(JSON.stringify(nextState)))
+  assert.equal(Object.hasOwn(roundTripped.former!, '__proto__'), true)
+  assert.deepEqual(roundTripped.former!['__proto__'], ['OLD', 'WEB'])
+  assert.equal(Object.getPrototypeOf(roundTripped.former), Object.prototype)
+})
+
+test('withRefs does not reclaim a retired prefix carried by another project or projectless to-do', () => {
+  const base: RefState = { prefixes: {}, next: { WEB: 3 }, retired: ['WEB'] }
+  const cases = [
+    [todo({ id: 'a', ref: 'WEB-1', project: null, createdAt: 1 }), todo({ id: 'b', ref: 'WEB-2', project: 'Web', createdAt: 2 })],
+    [todo({ id: 'a', ref: 'WEB-1', project: null, createdAt: 2 }), todo({ id: 'b', ref: 'WEB-2', project: 'Web', createdAt: 1 })],
+    [todo({ id: 'a', ref: 'WEB-1', project: 'Api', createdAt: 1 }), todo({ id: 'b', ref: 'WEB-2', project: 'Web', createdAt: 2 })]
+  ]
+  for (const list of cases) {
+    const first = withRefs(list, base)
+    assert.notEqual(first.state.prefixes.web, 'WEB')
+    assert.deepEqual(refsOf(first.todos), { a: 'WEB-1', b: 'WEB-2' })
+    const second = withRefs(first.todos, first.state)
+    assert.equal(second.changed, false)
+    assert.deepEqual(refsOf(second.todos), { a: 'WEB-1', b: 'WEB-2' })
+  }
 })
 
 test('a project whose name starts with a digit gets a usable prefix', () => {

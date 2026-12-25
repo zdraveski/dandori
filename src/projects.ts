@@ -112,12 +112,14 @@ export const projectRepos = (projects: readonly Project[]): Map<string, string> 
 export function cleanFolder(input: unknown): string | { error: string } {
   const folder = tidyFolder(input)
   if (typeof folder !== 'string') return folder
+  if (/^[a-zA-Z]:/.test(folder)) return { error: 'folder must be relative to the repo' }
   // Characters and names Windows cannot create are made safe, not refused.
-  return folder
+  const cleaned = folder
     .split('/')
-    .map((p) => p.replace(/[<>:"|?*]/g, '-').replace(/[. ]+$/, ''))
+    .map((p) => p.replace(/[<>:"|?*]/g, '-').trim().replace(/[. ]+$/, ''))
     .map((p) => (p || 'folder').replace(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i, '$1-folder$2'))
     .join('/')
+  return tidyFolder(cleaned)
 }
 
 /**

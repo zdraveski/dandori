@@ -87,6 +87,8 @@ const isGhost = (el: Element): boolean => el.closest('.flip-ghost') !== null
 export function measure(root: HTMLElement | null, selector: string, keyOf: KeyOf): Shot | null {
   if (!root || !shown(root)) return null
   const rr = root.getBoundingClientRect()
+  const baseLeft = rr.left - root.scrollLeft + root.clientLeft
+  const baseTop = rr.top - root.scrollTop + root.clientTop
   const items = new Map<string, Entry>()
   const keys = new Map<Element, string>()
   for (const el of root.querySelectorAll<HTMLElement>(selector)) {
@@ -96,7 +98,7 @@ export function measure(root: HTMLElement | null, selector: string, keyOf: KeyOf
     const r = el.getBoundingClientRect()
     items.set(key, {
       el,
-      box: { x: r.left - rr.left + root.scrollLeft - root.clientLeft, y: r.top - rr.top + root.scrollTop - root.clientTop, w: r.width, h: r.height },
+      box: { x: r.left - baseLeft, y: r.top - baseTop, w: r.width, h: r.height },
       parent: null,
       rising: risingAt(el)
     })
@@ -157,7 +159,7 @@ const MAX_ONE_BY_ONE = 12
 function markLanding(el: HTMLElement): void {
   el.classList.add('is-landing')
   const clear = (e: Event): void => {
-    if (e.target !== el) return
+    if (e.target !== el || (e as AnimationEvent).animationName !== 'land-glow') return
     el.classList.remove('is-landing')
     el.removeEventListener?.('animationend', clear)
     el.removeEventListener?.('animationcancel', clear)
@@ -166,81 +168,93 @@ function markLanding(el: HTMLElement): void {
   el.addEventListener?.('animationcancel', clear)
 }
 
-export function play(before: Shot | null, root: HTMLElement | null, selector: string, keyOf: KeyOf, options: PlayOptions = {}): void {
-  if (!before || !root || calm()) return
+/** Write-phase runner returned by `preparePlay` / `prepareGrowBar` so callers can batch all layout reads before any DOM writes. */
+export type Prepared = () => void
+
+/** Measures after-rects and computes the FLIP plan without writing classes, ghosts, or animations; invoke the returned runner in the write phase. */
+export function preparePlay(before: Shot | null, root: HTMLElement | null, selector: string, keyOf: KeyOf, options: PlayOptions = {}): Prepared | null {
+  if (!before || !root || calm()) return null
   // A glide still under way would be measured as part of the new place: stop it first, so the new one starts from where `before` saw it.
   for (const el of root.querySelectorAll<HTMLElement>(selector)) stop(el)
   const after = measure(root, selector, keyOf)
-  if (!after) return
+  if (!after) return null
   const t = tokens()
   const rr = root.getBoundingClientRect()
+  const baseLeft = rr.left - root.scrollLeft + root.clientLeft
+  const baseTop = rr.top - root.scrollTop + root.clientTop
+  const reach = innerHeight
   const from = new Map([...before.items].map(([k, e]) => [k, e.box]))
   const { landing } = options
   const dropped = landing ? after.items.get(landing.key) : undefined
   if (landing && dropped) {
-    from.set(landing.key, { ...dropped.box, x: landing.left - rr.left + root.scrollLeft - root.clientLeft, y: landing.top - rr.top + root.scrollTop - root.clientTop })
+    from.set(landing.key, { ...dropped.box, x: landing.left - baseLeft, y: landing.top - baseTop })
   }
   const plan = flipPlan(
     from,
     new Map([...after.items].map(([k, e]) => [k, e.box]))
   )
   const moved = new Map(plan.moves.map((m) => [m.key, m]))
-  // Before the glides, so a row that also moved glides: the later animation has the transform, the fade keeps the opacity.
-  for (const [key, entry] of after.items) {
-    const was = before.items.get(key)
-    if (was?.rising !== undefined && was.el !== entry.el) rise(entry.el, was.rising)
-  }
-  const reach = innerHeight
   const onScreen = (y: number, h: number): boolean => {
-    const top = rr.top - root.scrollTop + root.clientTop + y
+    const top = baseTop + y
     return top + h > -h && top < reach + h
   }
-  for (const m of plan.moves) {
-    const entry = after.items.get(m.key)
-    if (!entry) continue
-    const parent = entry.parent ? moved.get(entry.parent) : undefined
-    const dx = m.dx - (parent?.dx ?? 0)
-    const dy = m.dy - (parent?.dy ?? 0)
-    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue
-    // Far off screen at both ends: nobody sees the trip.
-    if (!onScreen(entry.box.y, entry.box.h) && !onScreen(entry.box.y + dy, entry.box.h)) continue
-    const settle = options.settle?.has(m.key) ?? false
-    const at = `translate(${dx}px, ${dy}px)`
-    const frames: Keyframe[] = settle
-      ? [{ transform: `${at} scale(1.03)` }, { transform: 'translate(0, 0) scale(1.015)', offset: 0.7 }, { transform: 'none' }]
-      : [{ transform: at }, { transform: 'none' }]
-    const ms = glideMs(dx, dy) + (settle ? t.d2 : 0)
-    tagged(entry.el.animate(frames, { duration: ms, easing: settle ? t.spring : t.out }), 'flip')
-    if (settle) markLanding(entry.el)
-  }
-  for (const key of options.settle ?? []) {
-    const entry = after.items.get(key)
-    if (entry && !moved.has(key)) markLanding(entry.el)
-  }
-  if (plan.swap) {
-    for (const a of root.getAnimations()) if (a.id === 'swap') a.cancel()
-    tagged(root.animate([{ opacity: 0 }, { opacity: 1 }], { duration: t.d3, easing: t.out }), 'swap')
-    return
-  }
-  if (plan.enters.length <= MAX_ONE_BY_ONE) {
-    plan.enters.forEach((key) => {
+  return () => {
+    // Before the glides, so a row that also moved glides: the later animation has the transform, the fade keeps the opacity.
+    for (const [key, entry] of after.items) {
+      const was = before.items.get(key)
+      if (was?.rising !== undefined && was.el !== entry.el) rise(entry.el, was.rising)
+    }
+    for (const m of plan.moves) {
+      const entry = after.items.get(m.key)
+      if (!entry) continue
+      const parent = entry.parent ? moved.get(entry.parent) : undefined
+      const dx = m.dx - (parent?.dx ?? 0)
+      const dy = m.dy - (parent?.dy ?? 0)
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue
+      // Far off screen at both ends: nobody sees the trip.
+      if (!onScreen(entry.box.y, entry.box.h) && !onScreen(entry.box.y + dy, entry.box.h)) continue
+      const settle = options.settle?.has(m.key) ?? false
+      const at = `translate(${dx}px, ${dy}px)`
+      const frames: Keyframe[] = settle
+        ? [{ transform: `${at} scale(1.03)` }, { transform: 'none' }]
+        : [{ transform: at }, { transform: 'none' }]
+      const ms = glideMs(dx, dy) + (settle ? t.d2 : 0)
+      tagged(entry.el.animate(frames, { duration: ms, easing: settle ? t.spring : t.out }), 'flip')
+      if (settle) markLanding(entry.el)
+    }
+    for (const key of options.settle ?? []) {
       const entry = after.items.get(key)
-      if (!entry || entry.parent) return
-      rise(entry.el)
-    })
+      if (entry && !moved.has(key)) markLanding(entry.el)
+    }
+    if (plan.swap) {
+      for (const a of root.getAnimations()) if (a.id === 'swap') a.cancel()
+      tagged(root.animate([{ opacity: 0 }, { opacity: 1 }], { duration: t.d3, easing: t.out }), 'swap')
+      return
+    }
+    if (plan.enters.length <= MAX_ONE_BY_ONE) {
+      plan.enters.forEach((key) => {
+        const entry = after.items.get(key)
+        if (!entry || entry.parent) return
+        rise(entry.el)
+      })
+    }
+    // Gone: each fades where it stood while the rest closes up under it.
+    if (after.items.size === 0) return
+    const gone = [...before.items].filter(([key, e]) => !after.items.has(key) && !e.el.isConnected && !e.parent)
+    if (gone.length > MAX_ONE_BY_ONE) return
+    for (const [, e] of gone) {
+      const copy = ghostAt(root, e.el, e.box)
+      const out = copy.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.97)' }], { duration: t.d2, easing: t.in, fill: 'forwards' })
+      out.finished.then(
+        () => copy.remove(),
+        () => copy.remove()
+      )
+    }
   }
-  // Gone: each fades where it stood while the rest closes up under it.
-  if (after.items.size === 0) return
-  const gone = [...before.items].filter(([key, e]) => !after.items.has(key) && !e.el.isConnected && !e.parent)
-  if (gone.length > MAX_ONE_BY_ONE) return
-  for (const [, e] of gone) {
-    const copy = ghostAt(root, e.el, e.box)
-    const out = copy.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.97)' }], { duration: t.d2, easing: t.in, fill: 'forwards' })
-    out.finished.then(
-      () => copy.remove(),
-      () => copy.remove()
-    )
-  }
+}
+
+export function play(before: Shot | null, root: HTMLElement | null, selector: string, keyOf: KeyOf, options: PlayOptions = {}): void {
+  preparePlay(before, root, selector, keyOf, options)?.()
 }
 
 /**
@@ -273,8 +287,9 @@ export function depart(el: HTMLElement, box: DOMRect): void {
 /** Fades out a copy of `el` where it stands, then removes it; call it just before `el` hides. A copy takes no space, focus or clicks. */
 export function exitGhost(el: HTMLElement | null, frames: Keyframe[], ms?: number): void {
   if (!el || el.hidden || !el.getClientRects().length || calm()) return
-  // A fixed element (the board's error) has no offset parent: its copy is fixed too, and keeps the stylesheet's layer.
+  // A fixed element (the board's error) has no offset parent: its copy keeps the stylesheet's layer.
   const fixed = !el.offsetParent
+  const rect = el.getBoundingClientRect()
   const t = tokens()
   const copy = el.cloneNode(true) as HTMLElement
   for (const node of [copy, ...copy.querySelectorAll<HTMLElement>('*')]) {
@@ -286,11 +301,12 @@ export function exitGhost(el: HTMLElement | null, frames: Keyframe[], ms?: numbe
   copy.setAttribute('aria-hidden', 'true')
   copy.style.animation = 'none'
   Object.assign(copy.style, {
-    position: fixed ? 'fixed' : 'absolute',
-    left: `${el.offsetLeft}px`,
-    top: `${el.offsetTop}px`,
-    width: `${el.offsetWidth}px`,
-    height: `${el.offsetHeight}px`,
+    position: 'fixed',
+    boxSizing: 'border-box',
+    left: `${rect.left}px`,
+    top: `${rect.top}px`,
+    width: `${rect.width}px`,
+    height: `${rect.height}px`,
     margin: '0',
     pointerEvents: 'none',
     zIndex: fixed ? '' : '4'
@@ -310,18 +326,27 @@ export function barShot(bar: HTMLElement | null): { boxes: Map<string, Box> } | 
   return { boxes: new Map([...shot.items].map(([k, e]) => [k, e.box])) }
 }
 
-/** The bar's segments grow and slide from their old share to the new one. */
-export function growBar(before: ReturnType<typeof barShot>, bar: HTMLElement | null): void {
-  if (!before || !bar || calm()) return
-  const t = tokens()
-  const now = measure(bar, '.seg', (el) => el.dataset.status ?? null)
-  if (!now) return
+function applyGrowBar(before: NonNullable<ReturnType<typeof barShot>>, now: Shot, t: Tokens): void {
   for (const [status, e] of now.items) {
     const was = before.boxes.get(status)
     const from = was ? `translateX(${was.x - e.box.x}px) scaleX(${e.box.w > 0 ? was.w / e.box.w : 1})` : 'scaleX(0)'
     if (was && Math.abs(was.x - e.box.x) < 0.5 && Math.abs(was.w - e.box.w) < 0.5) continue
     tagged(e.el.animate([{ transform: from }, { transform: 'none' }], { duration: t.d3, easing: t.out }), 'flip')
   }
+}
+
+/** Measures the bar's new segments without starting animations; invoke the returned runner in the write phase. */
+export function prepareGrowBar(before: ReturnType<typeof barShot>, bar: HTMLElement | null): Prepared | null {
+  if (!before || !bar || calm()) return null
+  const t = tokens()
+  const now = measure(bar, '.seg', (el) => el.dataset.status ?? null)
+  if (!now) return null
+  return () => applyGrowBar(before, now, t)
+}
+
+/** The bar's segments grow and slide from their old share to the new one. */
+export function growBar(before: ReturnType<typeof barShot>, bar: HTMLElement | null): void {
+  prepareGrowBar(before, bar)?.()
 }
 
 /** Each agent dot's state, by the row it sits on. */

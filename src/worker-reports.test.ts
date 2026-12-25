@@ -621,6 +621,21 @@ test('Review by another agent: a finding on a to-do whose notes are full is logg
   assert.ok(logged.includes('No test for a blank name, and none for one of spaces only') && /Auto-review found something in K-1/.test(logged), logged)
 })
 
+test('Review by another agent: Found nothing clears autoPending so a later review note never reopens the done to-do', async () => {
+  const inbox = await home()
+  workerModule.reportInbox.ms = 20
+  const todos = [stored({ sessions: [autoSession('codex', 5)] }), stored({ id: 'b2', ref: 'K-2', title: 'Other', sessions: [autoSession('claude', 9)] })]
+  worker = await mountWorker(workerModule, { host: splitHost({ settings: { ...ON, 'reports.autoReview': true }, storage: { todos, ...SENT } }) })
+  await writeFile(inbox, 'done K-1 all there\n')
+  assert.ok(await until(() => worker!.host.callsOf('agent.launch').length === 1), 'a review was started')
+  await writeFile(inboxOf(dir!, ID, 'review'), 'note K-1 Found nothing.\n')
+  assert.ok(await until(async () => (await listed()).find((t) => t.id === 'a1')!.notes.includes('Found nothing.')))
+  assert.equal((await listed()).find((t) => t.id === 'a1')?.status, 'done')
+  await writeFile(inboxOf(dir!, ID, 'review'), 'note K-1 Follow-up comment later\n')
+  assert.ok(await until(async () => (await listed()).find((t) => t.id === 'a1')!.notes.includes('Follow-up comment later')))
+  assert.equal((await listed()).find((t) => t.id === 'a1')?.status, 'done', 'second note after Found nothing must not reopen')
+})
+
 test('Review by another agent: past two reviews the notice names steps that lead to Review with agent', async () => {
   const inbox = await home()
   workerModule.reportInbox.ms = 20

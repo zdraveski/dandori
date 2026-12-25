@@ -15,13 +15,13 @@
         <section id="list-view">
           <label class="composer">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
-            <input id="add" autocomplete="off" maxlength="300" placeholder="Add a to-do" aria-label="New to-do" />
-            <kbd class="hint">#tag&nbsp;!high&nbsp;+project&nbsp;due:today</kbd>
+            <input id="add" autocomplete="off" maxlength="300" placeholder="Add a to-do" aria-label="Add a to-do" aria-describedby="add-hint" />
+            <kbd id="add-hint" class="hint">#tag&nbsp;!high&nbsp;+project&nbsp;due:today</kbd>
           </label>
 
           <label id="search-row" class="search" hidden>
             <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></svg>
-            <input id="search" type="search" autocomplete="off" placeholder="Search to-dos" aria-label="Search" />
+            <input id="search" type="search" autocomplete="off" placeholder="Search to-dos" aria-label="Search to-dos" />
           </label>
 
           <div class="toolbar">
@@ -52,13 +52,14 @@
         <section id="details-view" class="details" aria-label="To-do details" tabindex="-1" hidden></section>
       </main>
     </div>
-    <div id="todo-undo" class="notes-undo todo-undo" role="status" hidden><span class="notes-undo-text">To-do deleted</span><button type="button" data-undo-delete>Undo</button><button type="button" class="undo-dismiss" data-action="undo-dismiss" aria-label="Dismiss" title="Dismiss"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>
-    <dialog id="confirm-dialog" class="modal-dialog" aria-labelledby="confirm-title"></dialog>
+    <div id="todo-undo" class="notes-undo todo-undo" hidden><span class="notes-undo-text">To-do deleted</span><button type="button" data-undo-delete>Undo</button><button type="button" class="undo-dismiss" data-action="undo-dismiss" aria-label="Dismiss" title="Dismiss"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>
+    <dialog id="confirm-dialog" class="modal-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-body"></dialog>
     <dialog id="keys-dialog" class="modal-dialog keys-dialog" closedby="any" aria-labelledby="keys-dialog-title"></dialog>
     <div id="notes-divider" class="notes-divider" role="separator" aria-orientation="horizontal" aria-label="Resize scratchpad" tabindex="0" hidden></div>
     <section id="notes" class="notes" aria-label="Scratchpad" hidden>
       <header id="notes-head" class="notes-head"></header>
       <div id="notes-search-row" class="notes-search" hidden>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></svg>
         <input id="notes-search" type="search" autocomplete="off" maxlength="200" placeholder="Search scratchpad" aria-label="Search scratchpad" />
       </div>
       <div id="notes-body" class="notes-body" tabindex="-1"></div>

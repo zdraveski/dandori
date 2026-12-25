@@ -2,6 +2,7 @@
 import { STATUSES, STATUS_NAME } from '../model'
 import { brandFooterHtml } from './brand'
 import { esc } from './html'
+import { MARK } from './icons'
 import { inline } from './markdown'
 import { BOARD_ICON, COPY, copyButton, EXPAND_ICON, type Copied } from './view'
 
@@ -129,7 +130,7 @@ const CONTENT: readonly Content[] = [
         items: [
           ['Sub-issues', 'Split a to-do one level deep; `^WEB-12` in quick add files one under WEB-12.'],
           ['In your repo', 'A project can keep its to-dos in its repo, one per file or many in a list file; see To-dos as files.'],
-          ['Standup report', 'In the More menu: lists what was done by day or week (from Monday), by project, with recorded agent time, token estimates and totals, and copies it as markdown. To-dos removed by **Clear done** or deleted are not in it.']
+          ['Standup report', 'In the More menu: lists what was done by day or week (from Monday), by project, with recorded agent time, token estimates and totals, and copies it as Markdown. To-dos removed by **Clear done** or deleted are not in it.']
         ]
       }
     ]
@@ -181,7 +182,7 @@ const CONTENT: readonly Content[] = [
     keys: [
       { group: 'Navigate', keys: ['↑ / ↓', 'j / k'], text: 'Move between visible to-dos.' },
       { group: 'Navigate', keys: ['← / →'], text: 'Move between columns on the board.' },
-      { group: 'Find and add', keys: ['/'], text: 'Search the to-dos, or the notes while you are in them.' },
+      { group: 'Find and add', keys: ['/'], text: 'Search the to-dos, or the scratchpad while you are in it.' },
       { group: 'Find and add', keys: ['n'], text: 'Add a new to-do.' },
       { group: 'Find and add', keys: ['?'], text: 'Show or hide the keyboard shortcuts reference.' },
       { group: 'Focused or open to-do', keys: ['s'], text: 'Change its status.' },
@@ -198,7 +199,7 @@ const CONTENT: readonly Content[] = [
       { group: 'Anywhere in Orca', keys: ['⌘⇧X'], text: 'Go to the agent that needs you. Orca’s palette has it as **Dandori: Go to the agent that needs you**, beside **Start the queue** and **New note** (no key: it opens a blank note, then you click its editor to type, as a plugin cannot move your typing there).' },
       { group: 'Anywhere in Orca', keys: ['⌘⇧P'], text: 'Reload to-dos from connected folders.' }
     ],
-    after: 'The mouse’s back and forward buttons and a two-finger swipe also go back and forward, in the pane under the pointer: to-dos or Notes.'
+    after: 'The mouse’s back and forward buttons and a two-finger swipe also go back and forward, in the pane under the pointer: to-dos or Scratchpad.'
   },
   {
     id: 'agents',
@@ -231,7 +232,7 @@ const CONTENT: readonly Content[] = [
           ['Split with agent', 'On a to-do that is not a sub-issue: has an agent read the code, change no files, and add the steps as sub-issues. It links no session.'],
           ['Review with agent', 'On a to-do In review: shows local git diff and untracked file counts (with an optional **Check PR** button), and has an agent review the work on the to-do’s branches, change no files, and add its findings to the notes.'],
           ['Triage with agent', 'Has an agent suggest a priority, labels and a project for the to-do. Each suggestion shows with **Accept** and **Dismiss** and nothing changes until you accept it. It changes no files.'],
-          ['Notes with agent', 'In an open note, an agent turns the text into to-dos or summarises it. Each result shows with **Add** and **Dismiss**; nothing is added until you press Add. A summary goes under the note’s first line. It changes no files.'],
+          ['Scratchpad with agent', 'In an open note, an agent turns the text into to-dos or summarises it. Each result shows with **Add** and **Dismiss**; nothing is added until you press Add. A summary goes under the note’s first line. It changes no files.'],
           ['Flesh out with agent', 'Has an agent turn the to-do’s title, and what it has, into a description and a checklist. It adds only, changes no files and leaves the status alone.'],
           ['Run steps', 'On a to-do with open sub-issues: asks once, then has agents work through the steps one at a time without asking again, at most 8 in a run. Claude in manual mode still asks you to approve each report, so the run waits for you on every step. It ends when a step is stuck, when you change the step or its parent, or when you press **Stop**, which leaves the working agent running.'],
           'Split a large to-do into sub-issues and hand each to its own agent; each hand-off names its parent.'
@@ -365,7 +366,7 @@ const CONTENT: readonly Content[] = [
         items: [
           'One to-do per agent task, with the outcome in its description: the hand-off is all the agent gets.',
           'Use the address when you talk to an agent about a to-do.',
-          'Notes for scratch, to-dos for work.',
+          'Scratchpad for quick notes, to-dos for work.',
           'Connect a project to a folder when its to-dos belong in the repo; edits agents make there show within seconds.',
           'Look over In review before you mark it Done.'
         ]
@@ -438,7 +439,7 @@ function sectionHtml(s: Section, copied: Copied, command: string | null): string
     s.after ? para(s.after) : '',
     brief
   ].join('')
-  return `<section class="guide-sec" id="g-${s.id}" aria-labelledby="g-${s.id}-h"><div class="guide-head"><h2 class="guide-h" id="g-${s.id}-h" tabindex="-1">${s.title}</h2><button class="guide-up" type="button" data-action="guide-jump" data-value="topics" aria-label="Back to topics">Topics ↑</button></div>${body}</section>`
+  return `<section class="guide-sec" id="g-${s.id}" aria-labelledby="g-${s.id}-h"><div class="guide-head"><h2 class="guide-h" id="g-${s.id}-h" tabindex="-1">${s.title}</h2><button class="guide-up" type="button" data-action="guide-jump" data-value="topics" aria-label="Back to topics">Topics ${MARK.arrowUp}</button></div>${body}</section>`
 }
 
 const tocHtml = (): string =>
@@ -482,8 +483,8 @@ export function shortcutsDialogHtml(mac: boolean): string {
     ['Navigate', ['← / →'], 'Move between columns on the board'],
     ['Navigate', ['⌥↑', '⌥↓'], 'Reorder to-do, or step through details'],
     ['Navigate', ['⌘[', '⌘]'], 'Back and forward'],
-    ['Find & add', ['/'], 'Search to-dos (or notes when focused)'],
-    ['Find & add', ['n'], 'Add a new to-do'],
+    ['Find and add', ['/'], 'Search to-dos (or scratchpad when focused)'],
+    ['Find and add', ['n'], 'Add a new to-do'],
     ['To-do actions', ['s'], 'Change status'],
     ['To-do actions', ['p'], 'Change priority'],
     ['To-do actions', ['x'], 'Select to-do for bulk actions'],
@@ -510,7 +511,7 @@ export function shortcutsDialogHtml(mac: boolean): string {
     )
     .join('')
   return forPlatform(
-    `<div class="modal-head"><h1 id="keys-dialog-title">Keyboard shortcuts</h1><form method="dialog"><button class="icon-btn" value="close" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></form></div><div class="keys-body">${body}</div><div class="modal-foot"><button class="text-btn" type="button" data-action="keys-open-guide">Open full Guide</button><form method="dialog"><button class="text-btn" value="close" autofocus>Close</button></form></div>`,
+    `<div class="modal-head"><h1 id="keys-dialog-title">Keyboard shortcuts</h1><form method="dialog"><button class="icon-btn" value="close" aria-label="Close" title="Close (Esc)">${MARK.close}</button></form></div><div class="keys-body">${body}</div><div class="modal-foot"><button class="text-btn" type="button" data-action="keys-open-guide">Open full guide</button><form method="dialog"><button class="text-btn" value="close" autofocus>Close</button></form></div>`,
     mac
   )
 }

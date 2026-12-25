@@ -128,11 +128,11 @@ function mix(a: Rgba, pa: number | undefined, b: Rgba, pb: number | undefined): 
   return { r: ch('r'), g: ch('g'), b: ch('b'), a: mixed * scale }
 }
 
-/** Reads a colour value: hex, rgb(a), transparent, var() (--orca-* from `orca`, the rest from `props`), color-mix(in srgb, ...) and oklch(from ... max(l, N) c h). */
+/** Reads a colour value: hex, rgb(a), transparent, var() (--orca-* from `orca`, the rest from `props`), color-mix(in srgb, ...) and oklch/oklab(from ... max(l, N) ...). */
 function resolve(value: string, props: Map<string, string>, orca: Record<string, string>, seen: string[] = []): Rgba {
   const v = value.trim()
-  const raised = /^oklch\(from (.*) max\(l, ([\d.]+)\) c h\)$/s.exec(v)
-  if (raised) return lift(resolve(raised[1], props, orca, seen), Number(raised[2]))
+  const raised = /^(?:oklch\(from (.*) max\(l, ([\d.]+)\) c h\)|oklab\(from (.*) max\(l, ([\d.]+)\) a b\))$/s.exec(v)
+  if (raised) return lift(resolve(raised[1] ?? raised[3], props, orca, seen), Number(raised[2] ?? raised[4]))
   const fn = /^(var|color-mix)\((.*)\)$/s.exec(v)
   if (!fn) return parse(v)
   const args = splitTop(fn[2])
@@ -300,7 +300,7 @@ const GITHUB_DARK: Array<[string, string]> = [
   ['--active', '#21262d'],
   ['--border', '#21262d'],
   ['--border-strong', '#30363d'],
-  ['--box', '#686d73'], // lifted from GitHub's #484f58: a checkbox edge needs 3:1
+  ['--box', '#767b82'], // lifted from GitHub's #484f58: checkbox and field edges need 3:1 on page and raised cards
   ['--accent', '#2f81f7'],
   ['--danger', '#ff6b60'], // these two lifted from #f85149 and #d29922, which are under the lightness floor for text
   ['--doing-ink', '#e3a939'],

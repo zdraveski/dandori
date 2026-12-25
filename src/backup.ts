@@ -77,6 +77,11 @@ export function parseExport(text: string): Backup | { error: string } {
   if (!isRecord(file) || file.app !== 'dandori') return { error: 'This is not a Dandori export.' }
   if (file.version !== VERSION) return { error: 'This export is from a newer version of Dandori. Update Dandori first.' }
   const damaged = (part: string): { error: string } => ({ error: `The file's ${part} cannot be read, so nothing was restored.` })
+  // Check duplicate todo IDs before strict() because parseTodos deduplicates IDs.
+  if (Array.isArray(file.todos)) {
+    const rawIds = file.todos.map((r) => (isRecord(r) && typeof r.id === 'string' ? r.id : null)).filter((id): id is string => id !== null)
+    if (new Set(rawIds).size !== rawIds.length) return { error: "The file's todos hold one id twice, so nothing was restored." }
+  }
   // Parents are checked at the merge, so the parser must not clear them here.
   const todos = strict(file.todos, (v) => {
     const read = parseTodos(v)

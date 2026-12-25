@@ -6,13 +6,15 @@ import { isListFile, parseList } from '../listfile'
 import { QUEUE_STARTS_MAX } from '../queue-state'
 import { isSkippedFile, parseTodoFile, serializeTodo } from '../todofile'
 import { esc, unesc } from './html'
-import { agentBrief, AGENT_BRIEF, GUIDE_SECTIONS, guideHtml, guideJump, LIST_EXAMPLE, QUICK_ADD_EXAMPLES } from './guide'
+import { agentBrief, AGENT_BRIEF, GUIDE_SECTIONS, guideHtml, guideJump, LIST_EXAMPLE, QUICK_ADD_EXAMPLES, shortcutsDialogHtml } from './guide'
 
 test('a topic list at the top names every section, and each section leads back to it', () => {
   const html = guideHtml('', null)
   const toc = /<nav class="guide-toc" aria-label="Guide topics">([^]*?)<\/nav>/.exec(html)?.[1] ?? ''
   assert.deepEqual([...toc.matchAll(/data-action="guide-jump" data-value="([\w-]+)"/g)].map((m) => m[1]), GUIDE_SECTIONS.map((s) => s.id))
   assert.equal([...html.matchAll(/data-action="guide-jump" data-value="topics" aria-label="Back to topics"/g)].length, GUIDE_SECTIONS.length)
+  assert.match(html, /class="guide-up"[^>]*>Topics <svg[^>]*viewBox="0 0 16 16" aria-hidden="true">/)
+  assert.ok(!html.includes('Topics ↑'), 'arrowUp SVG replaces unicode glyph')
   assert.ok(html.indexOf('guide-toc') < html.indexOf('id="g-basics"'))
 })
 
@@ -291,4 +293,24 @@ test('no long unbroken words: nothing pushes the narrow panel sideways', () => {
   const words = [AGENT_BRIEF, ...QUICK_ADD_EXAMPLES, ...GUIDE_SECTIONS.flatMap((s) => [s.lead ?? '', s.after ?? '', ...s.items])].join(' ').split(/\s+/)
   const long = words.filter((w) => w.length > 30)
   assert.deepEqual(long, [])
+})
+
+test('polish pass 5: Guide and Shortcuts dialog use Scratchpad pane naming, Markdown casing, and consistent headings/CTA copy (VIEWS-02, VIEWS-04)', () => {
+  const guide = guideHtml('', null)
+  assert.ok(guide.includes('copies it as Markdown.'))
+  assert.ok(!guide.includes('copies it as markdown.'))
+  assert.ok(guide.includes('Search the to-dos, or the scratchpad while you are in it.'))
+  assert.ok(guide.includes('in the pane under the pointer: to-dos or Scratchpad.'))
+  assert.ok(guide.includes('Scratchpad with agent'))
+  assert.ok(!guide.includes('Notes with agent'))
+  assert.ok(guide.includes('Scratchpad for quick notes, to-dos for work.'))
+  assert.ok(!guide.includes('Notes for scratch, to-dos for work.'))
+
+  const dialog = shortcutsDialogHtml(true)
+  assert.ok(dialog.includes('<h2 class="keys-group">Find and add</h2>'))
+  assert.ok(!dialog.includes('Find &amp; add'))
+  assert.ok(dialog.includes('Search to-dos (or scratchpad when focused)'))
+  assert.ok(!dialog.includes('or notes when focused'))
+  assert.ok(dialog.includes('>Open full guide</button>'))
+  assert.ok(!dialog.includes('>Open full Guide</button>'))
 })

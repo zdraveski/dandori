@@ -538,6 +538,33 @@ test('title: typed while Save as new note runs, it follows on the new note', asy
   drafts.setTitle('a', 'Named')
   answers[0].resolve(note('new', 'mine'))
   assert.deepEqual(await running, { kind: 'added', note: note('new', 'mine'), follow: null, followTitle: 'Named' })
+
+  // Live title edited while notes.add is in flight before drafts.setTitle has run (debounced input).
+  const liveDrafts = createDrafts()
+  liveDrafts.keepGone('b', 'mine')
+  const liveReq = deferredRequests()
+  let liveTitle: string | null = null
+  const inFlight = retryDraft(liveDrafts, liveDrafts.get('b')!, () => 'mine', liveReq.request, () => liveTitle)
+  liveTitle = 'Typed live'
+  liveReq.answers[0].resolve(note('new-b', 'mine'))
+  assert.deepEqual(await inFlight, { kind: 'added', note: note('new-b', 'mine'), follow: null, followTitle: 'Typed live' })
+
+  // Untouched empty title (liveTitle returns null, sentTitle is undefined) emits no spurious followTitle.
+  const untouched = createDrafts()
+  untouched.keepGone('c', 'mine')
+  const untouchedReq = deferredRequests()
+  const runUntouched = retryDraft(untouched, untouched.get('c')!, () => 'mine', untouchedReq.request, () => null)
+  untouchedReq.answers[0].resolve(note('new-c', 'mine'))
+  const outcome = await runUntouched
+  assert.deepEqual(outcome, { kind: 'added', note: note('new-c', 'mine'), follow: null })
+  assert.ok(!('followTitle' in outcome))
+})
+
+test('wiring: retry passes liveTitle and syncs editing.sentText on updated outcome', async () => {
+  const pane = await readFile('src/ui/notes.ts', 'utf8')
+  assert.match(pane, /editing\?\.id === kept\.id && editing\.title\.value !== editing\.sentTitle \? editing\.title\.value : null/)
+  const updated = pane.slice(pane.indexOf("case 'updated':"), pane.indexOf("case 'added':"))
+  assert.match(updated, /if \(editing\?\.id === outcome\.note\.id\) editing\.sentText = outcome\.note\.body/)
 })
 
 test('a save refused for a text written elsewhere keeps both: the banner offers a new note, and keeps offering it', () => {
@@ -579,4 +606,33 @@ test('a title sent alone keeps the text sent before it; a note dropped or gone f
   sent.drop('a')
   const stored = [note('a', 'older')]
   assert.equal(sent.apply(stored, 1)[0], stored[0])
+})
+
+test('a title-only save does not resurrect an already-answered body over a newer remote body', () => {
+  const sent = createSentTexts()
+  sent.sent('a', { body: 'B1', title: undefined })
+  sent.answered('a', 2)
+  assert.equal(sent.apply([note('a', 'B1')], 2)[0].body, 'B1', 'retained for read <= answered')
+  assert.ok(!sent.waits('a'))
+  sent.sent('a', { body: undefined, title: 'T2' })
+  assert.ok(sent.waits('a'))
+  const stale = sent.apply([note('a', 'B0')], 2)[0]
+  assert.deepEqual([stale.body, stale.title], ['B1', 'T2'], 'older in-flight read still sees B1 and T2')
+  const fresh = sent.apply([note('a', 'B2')], 3)[0]
+  assert.deepEqual([fresh.body, fresh.title], ['B2', 'T2'], 'read > body.answered expires body while keeping pending title')
+})
+
+test('CTRL-08: discard during in-flight Save as new note (notes.add) returns stale instead of added', async () => {
+  const drafts = createDrafts()
+  const gone = drafts.keepGone('a', 'unsaved')
+  const { answers, request } = deferredRequests()
+  const pending = retryDraft(drafts, gone, () => null, request)
+  assert.ok(drafts.busy('a'))
+  // Draft discarded/taken while notes.add is in flight.
+  drafts.take('a')
+  assert.ok(!drafts.has('a'))
+  answers[0].resolve(note('new-a', 'unsaved'))
+  assert.deepEqual(await pending, { kind: 'stale' })
+  assert.ok(!drafts.busy('a'))
+  assert.ok(!drafts.has('a'))
 })

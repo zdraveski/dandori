@@ -18,6 +18,7 @@ afterEach(async () => {
   workerModule.runTiming.graceMs = 300_000
   workerModule.runTiming.quietMs = 30_000
   workerModule.folderPoll.ms = 2000
+  workerModule.bootTiming.ms = 10_000
   if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   dir = undefined
 })
@@ -975,4 +976,130 @@ test('a Stop that Orca refuses leaves the run on; one that closes the terminal e
   await worker!.request('todos.stopSession', stop)
   await ended(/the agent on K-2 was stopped/)
   await onlyLaunched(1)
+})
+
+test('statusChanged skips readReports and runner.status when boot-deferred, dropped after working, or quiet-deduplicated', async () => {
+  await mount()
+  workerModule.runTiming.ms = 60_000
+  workerModule.runTiming.quietMs = 10
+  workerModule.bootTiming.ms = 250
+  workerModule.reportInbox.ms = 60_000
+  await run()
+  world.agents = [{ terminalId: 'term_1', state: 'working' }]
+  // First working with no sessionId (matches freshly launched agent).
+  await worker!.emit('agent.status.changed', {
+    workspaceId: 'wt1',
+    paneKey: 'p',
+    terminalId: 'term_1',
+    state: 'working',
+    receivedAt: 1,
+    mainAgent: { state: 'working', stateStartedAt: 1 }
+  })
+  // Let the initial working event's background readReports() settle before writing the canary line.
+  await pause(40)
+  // Put a report in the inbox to detect whether readReports() gets triggered by skipped status events.
+  const inbox = inboxOf(dir!, ID)
+  await writeFile(inbox, 'note K-2 boot check\n')
+  // Boot done with sessionId and no outcome: must be deferred for bootTiming.ms and must NOT call readReports or runner.status.
+  await worker!.emit('agent.status.changed', {
+    workspaceId: 'wt1',
+    paneKey: 'p',
+    terminalId: 'term_1',
+    sessionId: 's1',
+    state: 'done',
+    receivedAt: 2,
+    mainAgent: { state: 'done', stateStartedAt: 2 }
+  })
+  await pause(80)
+  assert.equal(view()!.state, 'on', 'deferred boot done must not end the run early')
+  assert.equal((await todo('s1'))!.notes, '', 'deferred boot done must not trigger readReports')
+
+  // Real working with sessionId cancels boot timer; repeating the identical working event hits quiet and must not trigger readReports.
+  await worker!.emit('agent.status.changed', {
+    workspaceId: 'wt1',
+    paneKey: 'p',
+    terminalId: 'term_1',
+    sessionId: 's1',
+    state: 'working',
+    receivedAt: 3,
+    mainAgent: { state: 'working', stateStartedAt: 3 }
+  })
+  // That non-skipped working event read the inbox.
+  await until(async () => (await todo('s1'))!.notes.includes('boot check'), 'real working triggers readReports')
+  // Emit one identical working event with empty inbox so quiet is populated without triggering a save (which clears quiet).
+  await worker!.emit('agent.status.changed', {
+    workspaceId: 'wt1',
+    paneKey: 'p',
+    terminalId: 'term_1',
+    sessionId: 's1',
+    state: 'working',
+    receivedAt: 4,
+    mainAgent: { state: 'working', stateStartedAt: 4 }
+  })
+  await pause(40)
+  // Now write a canary line and emit the same working event again: quiet guard must skip readReports!
+  await writeFile(inbox, 'note K-2 must stay unread\n')
+  await worker!.emit('agent.status.changed', {
+    workspaceId: 'wt1',
+    paneKey: 'p',
+    terminalId: 'term_1',
+    sessionId: 's1',
+    state: 'working',
+    receivedAt: 5,
+    mainAgent: { state: 'working', stateStartedAt: 5 }
+  })
+  await pause(60)
+  assert.ok(!(await todo('s1'))!.notes.includes('must stay unread'), 'quiet-deduplicated working event skips readReports')
+  assert.equal(view()!.state, 'on', 'run stays active')
+})
+
+test('a waited boot done queued behind a real working event is dropped and never stops the run', async () => {
+  await mount()
+  workerModule.runTiming.quietMs = 10
+  workerModule.bootTiming.ms = 40
+  workerModule.reportInbox.ms = 60_000
+  await run()
+  world.agents = [{ terminalId: 'term_1', state: 'working' }]
+  await worker!.emit('agent.status.changed', {
+    workspaceId: 'wt1',
+    paneKey: 'p',
+    terminalId: 'term_1',
+    state: 'working',
+    receivedAt: 1,
+    mainAgent: { state: 'working', stateStartedAt: 1 }
+  })
+  // Arm the boot timer (40 ms).
+  await worker!.emit('agent.status.changed', {
+    workspaceId: 'wt1',
+    paneKey: 'p',
+    terminalId: 'term_1',
+    sessionId: 's1',
+    state: 'done',
+    receivedAt: 2,
+    mainAgent: { state: 'done', stateStartedAt: 2 }
+  })
+  // Pause storage.get briefly while a real working event enters serial, so the 40ms boot timer fires and queues waited done behind it.
+  const bridge = (worker!.host as unknown as { worker: { call: (m: string, p: unknown) => Promise<unknown> } }).worker
+  const orig = bridge.call.bind(bridge)
+  let held = false
+  bridge.call = async (m, p) => {
+    if (!held && m === 'storage.get') {
+      held = true
+      await pause(80)
+    }
+    return orig(m, p)
+  }
+  await worker!.emit('agent.status.changed', {
+    workspaceId: 'wt1',
+    paneKey: 'p',
+    terminalId: 'term_1',
+    sessionId: 's1',
+    state: 'working',
+    receivedAt: 3,
+    mainAgent: { state: 'working', stateStartedAt: 3 }
+  })
+  bridge.call = orig
+  await pause(80)
+  assert.equal(view()!.state, 'on', 'dropped waited done must not notify runner.status or end the run')
+  assert.equal((await todo('s1'))!.sessions[0]?.state, 'working')
 })

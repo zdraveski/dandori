@@ -1,4 +1,5 @@
 import { assert, test } from 'orca/testing'
+import { foldChar } from '../fold'
 import { makeNote, type Note } from '../notes'
 import { createSearchIndex, foundText, foldText, markHtml, noMatchHtml, QUERY_MAX, searchNotes, SNIPPET_MAX, SNIPPET_WINDOW, snippetOf, TOKENS_MAX, tokensOf } from './notes-search'
 
@@ -97,6 +98,9 @@ test('highlights: matches in <mark>, everything else escaped first, nothing inje
   assert.equal(markHtml('x < y', ['<']), 'x <mark>&lt;</mark> y', 'a query of markup characters marks the escaped text')
   assert.equal(markHtml('x & y', ['amp']), 'x &amp; y', 'the escape is not searched')
   assert.equal(markHtml('Café CAFE', ['cafe']), '<mark>Café</mark> <mark>CAFE</mark>', 'a mark covers the whole accented letter')
+  assert.equal(markHtml('cafe\u0301', ['cafe']), '<mark>cafe\u0301</mark>', 'NFD combining accent stays inside </mark>')
+  assert.equal(markHtml('e\u0302\u0323x', ['e']), '<mark>e\u0302\u0323</mark>x', 'stacked combining marks stay attached to their base')
+  assert.equal(markHtml('\u0301a', ['a']), '\u0301<mark>a</mark>', 'leading combining mark stays outside the match')
   assert.equal(markHtml('plain', []), 'plain')
   assert.equal(markHtml('abc abd', ['ab', 'abc']), '<mark>abc</mark> <mark>ab</mark>d', 'overlapping words merge')
   assert.equal(markHtml('\u{1F389} go', ['go']), '\u{1F389} <mark>go</mark>')
@@ -118,7 +122,7 @@ test('foundText and the empty result', () => {
 // The reference for foldText: one character at a time, as the search has always folded.
 const foldEach = (text: string): string => {
   let out = ''
-  for (const ch of text) out += ch.length === 1 && ch < '\x80' ? ch.toLowerCase() : ch.normalize('NFD').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
+  for (const ch of text) out += foldChar(ch)
   return out
 }
 

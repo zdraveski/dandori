@@ -69,7 +69,7 @@ orca plugin uninstall <plugin-key>
   </picture>
 </p>
 
-1. **Add.** The first time, Dandori shows its Guide: press **Add your first to-do**. Type in **Add a to-do** and press Enter. Quick add reads details as you type:
+1. **Add.** Dandori opens directly to the **Add a to-do** composer and an inline starter card with clickable sample pills. Type in **Add a to-do** (or click a sample pill) and press Enter. The Guide is available via **More (`⋯`) › Guide** or the starter card's **Guide** link. Quick add reads details as you type:
 
    ```
    Fix login #auth !high +web due:friday
@@ -99,15 +99,15 @@ To let agents list, add, claim and tick to-dos from a terminal, turn on **Agent 
 | **Change several** | Select many to-dos and change them at once, with one Undo. [Select several →](docs/guide.md#select-several) |
 | **Calendar** | A month of due dates with a dot per to-do; pick a day to list what is due. [Calendar →](docs/guide.md#calendar) |
 | **Standup report** | What was done by day or week and by project, ready to copy as markdown. [Standup report →](docs/guide.md#standup-report) |
-| **Notes** | Markdown notes with titles, pins, search and a formatting toolbar, saved beside your to-dos. [Notes pane →](docs/guide.md#notes-pane) |
+| **Scratchpad** | Markdown scratchpad notes with titles, pins, search and a formatting toolbar, saved beside your to-dos. [Scratchpad pane →](docs/guide.md#scratchpad-pane) |
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="images/plan-dark.webp" />
-    <img src="images/plan-light.webp" alt="Planning in Dandori: the board's Ready, In progress and In review columns, with priorities, due dates and agents on the cards; the week's Standup report; and the Notes pane" width="960" />
+    <img src="images/plan-light.webp" alt="Planning in Dandori: the board's Ready, In progress and In review columns, with priorities, due dates and agents on the cards; the week's Standup report; and the Scratchpad pane" width="960" />
   </picture>
 </p>
-<p align="center"><sub>The board, the Standup report and Notes.</sub></p>
+<p align="center"><sub>The board, the Standup report and the Scratchpad pane.</sub></p>
 
 ## Hand it to agents
 

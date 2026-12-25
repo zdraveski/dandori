@@ -547,20 +547,22 @@ const FOUND_NOTHING = /^found nothing\.?$/i
 /**
  * Auto-review (auto-review.ts): the first finding of an agent that reviewed a Done to-do (`pending`: its id) takes the to-do
  * back to review with a Needs you line, so you look at what it found. `Found nothing.` leaves it Done. Each to-do is decided by
- * its first note, and leaves `pending` then. `idOf` turns a report's address into a to-do id.
+ * its first note, returned in `decided` so the caller clears `pending` only after saving. `idOf` turns a report's address into a to-do id.
  */
 export function reopenOnFindings(
   todos: readonly Todo[],
   reports: readonly Report[],
-  pending: Set<string>,
+  pending: ReadonlySet<string>,
   idOf: (ref: string) => string | undefined,
   now: number
-): { todos: readonly Todo[]; reopened: string[] } {
+): { todos: readonly Todo[]; reopened: string[]; decided: string[] } {
   let next = todos
   const reopened: string[] = []
+  const seen = new Set<string>()
   for (const report of reports) {
     const id = report.kind === 'note' && report.text ? idOf(report.ref) : undefined
-    if (!id || !pending.delete(id)) continue
+    if (!id || !pending.has(id) || seen.has(id)) continue
+    seen.add(id)
     const todo = next.find((t) => t.id === id)
     if (!todo || !isDone(todo) || FOUND_NOTHING.test(report.text.trim())) continue
     const updated = updateTodo(next, id, { status: 'review', notes: withLine(todo.notes, `${NEEDS_YOU_LINE} Auto-review found something: see its Review lines`) }, now)
@@ -568,5 +570,5 @@ export function reopenOnFindings(
     next = updated.todos
     reopened.push(id)
   }
-  return { todos: next, reopened }
+  return { todos: next, reopened, decided: [...seen] }
 }

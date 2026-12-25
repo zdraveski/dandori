@@ -69,43 +69,65 @@ export function orcaRequest(plugin, orca, prefix = [], { timeout = TIMEOUT_MS } 
   return (name, data) =>
     new Promise((resolve, reject) => {
       const args = [...prefix, 'plugin', 'dev', 'request', plugin, name, '--data', JSON.stringify(data), '--json']
-      execFile(orca, args, { windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout }, (error, stdout, stderr) => {
-        if (error && error.code === 'ENOENT') return reject(unsent(`orca not found at ${orca} (set DANDORI_ORCA)`))
-        if (error?.killed && error.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
-          return reject(new RequestError(`Orca is not answering (no reply in ${timeout / 1000} s)`, 'down'))
-        }
-        let answer
-        try {
-          answer = JSON.parse(stdout)
-        } catch {
-          const why = String(stderr || stdout || error?.message || '').trim().split('\n')[0]
-          return reject(new RequestError(`Orca is not answering${why ? `: ${why}` : ''}`, 'down'))
-        }
-        if (answer.ok) return resolve(answer.result?.result)
-        const e = answer.error ?? {}
-        if (e.code === 'plugin_request_failed') {
-          const code = e.data?.requestCode ?? 'request_failed'
-          const message = String(e.message ?? '').replace(/^.*? answered \S+ with [\w-]+: /, '')
-          return reject(new RequestError(message, code))
-        }
-        if (e.code === 'plugin_not_found') {
-          return reject(unsent(`plugin ${plugin} is not loaded in Orca (set DANDORI_PLUGIN or run orca plugin dev load)`))
-        }
-        if (e.code === 'invalid_argument' && /installed plugin/i.test(e.message ?? '')) return reject(unsent(`Orca: ${e.message}`))
-        reject(new RequestError(`Orca: ${e.message ?? e.code ?? 'no answer'}`, 'down'))
-      })
+      try {
+        execFile(orca, args, { windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout }, (error, stdout, stderr) => {
+          if (error && error.code === 'ENOENT') return reject(unsent(`orca not found at ${orca} (set DANDORI_ORCA)`))
+          if (error?.killed && error.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+            return reject(new RequestError(`Orca is not answering (no reply in ${timeout / 1000} s)`, 'down'))
+          }
+          let answer
+          try {
+            answer = JSON.parse(stdout)
+          } catch {
+            const why = String(stderr || stdout || error?.message || '').trim().split('\n')[0]
+            return reject(new RequestError(`Orca is not answering${why ? `: ${why}` : ''}`, 'down'))
+          }
+          if (!answer || typeof answer !== 'object' || typeof answer.ok !== 'boolean') {
+            return reject(new RequestError('Orca is not answering: unexpected response', 'down'))
+          }
+          if (answer.ok) return resolve(answer.result?.result)
+          const e = answer.error ?? {}
+          if (e.code === 'plugin_request_failed') {
+            const code = e.data?.requestCode ?? 'request_failed'
+            const message = String(e.message ?? '').replace(/^.*? answered \S+ with [\w-]+: /, '')
+            return reject(new RequestError(message, code))
+          }
+          if (e.code === 'plugin_not_found') {
+            return reject(unsent(`plugin ${plugin} is not loaded in Orca (set DANDORI_PLUGIN or run orca plugin dev load)`))
+          }
+          if (e.code === 'invalid_argument' && /installed plugin/i.test(e.message ?? '')) return reject(unsent(`Orca: ${e.message}`))
+          reject(new RequestError(`Orca: ${e.message ?? e.code ?? 'no answer'}`, 'down'))
+        })
+      } catch (e) {
+        reject(unsent(`could not run ${orca}: ${e instanceof Error ? e.message : String(e)}`))
+      }
     })
 }
 
 const OFF = 'Orca is not running or Agent CLI is off in Settings'
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
+/** Waits between tries at a rename another program (an antivirus reading the new file) holds up, mirroring src/cli.ts. */
+const HELD_MS = [20, 50, 100, 200, 400, 800]
+const HELD = ['EPERM', 'EACCES', 'EBUSY']
+
+async function renameHeld(from, to, move = rename) {
+  for (let i = 0; ; i++) {
+    try {
+      return await move(from, to)
+    } catch (e) {
+      if (i >= HELD_MS.length || !HELD.includes(e?.code)) throw e
+      await sleep(HELD_MS[i])
+    }
+  }
+}
+
 /**
  * A request function over files (src/cli.ts is the worker's side). The request is written whole, then renamed into
  * place. One not answered in time is taken back, so it is never applied later; when the worker has already claimed
  * it, `grace` more is waited and the error says it may have been applied.
  */
-export function fileRequest(home, { timeout = FILE_TIMEOUT_MS, poll = 25, grace = 20_000 } = {}) {
+export function fileRequest(home, { timeout = FILE_TIMEOUT_MS, poll = 25, grace = 20_000, rename: move = rename } = {}) {
   const off = () => Object.assign(new RequestError(OFF, 'down'), { off: true })
   return async (name, data) => {
     const id = (await readFile(join(home, '.dandori', 'cli.id'), 'utf8').catch(() => '')).trim()
@@ -115,7 +137,7 @@ export function fileRequest(home, { timeout = FILE_TIMEOUT_MS, poll = 25, grace 
     let deadline = Date.now() + timeout
     try {
       await writeFile(`${stem}.req.tmp`, JSON.stringify({ name, data, expires: deadline }), { flag: 'wx', mode: 0o600 })
-      await rename(`${stem}.req.tmp`, request)
+      await renameHeld(`${stem}.req.tmp`, request, move)
     } catch (e) {
       await rm(`${stem}.req.tmp`, { force: true }).catch(() => {})
       if (e.code === 'ENOENT') throw off()
@@ -139,7 +161,7 @@ export function fileRequest(home, { timeout = FILE_TIMEOUT_MS, poll = 25, grace 
       if (Date.now() >= deadline) {
         if (claimed) throw new RequestError('Orca did not answer in time; the change may have been applied', 'down')
         // Taking it back succeeds only while the worker has not claimed it: then it never will.
-        const back = await rename(request, `${stem}.req.tmp`).then(
+        const back = await renameHeld(request, `${stem}.req.tmp`, move).then(
           () => true,
           () => false
         )
@@ -348,7 +370,16 @@ export async function run(argv, { request: send, env = {}, out: print, err: warn
         return 0
       }
       case 'done': {
+        if (args.length === 1 && (args[0].trim() === '--help' || args[0].trim() === '-h')) {
+          out(USAGE)
+          return 0
+        }
         const { opts, rest } = options(args, ['by'])
+        if (opts.by !== undefined && /^-/.test(opts.by.trim())) throw new UsageError('--by needs a name')
+        if (rest.some((a) => a.trim() === '--help' || a.trim() === '-h')) {
+          out(USAGE)
+          return 0
+        }
         const [ref] = exactly(rest, 1, 'done REF [--by NAME]')
         // Who ticked it: only a name given (--by) or set (DANDORI_BY), never a guess.
         const by = (opts.by ?? env.DANDORI_BY ?? '').trim()
@@ -412,7 +443,7 @@ export async function run(argv, { request: send, env = {}, out: print, err: warn
           return 0
         }
         const { opts, rest } = options(args, ['by'])
-        if (opts.by !== undefined && (opts.by === '--help' || opts.by === '-h')) throw new UsageError('--by needs a name')
+        if (opts.by !== undefined && /^-/.test(opts.by.trim())) throw new UsageError('--by needs a name')
         const unknown = rest.find((a) => /^--[\w-]*$/.test(a.trim()))
         if (unknown) {
           const flag = unknown.trim()
@@ -561,12 +592,9 @@ export async function run(argv, { request: send, env = {}, out: print, err: warn
             out(`Todo: ${p.ref} needs you${where}: ${current.ref} ${current.title}${also}`)
             continue
           }
-          const at = kids.indexOf(current)
-          // A waiting step is skipped, as `next` skips it.
-          const open = (t) => (t.status === 'ready' || t.status === 'backlog') && !isLater(t) && !waitingWhy(t, list).length
           const stuck = current.status === 'ready' && waitingWhy(current, list).length > 0
           const anyOpen = kids.some((t) => (t !== current || stuck) && !isLater(t) && (t.status === 'ready' || t.status === 'backlog'))
-          const next = current.status === 'ready' ? nextStep(kids, list).free : kids.slice(at + 1).find(open) ?? kids.find((t) => t !== current && open(t))
+          const next = current.status === 'ready' ? nextStep(kids, list).free : stepAfter(kids, current.id, list).free
           const state = p.status === 'doing' ? 'running' : p.status
           const where = k ? `, step ${k} of ${counted.length}` : ` ${current.ref} (no step number), ${counted.length} steps`
           out(`Todo: ${p.ref} ${state}${where}, ${next ? `next ${next.ref} ${next.title}` : anyOpen ? 'no step free to start' : 'last step'}${also}`)

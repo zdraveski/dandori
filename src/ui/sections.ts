@@ -54,7 +54,9 @@ export function startSections(
   const keys = (): string[] => [...container.querySelectorAll<HTMLElement>('.sec')].map((s) => s.dataset.key ?? '')
   const notesOpen = (): boolean =>
     !!notes && !notes.hidden && !notes.classList.contains('is-collapsed') && !notes.classList.contains('is-empty')
+  const notesFolding = (): boolean => !!notes && notes.classList.contains('is-folding')
   let notesWere = notesOpen()
+  let notesWereFolding = notesFolding()
 
   // A redraw on the next frame, never inside an observer's callback; one pending at most.
   let framed = false
@@ -75,8 +77,14 @@ export function startSections(
 
   if (notes)
     env.observeAttrs(notes, () => {
+      const foldingNow = notesFolding()
+      const foldSettled = notesWereFolding && !foldingNow
+      notesWereFolding = foldingNow
       const now = notesOpen()
-      if (now === notesWere) return
+      if (now === notesWere) {
+        if (foldSettled) env.frame(fit)
+        return
+      }
       notesWere = now
       if (now) {
         opened = null
@@ -105,8 +113,8 @@ export function startSections(
 
   // The list's height as the panel would show it: past its least height the top overflows, which counts against it.
   function fit(): void {
-    // Behind the closed bar no section takes room, so none needs folding.
-    if (settling !== undefined || container.hidden || list.offsetParent === null || container.querySelector?.('.sum-body[hidden]')) return
+    // Behind the closed bar or while Scratchpad is folding, skip ResizeObserver layout reads.
+    if (settling !== undefined || container.hidden || list.offsetParent === null || container.querySelector?.('.sum-body[hidden]') || notesFolding()) return
     // What the sections' height cap hides does not count: they scroll it, and take no more from the list.
     const room = list.clientHeight - Math.max(0, top.scrollHeight - top.clientHeight)
     const all = keys()

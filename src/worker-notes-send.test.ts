@@ -115,7 +115,7 @@ test('New note with the Notes pane off says how to turn it on and leaves nothing
   const w = await mount({}, { [NOTES_SETTING]: false })
   await w.command('dandori.newNote')
   const [{ body }] = w.host.callsOf('notifications.show') as { body: string }[]
-  assert.match(body, /Notes pane is off.*Settings/)
+  assert.match(body, /Scratchpad pane is off.*Settings/)
   assert.equal(await w.request('notes.new.take'), false)
 })
 
@@ -123,4 +123,18 @@ test('control characters of a note reach no new session', async () => {
   const w = await mount({ [NOTES_KEY]: [makeNote({ body: 'a\x1b[201~b\r\nc' }, 'n4', 1)] })
   await w.request('notes.send', { id: 'n4', agent: 'claude', workspaceId: 'wt1' })
   assert.ok(launched(w)[0].prompt.endsWith('a[201~b\nc\n</dandori-data>'), launched(w)[0].prompt)
+})
+
+test('notes.remove prunes orphaned notes.ideas for the deleted note', async () => {
+  const w = await mount({
+    [NOTES_KEY]: [makeNote({ body: '# Alpha\nhello' }, 'n1', 1), makeNote({ body: '# Beta\nworld' }, 'n2', 2)],
+    'notes.ideas': {
+      n1: [{ kind: 'todo', text: 'Ship it' }],
+      n2: [{ kind: 'summary', text: 'Summary' }]
+    }
+  })
+  await w.request('notes.remove', { id: 'n1' })
+  const ideas = w.host.data().storage['notes.ideas'] as Record<string, unknown>
+  assert.equal('n1' in ideas, false, 'deleted note ideas removed')
+  assert.equal('n2' in ideas, true, 'live note ideas kept')
 })

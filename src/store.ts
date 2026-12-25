@@ -49,6 +49,13 @@ function split(key: string, value: JsonValue[]): JsonValue[][] {
 /** When generation `gen` began: its name is that time in base 36, then a nonce. */
 const timeOf = (gen: string): number => Number.parseInt(gen, 36)
 
+/** Unindexed parts older than this are orphans from a crashed write, not an active save in another worker. */
+const STALE_MS = 60_000
+const isStale = (gen: string, now: number): boolean => {
+  const t = timeOf(gen)
+  return Number.isFinite(t) && now - t > STALE_MS
+}
+
 /** Removes the parts of `key` whose generation `drop` picks. */
 async function sweep(storage: Storage, key: string, drop: (gen: string) => boolean): Promise<void> {
   const prefix = `${key}.`
@@ -142,8 +149,9 @@ async function write(storage: Storage, key: string, value: JsonValue, list: () =
     // Everyone who shows the list reloads on a change of the index. The list is saved, so a failure here is not one of the save.
     await storage.set(key, { ...stored, again: (stored.again ?? 0) + 1 }).catch(() => storage.set(key, stored).catch(() => undefined))
   }
-  const replaced = async (): Promise<void> => {
-    if (current) await sweep(storage, key, (gen) => timeOf(gen) <= timeOf(current))
+  const replaced = async (keep?: string): Promise<void> => {
+    const now = Date.now()
+    await sweep(storage, key, (gen) => gen !== keep && ((current !== undefined && timeOf(gen) <= timeOf(current)) || isStale(gen, now)))
   }
   if (bytesOf(value) <= VALUE_BYTES) {
     try {
@@ -155,7 +163,8 @@ async function write(storage: Storage, key: string, value: JsonValue, list: () =
   }
   const parts = split(key, list())
   // What an interrupted save left behind goes first: it counts towards Orca's total.
-  if (current) await sweep(storage, key, (gen) => gen !== current && timeOf(gen) <= timeOf(current))
+  const now = Date.now()
+  await sweep(storage, key, (gen) => gen !== current && ((current !== undefined && timeOf(gen) <= timeOf(current)) || isStale(gen, now)))
   const gen = newGen(current)
   try {
     for (let i = 0; i < parts.length; i++) await storage.set(`${key}.${gen}.${i}`, parts[i])
@@ -165,7 +174,7 @@ async function write(storage: Storage, key: string, value: JsonValue, list: () =
     await sweep(storage, key, (other) => other === gen).catch(() => undefined)
     return whenFull(error)
   }
-  await replaced()
+  await replaced(gen)
 }
 
 /** Stores a list under `key`: the plain list when it fits one value, else parts and an index naming them. */

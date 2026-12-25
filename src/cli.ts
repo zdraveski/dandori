@@ -174,7 +174,12 @@ export async function writePointer(home: string, id: string): Promise<void> {
   const temp = `${path}.${id}.tmp`
   await rm(temp, { force: true })
   await writeFile(temp, id, { flag: 'wx', mode: 0o600 })
-  await rename(temp, path)
+  try {
+    await putInPlace(temp, path)
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => undefined)
+    throw error
+  }
 }
 
 /** Removes the pointer when it names `id`; another install's stays. */

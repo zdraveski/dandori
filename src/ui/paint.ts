@@ -3,22 +3,24 @@
 import { tokens } from './flip'
 import { patch } from './keyed'
 
-const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+const reduced = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
+const leaving = new WeakMap<HTMLElement, Animation>()
 
 type Frame = { opacity: string | number; transform?: string }
 
-const hidden = (): Frame => (reduced.matches ? { opacity: 0 } : { opacity: 0, transform: 'translateY(-6px) scale(0.96)' })
+const hidden = (): Frame => (reduced?.matches ? { opacity: 0 } : { opacity: 0, transform: 'translateY(-6px) scale(0.96)' })
 
 /** Eases `list` from where it is now (or `from`) to `to`, replacing any motion under way. */
 function ease(list: HTMLElement, to: Frame, duration: number, easing: string, from?: Frame): Animation {
   const style = getComputedStyle(list)
   const start = from ?? { opacity: style.opacity, transform: style.transform }
   for (const running of list.getAnimations()) running.cancel()
-  return list.animate([start, to], { duration: reduced.matches ? 80 : duration, easing, fill: 'both' })
+  return list.animate([start, to], { duration: reduced?.matches ? 80 : duration, easing, fill: 'both' })
 }
 
 function enter(list: HTMLElement, from?: Frame): void {
-  const to = reduced.matches ? { opacity: 1 } : { opacity: 1, transform: 'none' }
+  leaving.delete(list)
+  const to = reduced?.matches ? { opacity: 1 } : { opacity: 1, transform: 'none' }
   // Grows out of its button on ease-out, with no bounce; closes faster.
   ease(list, to, tokens().d2, tokens().out, from).finished.then((a) => a.cancel(), () => {})
 }
@@ -27,7 +29,19 @@ function enter(list: HTMLElement, from?: Frame): void {
 function leave(list: HTMLElement): void {
   list.classList.add('is-closing')
   list.inert = true
-  ease(list, hidden(), tokens().d1, tokens().in).finished.then(() => list.remove(), () => {})
+  const out = ease(list, hidden(), tokens().d1, tokens().in)
+  leaving.set(list, out)
+  out.finished.then(
+    () => {
+      if (leaving.get(list) === out && list.classList.contains('is-closing')) {
+        leaving.delete(list)
+        list.remove()
+      }
+    },
+    () => {
+      if (leaving.get(list) === out) leaving.delete(list)
+    }
+  )
 }
 
 function syncAttributes(node: Element, next: Element): void {

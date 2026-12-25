@@ -237,6 +237,31 @@ test('an agent dropped on its first check (terminal not listed yet) still notifi
   assert.equal(planNotices(list, dropped.record, NOW + 1000).notices.length, 1)
 })
 
+test('a previously notified stopped session does not suppress a later Needs you notice, and vice versa', () => {
+  const stoppedSess = session({ terminalId: 't-old', state: 'done', at: NOW - 2000, stopped: { limit: true } })
+  const afterStop = planNotices([todo({ id: 'a', ref: 'AR-12', title: 'Fix login', status: 'doing', sessions: [stoppedSess] })], EMPTY, NOW)
+  assert.equal(afterStop.notices.length, 1)
+  assert.match(afterStop.notices[0].body, /stopped at the usage limit/)
+
+  const needsLater = planNotices(
+    [todo({ id: 'a', ref: 'AR-12', title: 'Fix login', status: 'review', notes: 'Needs you: need key', updatedAt: NOW - 500, sessions: [stoppedSess] })],
+    afterStop.record,
+    NOW + 1000
+  )
+  assert.deepEqual(needsLater.notices, [{ title: 'Dandori', body: 'AR-12 needs you: Fix login' }])
+
+  const reviewOnly = todo({ id: 'b', ref: 'AR-13', title: 'Ship', status: 'review', notes: 'Needs you: review', updatedAt: NOW - 2000 })
+  const lineFirst = planNotices([reviewOnly], EMPTY, NOW)
+  assert.equal(lineFirst.notices.length, 1)
+
+  const crashLater = planNotices(
+    [{ ...reviewOnly, sessions: [session({ terminalId: 't-b', state: 'done', at: NOW - 500, stopped: { limit: false } })] }],
+    lineFirst.record,
+    NOW + 1000
+  )
+  assert.deepEqual(crashLater.notices, [{ title: 'Dandori', body: 'AR-13 stopped with an error: Ship' }])
+})
+
 const TEN = new Date(2026, 11, 15, 10, 0).getTime()
 const dated = (id: string, due: string, over: Partial<Todo> = {}): Todo => todo({ id, ref: id.toUpperCase(), title: `Task ${id}`, due, ...over })
 const bodies = (p: { notices: { body: string }[] }): string[] => p.notices.map((n) => n.body)

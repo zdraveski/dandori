@@ -438,7 +438,7 @@ test('folder statuses read back: known states only, problems kept with their lev
     api: { state: 'weird' },
     docs: 'junk'
   })
-  assert.deepEqual(read, {
+  assert.deepEqual({ ...read }, {
     web: {
       state: 'ok',
       files: 3,
@@ -451,7 +451,7 @@ test('folder statuses read back: known states only, problems kept with their lev
       at: 5
     }
   })
-  assert.deepEqual(parseFolderStatuses([]), {})
+  assert.deepEqual({ ...parseFolderStatuses([]) }, {})
 })
 
 test('lenient reading: a title from the heading or the file name, and aliases other tools write', () => {
@@ -1878,4 +1878,149 @@ test('a hand-written file in another worktree is the to-do it already is, not a 
   assert.deepEqual(gone.todos, [])
   const back = readIn(b, [], texts, gone.synced)
   assert.deepEqual(back.todos.map((t) => [t.id, t.ref, t.codeFolder]), [[list[0].id, 'WEB-1', '/code/web']])
+})
+
+test('applyMine applies valid parent edits and validates waits against cycles and self-waits', () => {
+  const parent = todo({ id: 'p1', ref: 'WEB-1', title: 'Parent' })
+  const child = todo({ id: 'c1', ref: 'WEB-2', title: 'Child', parentId: null })
+  const sub = todo({ id: 's1', ref: 'WEB-3', title: 'Sub', parentId: 'p1' })
+  const all = [parent, child, sub]
+
+  // Explicit fields: ['parent'] sets, clears, and rejects invalid/deep/cyclic parents.
+  const setParent = applyMine(child, { ...fileFields(child), parent: 'WEB-1' }, T0 + 10, ['parent'], all)
+  assert.equal(setParent.parentId, 'p1')
+  const cleared = applyMine(setParent, { ...fileFields(child), parent: null }, T0 + 20, ['parent'], all)
+  assert.equal(cleared.parentId, null)
+  // Self-parent, sub-issue parent (too deep), missing ref, and parent-with-children are rejected.
+  assert.equal(applyMine(child, { ...fileFields(child), parent: 'WEB-2' }, T0 + 30, ['parent'], all).parentId, null)
+  assert.equal(applyMine(child, { ...fileFields(child), parent: 'WEB-3' }, T0 + 30, ['parent'], all).parentId, null)
+  assert.equal(applyMine(child, { ...fileFields(child), parent: 'WEB-99' }, T0 + 30, ['parent'], all).parentId, null)
+  assert.equal(applyMine(parent, { ...fileFields(parent), parent: 'WEB-2' }, T0 + 30, ['parent'], all).parentId, null)
+  // undefined parent leaves existing parentId untouched (legacy conflicts).
+  assert.equal(applyMine(sub, fileFields(sub), T0 + 40, ['parent'], all).parentId, 'p1')
+  // Omitted fields also applies parent when explicitly present.
+  assert.equal(applyMine(child, { ...fileFields(child), parent: 'WEB-1' }, T0 + 50, undefined, all).parentId, 'p1')
+  assert.equal(applyMine(sub, { ...fileFields(sub), parent: null }, T0 + 60, undefined, all).parentId, null)
+
+  // Wait validation: valid blocker passes, self-wait / cyclic / done blockers are dropped while keeping `for`.
+  const w1 = todo({ id: 'w1', ref: 'WEB-10', title: 'W1', wait: { by: 'w2' } })
+  const w2 = todo({ id: 'w2', ref: 'WEB-11', title: 'W2' })
+  const doneTodo = todo({ id: 'w3', ref: 'WEB-12', title: 'Done', status: 'done', doneAt: T0 })
+  const waitPool = [w1, w2, doneTodo]
+
+  assert.deepEqual(applyMine(w2, { ...fileFields(w2), wait: { by: 'WEB-11' } }, T0 + 10, ['wait'], waitPool).wait, undefined, 'self-wait rejected')
+  assert.deepEqual(applyMine(w2, { ...fileFields(w2), wait: { for: 'review', by: 'WEB-10' } }, T0 + 10, ['wait'], waitPool).wait, { for: 'review' }, 'cycle rejected, for kept')
+  assert.deepEqual(applyMine(w2, { ...fileFields(w2), wait: { by: 'WEB-12' } }, T0 + 10, ['wait'], waitPool).wait, undefined, 'done blocker rejected')
+  const valid = todo({ id: 'w4', ref: 'WEB-13', title: 'W4' })
+  assert.deepEqual(applyMine(valid, { ...fileFields(valid), wait: { by: 'WEB-11' } }, T0 + 10, ['wait'], [...waitPool, valid]).wait, { by: 'w2' })
+})
+
+test('Windows drive-letter case and slash differences stay normalized in planWrites, followRenames, and mergeFiles', () => {
+  const lowerDir = 'c:\\repo/.dandori/todos'
+  const upperDir = 'C:\\repo/.dandori/todos'
+  const lowerPath = `${lowerDir}/WEB-1.md`
+  const upperPath = `${upperDir}/WEB-1.md`
+  const t = todo({ id: 'a1', ref: 'WEB-1', title: 'Fix login' })
+  const text = serializeTodo(fileFields(t))
+  const rec: SyncRecord = { id: 'a1', hash: fileHash(fileFields(t)), project: 'web', raw: textHash(text) }
+  const upperFolders: Folders = new Map([['web', { name: 'web', root: 'C:\\repo', dir: upperDir }]])
+
+  // 1. planWrites removes deleted and moved to-dos across drive-case mismatch.
+  assert.deepEqual(planWrites([], upperFolders, { [lowerPath]: rec }, new Set([upperPath])).remove, [lowerPath])
+  const moved = todo({ id: 'a1', ref: 'WEB-1', project: 'api' })
+  assert.deepEqual(planWrites([moved], upperFolders, { [lowerPath]: rec }, new Set([upperPath])).remove, [lowerPath])
+
+  // 2. mergeFiles does not resurrect a deleted to-do, migrates old-cased key, detects disk deletion, and matches gone: records.
+  const deletedRead = mergeFiles([], [{ path: upperPath, project: 'web', text }], [upperDir], { [lowerPath]: rec }, T0 + 10, () => 'new1')
+  assert.deepEqual([deletedRead.todos.length, deletedRead.summary.added], [0, 0])
+  assert.ok(!Object.hasOwn(deletedRead.synced, lowerPath) && Object.hasOwn(deletedRead.synced, upperPath))
+
+  const liveRead = mergeFiles([t], [{ path: upperPath, project: 'web', text }], [upperDir], { [lowerPath]: rec }, T0 + 10, () => 'new1')
+  assert.deepEqual([liveRead.todos.length, liveRead.summary.updated], [1, 0])
+  assert.ok(!Object.hasOwn(liveRead.synced, lowerPath) && Object.hasOwn(liveRead.synced, upperPath))
+
+  const diskDeleted = mergeFiles([t], [], [upperDir], { [lowerPath]: rec }, T0 + 20, () => 'new1')
+  assert.deepEqual([diskDeleted.todos.length, diskDeleted.summary.removed], [0, 1])
+  assert.ok(!Object.hasOwn(diskDeleted.synced, lowerPath))
+
+  // 3. followRenames follows renames across drive-letter case and slash differences.
+  const renamedPath = 'C:/repo/.dandori/todos/fix-login.md'
+  const followed = followRenames({ [lowerPath]: rec }, [{ path: renamedPath, text }])
+  assert.ok(!Object.hasOwn(followed, lowerPath) && Object.hasOwn(followed, renamedPath))
+  assert.equal(followed[renamedPath].id, 'a1')
+})
+
+test('CRLF and bare CR in description and notes round-trip with identical fileHash and no spurious edits', () => {
+  const crlf = todo({
+    id: 'a1',
+    ref: 'WEB-1',
+    description: '\r\nLine 1\r\n---\r\nLine 2\r\n',
+    notes: '\r\nNote 1\rNote 2\r\n'
+  })
+  const serialized = serializeTodo(fileFields(crlf))
+  assert.ok(!serialized.includes('\r'))
+  const parsed = parseTodoFile(serialized) as FileTodo
+  assert.equal(fileHash(fileFields(crlf)), fileHash(parsed))
+
+  // Single file planWrites -> mergeFiles produces no spurious update or conflict copy.
+  const winFolders: Folders = new Map([['web', { name: 'web', root: '/repo/web', dir: '/repo/web/todos' }]])
+  const plan = planWrites([crlf], winFolders, {}, new Set())
+  assert.equal(plan.write.length, 1)
+  const written = plan.write[0]
+  const merged = mergeFiles([crlf], [{ path: written.path, project: 'web', text: written.text }], ['/repo/web/todos'], { [written.path]: written.record }, T0 + 100, () => 'new1')
+  assert.deepEqual([merged.summary.updated, merged.copies], [0, []])
+  assert.deepEqual(planWrites(merged.todos, winFolders, merged.synced, new Set([written.path])).write, [])
+
+  // List item with ---\r\n also matches listView hash with no spurious update or copy.
+  const listFile = '/repo/web/todos/todo-list.md'
+  const listPlan = planWrites([crlf], winFolders, {}, new Set(), new Map([['/repo/web/todos', listFile]]))
+  assert.equal(listPlan.write.length, 1)
+  const itemPath = listPlan.write[0].path
+  const listText = serializeTodo({ ...fileFields(crlf), id: '', description: 'Line 1\n***\nLine 2', notes: 'Note 1\nNote 2' })
+  const listMerged = mergeFiles([crlf], [{ path: itemPath, project: 'web', text: listText }], ['/repo/web/todos'], { [itemPath]: listPlan.write[0].record }, T0 + 100, () => 'new1')
+  assert.deepEqual([listMerged.summary.updated, listMerged.copies], [0, []])
+})
+
+test('list items restore SyncRecord.local across fresh worktrees, list renames, and Windows drive-letter case changes', () => {
+  const line = (ref: string, title: string): string => `---\nref: ${ref}\ntitle: ${title}\nstatus: ready\npriority:\nlabels: []\nlinks: []\n---\n\n## Notes\n`
+  const session = {
+    workspaceId: 'ws1',
+    workspace: 'web',
+    branch: 'main',
+    agent: 'claude',
+    terminalId: 't1',
+    sessionId: null,
+    state: 'working' as const,
+    at: T0,
+    startedAt: T0
+  }
+  const cases: { label: string; fromDir: string; fromFile: string; toDir: string; toFile: string }[] = [
+    { label: 'fresh worktree', fromDir: '/a/todos', fromFile: 'todo-list.md#WEB-1', toDir: '/b/todos', toFile: 'todo-list.md#WEB-1' },
+    { label: 'renamed list file', fromDir: '/a/todos', fromFile: 'todo-list.md#WEB-1', toDir: '/a/todos', toFile: 'tasks.md#WEB-1' },
+    { label: 'Windows drive case', fromDir: 'c:\\a/todos', fromFile: 'todo-list.md#WEB-1', toDir: 'C:\\a/todos', toFile: 'todo-list.md#WEB-1' }
+  ]
+  for (const c of cases) {
+    const start = readIn(c.fromDir, [], { [c.fromFile]: line('WEB-1', 'Task one') })
+    const orig = { ...start.todos[0], sessions: [session], codeFolder: '/code/web', createdBy: 'claude' }
+    const vanished = readIn(c.fromDir, [orig], {}, start.synced)
+    assert.equal(vanished.todos.length, 0, c.label)
+    const goneKey = Object.keys(vanished.synced).find((k) => k.startsWith('gone:'))
+    assert.ok(goneKey, c.label)
+
+    const back = readIn(c.toDir, [], { [c.toFile]: line('WEB-1', 'Task one') }, vanished.synced)
+    assert.equal(back.todos.length, 1, c.label)
+    assert.equal(back.todos[0].id, orig.id, c.label)
+    assert.deepEqual(back.todos[0].sessions, [session], c.label)
+    assert.equal(back.todos[0].codeFolder, '/code/web', c.label)
+    assert.equal(back.todos[0].createdBy, 'claude', c.label)
+    assert.ok(!Object.keys(back.synced).some((k) => k.startsWith('gone:')), `${c.label}: old gone record removed`)
+  }
+})
+
+test('parseFolderStatuses returns a null-prototype object so reserved project names do not hit Object.prototype', () => {
+  const empty = parseFolderStatuses({})
+  assert.equal(Object.getPrototypeOf(empty), null)
+  assert.equal(empty['constructor'], undefined)
+  assert.equal(Object.getPrototypeOf(parseFolderStatuses(null)), null)
+  assert.equal(Object.getPrototypeOf(parseFolderStatuses({ Web: { state: 'ok', files: 1, problems: [], at: 1 } })), null)
 })

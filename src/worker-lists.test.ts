@@ -26,24 +26,30 @@ dandori: list
 `
 const ADDRESSED = LIST.replace('- [ ] Water the plants', '- [ ] GEN-10 Water the plants')
 
-/** The file's text once `done` holds for it, or as it is after 5 s; the real debounce, as mountWorker has no fake clock. */
+/** The file's text once `done` holds for it, or as it is after 5 s; waits past debounce first to avoid colliding with Windows renames. */
 async function settledText(path: string, done: (text: string) => boolean): Promise<string> {
+  await pastDebounce()
   const deadline = Date.now() + 5000
   for (;;) {
     const text = await readFile(path, 'utf8').catch(() => '')
     if (done(text) || Date.now() > deadline) return text
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await new Promise((resolve) => setTimeout(resolve, 250))
   }
 }
 
 /** Past the write debounce, for asserting that nothing was written. */
-const pastDebounce = (): Promise<unknown> => new Promise((resolve) => setTimeout(resolve, 600))
+const pastDebounce = (): Promise<unknown> => new Promise((resolve) => setTimeout(resolve, 100))
+
+const defaultDebounce = workerModule.filesDebounce.ms
+const defaultPoll = workerModule.folderPoll.ms
 
 let worker: TestWorker | undefined
 let dir: string | undefined
 afterEach(async () => {
   await worker?.deactivate()
   worker = undefined
+  workerModule.filesDebounce.ms = defaultDebounce
+  workerModule.folderPoll.ms = defaultPoll
   if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   dir = undefined
 })
@@ -54,6 +60,8 @@ const byRef = async (ref: string): Promise<Todo> => (await todos()).find((t) => 
 
 /** A repo `gen` whose `agent/todos` holds `files`, and a worker with the project `gen` connected to it. */
 async function connected(files: Record<string, string>, host: MockHostOptions = {}): Promise<{ folder: string; read: RefreshSummary; project: ProjectInfo }> {
+  workerModule.filesDebounce.ms = 20
+  workerModule.folderPoll.ms = 600_000
   dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   const folder = `${dir}/gen/agent/todos`
   await mkdir(folder, { recursive: true })
@@ -272,18 +280,26 @@ test('done: is your day on the clock, not the UTC day', async () => {
 
 test('a done line keeps its day when Dandori writes it, in any time zone', async () => {
   const zone = process.env.TZ
-  // A zone whose calendar day differs from UTC's right now.
-  process.env.TZ = new Date().getUTCHours() >= 12 ? 'Pacific/Kiritimati' : 'Pacific/Pago_Pago'
+  const real = Date.now
+  // Fixed mid-day UTC timestamp whose calendar day differs in Pacific/Kiritimati (UTC+14 -> next day 03:00, far from midnight).
+  const fixed = Date.UTC(2026, 5, 15, 13, 0, 0)
+  process.env.TZ = 'Pacific/Kiritimati'
   try {
     const { folder } = await connected({ 'todo-list.md': '---\ndandori: list\n---\n- [ ] GEN-1 Pay the rent\n' })
     const id = (await byRef('GEN-1')).id
-    await worker!.request('todos.update', { id, status: 'done' })
-    const now = new Date()
+    Date.now = () => fixed
+    try {
+      await worker!.request('todos.update', { id, status: 'done' })
+    } finally {
+      Date.now = real
+    }
+    const now = new Date(fixed)
     const two = (n: number): string => String(n).padStart(2, '0')
     const today = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`
     const text = await settledText(`${folder}/todo-list.md`, (t) => t.includes('done:'))
     assert.ok(text.includes(`done:${today}`), text)
   } finally {
+    Date.now = real
     if (zone === undefined) delete process.env.TZ
     else process.env.TZ = zone
   }

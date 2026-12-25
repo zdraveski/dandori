@@ -50,7 +50,8 @@ export function continuationText(todo: Todo, target: { workspaceId: string | nul
   }
   if (!s) return ''
   const id = canonicalAgent(s.agent)
-  const name = oneLine((AGENT_NAMES as Record<string, string>)[id] ?? (id || 'An agent'))
+  const label = Object.hasOwn(AGENT_NAMES, id) ? AGENT_NAMES[id as keyof typeof AGENT_NAMES] : id || 'An agent'
+  const name = oneLine(label)
   const workspace = oneLine(s.workspace) || 'its workspace'
   const branch = s.branch ? oneLine(s.branch) : ''
   const where = branch && branch !== workspace ? `${workspace} · ${branch}` : workspace

@@ -20,6 +20,23 @@ test('anything else is a plain sentence, the raw text under Details, and Retry w
   assert.ok(!failureHtml(coded('invalid_params', 'no'), 'x', true).includes('retry'), 'the same input is refused again')
 })
 
+test('permission-denied errors surface recovery instructions inline instead of collapsed details, with Retry when safe', () => {
+  for (const code of ['capability_denied', 'consent_required', 'not_permitted']) {
+    const worded = failureHtml(coded(code, 'orca denied terminal permission'), 'Could not start the agent.', true)
+    assert.match(worded, /^<div class="error-body"><span>Orca denied terminal permission\.<\/span>/)
+    assert.match(worded, /data-action="retry">Retry<\/button>/)
+    assert.ok(!worded.includes('<details>'), `${code} worded message renders inline, not in <details>`)
+
+    const bare = failureHtml(coded(code, 'EACCES'), 'Could not start the agent.', true)
+    assert.match(bare, /^<div class="error-body"><span>Could not start the agent\. Allow Dandori its permissions in Orca, then try again\.<\/span>/)
+    assert.match(bare, /data-action="retry">Retry<\/button>/)
+    assert.ok(!bare.includes('<details>'), `${code} bare message appends Orca hint inline without <details>`)
+
+    const noRetry = failureHtml(coded(code, 'access denied'), 'Could not start the agent.', false)
+    assert.ok(!noRetry.includes('data-action="retry"'), `${code} omits Retry when again is false`)
+  }
+})
+
 test('app: failures offer Retry only where sending twice does no harm', async () => {
   const app = await readFile('src/ui/app.ts', 'utf8')
   assert.match(app, /case 'retry':/)

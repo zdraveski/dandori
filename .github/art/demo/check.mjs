@@ -8,7 +8,7 @@ import { here, openChrome, root, sleep, writePage } from './chrome.mjs'
 
 const PANEL = [420, 800]
 const BOARD = [1280, 800]
-const VK = { Enter: 13, Escape: 27, ' ': 32 }
+const VK = { Enter: 13, Escape: 27, ' ': 32, Tab: 9, ArrowUp: 38, ArrowDown: 40 }
 
 const ok = (cond, message) => {
   if (!cond) throw new Error(message)
@@ -17,7 +17,15 @@ const ok = (cond, message) => {
 /** What the checks do in the page, beyond the driver's clicks and typing. */
 function helpers(tab) {
   const t = Object.create(tab)
+  t.waitFor = async (fn, ...args) => {
+    const opts = typeof fn === 'object' && fn !== null ? fn : null
+    const check = opts ? args.shift() : fn
+    const ms = opts?.timeout ?? 5000
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) if (await tab.call(check, ...args)) return
+    throw new Error(`Timed out waiting for ${check} ${JSON.stringify(args)}`)
+  }
   t.key = async (key) => {
+    if (!(key in VK)) throw new Error(`t.key: unknown key ${JSON.stringify(key)}`)
     const text = key === 'Enter' ? '\r' : key === ' ' ? ' ' : undefined
     const code = key === ' ' ? 'Space' : key
     await tab.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key, code, windowsVirtualKeyCode: VK[key], text })
@@ -63,6 +71,7 @@ const ringCut = (t, selector) =>
   t.call((s) => {
     const el = document.querySelector(s)
     el.scrollIntoView({ block: 'center' })
+    if (document.activeElement === el) el.blur()
     el.focus({ focusVisible: true })
     const css = getComputedStyle(el)
     if (!el.matches(':focus-visible') || css.outlineStyle === 'none') return 'every side: there is no ring'
@@ -117,6 +126,45 @@ const CHECKS = {
         names.forEach((name, i) => (before[i] === undefined ? delete process.env[name] : (process.env[name] = before[i])))
         rmSync(temp, { recursive: true, force: true, maxRetries: 5 })
       }
+    }
+  },
+  'chrome-errors': {
+    title: 'boot exceptions, runtime exceptions, unhandled rejections and console.error are caught by assertClean, and unknown keys fail t.key',
+    run: async (t) => {
+      const url = await t.call(() => location.href)
+      const unknown = await t.key('NoSuchKey').then(() => null, (e) => e.message)
+      ok(/unknown key/.test(unknown ?? ''), `unknown key gave ${JSON.stringify(unknown)}`)
+      // Boot-time exception must survive tab.open() and fail assertClean().
+      const boot = await t.send('Page.addScriptToEvaluateOnNewDocument', { source: `throw new Error('boot-boom')` })
+      try {
+        await t.open(url, PANEL, 1)
+      } finally {
+        await t.send('Page.removeScriptToEvaluateOnNewDocument', boot)
+      }
+      let bootErr = null
+      try {
+        t.assertClean('boot')
+      } catch (e) {
+        bootErr = e.message
+      }
+      ok(/boot-boom/.test(bootErr ?? ''), `boot error was not caught: ${JSON.stringify(bootErr)}`)
+      // Clean navigation clears prior errors, then runtime errors and console.error are caught.
+      await t.open(url, PANEL, 1)
+      await t.waitFor(() => document.querySelector('[data-action="open"]'))
+      t.assertClean('clean-reload')
+      await t.call(() => {
+        setTimeout(() => { throw new Error('async-boom') }, 0)
+        Promise.reject(new Error('reject-boom'))
+        console.error('console-boom')
+      })
+      await sleep(100)
+      let runErr = null
+      try {
+        t.assertClean('runtime')
+      } catch (e) {
+        runErr = e.message
+      }
+      ok(/async-boom/.test(runErr ?? '') && /reject-boom/.test(runErr ?? '') && /console-boom/.test(runErr ?? ''), `runtime errors missed: ${JSON.stringify(runErr)}`)
     }
   },
   88: {
@@ -727,7 +775,16 @@ const CHECKS = {
       const note = await noteBody(t, 'api-ideas')
       ok(note.body.endsWith(' typed') && note.title === 'Renamed B', `stored: ${note.title} / ${JSON.stringify(note.body.slice(-20))}`)
       await t.click('button[data-note-action="edit"]', EDITOR)
-      await t.call(() => void (demo.storage.notes = demo.storage.notes.filter((n) => n.id !== 'api-ideas')))
+      await t.call(() => {
+        demo.storage.notes = demo.storage.notes.filter((n) => n.id !== 'api-ideas')
+        demo.replies['notes.add'] = ({ title, body }) => {
+          const now = Date.now()
+          const created = { id: 'restored', title: title ?? '', body: body ?? '', source: null, createdAt: now, updatedAt: now }
+          demo.storage.notes = [created, ...demo.storage.notes]
+          setTimeout(() => demo.changed('notes'))
+          return created
+        }
+      })
       await t.focus(EDITOR)
       await t.type(' more')
       await t.key('Escape')
@@ -1296,6 +1353,7 @@ const CHECKS = {
           return [boxes.filter((r) => r.width >= 24).length, [...new Set(boxes.map((r) => Math.round(r.top)))], Math.max(...boxes.map((r) => r.right))]
         })
         ok(shown >= 4 && tops.length === 1 && right <= width, `${width}px: ${shown} buttons, rows ${tops}, right edge ${right}`)
+        t.assertClean(`#130@${width}`)
       }
     }
   },
@@ -1363,7 +1421,7 @@ const CHECKS = {
   },
   'details-scroll-top': {
     title: 'a page or to-do opens at its top wherever the one before was scrolled, and the list comes back where it was',
-    size: [420, 420],
+    size: [420, 380],
     run: async (t) => {
       const scrolled = (to) => t.call((y) => {
         const els = [document.scrollingElement, document.querySelector('#top')]
@@ -1667,7 +1725,7 @@ const CHECKS = {
       // Left alone, the tick is sent and the bar leaves by itself.
       await t.openTodo('web-3')
       await t.click('#d-status [data-value="done"]')
-      await sleep(8600)
+      await t.waitFor({ timeout: 12000 }, () => document.querySelector('#todo-undo').hidden && demo.sent.some((r) => r.name === 'todos.update'))
       ok(!(await bar()), 'the bar stayed after its time')
       ok((await written()).join() === 'todos.update', `then sent: ${(await written()).join() || 'nothing'}`)
     }
@@ -1799,12 +1857,12 @@ const CHECKS = {
       }, code, times)
       await refuse('rate_limited', 1)
       await t.openTodo('web-2')
-      await sleep(1500)
+      await t.waitFor(() => document.querySelector('#d-estimate').value === '1h')
       ok((await t.call(() => document.querySelector('#d-estimate').value)) === '1h', `after one refusal the log says ${await t.text('#d-activity-list')}`)
       await t.press('Escape', 27)
       await refuse('internal', 1)
       await t.openTodo('web-3')
-      await sleep(500)
+      await t.waitFor(() => /Could not read/.test(document.querySelector('#d-activity-list')?.textContent ?? ''))
       const said = [await t.text('#d-activity-list'), await t.text('#d-spent')]
       ok(/Could not read/.test(said[0]) && /could not be read/.test(said[1]), `a failed read says ${JSON.stringify(said)}`)
       ok((await t.sent('todos.activity')).length === 3, `asked ${(await t.sent('todos.activity')).length} times: a failed read is asked in a loop`)
@@ -2205,6 +2263,119 @@ CHECKS['v170-board-evidence-undo'] = {
   }
 }
 
+CHECKS['css-connect-convert-menus'] = {
+  title: 'connect-agent and convert-send menus stay inside a narrow 260px panel without right-edge clipping',
+  size: [260, 800],
+  run: async (t) => {
+    await t.call(() => {
+      demo.replies['projects.folders'] = () => ({ repo: 'acme/api', root: '/Users/demo/code/api', suggestions: [{ path: 'agent/todos', files: 2, todos: 4, own: 4, convert: 0 }], truncated: false })
+      demo.replies['agents.running'] = () => [
+        { terminalId: 'term-long', agent: 'claude', title: 'Refactor the entire authentication and session layer', state: 'working', workspace: 'acme-frontend-workspace', branch: 'feat/very-long-branch-name-for-clipping-check' }
+      ]
+    })
+    const fits = async (menu) => {
+      await t.waitFor((s) => !!document.querySelector(s) && !document.querySelector(s).disabled, `${menu} .menu-button`)
+      await t.click(`${menu} .menu-button`, `${menu} .menu-list`)
+      const box = await t.call((s) => {
+        const r = document.querySelector(s).getBoundingClientRect()
+        return { left: Math.round(r.left), right: Math.round(r.right), width: Math.round(r.width) }
+      }, `${menu} .menu-list`)
+      ok(box.width > 0 && box.left >= 0 && box.right <= 260, `${menu}: menu spans ${box.left}..${box.right} (w=${box.width}) in 260px panel`)
+      await t.key('Escape')
+    }
+    // 1. Connect a folder -> Let an agent set it up (connect-agent).
+    await t.click('.head-more .menu-button', '.head-more [data-value="connect"]')
+    await t.click('.head-more [data-value="connect"]', '[data-menu="connect-repo"] .menu-button')
+    await t.waitFor(() => !document.querySelector('[data-menu="connect-repo"] .menu-button').disabled)
+    await t.click('[data-menu="connect-repo"] .menu-button', '[data-action="menu-pick"][data-value="acme/api"]')
+    await t.click('[data-action="menu-pick"][data-value="acme/api"]')
+    await fits('[data-menu="connect-agent"]')
+    await t.click('[data-action="close"]', '.head-more .menu-button')
+
+    // 2. Settings -> Projects -> Web problems -> Send to agent (convert-send).
+    await t.click('.head-more .menu-button', '.head-more [data-value="settings"]')
+    await t.click('.head-more [data-value="settings"]', '[data-action="open-projects"]')
+    await t.click('[data-action="open-projects"]', '[data-action="project-problems"][data-tag="Web"]')
+    await t.click('[data-action="project-problems"][data-tag="Web"]', '[data-menu="convert-send"] .menu-button')
+    await fits('[data-menu="convert-send"]')
+  }
+}
+
+CHECKS['css-board-card-menu-z'] = {
+  title: 'an open board card actions menu stacks and hit-tests above card priority chips, and vice versa',
+  page: 'board',
+  size: [1280, 900],
+  run: async (t) => {
+    const sel = card('web-3')
+    await t.click(`${sel} .row-more`, `${sel} .row-actions .menu-list`)
+    const rowState = await t.call((c) => {
+      const cardEl = document.querySelector(c)
+      const actions = cardEl.querySelector('.card-head > .row-actions')
+      const prio = cardEl.querySelector('.card-meta .prio')
+      const list = actions.querySelector('.menu-list')
+      const lr = list.getBoundingClientRect()
+      const chips = [...cardEl.querySelectorAll('.card-meta .prio, .card-meta .chip')]
+      const hits = chips
+        .map((chip) => {
+          const cr = chip.getBoundingClientRect()
+          const x1 = Math.max(lr.left, cr.left), x2 = Math.min(lr.right, cr.right)
+          const y1 = Math.max(lr.top, cr.top), y2 = Math.min(lr.bottom, cr.bottom)
+          if (x2 - x1 < 2 || y2 - y1 < 2) return null
+          const top = document.elementFromPoint((x1 + x2) / 2, (y1 + y2) / 2)
+          return { chip: chip.className, coveredByMenu: !!top?.closest('.row-actions .menu-list'), hit: top?.className ?? null }
+        })
+        .filter(Boolean)
+      return {
+        actionsZ: Number(getComputedStyle(actions).zIndex),
+        prioZ: Number(getComputedStyle(prio).zIndex),
+        hits
+      }
+    }, sel)
+    ok(rowState.actionsZ > rowState.prioZ, `row-actions.is-open z-index (${rowState.actionsZ}) must exceed .prio (${rowState.prioZ})`)
+    ok(rowState.hits.length > 0, 'menu did not overlap any card-meta chip (the check proves nothing)')
+    ok(rowState.hits.every((h) => h.coveredByMenu), `chip bled above open card menu: ${JSON.stringify(rowState.hits)}`)
+    await t.key('Escape')
+
+    // Opening the priority menu raises .prio above .row-actions.
+    await t.click(`${sel} .card-meta .prio [data-action="menu"]`, `${sel} .card-meta .prio .menu-list`)
+    const prioState = await t.call((c) => {
+      const cardEl = document.querySelector(c)
+      return {
+        actionsZ: Number(getComputedStyle(cardEl.querySelector('.card-head > .row-actions')).zIndex),
+        prioZ: Number(getComputedStyle(cardEl.querySelector('.card-meta .prio')).zIndex)
+      }
+    }, sel)
+    ok(prioState.prioZ > prioState.actionsZ, `prio.is-open z-index (${prioState.prioZ}) must exceed row-actions (${prioState.actionsZ})`)
+  }
+}
+
+CHECKS['css-scratchpad-focus-ring'] = {
+  title: 'Scratchpad list rows and open-note toolbar buttons keep their focus rings unclipped inside #notes-body',
+  notesUi: {},
+  run: async (t) => {
+    const whole = async (selector) => {
+      await t.waitFor((s) => !!document.querySelector(s), selector)
+      const cut = await ringCut(t, selector)
+      ok(cut === '', `${selector}: focus ring clipped at ${cut}`)
+    }
+    await whole('.notes-list .note-row')
+    await whole('.notes-list .note-pin')
+    await t.openNote('release')
+    for (const selector of [
+      '.note-nav [data-note-action="back"]',
+      '.note-tools [data-note-action="pin"]',
+      '.note-tools [data-note-action="copy"]',
+      '.note-tools [data-note-action="edit"]',
+      '.note-tools [data-note-action="delete"]'
+    ]) {
+      await whole(selector)
+    }
+    await t.click('[data-note-action="edit"]', EDITOR)
+    await whole('.note-nav [data-note-action="back"]')
+    await whole('.format-bar [data-format]')
+  }
+}
+
 const only = process.argv.slice(2)
 const unknown = only.filter((name) => !CHECKS[name])
 if (unknown.length) throw new Error(`no check ${unknown.join()}; there are ${Object.keys(CHECKS).join()}`)
@@ -2232,6 +2403,7 @@ try {
         await tab.waitFor(() => document.querySelector('[data-action="open"]'))
         await sleep(300)
         await check.run(t)
+        tab.assertClean(label, { allow: check.allowErrors ?? [] })
         console.log(`pass  ${label} ${check.title}`)
       } catch (error) {
         failed++

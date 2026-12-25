@@ -4,7 +4,7 @@
 /** One character as the search sees it: lower case, accents (and any combining mark) gone. ASCII takes a short way. */
 export function foldChar(ch: string): string {
   if (ch.length === 1 && ch < '\x80') return ch.toLowerCase()
-  return ch.normalize('NFD').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
+  return ch.normalize('NFD').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/\u03c2/g, '\u03c3')
 }
 
 const NON_ASCII = /[^\x00-\x7f]+/gu
@@ -13,13 +13,11 @@ const RUN_SHORT = 8
 const RUNS_KEPT = 5000
 const foldedRuns = new Map<string, string>()
 
-/** A run of characters outside ASCII, folded as a whole, which is the same as one by one except around a Greek capital sigma (its lower case depends on its neighbours): a run with one goes character by character. */
+/** A run of characters outside ASCII, folded as a whole (with Greek final sigma normalized to standard sigma, matching `foldChar`). */
 function foldRun(run: string): string {
   const kept = run.length <= RUN_SHORT ? foldedRuns.get(run) : undefined
   if (kept !== undefined) return kept
-  let folded = ''
-  if (run.includes('Σ')) for (const ch of run) folded += foldChar(ch)
-  else folded = run.normalize('NFD').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
+  const folded = run.normalize('NFD').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/\u03c2/g, '\u03c3')
   if (run.length <= RUN_SHORT) {
     if (foldedRuns.size >= RUNS_KEPT) foldedRuns.clear()
     foldedRuns.set(run, folded)

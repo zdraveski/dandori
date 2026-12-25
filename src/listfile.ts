@@ -607,13 +607,30 @@ function apply(doc: Doc, change: ListChange): void {
   }
   if (change.kind === 'remove') {
     if (nested) return dropSub(group, node)
+    const section = sectionAt(parts, index)
     cut(parts, index)
-    // Lines under it that are no item (a broken sub-issue, stray text) stay where it was, at the line start so the item
-    // above does not take them; a checkbox or heading among them stays indented, so it does not become a to-do or a section.
-    const loose = group.rest.flatMap((r) => (typeof r === 'string' && !blank(r) ? [(checkbox(r) || sectionOf(r.trimStart()) ? ' ' : '') + r.replace(/^[ \t]+/, '')] : []))
-    parts.splice(index, 0, ...loose)
-    // Its sub-issues become top-level items in their own sections, still naming it as their parent.
-    for (const sub of group.rest) if (typeof sub !== 'string') promote(doc, sub, fields(sub.item))
+    // Lines under it that are no valid item (a broken or invalid sub-issue, stray text) stay where it was, at the line
+    // start so the item above does not take them; a checkbox or heading among them stays indented, so it does not become
+    // a to-do or a section. A valid sub-issue whose address appears twice stays in place rather than jumping past its twin.
+    const looseLine = (r: string): string => (checkbox(r) || sectionOf(r.trimStart()) ? ' ' : '') + r.replace(/^[ \t]+/, '')
+    const stay: Part[] = []
+    const promoted: Node[] = []
+    for (const r of group.rest) {
+      if (typeof r === 'string') {
+        if (!blank(r)) stay.push(looseLine(r))
+      } else if (!r.valid) {
+        for (const l of r.lines) if (!blank(l)) stay.push(looseLine(l))
+      } else if (r.item.ref && doc.nodes.filter((other) => other.item.ref === r.item.ref).length > 1) {
+        const todo = fields(r.item)
+        r.item = { ...r.item, ...todo, depth: 0 }
+        r.lines = itemLines(todo, 0, section, cr)
+        r.implicit = todo.status !== 'done' && todo.status === section
+        stay.push({ top: r, rest: [] })
+      } else promoted.push(r)
+    }
+    parts.splice(index, 0, ...stay)
+    // Its valid non-duplicate sub-issues become top-level items in their own sections, still naming it as their parent.
+    for (const sub of promoted) promote(doc, sub, fields(sub.item))
     return
   }
   // `created:` stays only on a line that has it; undefined keeps its date.

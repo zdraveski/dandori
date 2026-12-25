@@ -32,6 +32,13 @@ test('the reviewer is another agent than the builder, in the builder’s workspa
   assert.equal(pickAutoReview(a, [a, never, other]).ok && (pickAutoReview(a, [a, never, other]) as { agent: string }).agent, 'codex')
 })
 
+test('pickAutoReview chooses the workspace of the latest active session, matching builderOf', () => {
+  const a = todo('a', { sessions: [session('codex', 'w_old', 100, 's1'), session('claude', 'w_active', 500, 's2')] })
+  assert.deepEqual(pickAutoReview(a, [a]), { ok: true, agent: 'codex', workspaceId: 'w_active' })
+  const tied = todo('t', { sessions: [session('claude', 'w_first', 200, 's1'), session('codex', 'w_second', 200, 's2')] })
+  assert.deepEqual(pickAutoReview(tied, [tied]), { ok: true, agent: 'codex', workspaceId: 'w_first' }, 'equal times: first wins')
+})
+
 test('no more than two reviews start within ten minutes', () => {
   const now = 10_000_000
   assert.equal(AUTO_REVIEW_MAX, 2)
@@ -48,11 +55,13 @@ test('the first finding of a review of a Done to-do takes it back to review; “
   const at = (ref: string): string | undefined => list.find((t) => t.id === ref)?.id
   const out = reopenOnFindings(list, [{ kind: 'note', ref: 'a', text: 'No test for a blank name' }, { kind: 'note', ref: 'b', text: 'Found nothing.' }, { kind: 'note', ref: 'c', text: 'x' }], pending, at, 9)
   assert.deepEqual(out.reopened, ['a'])
+  assert.deepEqual(out.decided, ['a', 'b', 'c'], 'each to-do is decided by its first note')
   const a = out.todos.find((t) => t.id === 'a')!
   assert.equal(a.status, 'review')
   assert.match(a.notes, /Needs you: Auto-review found something/)
   assert.equal(out.todos.find((t) => t.id === 'b')!.status, 'done')
   assert.equal(out.todos.find((t) => t.id === 'c')!.status, 'doing', 'a to-do that is not done is left alone')
-  assert.equal(pending.size, 0, 'each to-do is decided by its first note')
+  assert.equal(pending.size, 3, 'pending is not mutated before the caller saves')
+  for (const id of out.decided) pending.delete(id)
   assert.deepEqual(reopenOnFindings(out.todos, [{ kind: 'note', ref: 'a', text: 'second finding' }], pending, at, 10).reopened, [])
 })

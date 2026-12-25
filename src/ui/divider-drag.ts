@@ -32,16 +32,26 @@ export function attachDividerDrag(el: DragTarget, env: DragEnv, on: DragHandlers
     const id = pointer
     pointer = null
     el.classList.remove('is-dragging')
-    if (el.hasPointerCapture(id)) el.releasePointerCapture(id)
+    try {
+      if (el.hasPointerCapture(id)) el.releasePointerCapture(id)
+    } catch {
+      // Capture may have been lost concurrently; still finish cleanly.
+    }
     on.end(cancelled)
   }
 
   el.addEventListener('pointerdown', (event: PointerEvent) => {
-    if (event.button > 0) return // only the primary button resizes
+    if (event.button > 0 || event.isPrimary === false) return // only the primary button and primary pointer resize
+    if (pointer !== null && el.hasPointerCapture(pointer)) return
     event.preventDefault()
     if (pointer !== null) finish(false)
     pointer = event.pointerId
-    el.setPointerCapture(event.pointerId)
+    try {
+      el.setPointerCapture(event.pointerId)
+    } catch {
+      pointer = null
+      return
+    }
     el.classList.add('is-dragging')
     on.start(event.clientY)
   })

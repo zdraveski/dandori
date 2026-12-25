@@ -41,7 +41,7 @@ test('Clear done is held for Undo, as every other delete is, and its question sa
 })
 
 test('the composer hint names the due date too', async () => {
-  for (const page of ['panel.html', 'board.html']) assert.match(await source(page), /<kbd class="hint">#tag&nbsp;!high&nbsp;\+project&nbsp;due:today<\/kbd>/)
+  for (const page of ['panel.html', 'board.html']) assert.match(await source(page), /<kbd id="add-hint" class="hint">#tag&nbsp;!high&nbsp;\+project&nbsp;due:today<\/kbd>|<kbd class="hint" id="add-hint">#tag&nbsp;!high&nbsp;\+project&nbsp;due:today<\/kbd>/)
 })
 
 const NOW = new Date(2026, 0, 15, 12, 0).getTime()

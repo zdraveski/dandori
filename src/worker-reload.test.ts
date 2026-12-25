@@ -20,14 +20,17 @@ dandori: list
 - [ ] GEN-10 Water the plants
 `
 
+const defaultDebounce = workerModule.filesDebounce.ms
+const defaultPoll = workerModule.folderPoll.ms
+
 let worker: TestWorker | undefined
 let dir: string | undefined
-workerModule.filesDebounce.ms = 20
-workerModule.folderPoll.ms = 100
 
 afterEach(async () => {
   await worker?.deactivate()
   worker = undefined
+  workerModule.filesDebounce.ms = defaultDebounce
+  workerModule.folderPoll.ms = defaultPoll
   if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
   dir = undefined
 })
@@ -50,6 +53,8 @@ const conflicts = (): Record<string, Conflict> => (worker!.host.data().storage['
 
 /** A repo `project` whose `agent/todos/todo-list.md` holds `text`, connected to the project of that name; the list file's path. */
 async function connected(text = LIST, project = 'gen'): Promise<string> {
+  workerModule.filesDebounce.ms = 20
+  workerModule.folderPoll.ms = 100
   dir = await mkdtemp(`${tmpdir()}/dandori-test-`)
   const folder = `${dir}/${project}/agent/todos`
   await mkdir(folder, { recursive: true })
@@ -79,12 +84,21 @@ test('an outside edit is read without Refresh once the file is still; deleting a
 test('a file still being written is not read until it has been still', async () => {
   const file = await connected()
   const half = LIST.slice(0, LIST.indexOf('- [ ] GEN-10'))
-  // Rewritten every 100 ms for 3 s: past at least one look at the folder.
-  for (const end = Date.now() + 3000; Date.now() < end; ) {
+  // Rewritten every 80 ms for ~1.2 s: past several poll ticks, checking only when writes stayed under STABLE_MS (500 ms).
+  let prev = Date.now()
+  let checked = 0
+  for (const end = Date.now() + 1200; Date.now() < end; ) {
     await writeFile(file, half)
-    await wait(100)
-    assert.ok(await byRef('GEN-10'), 'a half-written file is not read')
+    const now = Date.now()
+    const gap = now - prev
+    prev = now
+    if (gap < 400) {
+      assert.ok(await byRef('GEN-10'), 'a half-written file is not read')
+      checked++
+    }
+    await wait(80)
   }
+  assert.ok(checked > 0, 'loop ran without stalling past STABLE_MS')
   await writeFile(file, LIST.replace('Rotate the token', 'Rotate both tokens'))
   await until(async () => (await byRef('GEN-9'))?.title === 'Rotate both tokens', 'the finished file is read')
   assert.ok(await byRef('GEN-10'))

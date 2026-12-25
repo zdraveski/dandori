@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
-import { formatEdit, formatKey, removeItemWithText, type Format } from './md-format'
+import { enterInList, formatEdit, formatKey, removeItemWithText, type Format } from './md-format'
 import { renderMarkdown } from './markdown'
 
 test('removeItemWithText: the line is found by its text when lines above it have gone', () => {
@@ -119,4 +119,52 @@ test('Ctrl or Cmd with B or I, on any layout', () => {
   assert.equal(key({ altKey: true }), null, 'AltGr types a letter')
   assert.equal(key({ ctrlKey: false }), null)
   assert.equal(key({ shiftKey: true }), null)
+})
+
+test('enterInList clears selected item text when ending an empty list marker, and continues partial selections', () => {
+  const g = globalThis as unknown as { document?: unknown }
+  const prevDoc = g.document
+  g.document = { execCommand: () => false }
+  const makeArea = (value: string, selectionStart: number, selectionEnd: number) => {
+    const area = {
+      value,
+      selectionStart,
+      selectionEnd,
+      inputs: 0,
+      setSelectionRange(start: number, end: number) {
+        this.selectionStart = start
+        this.selectionEnd = end
+      },
+      setRangeText(replacement: string, start: number, end: number) {
+        this.value = this.value.slice(0, start) + replacement + this.value.slice(end)
+        this.selectionStart = this.selectionEnd = start + replacement.length
+      },
+      dispatchEvent() {
+        this.inputs++
+        return true
+      }
+    }
+    return area
+  }
+  try {
+    const full = makeArea('- [ ] hello', 6, 11)
+    assert.equal(enterInList(full as unknown as HTMLTextAreaElement), true)
+    assert.equal(full.value, '')
+    assert.deepEqual([full.selectionStart, full.selectionEnd], [0, 0])
+
+    const empty = makeArea('- [ ] ', 6, 6)
+    assert.equal(enterInList(empty as unknown as HTMLTextAreaElement), true)
+    assert.equal(empty.value, '')
+
+    const partial = makeArea('- [ ] hello', 6, 8)
+    assert.equal(enterInList(partial as unknown as HTMLTextAreaElement), true)
+    assert.equal(partial.value, '- [ ] \n- [ ] llo')
+
+    const plain = makeArea('hello', 5, 5)
+    assert.equal(enterInList(plain as unknown as HTMLTextAreaElement), false)
+    assert.equal(plain.value, 'hello')
+  } finally {
+    if (prevDoc === undefined) delete g.document
+    else g.document = prevDoc
+  }
 })

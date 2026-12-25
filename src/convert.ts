@@ -1,4 +1,3 @@
-import { AGENT_BRIEF } from './ui/guide'
 import { DATA_NOTE, dataBlock, UNSAFE } from './untrusted'
 
 export type ConvertInput = { repo: string; folder: string; project: string; files: { file: string; error: string }[] }
@@ -13,8 +12,8 @@ export const briefFiles = (problems: readonly { file: string; error: string; lev
 // eslint-disable-next-line no-control-regex
 const clean = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(UNSAFE, '').trim()
 
-// The smallest valid file, as the guide shows it; the rest of the guide is about hand-offs.
-const MINIMAL = /```md\n[\s\S]*?```/.exec(AGENT_BRIEF)?.[0] ?? '```md\n---\ntitle: What needs doing\n---\n```'
+// The smallest valid file, matching the guide's minimal example without importing src/ui/*.
+const MINIMAL = '```md\n---\ntitle: What needs doing\n---\n```'
 
 const FULL = `\`\`\`md
 ---

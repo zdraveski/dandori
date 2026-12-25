@@ -58,7 +58,7 @@ export const DONE_BY_MAX = 80
 /** Cleans a self-reported actor name (`--by` / `$DANDORI_BY`), idempotent across storage and export restore. */
 export const cleanBy = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined
-  const clean = cutText(value.replace(UNSAFE, '').replace(/\s+/g, ' ').trim(), DONE_BY_MAX).trim()
+  const clean = cutText(value.replace(/\s+/g, ' ').replace(UNSAFE, '').replace(/\s+/g, ' ').trim(), DONE_BY_MAX).trim()
   return clean || undefined
 }
 
@@ -173,13 +173,21 @@ export function isoTime(text: string): string | null {
   if (year < 1000) return null
   const day = new Date(Date.UTC(year, Number(m[2]) - 1, Number(m[3])))
   if (day.getUTCMonth() !== Number(m[2]) - 1 || day.getUTCDate() !== Number(m[3])) return null
-  if (t.length === 10) return new Date(year, Number(m[2]) - 1, Number(m[3])).toISOString()
-  // Reject 24:xx rollover that Date.parse accepts in V8.
-  const hour = Number(t.slice(11, 13))
-  const minute = Number(t.slice(14, 16))
-  if (hour > 23 || minute > 59) return null
-  const ms = Date.parse(t)
-  return Number.isNaN(ms) ? null : new Date(ms).toISOString()
+  let date: Date
+  if (t.length === 10) {
+    date = new Date(year, Number(m[2]) - 1, Number(m[3]))
+  } else {
+    // Reject 24:xx rollover that Date.parse accepts in V8.
+    const hour = Number(t.slice(11, 13))
+    const minute = Number(t.slice(14, 16))
+    if (hour > 23 || minute > 59) return null
+    const ms = Date.parse(t)
+    if (Number.isNaN(ms)) return null
+    date = new Date(ms)
+  }
+  const utcYear = date.getUTCFullYear()
+  if (utcYear < 1000 || utcYear > 9999) return null
+  return date.toISOString()
 }
 
 /** Validates an outside wait: null clears; a string names what is wrong. `by` stays as given (an id or address). */
@@ -211,12 +219,13 @@ export function parseWait(value: unknown): Wait | null | string {
 }
 
 /** A stored wait, keeping the parts that are well formed; undefined when none is. */
-function storedWait(value: unknown): Wait | undefined {
+function storedWait(value: unknown, selfId?: string): Wait | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
   const r = value as Record<string, unknown>
   const wait: Wait = {}
   if (typeof r.for === 'string' && r.for.trim()) wait.for = r.for.trim().slice(0, WAIT_FOR_MAX)
-  if (typeof r.by === 'string' && r.by) wait.by = r.by
+  const by = typeof r.by === 'string' ? r.by.trim() : ''
+  if (by && by !== selfId) wait.by = by
   const until = typeof r.until === 'string' ? isoTime(r.until) : null
   if (until) wait.until = until
   return wait.for || wait.by || wait.until ? wait : undefined
@@ -261,7 +270,7 @@ export function releaseWaits(todos: readonly Todo[], now: number): Todo[] | null
     if (!t.wait || isDone(t)) return t
     const { for: what, by, until } = t.wait
     const blocker = by === undefined ? undefined : byId.get(by)
-    const keepBy = blocker !== undefined && !isDone(blocker)
+    const keepBy = blocker !== undefined && blocker.id !== t.id && !isDone(blocker)
     const keepUntil = until !== undefined && !(Date.parse(until) <= now)
     if (keepBy === (by !== undefined) && keepUntil === (until !== undefined)) return t
     changed = true
@@ -557,7 +566,7 @@ export function parsePatch(input: unknown): TodoPatch | string {
   }
   if ('by' in r) {
     if (typeof r.by !== 'string') return 'by must be a name (string): who ticks it done'
-    const name = r.by.replace(/\s+/g, ' ').trim()
+    const name = r.by.replace(/\s+/g, ' ').replace(UNSAFE, '').replace(/\s+/g, ' ').trim()
     if (name.length > DONE_BY_MAX) return `by must be at most ${DONE_BY_MAX} characters`
     if (name) patch.doneBy = name
   }
@@ -883,7 +892,7 @@ export function stopSession(
   const unlinked = session && unlinkSession(todos, id, key, now)
   if (!session || !unlinked) return null
   const { todo } = unlinked
-  if (!session.from || (todo.status !== 'doing' && todo.status !== 'review') || todo.sessions.some(agentRunning)) return unlinked
+  if (!session.from || session.from === 'done' || (todo.status !== 'doing' && todo.status !== 'review') || todo.sessions.some(agentRunning)) return unlinked
   return updateTodo(unlinked.todos, id, { status: session.from }, now)
 }
 
@@ -931,7 +940,11 @@ export function applyAgentEvent(todos: readonly Todo[], event: AgentEvent, now: 
     const status =
       event.state === 'working' && (old.status === 'backlog' || old.status === 'ready' || (old.status === 'review' && resumed))
         ? 'doing'
-        : event.state === 'done' && old.status === 'doing' && !FAILED.includes(event.outcome ?? '') && old.sessions.some((s) => matches(s) && s.state !== 'done')
+        : event.state === 'done' &&
+            old.status === 'doing' &&
+            !FAILED.includes(event.outcome ?? '') &&
+            old.sessions.some((s) => matches(s) && s.state !== 'done') &&
+            !sessions.some(agentRunning)
           ? 'review'
           : null
     if (status) {
@@ -1623,7 +1636,7 @@ function parseSessions(value: unknown): Session[] {
                 ? r.at
                 : 0,
           ...parseStop(r.stopped),
-          ...(isStatus(r.from) ? { from: r.from } : {})
+          ...(isStatus(r.from) && r.from !== 'done' ? { from: r.from } : {})
         }
       ]
     })
@@ -1634,21 +1647,28 @@ function parseSessions(value: unknown): Session[] {
 export function parseTodos(value: unknown): Todo[] {
   if (!Array.isArray(value)) return []
   const todos = parseTodoRecords(value)
-  const ids = new Set(todos.map((t) => t.id))
-  return todos.some((t) => t.parentId && !ids.has(t.parentId)) ? todos.map((t) => (t.parentId && !ids.has(t.parentId) ? { ...t, parentId: null } : t)) : todos
+  const byId = new Map(todos.map((t) => [t.id, t]))
+  const badParent = (t: Todo): boolean => {
+    if (t.parentId === null) return false
+    const parent = byId.get(t.parentId)
+    return !parent || parent.id === t.id || parent.parentId !== null
+  }
+  return todos.some(badParent) ? todos.map((t) => (badParent(t) ? { ...t, parentId: null } : t)) : todos
 }
 
 function parseTodoRecords(value: unknown[]): Todo[] {
+  const seen = new Set<string>()
   return value.flatMap((v, index): Todo[] => {
     if (typeof v !== 'object' || v === null) return []
     const r = v as Record<string, unknown>
-    if (typeof r.id !== 'string' || typeof r.title !== 'string' || !r.title) return []
+    if (typeof r.id !== 'string' || !r.id || typeof r.title !== 'string' || !r.title || seen.has(r.id)) return []
+    seen.add(r.id)
     // Legacy: `todo` is now `ready`; `done: true` predates statuses.
     const status: Status = isStatus(r.status) ? r.status : r.status === 'todo' ? 'ready' : r.done === true ? 'done' : 'ready'
     const createdAt = typeof r.createdAt === 'number' && Number.isFinite(r.createdAt) ? r.createdAt : 0
     const doneAt = status === 'done' && typeof r.doneAt === 'number' && Number.isFinite(r.doneAt) ? r.doneAt : null
-    const wait = storedWait(r.wait)
-    const doneBy = status === 'done' && typeof r.doneBy === 'string' ? r.doneBy.trim().slice(0, DONE_BY_MAX) : ''
+    const wait = storedWait(r.wait, r.id)
+    const doneBy = status === 'done' ? cleanBy(r.doneBy) : undefined
     const createdBy = cleanBy(r.createdBy)
     const codeFolder = storedCodeFolder(r.codeFolder)
     return [

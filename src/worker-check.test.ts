@@ -136,11 +136,12 @@ test('only the panel sets a check command', async () => {
 })
 
 const SLOW = 'node -e "setTimeout(()=>{},700)"'
+const held = (): boolean => ((worker!.host.data().storage.checks as { id: string }[] | undefined) ?? []).some((c) => c.id === 'a1')
 
 test('a to-do you move back while its check runs is not ticked', async () => {
   const inbox = await start(SLOW)
   await writeFile(inbox, 'done K-1\n')
-  await new Promise((resolve) => setTimeout(resolve, 300))
+  assert.ok(await until(async () => held()), 'the check is held')
   await worker!.request('todos.update', { id: 'a1', status: 'backlog' })
   await new Promise((resolve) => setTimeout(resolve, 1500))
   assert.equal((await one()).status, 'backlog')
@@ -199,7 +200,6 @@ async function heldWithAgent(accepted: boolean): Promise<void> {
   await writeFile(inbox, 'done K-1 fixed\n')
   assert.ok(await until(async () => held()), 'the check is held')
 }
-const held = (): boolean => ((worker!.host.data().storage.checks as { id: string }[] | undefined) ?? []).some((c) => c.id === 'a1')
 
 test('a reply the terminal did not take keeps the held done; one it took drops it', async () => {
   await heldWithAgent(false)
@@ -227,7 +227,7 @@ for (const change of [{ append: 'Needs you: the API key', status: 'review' }, { 
   test(`a CLI ${change.status ? 'needs' : 'wait'} takes back a done still waiting on its check`, async () => {
     const inbox = await start('node -e "setTimeout(()=>{},1500)"')
     await writeFile(inbox, 'done K-1\n')
-    await new Promise((resolve) => setTimeout(resolve, 400))
+    assert.ok(await until(async () => held()), 'the check is held')
     await worker!.request('todos.amend', { id: 'a1', ...change })
     assert.equal(await until(async () => (await one()).status === 'done', 2500), false)
   })

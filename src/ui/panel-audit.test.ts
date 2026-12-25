@@ -53,7 +53,7 @@ test('css: prompt and reply fields, forced colours, long notes and the agent chi
 test('app: the reply button names the agent, every menu scrolls into view, and a send note is announced once', async () => {
   const app = await file('src/ui/app.ts')
   assert.match(app, /`Send to \$\{agentName\(target\.agent\)\} in /)
-  assert.match(app, /\n {4}if \(menu\) document\.querySelector\('\.menu-list:not\(\.is-closing\)'\)\?\.scrollIntoView/)
+  assert.match(app, /const list = menu \? shownAll\('\.menu-list:not\(\.is-closing\)'\)\[0\] \?\? null : null[\s\S]{0,60}list\.scrollIntoView/)
   assert.match(app.slice(app.indexOf('function say(')), /^function say\([^\n]*\n(?:[^\n]*\n){0,4}?\s*announce\(text\)/)
   // announce() speaks it; a live region on the line itself would say it twice.
   assert.ok(!/send-note[^\n]*role="status"/.test(await file('src/ui/view.ts')))

@@ -13,6 +13,7 @@ import {
   removeProject,
   renameTodos,
   syncProjects,
+  tidyFolder,
   type Project
 } from './projects'
 
@@ -142,4 +143,15 @@ test('H1-11: a stored folder is read as it was saved, only a typed one is made s
   assert.equal(stored('docs/con'), 'docs/con')
   assert.equal(stored('./docs//con/'), 'docs/con', 'still tidied as before')
   assert.equal(stored('../up'), null, 'still refused as before')
+})
+
+test('cleanFolder rejects .git bypasses after dot/space stripping and Windows drive-relative paths while tidyFolder keeps stored Unix colon folders', () => {
+  for (const gitBypass of ['.git.', '.git..', '.git./hooks', 'sub/.git /todos', 'sub/ .git/todos']) {
+    const out = cleanFolder(gitBypass)
+    assert.ok(typeof out === 'object' && /cannot be inside \.git/.test(out.error), `${gitBypass}: ${JSON.stringify(out)}`)
+  }
+  const driveClean = cleanFolder('C:todos')
+  assert.ok(typeof driveClean === 'object' && /relative/.test(driveClean.error))
+  assert.equal(tidyFolder('a:b/c*d'), 'a:b/c*d')
+  assert.equal(tidyFolder('notes:2026'), 'notes:2026')
 })

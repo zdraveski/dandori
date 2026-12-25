@@ -333,6 +333,23 @@ test('the CLI’s commands run against the worker over the files, without orca',
   assert.deepEqual(await files(), [], 'the CLI removes its answers')
 })
 
+test('todos.add with by and ^PARENT --by work over the file channel', async () => {
+  await mount()
+  await ready()
+  const direct = await ask('todos.add', { text: 'Parent task', by: 'Claude' })
+  assert.equal(direct.ok, true)
+  const parent = direct.result as Todo
+  assert.equal(parent.createdBy, 'Claude')
+  const out: string[] = []
+  const io = { request: fileRequest(dir, { timeout: 3000, poll: 5 }), env: {}, out: (s: string) => out.push(s), err: (s: string) => out.push(s) }
+  assert.equal(await run(['add', `Sub ^${parent.ref}`, '--by', 'Claude'], io), 0, out.join('\n'))
+  const sub = (await listed()).find((t) => t.title === 'Sub')
+  assert.ok(sub)
+  assert.equal(sub.parentId, parent.id)
+  assert.equal(sub.status, 'backlog')
+  assert.equal(sub.createdBy, 'Claude')
+})
+
 test('dandori done on a checked project is held, then ticks and makes the next step ready', async () => {
   await mount()
   await ready()
@@ -425,15 +442,15 @@ test('after a served request the channel looks again sooner for a while, then go
   await mount()
   await ready()
   const answered = async (name: string): Promise<boolean> => (await files()).includes(`${name}.res.json`)
-  workerModule.cliTiming.ms = 700
-  workerModule.cliTiming.fastMs = 10
-  workerModule.cliTiming.fastForMs = 600
+  workerModule.cliTiming.ms = 1500
+  workerModule.cliTiming.fastMs = 15
+  workerModule.cliTiming.fastForMs = 200
   const first = await put(request('todos.add', { text: 'One' }))
   assert.ok(await until(() => answered(first)))
   const next = await put(request('todos.add', { text: 'Two' }))
-  assert.ok(await until(() => answered(next), 400), 'answered well inside the slow 700 ms')
+  assert.ok(await until(() => answered(next), 400), 'answered well inside the slow 1500 ms')
   // Past the window, the pass already armed fast runs once more and arms a slow one.
-  await sleep(800)
+  await sleep(350)
   const late = await put(request('todos.add', { text: 'Three' }))
   await sleep(200)
   assert.equal(await answered(late), false, 'back to the slow pace')

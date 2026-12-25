@@ -10,6 +10,7 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| [1.7.1](#171---2026-12-25) | 2026-12-25 | 🛡️ Hardened git evidence & redaction, 🐛 E2E sync/worker/CLI/queue reliability fixes, 🎨 5-pass UI craft, contrast, responsive & a11y polish |
 | [1.7.0](#170---2026-12-25) | 2026-12-25 | 🔍 Review evidence (diff & Check PR), 🪙 Token estimates & Standup recap totals, 🛡️ Secret redaction, 🔔 Test notification, 🏷️ CLI provenance |
 | [1.6.0](#160---2026-12-23) | 2026-12-23 | ✨ Mission-control UX overhaul: Board parity, native confirm/shortcut modals, Scratchpad collapse, ARIA & contrast polish |
 | [1.5.1](#151---2026-12-23) | 2026-12-23 | 🐛 69 fixes: safer repo sync, atomic agent/queue locks, accessible UI & scalable `rem` type |
@@ -41,6 +42,25 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 | [0.2.1](#021---2026-12-03) | 2026-12-03 | ↗️ Open large |
 | [0.2.0](#020---2026-12-03) | 2026-12-03 | 🗂️ Manage projects, Settings |
 | [0.1.0](#010---2026-12-03) | 2026-12-03 | 🎉 First version |
+
+## [1.7.1] - 2026-12-25
+
+End-to-end reliability, security hardening, and five passes of UI craft, accessibility, responsiveness, and polish across the panel, board, worker, file sync, and CLI.
+
+### 💅 Improved
+
+- 🎨 **Dark & light contrast and theming**: switched neutral dark-theme tokens from `oklch` to `oklab` to eliminate Chromium powerless-hue pink drift, raised dark border and muted text floors for WCAG AA/1.4.11 contrast, and moved Windows High Contrast (`forced-colors`) parity rules to the end of the stylesheet.
+- 🎨 **Zoom & narrow-panel layout**: switched panel split heights from `100vh` to `100%` to remove dead space under Scratchpad at 90% zoom, fixed narrow `250px` row-action alignment and `250px–251px` subpixel query gaps, and ensured header focus labels and menus fit cleanly across narrow panels and wide boards.
+- ♿ **Accessibility, touch & motion**: added `Move up` / `Move down` actions in row and board card menus for touch/single-pointer manual reordering, gated `:hover` styles behind `@media (hover: hover)`, added 44px coarse-pointer targets, wired `aria-describedby` / `aria-invalid` field errors and busy/disabled states on Export and Move-to-file actions, and replaced bounce easing with smooth exponential ease-out.
+- 💅 **Clarity & consistency**: updated remaining **Notes pane** copy to **Scratchpad pane** (preserving existing settings), added inline autosave confirmation on Settings **Default folder**, added a **Fix in Projects** action on whole-file parse errors, unified day-first short dates, and fixed Standup report focus wording.
+
+### 🐛 Fixed
+
+- 🛡️ **Security & redaction**: disabled repo `.git/config` `core.fsmonitor` and `diff.*.textconv` during automatic Review evidence collection, fixed POSIX exit cleanup and `LC_ALL=C` / `--` handling, expanded secret redaction for prefixed `*_API_KEY`/`*_TOKEN`/`*_SECRET` assignments and non-HTTP URL credentials while reducing false positives on prose, and tightened untrusted prompt-data escaping.
+- 📁 **File sync & storage**: normalized directory keys across `planWrites`, `followRenames`, and `mergeFiles` on Windows, preserved `parent` edits and wait-cycle checks in **Use mine** conflict resolution, normalized CRLF round-trips, retained `SyncRecord.local` across list-file renames/worktrees, cleaned up interrupted chunked-storage writes, and fixed atomic rollback on failed project renames.
+- 🤖 **Worker, runs & queue**: stopped `statusChanged` from reading reports during boot/quiet guards, fixed `planNotices` so stopped sessions no longer suppress Needs you or limit notifications, fixed queued slot stalls when terminals close and phantom auto-resume at max starts, fixed shared-session token baselines, guarded concurrent `stopSession`, and cleaned up all Orca listeners/timers on `deactivate()`.
+- ⌨️ **CLI & Scratchpad**: unified `--by` / `$DANDORI_BY` validation across `add` and `done`, added Windows `EPERM`/`EBUSY` retry handling for file-channel IPC, fixed `menuOf()` keyboard navigation for agent/workspace/convert menus, fixed stale-target delete confirmations, and fixed Scratchpad title-only saves overwriting newer bodies.
+- 📦 **Packaging & validation**: decoupled `src/convert.ts` from UI sources so `orca plugin validate .` checks every entry with zero warnings, and tightened `release.yml` slim-tag tree verification.
 
 ## [1.7.0] - 2026-12-25
 

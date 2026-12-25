@@ -186,7 +186,7 @@ const requests: Record<string, unknown> = {
 }
 
 const info = (name: string) => {
-  const p = projects.find((r) => r.name.toLowerCase() === name.toLowerCase())
+  const p = (storage.projects as Project[]).find((r) => r.name.toLowerCase() === name.toLowerCase())
   return p && { ...p, open: 0, total: 0, sync: null }
 }
 // What connecting Web reads: 12 to-dos, a checklist that can be read as a list, and 2 files to convert.
@@ -262,7 +262,7 @@ const replies: Record<string, (input: Record<string, unknown>) => unknown> = {
   },
   // To-dos in Web live in its folder, named after their titles; WEB-3 is an item of its list file.
   'todos.get': ({ id }) => {
-    const t = todos.find((x) => x.id === id)
+    const t = (storage.todos as Todo[]).find((x) => x.id === id)
     if (!t) return null
     if (t.id === 'web-3') return { ...t, file: '/Users/demo/code/web/agent/todos/todo-list.md', list: true }
     const slug = t.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')

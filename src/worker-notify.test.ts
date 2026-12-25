@@ -1,4 +1,5 @@
 import { afterEach, assert, hostError, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
+import type { OrcaWorkerApi } from 'orca/worker'
 import { localDay } from './due'
 import type { Session, Todo } from './model'
 import * as workerModule from './worker'
@@ -307,11 +308,17 @@ test('a snooze that ends notifies once, with no change to the list', async () =>
   const ms = workerModule.dueTiming.ms
   workerModule.dueTiming.ms = 20
   try {
-    const until = new Date(Date.now() + 150).toISOString()
+    const until = new Date(Date.now() + 600).toISOString()
     worker = await mountWorker(workerModule, { host: mockHost({ storage: { todos: [stored({ wait: { until } })], notifiedDue: [] } }) })
-    await settle()
+    for (let turn = 0; turn < 100; turn++) {
+      const seen = worker.host.data().storage.notifiedSnooze
+      if (Array.isArray(seen) && seen.length === 1) break
+      await new Promise((r) => setTimeout(r, 10))
+    }
+    const snoozed = worker.host.data().storage.notifiedSnooze
+    assert.equal(Array.isArray(snoozed) ? snoozed.length : 0, 1, 'snooze recorded while still asleep')
     assert.deepEqual(shown(), [], 'still asleep, and the first run only records')
-    for (let turn = 0; turn < 100 && !shown().length; turn++) await new Promise((r) => setTimeout(r, 20))
+    for (let turn = 0; turn < 150 && !shown().length; turn++) await new Promise((r) => setTimeout(r, 20))
     assert.deepEqual(shown(), [{ title: 'Dandori', body: 'Back from snooze: K-1 Fix login' }])
     await new Promise((r) => setTimeout(r, 100))
     assert.equal(shown().length, 1, 'not twice')
@@ -320,13 +327,84 @@ test('a snooze that ends notifies once, with no change to the list', async () =>
   }
 })
 
-test('notify.test reports delivered, blocked and unsupported results', async () => {
+test('notify.test reports delivered, blocked, legacy, error and unsupported results', async () => {
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'notifications.show': { delivered: true } } }) })
   assert.deepEqual(await worker.request('notify.test'), { supported: true, delivered: true })
   await worker.deactivate()
+
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'notifications.show': { delivered: false } } }) })
   assert.deepEqual(await worker.request('notify.test'), { supported: true, delivered: false })
   await worker.deactivate()
+
+  // Legacy Orca resolving to undefined reports supported: true, delivered: false.
+  const legacyModule = {
+    ...workerModule,
+    default: (orca: OrcaWorkerApi) => {
+      const origCall = orca.host.call.bind(orca.host)
+      const wrapped: OrcaWorkerApi = {
+        ...orca,
+        host: {
+          ...orca.host,
+          call: ((method: string, params?: unknown, options?: unknown) =>
+            method === 'notifications.show' ? Promise.resolve(undefined) : origCall(method as never, params as never, options as never)) as OrcaWorkerApi['host']['call']
+        }
+      }
+      workerModule.default(wrapped)
+    }
+  }
+  worker = await mountWorker(legacyModule, { host: mockHost() })
+  assert.deepEqual(await worker.request('notify.test'), { supported: true, delivered: false })
+  await worker.deactivate()
+
   worker = await mountWorker(workerModule, { host: mockHost({ capabilities: ['storage:own', 'settings:own'] }) })
   assert.deepEqual(await worker.request('notify.test'), { supported: false, delivered: false })
+  await worker.deactivate()
+
+  // Orca permission / availability error codes map to supported: false, delivered: false.
+  for (const code of ['capability_denied', 'consent_required', 'not_permitted', 'unknown_method', 'unavailable'] as const) {
+    worker = await mountWorker(workerModule, {
+      host: mockHost({
+        results: {
+          'notifications.show': () => {
+            throw hostError(code, code)
+          }
+        }
+      })
+    })
+    assert.deepEqual(await worker.request('notify.test'), { supported: false, delivered: false }, `code ${code}`)
+    await worker.deactivate()
+  }
+
+  // Unexpected host errors propagate as rejections.
+  worker = await mountWorker(workerModule, {
+    host: mockHost({
+      results: {
+        'notifications.show': () => {
+          throw hostError('action_failed', 'failed to display')
+        }
+      }
+    })
+  })
+  await assert.rejects(worker.request('notify.test'), (e: unknown) => (e as { code?: string })?.code === 'action_failed')
+  await worker.deactivate()
+
+  // Hanging notifications.show times out with code === 'timeout'.
+  const prevMs = workerModule.hostTiming.ms
+  let release: (() => void) | undefined
+  workerModule.hostTiming.ms = 40
+  try {
+    worker = await mountWorker(workerModule, {
+      host: mockHost({
+        results: {
+          'notifications.show': () => new Promise((resolve) => {
+            release = () => resolve({ delivered: false })
+          })
+        }
+      })
+    })
+    await assert.rejects(worker.request('notify.test'), (e: unknown) => (e as { code?: string })?.code === 'timeout')
+  } finally {
+    release?.()
+    workerModule.hostTiming.ms = prevMs
+  }
 })

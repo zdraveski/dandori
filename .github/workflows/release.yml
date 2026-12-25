@@ -41,8 +41,13 @@ jobs:
             echo "::error::Tag $TAG does not match orca-plugin.json version $version"
             exit 1
           fi
-          if [ "$(git rev-parse "refs/tags/$TAG^1")" != "$GITHUB_SHA" ]; then
-            echo "::error::Tag $TAG is not the slim child of $GITHUB_SHA (.github/scripts/slim-tag.sh)"
+          if [ "$(git rev-list --parents -n 1 "refs/tags/$TAG")" != "$(git rev-parse "refs/tags/$TAG^{commit}") $GITHUB_SHA" ]; then
+            echo "::error::Tag $TAG is not a single-parent child of $GITHUB_SHA (.github/scripts/slim-tag.sh)"
+            exit 1
+          fi
+          expected_tree="$(.github/scripts/slim-tag.sh --tree "$GITHUB_SHA")"
+          if [ "$(git rev-parse "refs/tags/$TAG^{tree}")" != "$expected_tree" ]; then
+            echo "::error::Tag $TAG tree does not match .github/scripts/slim-tag.sh output for $GITHUB_SHA"
             exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
@@ -51,11 +56,11 @@ jobs:
       - name: Release notes from the changelog
         run: |
           awk -v v="$VERSION" '
-            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            index($0, "## [" v "]") == 1 { on = 1; next }
             on && /^## \[/ { exit }
             on { print }
-          ' CHANGELOG.md > notes.md
-          if ! grep -q '[^[:space:]]' notes.md; then
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
             echo "::error::CHANGELOG.md has no section for $VERSION"
             exit 1
           fi
@@ -79,14 +84,14 @@ jobs:
           orca plugin validate "$RUNNER_TEMP/slim"
 
       - name: Source archive
-        run: git archive --format=tar.gz --prefix="dandori-$VERSION/" -o "dandori-$VERSION.tar.gz" "refs/tags/$TAG"
+        run: git archive --format=tar.gz --prefix="dandori-$VERSION/" -o "$RUNNER_TEMP/dandori-$VERSION.tar.gz" "refs/tags/$TAG"
 
       - name: Attest the archive's provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dandori-${{ env.VERSION }}.tar.gz
+          subject-path: ${{ runner.temp }}/dandori-${{ env.VERSION }}.tar.gz
 
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$TAG" "dandori-$VERSION.tar.gz" --repo "$GITHUB_REPOSITORY" --title "Dandori $VERSION" --notes-file notes.md --verify-tag
+        run: gh release create "$TAG" "$RUNNER_TEMP/dandori-$VERSION.tar.gz" --repo "$GITHUB_REPOSITORY" --title "Dandori $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag

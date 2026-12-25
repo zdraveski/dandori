@@ -20,8 +20,8 @@ export type Notified = { need: string[]; done: string[] }
 
 export type Notice = { title: string; body: string }
 
-/** `id` is the to-do's; `line` marks the need its Needs you line gives; `held`, a line out of review: recorded, never shown. */
-type Event = { kind: keyof Notified; key: string; at: number; text: string; id: string; line?: true; held?: true }
+/** `id` is the to-do's; `line` marks the need its Needs you line gives; `held`, a line out of review: recorded, never shown; `stopped`, a stopped session. */
+type Event = { kind: keyof Notified; key: string; at: number; text: string; id: string; line?: true; held?: true; stopped?: true }
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : [])
 
@@ -70,7 +70,7 @@ function events(todos: readonly Todo[]): Event[] {
     for (const s of todo.sessions) {
       if (s.stopped) {
         const why = s.stopped.limit ? 'stopped at the usage limit' : 'stopped with an error'
-        out.push({ kind: 'need', key: `${todo.id} ${sessionKey(s)} stopped ${s.at}`, at: s.at, text: `${ref} ${why}: ${todo.title}`, id: todo.id })
+        out.push({ kind: 'need', key: `${todo.id} ${sessionKey(s)} stopped ${s.at}`, at: s.at, text: `${ref} ${why}: ${todo.title}`, id: todo.id, stopped: true })
       }
       if (agentNeedsYou(s)) out.push({ kind: 'need', key: `${todo.id} ${sessionKey(s)}`, at: s.at, text: `${ref} needs you: ${todo.title}`, id: todo.id })
     }
@@ -113,9 +113,9 @@ export function planNotices(
   const seen = { need: told, done: new Set(before.done) }
   // An agent that reports stuck usually stops and waits too: its need and the to-do's Needs you line are one notice,
   // whichever comes first. The line is quiet while an agent on the to-do needs you; an agent is quiet once the line was told.
-  const agentNeeds = new Set(all.filter((e) => e.kind === 'need' && !e.line).map((e) => e.id))
+  const agentNeeds = new Set(all.filter((e) => e.kind === 'need' && !e.line && !e.stopped).map((e) => e.id))
   const lineTold = new Set(all.filter((e) => e.line && !e.held && seen.need.has(e.key)).map((e) => e.id))
-  const quiet = (e: Event): boolean => (e.line ? agentNeeds.has(e.id) : e.kind === 'need' && lineTold.has(e.id))
+  const quiet = (e: Event): boolean => (e.stopped ? false : e.line ? agentNeeds.has(e.id) : e.kind === 'need' && lineTold.has(e.id))
   const fresh = all.filter((e) => !e.held && !seen[e.kind].has(e.key) && recent(e) && !quiet(e))
   const notices =
     fresh.length > NOTIFY_MAX_SEPARATE

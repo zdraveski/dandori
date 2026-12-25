@@ -1,6 +1,7 @@
 // The Standup report: what was done in one day or week, from the to-dos still stored (doneAt, doneBy). Cleared or deleted ones are gone.
 import { durationText, tokensText, type EffortSummary } from '../effort'
 import type { Todo } from '../model'
+import { MARK } from './icons'
 import { esc } from './markdown'
 import { CHECK_ICON, COPY, copyButton, doneBetween, type Copied } from './view'
 
@@ -123,9 +124,8 @@ export function reportMarkdown(todos: readonly Todo[], span: Span, offset: numbe
   return `${[`**Done: ${periodLabel(span, offset, now)}** (${escapeMarkdown(scope)})`, ...(groups.length ? groups : ['Nothing done.']), ...totalsLine, `_${NOTE}_`].join('\n\n')}\n`
 }
 
-const arrow = (path: string): string => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${path}"/></svg>`
-const PREVIOUS_ICON = arrow('M10 3.5 5.5 8l4.5 4.5')
-const NEXT_ICON = arrow('M6 3.5 10.5 8 6 12.5')
+const PREVIOUS_ICON = MARK.chevronLeft
+const NEXT_ICON = MARK.chevronRight
 
 /** `nav`: the page's way out (pageNavHtml). The controls keep their places, so a redraw in place keeps the focused one. */
 export function reportHtml(v: Report, nav: string): string {
@@ -152,12 +152,14 @@ export function reportHtml(v: Report, nav: string): string {
   const totals = map ? summarizeEffort(done, map) : null
   const totalsHtml =
     v.effort === 'failed' && done.length
-      ? '<p class="report-hint">Agent time and tokens could not be read.</p>'
-      : totals?.summary
-        ? `<p class="report-totals"><strong>Totals:</strong> ${esc(totals.summary)}${totals.incomplete ? ` <span class="report-incomplete">(${esc(totals.incomplete)})</span>` : ''}</p>`
-        : totals?.incomplete
-          ? `<p class="report-hint">${esc(totals.incomplete)}</p>`
-          : ''
+      ? '<p class="report-hint" role="status">Agent time and tokens could not be read. <button class="text-btn" type="button" data-action="report-effort-retry">Retry</button></p>'
+      : v.effort === undefined && done.length
+        ? '<p class="report-hint">Loading agent time and tokens…</p>'
+        : totals?.summary
+          ? `<p class="report-totals"><strong>Totals:</strong> ${esc(totals.summary)}${totals.incomplete ? ` <span class="report-incomplete">(${esc(totals.incomplete)})</span>` : ''}</p>`
+          : totals?.incomplete
+            ? `<p class="report-hint">${esc(totals.incomplete)}</p>`
+            : ''
   const span = (value: Span, label: string): string =>
     `<button class="tab" type="button" data-action="report-span" data-value="${value}" aria-pressed="${v.span === value}">${label}</button>`
   const unit = v.span === 'day' ? 'day' : 'week'
@@ -166,9 +168,9 @@ export function reportHtml(v: Report, nav: string): string {
 <div class="report">
 <div class="tabs" role="group" aria-label="Report by">${span('day', 'Day')}${span('week', 'Week')}</div>
 <div class="report-nav"><button class="icon-btn" type="button" data-action="report-step" data-value="-1" aria-label="Previous ${unit}" title="Previous ${unit}">${PREVIOUS_ICON}</button><h2 class="report-period">${esc(periodLabel(v.span, v.offset, v.now))}</h2><button class="icon-btn" type="button" data-action="report-step" data-value="1" aria-label="Next ${unit}"${v.offset >= 0 ? ' aria-disabled="true"' : ''} title="Next ${unit}">${NEXT_ICON}</button></div>
-<p class="report-hint">Showing ${esc(v.scope)}. The focus picker above changes it.</p>
+<p class="report-hint">Showing ${esc(v.scope)}. Change focus on the to-dos view.</p>
 <div class="report-list">${list || `<p class="report-empty">Nothing done ${v.span === 'day' ? 'on this day' : 'in this week'}.</p>`}</div>
-${totalsHtml}${copyButton('report-copy', 'text-btn report-copy', 'Copy as markdown', `${COPY}Copy as markdown`, v.copied)}
+${totalsHtml}${copyButton('report-copy', 'text-btn report-copy', 'Copy as Markdown', `${COPY}Copy as Markdown`, v.copied)}
 <p class="report-hint">${NOTE}</p>
 </div>`
 }

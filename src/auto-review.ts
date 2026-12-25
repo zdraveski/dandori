@@ -30,7 +30,9 @@ export type AutoPick = { ok: true; agent: string; workspaceId: string } | { ok: 
  * never reached an agent (one not installed here) has neither, and a review sent to it would never run.
  */
 export function pickAutoReview(todo: Todo, all: readonly Todo[]): AutoPick {
-  const workspaceId = todo.sessions[0]?.workspaceId
+  let latest: Todo['sessions'][number] | null = null
+  for (const s of todo.sessions) if (!latest || (Number.isFinite(s.at) ? s.at : 0) > (Number.isFinite(latest.at) ? latest.at : 0)) latest = s
+  const workspaceId = latest?.workspaceId
   if (!workspaceId) return { ok: false, why: 'it has no agent session to review in' }
   const choice = suggestReviewer({ builder: builderOf(todo.sessions), picked: null, seen: seenAgents(all.flatMap((t) => t.sessions).filter(reachedAgent)) })
   if (!choice.agent || !choice.differs) return { ok: false, why: 'no agent other than its builder has been seen yet' }
