@@ -1,0 +1,239 @@
+import { assert, test } from 'orca/testing'
+import type { Todo } from '../../model'
+import type { Project } from '../../projects'
+import type { SavedView } from '../../views'
+import { buildPaletteItems, highlightText, paletteResultsHtml, parsePaletteQuery, rankPaletteItems, type PaletteSources } from './command-palette'
+
+const todo = (id: string, ref: string, title: string, extra: Partial<Todo> = {}): Todo => ({
+  id,
+  ref,
+  title,
+  status: 'ready',
+  priority: null,
+  tags: [],
+  description: '',
+  notes: '',
+  links: [],
+  sessions: [],
+  project: null,
+  parentId: null,
+  order: 0,
+  createdAt: 1,
+  updatedAt: 100,
+  doneAt: null,
+  ...extra
+})
+
+const noop = () => {}
+
+const sources = (overrides: Partial<PaletteSources> = {}): PaletteSources => ({
+  isMac: false,
+  mode: 'panel',
+  layout: 'list',
+  appearance: 'auto',
+  notesEnabled: true,
+  hasConnected: true,
+  queueOn: false,
+  queueHasItems: true,
+  doneCount: 2,
+  todos: [
+    todo('t1', 'WEB-12', 'Fix login redirect', { project: 'Web', tags: ['auth'], status: 'doing', updatedAt: 300 }),
+    todo('t2', 'API-4', 'Ship rate limiter', { project: 'API', status: 'done', doneAt: 200, updatedAt: 200 }),
+    todo('t3', 'WEB-18', 'Polish dark contrast', { project: 'Web', status: 'review', updatedAt: 400 })
+  ],
+  projects: [
+    { name: 'Web', color: 'blue', repo: 'acme/web', folder: 'todos', createdAt: 1 } as Project,
+    { name: 'API', color: 'green', repo: null, folder: null, createdAt: 2 } as Project
+  ],
+  views: [
+    { id: 'v1', name: 'High priority bugs', filter: 'active', scope: 'all', priority: 'high', due: 'any', sort: 'manual', query: '#bug' } as SavedView
+  ],
+  actions: {
+    newTodo: noop,
+    search: noop,
+    toggleLayout: noop,
+    openPage: noop,
+    openKeys: noop,
+    toggleTheme: noop,
+    refreshFiles: noop,
+    toggleQueue: noop,
+    openTodo: noop,
+    applyView: noop,
+    pickScope: noop,
+    toggleScratchpad: noop
+  },
+  ...overrides
+})
+
+test('command palette: empty query shows top actions, saved views, and open to-dos (excluding done)', () => {
+  const items = buildPaletteItems(sources())
+  const ranked = rankPaletteItems(items, '')
+  assert.ok(ranked.some((i) => i.group === 'Actions' && i.id === 'act:new'))
+  assert.ok(ranked.some((i) => i.group === 'Views' && i.title === 'Today'))
+  assert.ok(ranked.some((i) => i.group === 'Views' && i.title === 'High priority bugs'))
+  assert.ok(ranked.some((i) => i.group === 'To-dos' && i.ref === 'WEB-12'))
+  assert.ok(!ranked.some((i) => i.group === 'To-dos' && i.ref === 'API-4'), 'done to-dos stay out of empty state')
+})
+
+test('command palette: exact ref and exact title rank their group first', () => {
+  const items = buildPaletteItems(
+    sources({
+      todos: [
+        todo('t1', 'WEB-12', 'Fix login redirect', { project: 'Web', tags: ['auth'], status: 'doing', updatedAt: 300 }),
+        todo('t2', 'API-4', 'Ship rate limiter', { project: 'API', status: 'done', doneAt: 200, updatedAt: 200 }),
+        todo('t3', 'WEB-18', 'Settings polish', { project: 'Web', status: 'review', updatedAt: 400 })
+      ]
+    })
+  )
+  // Exact ref match puts To-dos group above any matching Actions/Focus items.
+  const byRef = rankPaletteItems(items, 'web-12')
+  assert.equal(byRef[0]?.ref, 'WEB-12')
+  assert.equal(byRef[0]?.group, 'To-dos')
+  // Exact title match ("Web") puts Focus: Web first above WEB-12 prefix matches.
+  const byProject = rankPaletteItems(items, 'Web')
+  assert.equal(byProject[0]?.id, 'scope:project:Web')
+  // Exact action title ("Settings") puts Actions: Settings above "Settings polish" to-do.
+  const byAction = rankPaletteItems(items, 'Settings')
+  assert.equal(byAction[0]?.id, 'act:settings')
+  // Done to-do still found when searched directly.
+  const doneHit = rankPaletteItems(items, 'API-4')
+  assert.equal(doneHit[0]?.ref, 'API-4')
+})
+
+test('command palette: multi-word query matches across ref, project, tags, and actions', () => {
+  const items = buildPaletteItems(sources())
+  const hits = rankPaletteItems(items, 'login auth')
+  assert.equal(hits.length, 1)
+  assert.equal(hits[0]?.id, 'todo:t1')
+  const boardHit = rankPaletteItems(items, 'kanban')
+  assert.ok(boardHit.some((i) => i.id === 'act:layout'))
+})
+
+test('command palette: results HTML escapes text and marks active option with ARIA selected', () => {
+  const items = buildPaletteItems(sources({ todos: [todo('x', 'X-1', '<script>alert(1)</script>')] }))
+  const hits = rankPaletteItems(items, 'X-1')
+  const html = paletteResultsHtml(hits, 0, 'X-1')
+  assert.ok(!html.includes('<script>'))
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'))
+  assert.ok(html.includes('id="cmd-opt-0"'))
+  assert.ok(html.includes('aria-selected="true"'))
+  assert.match(paletteResultsHtml([], -1, '<nope>'), /Nothing matches “&lt;nope&gt;”\./)
+})
+
+test('command palette: subsequence fuzzy matching + XSS-safe highlightText', () => {
+  const items = buildPaletteItems(
+    sources({
+      todos: [
+        ...sources().todos,
+        todo('t4', 'WEB-3', 'Fix flaky tests', { project: 'Web', status: 'doing', updatedAt: 500 })
+      ]
+    })
+  )
+  const fuzzy = rankPaletteItems(items, 'flr')
+  assert.ok(fuzzy.some((i) => i.id === 'todo:t1'), 'flr matches Fix login redirect')
+  const compact = rankPaletteItems(items, 'flk')
+  assert.equal(compact[0]?.ref, 'WEB-3', 'compact word-boundary match ("flaky") beats sprawling match ("Follow workspace")')
+  assert.equal(highlightText('Fix flaky tests', 'flk'), 'Fix <mark class="cmd-hi">fl</mark>a<mark class="cmd-hi">k</mark>y tests')
+  const hi = highlightText('Fix <login> redirect', 'flr')
+  assert.ok(!hi.includes('<login>'), 'escapes raw HTML tags')
+  assert.match(hi, /<mark class="cmd-hi">F<\/mark>/)
+  assert.match(hi, /<mark class="cmd-hi">l<\/mark>/)
+  assert.match(hi, /<mark class="cmd-hi">r<\/mark>/)
+})
+
+test('command palette: contextual open-todo actions, MRU recents, and quick-create fallback', () => {
+  const openTodo = todo('t1', 'WEB-12', 'Fix login redirect', { status: 'doing' })
+  let created = ''
+  const items = buildPaletteItems(
+    sources({
+      selectedTodo: openTodo,
+      actions: {
+        ...sources().actions,
+        toggleTodo: noop,
+        copyTodoRef: noop,
+        copyTodoHandoff: noop,
+        duplicateTodo: noop,
+        deleteTodo: noop
+      }
+    })
+  )
+  const empty = rankPaletteItems(items, '', 40, ['todo:t3', 'act:calendar'])
+  assert.equal(empty[0]?.group, 'Current to-do')
+  assert.match(empty[0]?.title ?? '', /Mark WEB-12 done/)
+  const recentIdx = empty.findIndex((i) => i.group === 'Recent')
+  assert.ok(recentIdx > 0 && empty[recentIdx]?.id === 'todo:t3', 'MRU recent item surfaces cleanly')
+
+  // Unmatched query auto-selects Quick-create as option 0.
+  const quick = rankPaletteItems(items, 'Ship OAuth PKCE #auth !high', 40, [], (text) => {
+    created = text
+  })
+  assert.equal(quick.length, 1)
+  assert.equal(quick[0]?.group, 'Create')
+  quick[0]?.run()
+  assert.equal(created, 'Ship OAuth PKCE #auth !high')
+})
+
+test('command palette v3: > actions mode, @ focus mode, open-todo status/priority, and filter/sort jumps', () => {
+  assert.deepEqual(parsePaletteQuery('>sort due'), { mode: 'actions', text: 'sort due' })
+  assert.deepEqual(parsePaletteQuery('@Web'), { mode: 'focus', text: 'Web' })
+  assert.deepEqual(parsePaletteQuery('plain'), { mode: 'all', text: 'plain' })
+
+  const openTodo = todo('t1', 'WEB-12', 'Fix login redirect', { status: 'doing', priority: 'low' })
+  let movedTo = ''
+  let prioSet: string | null = 'unset'
+  let sortSet = ''
+  let filterSet = ''
+  const items = buildPaletteItems(
+    sources({
+      selectedTodo: openTodo,
+      hasActiveFilters: true,
+      currentSort: 'manual',
+      actions: {
+        ...sources().actions,
+        toggleTodo: noop,
+        setTodoStatus: (_t, st) => { movedTo = st },
+        setTodoPriority: (_t, p) => { prioSet = p },
+        setSort: (s) => { sortSet = s },
+        setFilter: (f) => { filterSet = f },
+        setPriorityFilter: noop,
+        setDueFilter: noop,
+        clearFilters: noop
+      }
+    })
+  )
+
+  // Empty state hides searchOnly items (status/priority/tab/sort actions) to keep default list clean.
+  const empty = rankPaletteItems(items, '')
+  assert.ok(!empty.some((i) => i.id.startsWith('cur:status:') || i.id.startsWith('act:sort:')))
+  assert.ok(empty.some((i) => i.id === 'act:clear-filters'), 'active Clear filters surfaces in empty state')
+
+  // `>` prefix restricts results to Current to-do + Actions and suppresses quick-create.
+  const moveHits = rankPaletteItems(items, '>move review', 40, [], noop)
+  assert.ok(moveHits.every((i) => i.group === 'Current to-do' || i.group === 'Actions'))
+  assert.equal(moveHits[0]?.id, 'cur:status:t1:review')
+  moveHits[0]?.run()
+  assert.equal(movedTo, 'review')
+
+  const prioHits = rankPaletteItems(items, '>priority high', 40, [], noop)
+  assert.ok(prioHits.some((i) => i.id === 'cur:prio:t1:high'))
+  prioHits.find((i) => i.id === 'cur:prio:t1:high')?.run()
+  assert.equal(prioSet, 'high')
+
+  const sortHits = rankPaletteItems(items, '>sort due', 40, [], noop)
+  assert.equal(sortHits[0]?.id, 'act:sort:due')
+  sortHits[0]?.run()
+  assert.equal(sortSet, 'due')
+
+  const tabHits = rankPaletteItems(items, '>tab needs', 40, [], noop)
+  assert.equal(tabHits[0]?.id, 'act:tab:needs')
+  tabHits[0]?.run()
+  assert.equal(filterSet, 'needs')
+
+  // `@` prefix restricts results to Focus items only and suppresses quick-create.
+  const focusHits = rankPaletteItems(items, '@Web', 40, [], noop)
+  assert.ok(focusHits.length >= 1 && focusHits.every((i) => i.group === 'Focus'))
+  assert.equal(focusHits[0]?.id, 'scope:project:Web')
+
+  // Highlight strips leading prefix cleanly.
+  assert.match(highlightText('Sort: Due date', '>sort'), /<mark class="cmd-hi">Sort<\/mark>/)
+})

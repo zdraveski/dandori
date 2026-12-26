@@ -1,8 +1,9 @@
+import { readUiApp, readUiCss } from './test-css'
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import { glideMs } from './motion'
 
-const source = async (file: string): Promise<string> => (await readFile(`src/ui/${file}`, 'utf8')).replace(/\r/g, '')
+const source = async (file: string): Promise<string> => file === 'app.css' ? readUiCss() : file === 'app.ts' ? readUiApp() : (await readFile(`src/ui/${file}`, 'utf8')).replace(/\r/g, '')
 
 /** The body of every rule whose selector list is exactly `selector`, at any indent. */
 function rules(css: string, selector: string): string[] {
@@ -11,7 +12,7 @@ function rules(css: string, selector: string): string[] {
 }
 
 test('a card has one transition, which eases its press, and it does not lift under the pointer', async () => {
-  const css = await source('app.css')
+  const css = await readUiCss()
   const transitions = rules(css, '.card').filter((body) => body.includes('transition:'))
   assert.equal(transitions.length, 1)
   assert.match(transitions[0] ?? '', /transform 140ms var\(--ease-out\)/)
@@ -21,7 +22,7 @@ test('a card has one transition, which eases its press, and it does not lift und
 
 test('one ease-out curve serves the exits too', async () => {
   const curve = 'cubic-bezier(0.23, 1, 0.32, 1)'
-  assert.ok((await source('app.css')).includes(`--ease-in: ${curve};`))
+  assert.ok((await readUiCss()).includes(`--ease-in: ${curve};`))
   assert.ok((await source('flip.ts')).includes(`in: '${curve}'`))
   assert.ok((await source('notes.ts')).includes(`easing: '${curve}', fill: 'forwards'`))
 })
@@ -39,7 +40,7 @@ test('views, the drawer and note pages travel a short way, quickly', async () =>
   const notes = await source('notes.ts')
   assert.ok(notes.includes("direction === 'back' ? -16 : 16"))
   assert.ok(notes.includes('duration: reducedMotion.matches ? 150 : 180, easing: EASE_OUT'))
-  assert.match(await source('app.css'), /animation: drawer-in var\(--dur-3\) var\(--ease-out\)/)
+  assert.match(await readUiCss(), /animation: drawer-in var\(--dur-3\) var\(--ease-out\)/)
 })
 
 test('a row glides for 200 to 300 ms', () => {
@@ -54,7 +55,7 @@ test('the progress bar grows without a sheen', async () => {
 })
 
 test('errors and menus arrive without a bounce', async () => {
-  const css = await source('app.css')
+  const css = await readUiCss()
   assert.match(css, /\.error:not\(\[hidden\]\) \{\s*transform-origin: top center;\s*animation: drop-in var\(--dur-3\) var\(--ease-out\);/)
   const paint = await source('paint.ts')
   assert.ok(paint.includes('tokens().d2, tokens().out, from)'))
@@ -62,7 +63,7 @@ test('errors and menus arrive without a bounce', async () => {
 })
 
 test('segments, setting links, copy and promote dip on a press, only with motion allowed', async () => {
-  const css = await source('app.css')
+  const css = await readUiCss()
   const press = /@media \(prefers-reduced-motion: no-preference\) \{\n {2}\.segment:active,\n {2}\.setting-link:active,\n {2}\.md-copy:active,\n {2}\.promote:active \{\n {4}transform: scale\(0\.97\);\n {2}\}/
   assert.match(css, press)
   for (const selector of ['.segment,\n  .setting-link', '.md-copy', '.promote']) {
@@ -71,7 +72,7 @@ test('segments, setting links, copy and promote dip on a press, only with motion
 })
 
 test('the landed and freed glows last 500 ms', async () => {
-  const css = await source('app.css')
+  const css = await readUiCss()
   assert.ok(css.includes('animation: land-glow 500ms var(--ease-out);'))
   assert.ok(css.includes('animation: freed-glow 500ms var(--ease-out);'))
 })

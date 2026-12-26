@@ -1,3 +1,4 @@
+import { readUiCss } from './test-css'
 import { assert, test } from 'orca/testing'
 import { readFile } from 'node:fs/promises'
 import { makeNote, setPinned, updateNote } from '../notes'
@@ -107,7 +108,7 @@ test('the Notes pane markup: a labelled search box, the polite status, and CSS f
   assert.match(page, /<input id="notes-search" type="search"[^>]*aria-label="Search scratchpad"/)
   assert.match(page, /<p id="announce" class="sr-only" role="status" aria-live="polite">/)
   assert.ok(page.indexOf('id="notes-head"') < page.indexOf('id="notes-search-row"') && page.indexOf('id="notes-search-row"') < page.indexOf('id="notes-body"'), 'the box sits above the list')
-  const css = await file('src/ui/app.css')
+  const css = await readUiCss()
   assert.match(css, /\.note-row-title mark,\n\.note-snippet mark \{[^}]*font-weight: 600;[^}]*text-decoration: underline;/, 'a match is bold and underlined, not only tinted')
   assert.match(css, /\.note-pinned \{[^}]*border: 1px solid currentcolor;/, 'the Pinned word sits in a box')
   const forced = css.slice(css.lastIndexOf('@media (forced-colors: active)'))

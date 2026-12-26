@@ -1,3 +1,4 @@
+import { readUiApp, readUiCss, readUiView } from './test-css'
 // Findings from the UI critique: what the narrow panel shows, and what changes when.
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
@@ -5,7 +6,7 @@ import type { Todo } from '../model'
 import type { Queue } from '../queue-state'
 import { boardHtml, drawerHtml, listHtml, parseUi, sessionChip, type LiveChips } from './view'
 
-const source = (name: string): Promise<string> => readFile(`src/ui/${name}`, 'utf8')
+const source = (name: string): Promise<string> => name === 'app.ts' ? readUiApp() : readFile(`src/ui/${name}`, 'utf8')
 
 /** The body of the `@media` block whose header is `head`, braces matched. */
 function block(css: string, head: string): string {
@@ -26,7 +27,7 @@ test('the summary bar’s wrapper is not the board drawer, which is fixed over t
 })
 
 test('focusing the composer in a narrow panel moves nothing: the syntax hint floats below the input, never over the header', async () => {
-  const narrow = block(await source('app.css'), '@media (max-width: 440px)')
+  const narrow = block(await readUiCss(), '@media (max-width: 440px)')
   const hint = /\.composer \.hint \{([^}]*)\}/.exec(narrow)?.[1] ?? ''
   for (const need of [/position: absolute;/, /top: calc\(100% \+ 4px\);/, /pointer-events: none;/]) assert.match(hint, need)
   assert.ok(!/flex-wrap: wrap|height: auto/.test(/\.composer \{([^}]*)\}/.exec(narrow)?.[1] ?? ''), 'the composer keeps one height')
@@ -37,7 +38,7 @@ test('Clear done is held for Undo, as every other delete is, and its question sa
   const confirm = /case 'clear-confirm': \{[^]*?break\n {6}\}/.exec(app)?.[0] ?? ''
   assert.match(confirm, /holdMany\(ids, \{ delete: true \}, event\.detail === 0\)/)
   assert.ok(!confirm.includes('todos.clearDone'), 'nothing is sent before the Undo window ends')
-  assert.match(await source('view.ts'), /Delete \$\{v\.done\} done \$\{v\.done === 1 \? 'to-do' : 'to-dos'\}\$\{fileNote\(v\.doneFiles\)\}\? You can undo it\./)
+  assert.match(await readUiView(), /Delete \$\{v\.done\} done \$\{v\.done === 1 \? 'to-do' : 'to-dos'\}\$\{fileNote\(v\.doneFiles\)\}\? You can undo it\./)
 })
 
 test('the composer hint names the due date too', async () => {
@@ -100,7 +101,7 @@ test('an agent’s state is said in words on a row’s chip, and one working too
 })
 
 test('a narrow row wraps chips cleanly without clipping labels mid-pill', async () => {
-  const rows = block(await source('app.css'), '@container (min-width: 251px) and (max-width: 440px)')
+  const rows = block(await readUiCss(), '@container (min-width: 251px) and (max-width: 440px)')
   assert.match(rows, /\.row \.title-text \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/)
   assert.match(rows, /flex-wrap: wrap;\s*row-gap: 3px;\s*overflow: visible;/)
   const order = ['.meta-ref', '.title-chips .due', '.title-chips .session-chip', '.title-chips .project'].map((s) => Number(new RegExp(`\\.row ${s.replace(/\./g, '\\.')} \\{[^}]*order: (-\\d)`).exec(rows)?.[1]))

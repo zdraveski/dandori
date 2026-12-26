@@ -1,10 +1,11 @@
+import { readUiCss } from './test-css'
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 
 // The theme tokens in app.css, checked against WCAG: text 4.5:1 (1.4.3), glyphs and focus rings 3:1 (1.4.11).
 
 /** The tests run from the plugin folder. */
-const css = (): Promise<string> => readFile('src/ui/app.css', 'utf8')
+const css = (): Promise<string> => readUiCss()
 
 test('css: the conflict notice wraps your edit, and a long project name on a row is cut with an ellipsis', async () => {
   const text = (await css()).replace(/\r/g, '')

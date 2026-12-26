@@ -1,10 +1,11 @@
+import { readUiApp, readUiCss } from './test-css'
 // What a UI audit found (lost clicks and focus, moving layout, unneeded motion, long content): what each fix needs of the styles,
 // the markup and the controller.
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import { listHtml, listGroups, type Leaving } from './view'
 
-const source = async (file: string): Promise<string> => (await readFile(`src/ui/${file}`, 'utf8')).replace(/\r/g, '')
+const source = async (file: string): Promise<string> => file === 'app.css' ? readUiCss() : file === 'app.ts' ? readUiApp() : (await readFile(`src/ui/${file}`, 'utf8')).replace(/\r/g, '')
 /** Every body of the rules whose selector list is exactly `selector`, at any indent, joined. */
 const rule = (css: string, selector: string): string =>
   [...css.matchAll(new RegExp(`\\n[ \\t]*${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`, 'g'))].map((m) => m[1]).join('\n')
@@ -53,8 +54,8 @@ test('app: agents read while the pointer is over the sections or footer wait unt
 
 test('the offers bar, which arrives late, sits after the rows and sticks to the list’s foot', async () => {
   const app = await source('app.ts')
-  assert.match(app, /picked, chips\(\), byProject\(\)\) \+ offersBarHtml\(offers, offersBusy\)\)/)
-  const css = await source('app.css')
+  assert.match(app, /picked, chips\(\), byProject\(\)\) \+ offersBarHtml\(projSettings\.getOffers\(\), projSettings\.isOffersBusy\(\)\)\)/)
+  const css = await readUiCss()
   const offers = rule(css, '.offers')
   for (const need of [/position: sticky;/, /bottom: 0;/, /background: var\(--bg\);/]) assert.match(offers, need)
 })
@@ -67,13 +68,13 @@ test('app: another scope, filter or layout shows at once, and nothing replays th
   assert.match(render, /agentRowsBefore = null/)
   assert.ok(!/swapIn|slidePill/.test(app), 'no list/board entrance and no sliding pill')
   assert.ok(!(await source('flip.ts')).includes('slidePill'))
-  const css = await source('app.css')
+  const css = await readUiCss()
   assert.ok(!css.includes('.mode-panel #list-view:not([hidden]) {\n    animation'), 'no entrance for the list')
   assert.ok(!css.includes('.filter-note:not([hidden]) {'), 'the filter’s own note does not move either')
 })
 
 test('long content stays inside its box', async () => {
-  const css = await source('app.css')
+  const css = await readUiCss()
   assert.match(rule(css, '.dn-row'), /grid-template-columns: 12px minmax\(0, 1fr\) fit-content\(45%\);/)
   assert.match(rule(css, '.dn-when'), /overflow: hidden;[^}]*text-overflow: ellipsis;/)
   assert.match(rule(css, '.title-chips .session-chip'), /min-width: 0;[^}]*max-width: 100%;/)
@@ -89,7 +90,7 @@ test('long content stays inside its box', async () => {
 })
 
 test('a title takes its direction from its own text', async () => {
-  const css = await source('app.css')
+  const css = await readUiCss()
   const titles = ['title-text', 'card-title', 'dn-title', 'd-title', 'ag-title', 'parent-title', 'note-row-title', 'note-title']
   assert.match(css, new RegExp(`${titles.map((c) => `\\.${c}`).join(',\\n')} \\{\\n  unicode-bidi: plaintext;`))
   // The address before a title must not decide the title's direction.

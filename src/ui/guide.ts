@@ -483,6 +483,7 @@ export function shortcutsDialogHtml(mac: boolean): string {
     ['Navigate', ['← / →'], 'Move between columns on the board'],
     ['Navigate', ['⌥↑', '⌥↓'], 'Reorder to-do, or step through details'],
     ['Navigate', ['⌘[', '⌘]'], 'Back and forward'],
+    ['Find and add', ['⌘K'], 'Open command palette'],
     ['Find and add', ['/'], 'Search to-dos (or scratchpad when focused)'],
     ['Find and add', ['n'], 'Add a new to-do'],
     ['To-do actions', ['s'], 'Change status'],

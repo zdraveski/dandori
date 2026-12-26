@@ -1,6 +1,6 @@
 // A tick to Done is held like a delete: nothing is stored until the Undo window ends, so Undo leaves the old status.
-import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
+import { readUiApp } from './test-css'
 import { pendingDelete, UNDO_MS } from './pending-delete'
 import type { Status, Todo } from '../model'
 
@@ -139,7 +139,7 @@ test('a sent tick whose status was set elsewhere is not drawn done', () => {
 })
 
 test('app: telling of a hold, and a read, leave a held tick held', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   const set = app.match(/const NO_SETTLE: ReadonlySet<string> = new Set\(\[([^\]]*)\]\)/)?.[1] ?? ''
   for (const name of ['runs.deleting', 'runs.kept', 'runs.ticking', 'runs.unticked', 'folders.default', 'folders.offers']) {
     assert.match(set, new RegExp(`'${name.replace('.', '\\.')}'`), name)
@@ -147,7 +147,7 @@ test('app: telling of a hold, and a read, leave a held tick held', async () => {
 })
 
 test('app: the save of a held tick says it ends the hold, on the first try only', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   const tickDone = app.slice(app.indexOf('function tickDone('), app.indexOf('async function undoDelete('))
   assert.match(tickDone, /let end: \{ ticked\?: true \} = \{ ticked: true \}/)
   assert.match(tickDone, /const flag = end\n\s+end = \{\}/)
@@ -155,7 +155,7 @@ test('app: the save of a held tick says it ends the hold, on the first try only'
 })
 
 test('app: another status for a held tick drops the tick instead of sending it first', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.match(app, /if \(patch\.status && patch\.status !== 'done'\) dropTick\(id\)/)
   assert.match(app, /if \(move\.status !== 'done'\) dropTick\(id\)/)
   assert.match(app, /if \(drop\.status !== 'done'\) dropTick\(id\)/)
@@ -163,12 +163,12 @@ test('app: another status for a held tick drops the tick instead of sending it f
 })
 
 test('app: Ctrl/Cmd+Z does nothing while a menu, a list or the notes pane has the keys', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.match(app, /event\.key\.toLowerCase\(\) === 'z' && deletion\.id\(\) !== null && !busy/)
 })
 
 test('app: every way to tick one to-do is held, and unticking it undoes', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.match(app, /if \(deletion\.ticked\(todo\.id\)\) return void undoDelete\(false, true\)/)
   assert.match(app, /patch\.status === 'done' && [^\n]*return tickDone\(id\)/)
   assert.equal(app.match(/tickDone\(id, \{ beforeId/g)?.length, 2, 'keyboard move and drop')

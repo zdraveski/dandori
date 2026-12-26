@@ -1,3 +1,4 @@
+import { readUiCss } from './test-css'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { assert, test } from 'orca/testing'
@@ -60,7 +61,7 @@ test('the pane sends through notes.send and takes a New note request without mov
 })
 
 test('an edited note takes the height of the pane, never under 96px', async () => {
-  const css = await read('./app.css')
+  const css = await readUiCss()
   assert.match(css, /\.notes-body:has\(\.note-editor\) \{[^}]*display: flex;[^}]*flex-direction: column;/)
   assert.match(css, /\.notes \.note-view:has\(\.note-editor\) \{[^}]*flex: 1 0 auto;/)
   assert.match(css, /\.notes \.note-editor \{[^}]*flex: 1 0 0px;[^}]*min-height: 96px;/)

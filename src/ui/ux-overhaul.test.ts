@@ -1,3 +1,4 @@
+import { readUiApp, readUiCss } from './test-css'
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import type { Session, Todo } from '../model'
@@ -99,7 +100,7 @@ test('F15: problems bar includes warning icon and overrun effort highlights prov
 
 test('F2 & F21: About footer stays in More/Settings/Guide and small targets expand to 24px', async () => {
   assert.match(brandFooterHtml(), new RegExp(`v<b>${VERSION.replaceAll('.', '\\.')}</b>`))
-  const css = await readFile('src/ui/app.css', 'utf8')
+  const css = await readUiCss()
   assert.match(css, /\.check\.sm::before \{\s*content: '';\s*position: absolute;\s*inset: -6px;/)
   assert.match(css, /\.session-chip\.is-stuck::before \{\s*inset: -3px -1px;/)
   assert.match(css, /\.sum-bar > svg \{/)
@@ -160,8 +161,8 @@ test('P1 pass 2: In review promotes Review to primary CTA, deduplicates Actions,
 })
 
 test('P0+P1 pass 3: F1 Review icon stroke, F3 linkChip aria-label, F5 ARIA command menus, F6 upload icon & Show cue, F8 interactive board priority, F10 declarative Settings agent filter', async () => {
-  const css = await readFile('src/ui/app.css', 'utf8')
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const css = await readUiCss()
+  const app = await readUiApp()
 
   // F1: Review eye SVG uses stroke (not filled oval) and drops stale margin-left
   assert.match(css, /\.start-btn\.reviewer-go svg \{[^}]*fill: none;[^}]*stroke: currentColor;/s)
@@ -213,7 +214,7 @@ test('P0+P1 pass 3: F1 Review icon stroke, F3 linkChip aria-label, F5 ARIA comma
   // Pony Round 1 regressions
   const notesCode = await readFile('src/ui/notes.ts', 'utf8')
   assert.match(notesCode, /case 'undo-dismiss':[\s\S]*?hideBar\(\)\s*if \(removing\) armRemovalTimer\(\)/)
-  assert.match(app, /if \(confirmDialog\?\.open \|\| keysDialog\?\.open\)/)
+  assert.match(app, /if \(confirmDialog\?\.open \|\| keysDialog\?\.open \|\| paletteDialog\?\.open\)/)
   assert.match(app, /if \(confirmDialog\.open\) return/)
   assert.match(app, /event\.key\.toLowerCase\(\) === 'z' && deletion\.id\(\) !== null && !busy/)
   assert.match(app, /if \(event\.target instanceof Element && event\.target\.closest\('\.menu-foot, a\[href\]'\)\) return false/)

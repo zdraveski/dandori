@@ -1,3 +1,4 @@
+import { readUiApp } from './test-css'
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import { checklist, fencedLines, toggleChecklistItem } from '../model'
@@ -240,7 +241,7 @@ test('H4-8: a NUL placeholder in the text is not read back', () => {
 })
 
 test("app: a click on a checklist line's words ticks it after the double-click time; a click on another line ticks the waiting one at once; only a double-click on the same line cancels it", async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   const part = (from: string, to: string): string => app.slice(app.indexOf(from), app.indexOf(to, app.indexOf(from)))
   const end = part('function endWordTick(', 'function waitWordTick(')
   assert.ok(end.length > 100, 'found endWordTick')
@@ -255,7 +256,8 @@ test("app: a click on a checklist line's words ticks it after the double-click t
   const dbl = part("document.addEventListener('dblclick'", "document.addEventListener('click'")
   assert.match(dbl, /wordTick && words && sameLine\(wordTick\.box, words\)\) endWordTick\(false\)/, 'a double-click cancels the tick of its own line only')
   const click = part("document.addEventListener('click'", "case 'toggle'")
-  assert.match(click, /event\.detail >= 2 && wordTick && line && sameLine\(wordTick\.box, line\)\) endWordTick\(false\)/, 'a second click cancels the tick of its own line only')
+  assert.match(click, /detailsFields\.cancelWordTickOnDblClick\(event\)/, 'a second click delegates to cancelWordTickOnDblClick')
+  assert.match(app, /cancelWordTickOnDblClick:[\s\S]*?event\.detail >= 2 && wordTick && line && sameLine\(wordTick\.box, line\)\) endWordTick\(false\)/, 'a second click cancels the tick of its own line only')
   assert.match(click, /if \(event\.detail < 2\) waitWordTick\(box\)/, 'a first click waits')
   assert.ok(!/clearTimeout\(wordTick\)/.test(app), 'no click cancels a tick of another line')
 })

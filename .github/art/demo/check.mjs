@@ -2376,6 +2376,110 @@ CHECKS['css-scratchpad-focus-ring'] = {
   }
 }
 
+CHECKS['cmd-palette'] = {
+  title: 'Command Palette v2 supports Mod+K, fuzzy match + highlights, contextual open-todo actions, MRU recents, quick-create, and lazy pages',
+  run: async (t) => {
+    const modK = async () => {
+      const modifiers = process.platform === 'darwin' ? 4 : 2
+      await t.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'k', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers })
+      await t.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'k', code: 'KeyK', windowsVirtualKeyCode: 75, modifiers })
+      await sleep(250)
+    }
+
+    // 1. Focus a row, press Mod+K, verify dialog + combobox + focus, then Esc restores focus.
+    await t.focus('#list button.title[data-action="open"][data-id="web-2"]')
+    await modK()
+    ok(await t.call(() => document.querySelector('#palette-dialog')?.open === true), 'Mod+K did not open palette dialog')
+    ok(await t.call(() => document.activeElement?.id === 'cmd-input'), `palette focus landed on ${await t.focused()}`)
+    ok(await t.call(() => document.querySelector('#cmd-input')?.getAttribute('aria-activedescendant') === 'cmd-opt-0'), 'first option not active')
+    await t.key('Escape')
+    ok(await t.call(() => document.querySelector('#palette-dialog')?.open === false), 'Esc did not close palette dialog')
+    ok(/title.* open web-2/.test(await t.focused()), `Esc did not restore focus to opener; focused ${await t.focused()}`)
+
+    // 2. Fuzzy subsequence match ('flk' -> 'Fix flaky tests') with <mark class="cmd-hi"> highlights -> opens WEB-3 details.
+    await modK()
+    await t.type('flk')
+    await sleep(150)
+    const fuzzyHit = await t.call(() => ({
+      ref: document.querySelector('#cmd-opt-0 .cmd-ref')?.textContent?.trim() ?? null,
+      marks: document.querySelectorAll('#cmd-opt-0 mark.cmd-hi').length
+    }))
+    ok(fuzzyHit.ref === 'WEB-3' && fuzzyHit.marks > 0, `expected fuzzy match WEB-3 with highlights, got ${JSON.stringify(fuzzyHit)}`)
+    await t.key('Enter')
+    await t.waitFor(() => document.querySelector('#d-title')?.value?.includes('Fix flaky tests'))
+
+    // 3. Contextual Current to-do actions while WEB-3 is open + `>` action prefix changes status live.
+    await modK()
+    const ctxHead = await t.call(() => ({
+      firstGroup: document.querySelector('#cmd-list .cmd-group')?.textContent?.trim() ?? null,
+      firstLabel: document.querySelector('#cmd-opt-0 .cmd-label')?.textContent?.trim() ?? null
+    }))
+    ok(ctxHead.firstGroup === 'Current to-do' && /WEB-3/.test(ctxHead.firstLabel ?? ''), `expected contextual open-todo actions, got ${JSON.stringify(ctxHead)}`)
+    await t.type('>move review')
+    await sleep(150)
+    const moveLabel = await t.call(() => document.querySelector('#cmd-opt-0 .cmd-label')?.textContent?.trim() ?? null)
+    ok(/Move WEB-3 to In review/i.test(moveLabel ?? ''), `expected Move WEB-3 to In review, got ${JSON.stringify(moveLabel)}`)
+    await t.key('Enter')
+    await t.waitFor(() => document.querySelector('#d-status [data-value="review"][aria-checked="true"]') !== null)
+    await t.key('Escape')
+    await t.waitFor(() => document.querySelector('#details-view')?.hidden === true)
+
+    // 4. MRU Recent section remembers WEB-3 in empty state, `@` focus mode scopes to Web, and Quick-create adds a to-do.
+    await modK()
+    const recentState = await t.call(() => ({
+      groups: [...document.querySelectorAll('#cmd-list .cmd-group')].map((el) => el.textContent?.trim()),
+      firstRef: document.querySelector('#cmd-opt-0 .cmd-ref')?.textContent?.trim() ?? null
+    }))
+    ok(recentState.groups.includes('Recent') && recentState.firstRef === 'WEB-3', `expected MRU Recent with WEB-3, got ${JSON.stringify(recentState)}`)
+    await t.type('@Web')
+    await sleep(150)
+    const focusState = await t.call(() => ({
+      groups: [...document.querySelectorAll('#cmd-list .cmd-group')].map((el) => el.textContent?.trim()),
+      first: document.querySelector('#cmd-opt-0 .cmd-label')?.textContent?.trim() ?? null
+    }))
+    ok(focusState.groups.length === 1 && focusState.groups[0] === 'Focus' && focusState.first === 'Web', `expected @Web Focus-only results, got ${JSON.stringify(focusState)}`)
+    await t.key('Escape')
+
+    await modK()
+    await t.type('Audit cache #perf !high')
+    await sleep(150)
+    const qcLabel = await t.call(() => document.querySelector('#cmd-opt-0 .cmd-label')?.textContent?.trim() ?? null)
+    ok(/Create to-do:.*Audit cache/i.test(qcLabel ?? ''), `expected quick-create option, got ${JSON.stringify(qcLabel)}`)
+    await t.key('Enter')
+    await t.waitFor(() => /Audit cache/.test(document.querySelector('#list')?.textContent ?? ''))
+
+    // 5. Open via More menu -> Command palette, navigate with ArrowDown/Up, jump to lazy Standup report, Calendar & Guide.
+    await t.click('.head-more .menu-button', '.head-more [data-value="palette"]')
+    await t.click('.head-more [data-value="palette"]', '#palette-dialog[open] #cmd-input')
+    await t.key('ArrowDown')
+    ok(await t.call(() => document.querySelector('#cmd-input')?.getAttribute('aria-activedescendant') === 'cmd-opt-1'), 'ArrowDown did not advance active option')
+    await t.key('ArrowUp')
+    ok(await t.call(() => document.querySelector('#cmd-input')?.getAttribute('aria-activedescendant') === 'cmd-opt-0'), 'ArrowUp did not return to option 0')
+    await t.type('Standup report')
+    await sleep(150)
+    await t.key('Enter')
+    await t.waitFor(() => /Standup/i.test(document.querySelector('#details-view')?.textContent ?? ''))
+
+    await modK()
+    await t.type('Calendar')
+    await sleep(150)
+    await t.key('Enter')
+    await t.waitFor(() => document.querySelector('.cal-grid') !== null)
+
+    await modK()
+    await t.type('Open Guide')
+    await sleep(150)
+    await t.key('Enter')
+    await t.waitFor(() => /Guide/i.test(document.querySelector('.page-title')?.textContent ?? ''))
+
+    await modK()
+    await t.type('Board view')
+    await sleep(150)
+    await t.key('Enter')
+    await t.waitFor(() => document.querySelector('#board')?.hidden === false && document.querySelector('#details-view')?.hidden === true)
+  }
+}
+
 const only = process.argv.slice(2)
 const unknown = only.filter((name) => !CHECKS[name])
 if (unknown.length) throw new Error(`no check ${unknown.join()}; there are ${Object.keys(CHECKS).join()}`)

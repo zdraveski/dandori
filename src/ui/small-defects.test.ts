@@ -1,12 +1,14 @@
+import { readUiCss, readUiView } from './test-css'
 // Small defects found by driving the panel: what each one needs of the styles, the markup and the controller.
+import { readUiApp } from './test-css'
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import { setPrefix, type RefState } from '../refs'
 import { projectRowsHtml, type ProjectsView } from './view'
 
 const rule = (css: string, selector: string): string => css.match(new RegExp(`\\n${selector.replaceAll('.', '\\.')} \\{([^}]*)\\}`))?.[1] ?? ''
-const css = (): Promise<string> => readFile('src/ui/app.css', 'utf8')
-const app = (): Promise<string> => readFile('src/ui/app.ts', 'utf8')
+const css = (): Promise<string> => readUiCss()
+const app = (): Promise<string> => readUiApp()
 /** The click's own branch, to the next one. */
 const branch = (source: string, name: string): string => {
   const from = source.indexOf(`case '${name}':`)
@@ -45,11 +47,11 @@ test('app: the Clear done question takes focus, and Esc and Cancel give it back 
   assert.match(between(source, "case 'clear':", "case 'clear-cancel':"), /shownAll\('\[data-action="clear-cancel"\]'\)\[0\]\?\.focus\(\)/)
   assert.match(between(source, "case 'clear-cancel':", "case 'clear-confirm':"), /cancelClear\(\)/)
   assert.match(between(source, 'function cancelClear(', '\n  }'), /confirmingClear = false\s+render\(\)\s+shownAll\('\[data-action="clear"\]'\)\[0\]\?\.focus\(\)/)
-  assert.match(source, /else if \(confirmingClear\) cancelClear\(\)/)
+  assert.match(source, /else if \(isConfirmingClear\(\)\) cancelClear\(\)/)
 })
 
 test('app: Esc in a to-do’s Code folder puts the saved folder back before leaving it', async () => {
-  assert.match(between(await app(), "detailsView.addEventListener('keydown'", "detailsView.addEventListener('paste'"), /field\.id === 'd-code-folder'\) \{\s+if \(event\.key === 'Escape'\) \{\s+badFolders\.delete\(`todo:\$\{todo\.id\}`\)\s+field\.value = todo\.codeFolder \?\? ''\s+field\.blur\(\)/)
+  assert.match(between(await app(), "detailsView.addEventListener('keydown'", "detailsView.addEventListener('paste'"), /field\.id === 'd-code-folder'\) \{\s+if \(event\.key === 'Escape'\) \{\s+projSettings\.deleteBadFolder\(`todo:\$\{todo\.id\}`\)\s+field\.value = todo\.codeFolder \?\? ''\s+field\.blur\(\)/)
 })
 
 test('app: nothing starts in the focused workspace while the to-do’s folder is still being looked up', async () => {
@@ -128,7 +130,7 @@ test('app: Delete all is held with Undo like the other deletes, and Esc closes i
   const source = await app()
   assert.ok(!source.includes('todos.removeAll'), 'nothing deletes without saying what it saw')
   assert.match(branch(source, 'delete-none-confirm'), /holdMany\(ids, \{ delete: true \}, event\.detail === 0\)/)
-  assert.match(source, /else if \(confirmingDeleteAll\) \{\s+confirmingDeleteAll = false\s+render\(\)/)
+  assert.match(source, /else if \(isConfirmingDeleteAll\(\)\) \{\s+clearDeleteAll\(\)\s+render\(\)/)
 })
 
 test('app: focus is put somewhere after a conflict is settled and after the offers are dismissed', async () => {
@@ -143,7 +145,7 @@ test('app: the Connect folder field and the status region go through their modul
   const source = await app()
   for (const call of ['openFolderField(', 'typeFolder(', 'escapeField(', 'commitFolder(', 'folderToConnect(', 'createAnnouncer(', "announcer.unsay('Undo is available.')"]) assert.ok(source.includes(call), call)
   for (const name of ['function connectGo(', 'function setup(']) assert.match(source.slice(source.indexOf(name), source.indexOf(name) + 700), /typedFolder\(/, name)
-  assert.match(await readFile('src/ui/view.ts', 'utf8'), /connectReady\(/)
+  assert.match(await readUiView(), /connectReady\(/)
 })
 
 test('the CLI command keeps its double spaces when selected and copied', async () => {

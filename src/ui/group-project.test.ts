@@ -1,3 +1,4 @@
+import { readUiApp } from './test-css'
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import type { Todo } from '../model'
@@ -70,7 +71,7 @@ test('the Sort menu offers the grouping only where asked, and the choice is kept
 })
 
 test('the panel draws, steps through and saves the grouping', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.match(app, /saveUi\(\{ group: /)
   assert.match(app, /leaving, ui\.subs === 'parent', byProject\(\)\)/)
 })

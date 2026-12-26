@@ -1,0 +1,1065 @@
+/* Details */
+
+/* A hairline outline at rest, so it reads as a button. */
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 28px;
+  padding: 3px 10px 3px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text-2);
+  font-size: 0.7813rem;
+  font-weight: 500;
+}
+
+@media (hover: hover) {
+  .back:hover {
+    border-color: transparent;
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+
+.back svg {
+  width: 14px;
+  height: 14px;
+}
+
+.d-title {
+  display: block;
+  width: calc(100% + 12px);
+  margin: 10px -6px 8px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius);
+  resize: none;
+  overflow: hidden;
+  background: none;
+  color: var(--text);
+  font-size: 1.1875rem;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.018em;
+}
+
+.d-title:focus {
+  background: var(--hover);
+}
+
+@media (hover: hover) {
+  .d-title:hover {
+    background: var(--hover);
+  }
+}
+
+.prop {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr;
+  align-items: center;
+  min-height: 32px;
+}
+
+.prop-name {
+  color: var(--text-3);
+  font-size: 0.7813rem;
+}
+
+.prop-value {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.prop-top {
+  align-items: start;
+}
+
+.prop-top .prop-name {
+  padding-top: 7px;
+}
+
+.chips {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chips .chip {
+  min-height: 24px;
+  padding: 3px 10px;
+  font-size: 0.75rem;
+}
+
+.chip.is-off {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-3);
+}
+
+@media (hover: hover) {
+  .chip.is-off:hover {
+    border-color: var(--border);
+    background: var(--hover);
+    color: var(--text-2);
+  }
+}
+
+input[type='date'].is-empty,
+input[type='datetime-local'].is-empty {
+  color: var(--text-3);
+}
+
+input[type='date'].is-empty:focus,
+input[type='datetime-local'].is-empty:focus {
+  color: var(--text);
+}
+
+.labels-edit {
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 0;
+}
+
+.labels-edit .labels {
+  flex-wrap: wrap;
+  max-width: 100%;
+  overflow: visible;
+}
+
+.labels-edit .label {
+  top: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 0 2px 0 7px;
+}
+
+.labels-edit .label::before {
+  margin-right: 0;
+}
+
+.labels-edit .label-name {
+  min-width: 24px;
+  min-height: 24px;
+  text-box: trim-both ex alphabetic;
+}
+
+/* A label too long for the column ends in an ellipsis. */
+.label-name {
+  min-width: 0;
+  overflow: hidden;
+  color: inherit;
+  text-overflow: ellipsis;
+}
+
+.label-x {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-left: 0;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  color: inherit;
+}
+
+.label-x svg {
+  display: block;
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.label-x::before {
+  position: absolute;
+  inset: -2px;
+  content: '';
+}
+
+@media (hover: hover) {
+  .label-x:hover {
+    opacity: 1;
+    background: var(--active);
+  }
+}
+
+.label.is-picking {
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+.tag-add {
+  width: 96px;
+  height: auto;
+  min-height: 24px;
+  min-height: 1.5rem;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  font-size: 0.7813rem;
+}
+
+.palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 2px 0 6px 88px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.swatch {
+  position: relative;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--c-dot);
+}
+
+/* 24px to the pointer (2.5.8): the gap is 8px, so two areas do not overlap. */
+.swatch::before {
+  position: absolute;
+  inset: -4px;
+  content: '';
+}
+
+.swatch.is-on {
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 3.5px var(--c-dot);
+}
+
+.d-foot {
+  margin-top: 18px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.d-foot .text-btn {
+  color: var(--text-3);
+}
+
+@media (hover: hover) {
+  .d-foot .text-btn:not(:disabled, [aria-disabled='true']):hover {
+    color: var(--danger);
+    background: var(--danger-soft);
+  }
+}
+
+/* Description and notes (markdown) */
+
+.md-field {
+  position: relative;
+  margin: 0 -6px 6px;
+}
+
+.md,
+.md-empty {
+  display: block;
+  width: 100%;
+  padding: 4px 6px;
+  border-radius: var(--radius);
+  line-height: 1.6;
+  /* Long links and words wrap, so nothing scrolls sideways. */
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.md-empty {
+  color: var(--text-3);
+  cursor: text;
+}
+
+@media (hover: hover) {
+  .md-empty:hover {
+    background: var(--hover);
+  }
+}
+
+/* A filled field opens its editor by double-click or this pencil, not by a single click. */
+.md-field > .md {
+  padding-right: 28px;
+}
+
+.md-edit {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  color: var(--text-3);
+  opacity: 1;
+}
+
+.md-edit svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.md-edit:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .md-field:hover .md-edit {
+    opacity: 1;
+  }
+
+  .md-edit:hover {
+    color: var(--text);
+    background: var(--hover);
+  }
+}
+
+.md > :last-child {
+  margin-bottom: 0;
+}
+
+.md p,
+.md pre,
+.md blockquote,
+.md-list,
+.md-table {
+  margin: 0 0 10px;
+}
+
+/* A heading stands off what is above it and sits close to what it heads. */
+.md .md-h {
+  margin: 16px 0 6px;
+  font-weight: 600;
+}
+
+.md > .md-h:first-child {
+  margin-top: 0;
+}
+
+.md-h1 {
+  font-size: 0.9375rem;
+}
+
+.md-h2 {
+  font-size: 0.875rem;
+}
+
+/* Each written line is an entry of its own; a dense one of a to-do's notes shows as points (points.ts). */
+.md-line,
+.md-point {
+  display: block;
+}
+
+.md-line + .md-line {
+  margin-top: 12px;
+}
+
+.md-point {
+  position: relative;
+  padding-left: 12px;
+}
+
+.md-point + .md-point {
+  margin-top: 4px;
+}
+
+.md-point::before {
+  content: '';
+  position: absolute;
+  top: calc(0.8em - 2px);
+  left: 1px;
+  /* Borders, not a background or a shadow: forced colours keep them. */
+  border: 2px solid var(--box);
+  border-radius: 50%;
+}
+
+.md-label {
+  font-weight: 600;
+}
+
+.md-line.is-needs {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--waiting) 32%, var(--border));
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--waiting) 10%, transparent);
+}
+
+.md-line.is-needs > .md-label,
+.md-line.is-needs > .md-point:first-child > .md-label {
+  color: var(--waiting-ink);
+}
+
+.md-line.is-answered {
+  color: var(--text-2);
+}
+
+.md-list {
+  padding-left: 18px;
+}
+
+.md-list li {
+  margin: 4px 0;
+}
+
+.md-list .d1 { margin-left: 16px; }
+.md-list .d2 { margin-left: 32px; }
+.md-list .d3 { margin-left: 48px; }
+
+/* A code block under a list item: indented with the list, not counted as an item. */
+.md-list .md-nested {
+  display: block;
+  margin: 4px 0 6px;
+}
+
+.md-task {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-left: -18px !important;
+  list-style: none;
+}
+
+.md-task .check {
+  margin: 3px 0 0;
+}
+
+.md-task.d1 { margin-left: -2px !important; }
+.md-task.d2 { margin-left: 14px !important; }
+.md-task.d3 { margin-left: 30px !important; }
+
+/* The words tick the line too (app.ts, notes.ts: lineBox). */
+.md-task > span {
+  cursor: pointer;
+}
+
+.md-task.is-done > span {
+  color: var(--text-3);
+  text-decoration: line-through;
+  text-decoration-color: var(--border-strong);
+}
+
+.md a {
+  color: var(--accent-ink);
+  text-decoration: none;
+}
+
+@media (hover: hover) {
+  .md a:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+}
+
+.md code,
+.md pre {
+  border-radius: 4px;
+  background: var(--hover);
+  font: 0.75rem/1.5 var(--font-mono);
+}
+
+.md code {
+  padding: 1px 4px;
+}
+
+/* Code wraps too: the panel is narrow and never scrolls sideways. */
+.md pre {
+  padding: 8px 10px;
+  white-space: pre-wrap;
+}
+
+.md pre code {
+  padding: 0;
+  background: none;
+}
+
+.md blockquote {
+  padding-left: 10px;
+  border-left: 2px solid var(--border-strong);
+  color: var(--text-2);
+}
+
+.md hr {
+  margin: 10px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+/* Same box and metrics as the rendered text, so toggling does not shift the page. */
+.md-editor {
+  display: block;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius);
+  resize: none;
+  overflow: hidden;
+  background: var(--hover);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.6;
+}
+
+.md-editor::placeholder {
+  color: var(--text-3);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .drawer:not([hidden]) {
+    animation: drawer-in var(--dur-3) var(--ease-out);
+  }
+
+  .scrim:not([hidden]) {
+    animation: fade-in var(--dur-3) var(--ease-out);
+  }
+
+  .check svg {
+    transform: scale(0.4);
+    transition:
+      opacity var(--dur-1),
+      transform var(--dur-3) var(--ease-out);
+  }
+
+  .check[aria-checked='true'] svg {
+    transform: scale(1);
+  }
+
+  /* Colours ease; a press dips and a keyboard focus ring grows in. */
+  .tab,
+  .chip,
+  .icon-btn,
+  .text-btn,
+  .back,
+  .md,
+  .md-empty,
+  .d-title,
+  .label-x,
+  .session-chip,
+  .session,
+  .menu-button {
+    transition:
+      background-color var(--dur-1),
+      color var(--dur-1),
+      border-color var(--dur-1),
+      transform var(--dur-1) var(--ease-out);
+  }
+
+  .tab:active,
+  .chip:active,
+  .icon-btn:not(:disabled, [aria-disabled='true']):active,
+  .text-btn:not(:disabled, [aria-disabled='true']):active,
+  .back:active,
+  .label-x:active,
+  .session-chip:active,
+  .menu-button:active,
+  .link-btn:not(:disabled, [aria-disabled='true']):active,
+  .start-btn:not([aria-disabled='true']):active,
+  .split-btn:not([aria-disabled='true']):active,
+  .pick-chip:not(:disabled, [aria-disabled='true']):active,
+  .ref-chip:active,
+  .link-chip:active,
+  .parent-link:active,
+  .notes-toggle:active,
+  .notes-btn:not(:disabled, [aria-disabled='true']):active,
+  .offers-dismiss:active,
+  .sec-more:active,
+  .lo-make:active,
+  .swatch:active,
+  .starter-pill:active,
+  .cal-day:active,
+  .guide-toc button:active,
+  .guide-up:active,
+  .notes-undo .undo-dismiss:active {
+    transform: scale(0.96);
+  }
+
+  .swatch {
+    transition: transform var(--dur-1);
+  }
+
+  @media (hover: hover) {
+    .swatch:hover {
+      transform: scale(1.12);
+    }
+  }
+
+  button:focus-visible,
+  .title-box:has(> .title:focus-visible),
+  .card:has(.card-open:focus-visible),
+  .md-edit:focus-visible {
+    animation: ring-in var(--dur-2) var(--ease-out);
+  }
+
+  /* The status icon answers the pointer: it swells a little on hover and dips on a press. */
+  .status-icon {
+    transition:
+      color var(--dur-1),
+      background-color var(--dur-1),
+      transform var(--dur-2) var(--ease-out);
+  }
+
+  @media (hover: hover) {
+    .status-icon:hover {
+      transform: scale(1.12);
+    }
+  }
+
+  .status-icon:active {
+    transform: scale(0.9);
+  }
+
+  /* A card dips under a press. */
+  .card:active:not(.is-dragging, :has(.row-actions:active)) {
+    transform: scale(0.99);
+    transition-duration: var(--dur-1);
+  }
+
+  .row {
+    transition:
+      background-color var(--dur-1),
+      opacity var(--dur-2);
+  }
+
+  /* The slot left behind shrinks back a touch while its copy rides the pointer. */
+  .is-dragging {
+    transform: scale(0.98);
+  }
+
+  .column,
+  .group-items {
+    transition:
+      background-color var(--dur-2) var(--ease-out),
+      outline-color var(--dur-2) var(--ease-out);
+  }
+
+  .drop-before::before,
+  .drop-end::after {
+    animation: drop-line var(--dur-2) var(--ease-out);
+  }
+
+  /* The working dot breathes, and a ring ripples out of it: an agent is on this to-do right now. */
+  .agent-dot.is-working {
+    animation: agent-pulse 1.8s var(--ease-in-out) infinite;
+  }
+
+  .agent-dot.is-working::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: var(--doing);
+    animation: agent-ripple 1.8s var(--ease-out) infinite;
+  }
+
+  .title-text,
+  .card-title,
+  .md-task > span {
+    transition: color var(--dur-2);
+  }
+
+  .label {
+    transition: border-color var(--dur-1);
+  }
+
+  /*
+   * Ticked done, the beat before it goes (app.ts BEAT_MS): the icon pops on the spring, its fill swells in, the tick draws, a ring
+   * bursts out of it, the title is struck through and the row flushes green. Then it glides to Done and settles (is-landing), or
+   * folds away when this view hides done to-dos (app.ts leave).
+   */
+  .is-leaving {
+    animation: leave-dim var(--dur-4) var(--ease-out);
+  }
+
+  .row.is-leaving,
+  .card.is-leaving {
+    animation:
+      leave-dim var(--dur-4) var(--ease-out),
+      done-flush calc(var(--dur-4) + var(--dur-3)) var(--ease-out);
+  }
+
+  .is-leaving .s-fill {
+    animation: status-fill var(--dur-3) var(--ease-out);
+  }
+
+  .is-leaving .s-tick {
+    animation: status-tick var(--dur-3) var(--dur-1) var(--ease-out) backwards;
+  }
+
+  .is-leaving .title-text,
+  .is-leaving .card-title > span {
+    animation: strike var(--dur-4) 80ms var(--ease-out) backwards;
+  }
+
+  .is-leaving .status-icon > svg {
+    animation: tick-pop var(--dur-4) var(--ease-out);
+  }
+
+  .is-leaving .status-icon::after {
+    content: '';
+    position: absolute;
+    inset: 4px;
+    border: 1.5px solid var(--done);
+    border-radius: 999px;
+    opacity: 0;
+    pointer-events: none;
+    animation: done-ring calc(var(--dur-4) + var(--dur-2)) 40ms var(--ease-out);
+  }
+
+  /* Redrawn in the beat (another tick, a storage echo): the done moment played already, so it shows its end state, once. */
+  .is-leaving.is-held,
+  .is-held .s-fill,
+  .is-held .s-tick,
+  .is-held .title-text,
+  .is-held .card-title > span,
+  .is-held .status-icon > svg,
+  .is-held .status-icon::after {
+    animation: none;
+  }
+
+  /* Arrived: a dropped card or a done row reaching Done glows once where it landed while its lift shadow fades. */
+  /* Above its neighbours while it glides over them, so the two never read as one. */
+  .is-landing {
+    --land: var(--accent);
+    --land-bg: var(--bg);
+    position: relative;
+    z-index: 1;
+    animation: land-glow 500ms var(--ease-out);
+  }
+
+  .is-landing.is-done {
+    --land: var(--done);
+  }
+
+  .card.is-landing {
+    --land-bg: var(--card);
+  }
+
+  /* A wait just cleared: the row glows once. */
+  .is-freed {
+    animation: freed-glow 500ms var(--ease-out);
+  }
+
+  /* A row new since the last draw (Agents now) slides in. */
+  .is-entering {
+    animation: row-enter var(--dur-3) var(--ease-out);
+  }
+
+  /* Things that open drop in; app.ts and notes.ts fade copies out when they close, quicker than this. */
+  .search:not([hidden]) {
+    transform-origin: top center;
+    animation: drop-in var(--dur-3) var(--ease-out);
+  }
+
+  .error:not([hidden]) {
+    transform-origin: top center;
+    animation: drop-in var(--dur-3) var(--ease-out);
+  }
+
+  /* The board's banner sits at the bottom, so it rises in instead. */
+  .mode-board > .error:not([hidden]) {
+    transform-origin: bottom center;
+    animation: rise-in var(--dur-3) var(--ease-out);
+  }
+
+  /* The notes a filter or the board brings (#filter-note, #board-hint) show at once: switching those moves nothing. */
+  .filter-note:not([hidden], #filter-note, #board-hint) {
+    animation: rise-in var(--dur-3) var(--ease-out);
+  }
+}
+
+@keyframes tick-pop {
+  35% {
+    transform: scale(1.32);
+  }
+
+  70% {
+    transform: scale(0.94);
+  }
+}
+
+@keyframes done-ring {
+  from {
+    opacity: 0.75;
+    transform: scale(0.7);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(2.1);
+  }
+}
+
+@keyframes done-flush {
+  20% {
+    background-color: color-mix(in srgb, var(--done) 13%, transparent);
+  }
+}
+
+/* Opaque for as long as the glide can last, so nothing it passes over shows through; then it fades to the row's own colour. */
+@keyframes land-glow {
+  from {
+    background-color: color-mix(in srgb, var(--land) 12%, var(--land-bg));
+    outline: 1px solid color-mix(in srgb, var(--land) 45%, transparent);
+    outline-offset: -1px;
+  }
+
+  60% {
+    background-color: color-mix(in srgb, var(--land) 7%, var(--land-bg));
+    outline-color: color-mix(in srgb, var(--land) 25%, transparent);
+  }
+
+  to {
+    outline-color: transparent;
+  }
+}
+
+@keyframes freed-glow {
+  0%,
+  40% {
+    background-color: color-mix(in srgb, var(--success) 14%, transparent);
+    outline: 1px solid color-mix(in srgb, var(--success) 45%, transparent);
+    outline-offset: -1px;
+  }
+
+  to {
+    outline-color: transparent;
+  }
+}
+
+@keyframes row-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes leave-dim {
+  from {
+    opacity: 1;
+  }
+}
+
+@keyframes status-fill {
+  from {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+}
+
+@keyframes status-tick {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+
+@keyframes strike {
+  from {
+    background-size: 0 1px;
+    color: var(--text);
+  }
+}
+
+@keyframes drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(40px);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes agent-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@keyframes agent-ripple {
+  from {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+
+  70%,
+  to {
+    opacity: 0;
+    transform: scale(2.8);
+  }
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes drop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+}
+
+@keyframes drop-line {
+  from {
+    opacity: 0;
+    transform: scaleX(0.4);
+  }
+}
+
+/* The focus ring settles in from a wider offset; it shows from the first frame. */
+@keyframes ring-in {
+  from {
+    outline-offset: 5px;
+  }
+}
+
+.d-notes {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.d-section {
+  margin: 0 0 6px;
+  color: var(--text-3);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.d-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: var(--space-1);
+}
+
+.mode-board .d-nav {
+  justify-content: flex-start;
+  gap: 2px;
+  margin: -6px -10px 6px 0;
+}
+
+.mode-board .d-nav:not(:has(.d-ref, .back)) {
+  justify-content: flex-end;
+}
+
+.d-nav-sep {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  background: var(--border-strong);
+}
+
+.d-nav:has(.d-step:empty) .d-nav-sep {
+  display: none;
+}
+
+.d-nav .icon-btn {
+  width: 28px;
+  height: 28px;
+  color: var(--text-2);
+}
+
+/* Drag and drop */
+
+.row,
+.card {
+  position: relative;
+}
+
+/* The dragged item's own place stays behind as a dim slot; the picture under the pointer is a lifted copy (app.ts liftImage). */
+.is-dragging {
+  opacity: 0.4;
+}
+
+.card.is-dragging {
+  outline: 1.5px dashed var(--border-strong);
+  outline-offset: -1.5px;
+  box-shadow: none;
+}
+
+/* Painted off screen for the one frame Chromium needs to take the drag picture. */
+.drag-lift {
+  position: fixed;
+  top: 0;
+  left: -10000px;
+  z-index: 100;
+  pointer-events: none;
+  background: var(--card);
+  box-shadow: var(--lift-shadow);
+  transform: scale(1.02);
+}
+
+.card.drag-lift {
+  border-color: var(--border-strong);
+  transform: rotate(1.5deg) scale(1.03);
+}
+
+.row.drag-lift {
+  background: var(--bg);
+}
+
+/* The place a drop would land: the column (or list group) under the pointer lights up. */
+.column:has(> .column-items.is-drop-zone) {
+  background: color-mix(in srgb, var(--accent) 7%, var(--column));
+  outline: 1.5px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  outline-offset: -1.5px;
+}
+
+.group-items.is-drop-zone {
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+/* Exit copies (flip.ts) are placed against the region they fade in. */
+.list,
+.board {
+  position: relative;
+}
+
+.drop-before::before {
+  content: '';
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: -2px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.card.drop-before::before {
+  top: -5px;
+}
+
+.drop-end::after {
+  content: '';
+  display: block;
+  height: 2px;
+  margin: 2px 4px 0;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.group-items {
+  min-height: 6px;
+}
+

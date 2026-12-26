@@ -25,12 +25,14 @@ orca plugin types .
 npx -y -p typescript@7.0.2 tsc -p . --noEmit
 orca plugin validate .
 
-# The pages run the committed bundles, so they must be what the sources build to.
+# The pages run the committed bundles and minified CSS, so they must match what the sources build to.
 fresh=$(mktemp -d)
 "${BASH:-bash}" .github/scripts/build.sh "$fresh"
 for page in panel board; do
   cmp -s "$fresh/$page.bundle.js" "src/ui/$page.bundle.js" || { echo "src/ui/$page.bundle.js is out of date: run bash .github/scripts/build.sh" >&2; exit 1; }
 done
+cmp -s "$fresh/app.bundle.css" "src/ui/app.bundle.css" || { echo "src/ui/app.bundle.css is out of date: run bash .github/scripts/build.sh" >&2; exit 1; }
+diff -qr "$fresh/chunks" "src/ui/chunks" >/dev/null || { echo "src/ui/chunks is out of date: run bash .github/scripts/build.sh" >&2; exit 1; }
 rm -rf "$fresh"
 fresh=""
 

@@ -1,3 +1,4 @@
+import { readUiApp } from './test-css'
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import { holdRefused, openEdit, syncEditor, typedEdit, type EditState } from './editsync'
@@ -12,7 +13,7 @@ test('a text the save refused is what the next editor of that field opens with, 
 })
 
 test('app: an over-long description is not counted as saved, and its text opens again', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   const save = app.slice(app.indexOf('function saveEditor('), app.indexOf('function closeEditor('))
   assert.ok(save.indexOf('parsePatch(') > 0 && save.indexOf('parsePatch(') < save.indexOf('editBase = typed'), 'checked before the text counts as saved')
   assert.match(save, /holdRefused\(refusedEdits, key, \{ typed, base: editBase \}\)/)
@@ -49,24 +50,24 @@ test('typing the text back to what it was opened with sends nothing', () => {
 const part = (app: string, from: string, to: string): string => app.slice(app.indexOf(from), app.indexOf(to, app.indexOf(from)))
 
 test('app: the description and notes editor saves only what was typed since it matched storage', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   const save = part(app, 'function saveEditor(', 'function closeEditor(')
   assert.ok(save.length > 200, 'found saveEditor')
   assert.match(save, /typedEdit\(\{ typed: area\.value, base: editBase \}\)/, 'what was typed since the editor matched storage')
   assert.match(save, /if \(typed === null\) return/, 'nothing typed: nothing is sent, the stored text may be newer')
-  assert.match(save, /const base = editBase\s*editBase = typed\s*update\(todo\.id, \{ \[field\]: typed, \[`\$\{field\}Base`\]: base \}/, 'what was typed is sent, with what it was typed over, so the worker keeps lines added meanwhile')
+  assert.match(save, /const base = editBase\s*editBase = typed\s*update\(\s*todo\.id,\s*\{ \[field\]: typed, \[`\$\{field\}Base`\]: base \}/, 'what was typed is sent, with what it was typed over, so the worker keeps lines added meanwhile')
   assert.ok(!/area\.value !== todo\[field\]/.test(save), 'the editor’s text is never compared with the stored text alone')
 })
 
 test('app: the title saves only what was typed since it matched storage', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   const save = part(app, 'function saveTitle(', 'function addLinks(')
   assert.ok(save.length > 200, 'found saveTitle')
   assert.match(save, /if \(typedEdit\(\{ typed: area\.value, base: titleBase \}\) === null\) return/, 'untouched, a rename made elsewhere stays')
 })
 
 test('app: an open editor and a focused title follow a change made elsewhere unless something was typed in them', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   const field = part(app, 'function renderField(', 'function autosize(')
   assert.ok(field.length > 400, 'found renderField')
   assert.match(field, /syncEditor\(\{ typed: open\.value, base: editBase \}, todo\[field\]\)/, 'the open editor follows the stored text')
@@ -80,7 +81,7 @@ test('app: an open editor and a focused title follow a change made elsewhere unl
 })
 
 test('app: retrying a refused editor save clears refusedEdits when it succeeds', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   const save = part(app, 'function saveEditor(', 'function closeEditor(')
   const upd = part(app, 'function update(', 'const BEAT_MS')
   assert.match(upd, /retriable\(\(\) => own\(orca\.plugin\.request\('todos\.update', \{ id, \.\.\.patch \}\)\), \(\) => \{[^}]*onOk\?\.\(\)[^}]*\}, onFail\)/)

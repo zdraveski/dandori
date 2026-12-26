@@ -252,7 +252,7 @@ async function drive(chrome, profile) {
 export function writePage(bundles, page) {
   const ui = pathToFileURL(join(root, 'src/ui')).href
   const html = readFileSync(join(root, `src/ui/${page}.html`), 'utf8')
-    .replace('href="./app.css"', `href="${ui}/app.css"`)
+    .replace('href="./app.bundle.css"', `href="${ui}/app.bundle.css"`)
     .replace(`<script type="module" src="./${page}.bundle.js"></script>`, `<script src="./${page}.js"></script>`)
   if (!html.includes(`${page}.js`)) throw new Error(`src/ui/${page}.html: its script tag changed; update writePage`)
   writeFileSync(join(bundles, `${page}.html`), html)

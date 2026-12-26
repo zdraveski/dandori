@@ -1,3 +1,4 @@
+import { readUiApp } from './test-css'
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import type { Todo } from '../model'
@@ -41,6 +42,6 @@ test('nothing is held up by a done to-do, and a done one no longer waits', () =>
 
 test('the details have the row, hidden until something waits, and fill it', async () => {
   assert.ok(detailsHtml(todo('1'), 'panel').includes('<div class="prop prop-top" id="d-blocks-row" hidden>'))
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.match(app, /blocksHtml\(todo, todos\)/)
 })

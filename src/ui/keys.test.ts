@@ -1,3 +1,4 @@
+import { readUiApp } from './test-css'
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import { GUIDE_SECTIONS } from './guide'
@@ -48,10 +49,10 @@ test('keys: n, s and p do nothing while busy, with a modifier, held down or comp
 })
 
 test('keys: the app counts typing, a menu, a list, the colour palette, a page and the Notes pane as busy', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   const from = app.indexOf('const busy =')
   const part = app.slice(from, from + 400)
-  for (const wanted of [/typing/, /menu !== null/, /\.menu-list/, /\[role="listbox"\]/, /\.palette/, /page\(\) !== null/, /keyPane === 'notes'/]) assert.match(part, wanted)
+  for (const wanted of [/typing/, /menu !== null/, /\.menu-list/, /\[role="listbox"\]/, /\.palette/, /getPage\(\) !== null/, /keyPane === 'notes'/]) assert.match(part, wanted)
   assert.match(app, /letterKey\(event, busy\)/)
 })
 

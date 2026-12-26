@@ -2,8 +2,9 @@
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { assert, test } from 'orca/testing'
+import { readUiApp } from './test-css'
 
-const appSource = (): Promise<string> => readFile(fileURLToPath(new URL('./app.ts', import.meta.url)), 'utf8')
+const appSource = (): Promise<string> => readUiApp()
 
 const between = (source: string, from: string, to: string): string => {
   const start = source.indexOf(from)
@@ -19,9 +20,9 @@ test('L7-ui-controller-1: menuOf handles agent, workspace, CONVERT_MENU, project
   assert.match(fn, /if \(name === 'agent'\) return \{ items: agentItems\(ui\.agents\), current: ui\.agent \}/)
   assert.match(
     fn,
-    /if \(name === 'workspace'\) return \{ items: workspaceItems\(folderPending\(\) \? \[\] : \(workspaceList\?\.workspaces \?\? \[\]\)\), current: startWorkspace\(\) \?\? '' \}/
+    /if \(name === 'workspace'\) return \{ items: workspaceItems\(folderPending\(\) \? \[\] : \(loaders\.getWorkspaceList\(\)\?\.workspaces \?\? \[\]\)\), current: startWorkspace\(\) \?\? '' \}/
   )
-  assert.match(fn, /if \(name === CONVERT_MENU\) return \{ items: runningItems\(running \?\? \[\]\), current: '' \}/)
+  assert.match(fn, /if \(name === CONVERT_MENU\) return \{ items: runningItems\(loaders\.getRunning\(\) \?\? \[\]\), current: '' \}/)
   assert.match(fn, /if \(name === 'project'\) \{[\s\S]*?return \{ items, current: selected\(\)\?\.project \?\? '' \}\s*\}\s*return \{ items: \[\], current: '' \}/)
 })
 
@@ -108,7 +109,7 @@ test('L7-ui-controller-4: cancelClear, clear, placeMenu, revealMenu, and menuKey
   assert.ok(!placeMenuFn.includes("document.querySelector<HTMLElement>('.menu-list:not(.is-closing)')"))
 
   const revealMenuFn = between(source, 'function revealMenu(', 'function pickMenu(')
-  assert.match(revealMenuFn, /const list = menu \? shownAll\('\.menu-list:not\(\.is-closing\)'\)\[0\] \?\? null : null/)
+  assert.match(revealMenuFn, /const list = getMenu\(\) \? shownAll\('\.menu-list:not\(\.is-closing\)'\)\[0\] \?\? null : null/)
   assert.ok(!revealMenuFn.includes('document.querySelector('))
 
   const menuKeyFn = between(source, 'function menuKey(', '// Pressing an item must not')
@@ -120,8 +121,10 @@ test('L7-ui-controller-5: showNext increments agentLoads and clears noteTimer on
   const source = await appSource()
   const showNextFn = between(source, 'function showNext(', 'function ghost(')
   const viewChangeBlock = between(showNextFn, 'if (to !== from) {\n      if (openFailed)', 'if (id) loadWorkspaces()')
-  assert.match(viewChangeBlock, /agentLoads\+\+/)
-  assert.match(viewChangeBlock, /clearTimeout\(noteTimer\)/)
+  assert.match(viewChangeBlock, /loaders\.resetOnNavigate\(to\)/)
+  const resetNavFn = between(source, 'function resetOnNavigate(', 'function clearEvidence(')
+  assert.match(resetNavFn, /agentLoads\+\+/)
+  assert.match(resetNavFn, /clearTimeout\(noteTimer\)/)
 
   const setupFn = between(source, 'function setup(', 'function connected(')
   assert.match(setupFn, /if \(connectPage\?\.token === token\) say\(`Sent to \$\{agent\}`, false\)/)
@@ -347,8 +350,8 @@ test('A3-input-touch-scale-03b: row actions menu wires move:up and move:down to 
   assert.match(menuFn, /if \(name\.startsWith\('row:'\)\) \{[\s\S]*?return \{ items: rowActionItems\(findTodo\(id\), undefined, rowMoveOf\(id\)\), current: '' \}/)
 
   const reposFn = between(source, 'function loadRepos(', 'function followRename(')
-  assert.match(reposFn, /const load = agentLoads/)
-  assert.match(reposFn, /if \(load !== agentLoads\) return/)
+  assert.match(reposFn, /const load = getAgentLoads\(\)/)
+  assert.match(reposFn, /if \(load !== getAgentLoads\(\)\) return/)
   assert.match(reposFn, /if \(page\(\) === 'projects' \|\| page\(\) === 'connect'\) showFailure\(/)
 
   const pickFn = between(source, 'function pickRowAction(', 'function snoozeRow(')
@@ -356,12 +359,12 @@ test('A3-input-touch-scale-03b: row actions menu wires move:up and move:down to 
   assert.match(pickFn, /focusTrigger\(rowActionsMenu\(id\)\)/)
 
   const moveBlock = between(source, 'function reorderKey(', 'function radioKey(')
-  assert.match(moveBlock, /if \(ui\.sort !== 'manual'\) return undefined/)
+  assert.match(moveBlock, /if \(getUi\(\)\.sort !== 'manual'\) return undefined/)
   assert.match(moveBlock, /if \(!item \|\| \(item\.closest\('#list'\) && byProject\(\)\)\) return undefined/)
   assert.match(moveBlock, /keyMove\(zoneSlots\.slots, id, zoneSlots\.status, -1, findTodo\)\?\.move/)
   assert.match(moveBlock, /keyMove\(zoneSlots\.slots, id, zoneSlots\.status, 1, findTodo\)\?\.move/)
   assert.match(moveBlock, /function moveRowStep\(id: string, step: -1 \| 1/)
-  assert.match(moveBlock, /moveTodo\(todos, id, move\.status, move\.beforeId/)
+  assert.match(moveBlock, /moveTodo\(getTodos\(\), id, move\.status, move\.beforeId/)
   assert.match(moveBlock, /orca\.plugin\.request\('todos\.move'/)
   assert.match(moveBlock, /function reorderKey\(event: KeyboardEvent\): boolean \{[\s\S]*?moveRowStep\(id, event\.key === 'ArrowUp' \? -1 : 1, item\)/)
 })
@@ -383,10 +386,10 @@ test('A3-input-touch-scale-06: touch sticky hover does not delay live agent upda
 test('A3-input-touch-scale-08: mouse Back/Forward and wheel swipe ignore navigation while modal dialogs are open', async () => {
   const source = await appSource()
   const mouseUp = between(source, '// Mouse back and forward buttons.', '// Two-finger horizontal swipes:')
-  assert.match(mouseUp, /if \(confirmDialog\?\.open \|\| keysDialog\?\.open\) return/)
+  assert.match(mouseUp, /if \(confirmDialog\?\.open \|\| keysDialog\?\.open \|\| paletteDialog\?\.open\) return/)
 
   const wheel = between(source, "'wheel',", '// Drag and drop.')
-  assert.match(wheel, /if \(event\.ctrlKey \|\| event\.shiftKey \|\| isTyping\(document\.activeElement\) \|\| confirmDialog\?\.open \|\| keysDialog\?\.open\) \{\s+if \(swipe\.phase === 'track'\) hideSwipeHint\(\)\s+swipe = \{ \.\.\.swipe, phase: 'ignore' \}\s+return\s+\}/)
+  assert.match(wheel, /if \(event\.ctrlKey \|\| event\.shiftKey \|\| isTyping\(document\.activeElement\) \|\| confirmDialog\?\.open \|\| keysDialog\?\.open \|\| paletteDialog\?\.open\) \{\s+if \(swipe\.phase === 'track'\) hideSwipeHint\(\)\s+swipe = \{ \.\.\.swipe, phase: 'ignore' \}\s+return\s+\}/)
 })
 
 test('CTRL-01: watchAgents is idempotent via agentsWatched and runStart offers Retry on start() failure', async () => {
@@ -452,7 +455,9 @@ test('CTRL-04: loadRepos surfaces workspaces.list failure with Retry, connectGo/
   assert.match(pickConnectFn, /showError\(null\)\s*render\(\)\s*focusTrigger\(name\)/)
 
   const keyHandler = between(source, "field.id === 'c-new' || field.id === 'c-folder'", "field.id === 'p-rename'")
-  assert.match(keyHandler, /if \(field\.id === 'c-folder'\) showError\(null\)/)
+  assert.match(keyHandler, /projSettings\.escapeConnectField\(field\.id === 'c-folder' \? 'c-folder' : 'c-new'\)/)
+  const escConnectFn = between(source, 'escapeConnectField:', 'onConnectFolderInput:')
+  assert.match(escConnectFn, /if \(id === 'c-folder'\) showError\(null\)/)
 })
 
 test('CTRL-05: worker save rejections preserve typed title/links/labels/codeFolder/projectFolder/check and sayProjectFolder syncs aria-invalid', async () => {
@@ -463,7 +468,9 @@ test('CTRL-05: worker save rejections preserve typed title/links/labels/codeFold
   assert.match(saveTitleFn, /holdRefused\(refusedEdits, key, null\)/)
 
   const renderDetailsFn = between(source, 'function renderDetails(', 'function markPromoting(')
-  assert.match(renderDetailsFn, /const refusedTitle = refusedEdits\.get\(`\$\{todo\.id\}:title`\)/)
+  assert.match(renderDetailsFn, /detailsFields\.syncTitleField\(todo, title\)/)
+  const syncTitleFn = between(source, 'function syncTitleField(', 'function saveEditor(')
+  assert.match(syncTitleFn, /const refusedTitle = refusedEdits\.get\(`\$\{todo\.id\}:title`\)/)
 
   const addLinksFn = between(source, 'function addLinks(', 'function saveProject(')
   assert.match(addLinksFn, /if \(field\.isConnected && !field\.value\) field\.value = raw/)
@@ -496,7 +503,9 @@ test('CTRL-06: stale inline validation errors clear on due-pick/due-clear, set-r
 
   const inputBlock = between(source, "detailsView.addEventListener('input'", "detailsView.addEventListener('focusout'")
   assert.match(inputBlock, /field\.id === 'd-repeat-custom'\) clearRepeatError\(false\)/)
-  assert.match(inputBlock, /field\.id === 's-restore'[\s\S]*?error: undefined[\s\S]*?setFieldError\(field, 's-restore-error', false\)/)
+  assert.match(inputBlock, /field\.id === 's-restore'[\s\S]*?projSettings\.onRestoreInput\(field\)/)
+  const restoreInputFn = between(source, 'onRestoreInput:', 'setCliCommand:')
+  assert.match(restoreInputFn, /error: undefined[\s\S]*?setFieldError\(field, 's-restore-error', false\)/)
 
   const keyHandler = between(source, "detailsView.addEventListener('keydown'", "detailsView.addEventListener('paste'")
   const keyBlock = between(keyHandler, "field.id === 'd-wait-for'", "Object.hasOwn(TODO_PICKERS")
@@ -508,7 +517,8 @@ test('CTRL-06: stale inline validation errors clear on due-pick/due-clear, set-r
 
   const showNextFn = between(source, 'function showNext(', 'function ghost(')
   const leaveSettings = between(showNextFn, "if (to !== 'settings')", 'if (id) loadWorkspaces()')
-  assert.match(leaveSettings, /exportError: undefined, error: undefined, exported: undefined, report: undefined/)
+  assert.match(leaveSettings, /projSettings\.leaveSettings\(\)/)
+  assert.match(source, /leaveSettings:[\s\S]*?exportError: undefined, error: undefined, exported: undefined, report: undefined/)
 })
 
 test('CTRL-07: evidence-pr/evidence-refresh surface failures with Retry; activity-retry/report-effort-retry and reopen reset stale failures', async () => {
@@ -516,12 +526,16 @@ test('CTRL-07: evidence-pr/evidence-refresh surface failures with Retry; activit
   const evFn = between(source, 'function loadEvidence(', 'let reportEffort:')
   assert.match(evFn, /if \(opts\.refresh \|\| opts\.includePr\) \{[\s\S]*?showFailure\(error, opts\.includePr \? 'Could not check PR status\.' : 'Could not refresh review evidence\.'/)
 
-  assert.match(source, /case 'activity-retry':[\s\S]*?activityLog = null\s*activityFor = ''\s*render\(\)/)
-  assert.match(source, /case 'report-effort-retry':[\s\S]*?reportEffort = undefined\s*reportEffortFor = ''\s*render\(\)/)
+  assert.match(source, /case 'activity-retry':[\s\S]*?loaders\.retryActivity\(\)/)
+  assert.match(source, /function retryActivity\(\): void \{\s*activityLog = null\s*activityFor = ''\s*render\(\)/)
+  assert.match(source, /case 'report-effort-retry':[\s\S]*?loaders\.retryReportEffort\(\)/)
+  assert.match(source, /function retryReportEffort\(\): void \{\s*reportEffort = undefined\s*reportEffortFor = ''\s*render\(\)/)
 
   const showNextFn = between(source, 'function showNext(', 'function ghost(')
-  assert.match(showNextFn, /if \(activityLog\?\.failed\) activityLog = null/)
-  assert.match(showNextFn, /if \(reportEffort === 'failed'\) reportEffort = undefined/)
+  assert.match(showNextFn, /loaders\.resetOnNavigate\(to\)/)
+  const resetNavFn = between(source, 'function resetOnNavigate(', 'function clearEvidence(')
+  assert.match(resetNavFn, /if \(activityLog\?\.failed\) activityLog = null/)
+  assert.match(resetNavFn, /if \(reportEffort === 'failed'\) reportEffort = undefined/)
 })
 
 test('CTRL-08: app.ts loadRunning tracks runningError + send-retry instead of collapsing to empty array', async () => {
@@ -543,8 +557,8 @@ test('CTRL-10: duplicate() prevents concurrent double-submit, syncs busy button,
   const source = await appSource()
   const dupFn = between(source, 'function duplicate(', 'function stepTo(')
   assert.match(dupFn, /if \(duplicatingIds\.has\(id\)\) return\s*duplicatingIds\.add\(id\)/)
-  assert.match(dupFn, /const load = agentLoads/)
-  assert.match(dupFn, /if \(open && load === agentLoads && selectedId === id && page\(\) === null\) openDetails\(copy\.id\)/)
+  assert.match(dupFn, /const load = loaders\.getAgentLoads\(\)/)
+  assert.match(dupFn, /if \(open && load === loaders\.getAgentLoads\(\) && selectedId === id && page\(\) === null\) openDetails\(copy\.id\)/)
   assert.match(dupFn, /\.finally\(\(\) => \{\s*duplicatingIds\.delete\(id\)\s*render\(\)\s*\}\)/)
 
   const renderDetailsFn = between(source, 'function renderDetails(', 'function markPromoting(')
@@ -601,12 +615,12 @@ test('CTRL-16: make-list guards double-submit, sendConvert/importTodoTxt scope s
   assert.match(makeListCase, /makingList\.delete\(key\)/)
 
   const convertFn = between(source, 'function sendConvert(', 'function importTodoTxt(')
-  assert.match(convertFn, /const load = agentLoads/)
-  assert.match(convertFn, /if \(load === agentLoads && \(page\(\) === 'projects' \|\| page\(\) === 'connect'\)\) say\(/)
+  assert.match(convertFn, /const load = getAgentLoads\(\)/)
+  assert.match(convertFn, /if \(load === getAgentLoads\(\) && \(page\(\) === 'projects' \|\| page\(\) === 'connect'\)\) say\(/)
 
   const importFn = between(source, 'function importTodoTxt(', 'function copyConvert(')
-  assert.match(importFn, /const load = agentLoads/)
-  assert.match(importFn, /if \(load === agentLoads && \(page\(\) === 'projects' \|\| page\(\) === 'connect'\)\) say\(/)
+  assert.match(importFn, /const load = getAgentLoads\(\)/)
+  assert.match(importFn, /if \(load === getAgentLoads\(\) && \(page\(\) === 'projects' \|\| page\(\) === 'connect'\)\) say\(/)
 
   const savePrefixFn = between(source, 'function savePrefix(', 'function refusePrefix(')
   assert.match(savePrefixFn, /if \(prefixing === key\) prefixing = null/)
@@ -616,7 +630,7 @@ test('CTRL-16: make-list guards double-submit, sendConvert/importTodoTxt scope s
 test('CTRL-18: endSwipe guards modals/typing, visibilitychange and showNext cancel swipe/drag, and re-entrant dragstart cleans prior drag', async () => {
   const source = await appSource()
   const endSwipeFn = between(source, 'function endSwipe(', "document.addEventListener(\n    'wheel'")
-  assert.match(endSwipeFn, /if \(confirmDialog\?\.open \|\| keysDialog\?\.open \|\| isTyping\(document\.activeElement\)\) return cancelSwipe\(\)/)
+  assert.match(endSwipeFn, /if \(confirmDialog\?\.open \|\| keysDialog\?\.open \|\| paletteDialog\?\.open \|\| isTyping\(document\.activeElement\)\) return cancelSwipe\(\)/)
 
   const visBlock = between(source, "document.addEventListener('visibilitychange'", 'function paint(')
   assert.match(visBlock, /document\.visibilityState === 'hidden'[\s\S]*?cancelSwipe\(\)\s*endDrag\(\)/)
@@ -663,7 +677,7 @@ test('polish pass 5 (CTRL-01): moveToFile guards re-entry, syncs disabled/Moving
   const renderDetailsFn = between(source, 'function renderDetails(', 'function markPromoting(')
   const fileSync = between(renderDetailsFn, "paint(element('#d-file', detailsView), file)", "element('#d-file-row', detailsView).hidden")
   assert.match(fileSync, /detailsView\.querySelector<HTMLButtonElement>\('#d-file \[data-action="file-move"\]'\)/)
-  assert.match(fileSync, /const moving = movingFileIds\.has\(todo\.id\)/)
+  assert.match(fileSync, /const moving = loaders\.isMovingFile\(todo\.id\)/)
   assert.match(fileSync, /moveBtn\.disabled = moving/)
   assert.match(fileSync, /moveBtn\.setAttribute\('aria-disabled', 'true'\)/)
   assert.match(fileSync, /moveBtn\.removeAttribute\('aria-disabled'\)/)

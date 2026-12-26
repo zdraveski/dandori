@@ -1,3 +1,4 @@
+import { readUiApp } from './test-css'
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import type { Todo } from '../model'
@@ -80,7 +81,7 @@ test('the window waits while focus is on the bar, and starts over when it leaves
 })
 
 test('app: Delete to-do holds the request, reloads stay hidden, closing sends it, and a keyboard delete lands on Undo', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   const from = app.indexOf("case 'delete':")
   const part = app.slice(from, app.indexOf("case 'filter':", from))
   assert.match(part, /deleteTodo\(todo, event\.detail === 0\)/)
@@ -120,7 +121,7 @@ test('a single delete sends what the to-do was when clicked, so the worker can r
 })
 
 test('app: a single delete goes as a one-to-do bulk delete, with its stamps, and says when the to-do was kept', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.ok(!app.includes("'todos.remove'"), 'nothing deletes without saying what it saw')
   assert.match(app, /request\('todos\.bulk', \{ ids: \[id\], delete: true, \.\.\.stamps \}\)/)
   assert.match(app, /The to-do was not deleted: it changed after you chose this\./)
@@ -187,7 +188,7 @@ test('an edit made on top of someone else’s change, not yet read, does not cou
 })
 
 test('app: every change to one to-do tells the delete what the worker made of it', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   for (const type of ['todos.update', 'todos.move', 'todos.linkSession', 'todos.unlinkSession', 'todos.send']) {
     const calls = [...app.matchAll(new RegExp("request\\('" + type.replace('.', '\\.') + "'", 'g'))]
     assert.ok(calls.length > 0, type)
@@ -249,12 +250,12 @@ test('a held bulk Done is told as a tick, and freed only when it is never sent',
 })
 
 test('app: a bulk Done says it is a tick, so its save ends the hold', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.match(app, /change\.patch\.status === 'done'\s+const sent = orca\.plugin\.request\('todos\.bulk', done \? \{ \.\.\.request, ticked: true \}/)
 })
 
 test('app: the worker is told of every held delete and of each one let go', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.match(app, /held: \(ids, tick\) => tellRunner\(tick \? 'runs\.ticking' : 'runs\.deleting', ids\)/)
   assert.match(app, /freed: \(ids, tick\) => tellRunner\(tick \? 'runs\.unticked' : 'runs\.kept', ids\)/)
   // Not through `run`: its success clears the error bar, and with it what the delete itself just said.

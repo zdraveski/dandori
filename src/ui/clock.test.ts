@@ -1,5 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { CLOCK_MS, showsTime, startClock, type ClockTimers } from './clock'
+import { readUiApp } from './test-css'
 import { readFile } from 'node:fs/promises'
 
 test('showsTime: a due chip or countdown in a shown board or open to-do keeps the clock running', () => {
@@ -9,7 +10,7 @@ test('showsTime: a due chip or countdown in a shown board or open to-do keeps th
 })
 
 test('app: the clock asks the list, the board and the details', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   const clock = app.slice(app.indexOf('const clock = startClock('), app.indexOf('busy:', app.indexOf('const clock = startClock(')))
   assert.match(clock, /showsTime\(list, board, detailsView\)/)
 })

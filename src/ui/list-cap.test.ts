@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { readUiApp, readUiCss } from './test-css'
 import { assert, test } from 'orca/testing'
 import type { Todo } from '../model'
 import { capLimit, listGroups, listHtml } from './view'
@@ -54,7 +54,7 @@ test('capLimit is the limit that shows a hidden to-do, and null when it already 
 })
 
 test('app: the button shows 100 more and focuses the first new row; hidden rows are revealed where the app points at one', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   const part = (from: string, size = 1600): string => {
     const at = app.indexOf(from)
     assert.ok(at >= 0, from)
@@ -74,6 +74,6 @@ test('app: the button shows 100 more and focuses the first new row; hidden rows 
 })
 
 test('the group button keeps its indent: its rule outranks the shared button padding', async () => {
-  const css = await readFile('src/ui/app.css', 'utf8')
+  const css = await readUiCss()
   assert.match(css, /\.sec-more\.group-more \{\s*padding-left: 8px;/)
 })

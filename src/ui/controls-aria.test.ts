@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
+import { readUiApp, readUiView } from './test-css'
 import { splitAria } from './notes-view'
 import { detailsHtml, detailsPriorityHtml, detailsStatusHtml } from './view'
 
@@ -14,7 +15,7 @@ test('a radio group is one tab stop: the checked choice', () => {
 })
 
 test('app: arrows, Home and End move along a radio group and choose; the settings segments keep focus', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   const keys = app.slice(app.indexOf('function radioKey('), app.indexOf('function tabKey('))
   assert.match(keys, /\[role="radiogroup"\]/)
   for (const key of ['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'Home', 'End']) assert.ok(keys.includes(`'${key}'`), key)
@@ -31,7 +32,7 @@ test('the scratchpad divider says where it stands', async () => {
 })
 
 test('the Until field keeps a half-typed time when the whole window loses focus', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.match(app, /field\.id === 'd-wait-until'\) \{\s*(\/\/[^\n]*\n\s*)?if \(document\.hasFocus\(\)\) saveWaitUntil\(field\)/)
 })
 
@@ -40,19 +41,20 @@ test('the blocker field’s name starts with the word it shows', () => {
 })
 
 test('the button that sends to a running agent says so', async () => {
-  const view = await readFile('src/ui/view.ts', 'utf8')
+  const view = await readUiView()
   assert.match(view, /'Send to running agent'/)
-  for (const file of ['src/ui/view.ts', 'src/ui/guide.ts', 'docs/guide.md']) assert.ok(!(await readFile(file, 'utf8')).includes('Start in Current Session'), file)
+  assert.ok(!view.includes('Start in Current Session'), 'view')
+  for (const file of ['src/ui/guide.ts', 'docs/guide.md']) assert.ok(!(await readFile(file, 'utf8')).includes('Start in Current Session'), file)
 })
 
 test('app: on Status the arrows only move the focus, since each choice is saved at once', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   const keys = app.slice(app.indexOf('function radioKey('), app.indexOf('function tabKey('))
   assert.match(keys, /next\.dataset\.action !== 'set-status'\) next\.click\(\)/)
 })
 
 test('app: a retried project rename moves the view to the new name', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   const change = app.slice(app.indexOf('function changeProject('), app.indexOf('function commitRename('))
   assert.match(change, /const follow = [\s\S]*retriable\([^\n]*follow,/)
 })

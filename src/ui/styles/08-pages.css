@@ -1,0 +1,1997 @@
+/* Menus: a hairline before a closing item, and destructive items */
+
+.menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
+
+.menu-item.is-danger,
+.menu-item.is-danger .menu-mark {
+  color: var(--danger);
+}
+
+/* Standup report */
+
+.report {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  justify-items: start;
+}
+
+.report .tab[aria-pressed='true'] {
+  --text-3: var(--text-2);
+  background: var(--active);
+  color: var(--text);
+}
+
+.report-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  justify-self: stretch;
+}
+
+.report-nav .icon-btn[aria-disabled='true'] {
+  opacity: 0.35;
+}
+
+.report-period {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.7813rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.cal-grid {
+  display: grid;
+  justify-self: stretch;
+  grid-template-columns: repeat(7, minmax(24px, 1fr));
+  gap: 2px;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.cal-head {
+  padding: 4px 0;
+  color: var(--text-3);
+  font-size: 0.6875rem;
+  text-align: center;
+}
+
+.cal-day {
+  display: grid;
+  grid-template-rows: auto 6px;
+  justify-items: center;
+  gap: 3px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 6px 0 5px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .cal-day:hover {
+    background: var(--hover);
+  }
+}
+
+.cal-day.is-out {
+  color: var(--text-3);
+}
+
+.cal-day.is-today .cal-n {
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+.cal-day.is-picked {
+  border-color: var(--accent);
+  background: var(--hover);
+}
+
+.cal-dots {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 6px;
+}
+
+.cal-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.cal-dot.is-done {
+  background: var(--text-3);
+}
+
+.cal-dot.is-late {
+  background: var(--danger);
+}
+
+.report-hint,
+.report-empty {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  color: var(--text-2);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.report-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  color: var(--text-2);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.report-totals strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.report-incomplete {
+  color: var(--text-3);
+}
+
+.report .dn-row {
+  grid-template-columns: 12px minmax(0, 1fr) fit-content(52%);
+}
+
+.report-list {
+  min-width: 0;
+  justify-self: stretch;
+}
+
+.report-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.report-project {
+  display: flex;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  gap: 6px;
+  margin: 8px 0 2px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.report-project .n {
+  flex: none;
+  color: var(--text-2);
+  font-weight: 400;
+}
+
+@media (forced-colors: active) {
+  .report .tab[aria-pressed='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .report-nav .icon-btn[aria-disabled='true'] {
+    opacity: 1;
+    color: GrayText;
+  }
+}
+
+/* Pages: Settings and Manage projects, where the details show */
+
+.page-title {
+  margin: 14px 0 8px;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.mode-board .d-nav:has(.back) {
+  justify-content: space-between;
+  margin-left: 0;
+}
+
+.settings {
+  display: grid;
+  margin: 0 -6px;
+}
+
+.setting {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  padding: 12px 6px;
+  border-radius: var(--radius);
+  text-align: left;
+}
+
+/* Hairlines between rows, inset like the text. */
+.setting + .setting::before {
+  position: absolute;
+  top: 0;
+  right: 6px;
+  left: 6px;
+  height: 1px;
+  background: var(--border);
+  content: '';
+}
+
+.setting-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.setting-name {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.setting-hint {
+  color: var(--text-3);
+  font-size: 0.75rem;
+}
+
+.settings-head {
+  margin: 0;
+  padding: 16px 6px 2px;
+  color: var(--text-3);
+  font-size: 0.7188rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.settings-head:first-child {
+  padding-top: 8px;
+}
+
+.settings-head + .setting {
+  padding-top: 8px;
+}
+
+.setting-note {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0 6px 10px;
+  overflow-wrap: anywhere;
+}
+
+.setting-note p {
+  margin: 0;
+}
+
+.setting-note .setting-command {
+  display: block;
+}
+
+.setting-note.is-error {
+  color: var(--danger);
+}
+
+.setting-restore {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px 10px;
+}
+
+.setting-restore .setting-input {
+  flex: 1 1 0;
+}
+
+.switch[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.setting-command {
+  margin-top: 4px;
+  /* A path's double spaces are part of it, in a copy too. */
+  white-space: pre-wrap;
+  color: var(--text-2);
+  font-size: 0.7188rem;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+@media (hover: hover) {
+  .setting-link:not(:disabled, [aria-disabled='true']):hover {
+    background: var(--hover);
+  }
+}
+
+.setting-value {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-3);
+  font-size: 0.7813rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.setting-value svg {
+  width: 14px;
+  height: 14px;
+}
+
+.switch {
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--text-3);
+}
+
+/* 24px to the pointer (2.5.8). */
+.switch::before {
+  position: absolute;
+  inset: -3px 0;
+  content: '';
+}
+
+.switch[aria-checked='true'] {
+  background: var(--accent);
+}
+
+.switch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--bg);
+  box-shadow: var(--shadow-knob);
+}
+
+.switch[aria-checked='true'] .switch-knob {
+  transform: translateX(12px);
+}
+
+/* Two choices; the raised thumb slides to the chosen one. */
+.segmented {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  grid-template-columns: 1fr 1fr;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--seg-bg);
+}
+
+.segmented::before {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc(50% - 2px);
+  border-radius: 5px;
+  background: var(--seg-thumb);
+  box-shadow: var(--shadow-seg);
+  content: '';
+}
+
+.segmented[data-value='files']::before {
+  transform: translateX(100%);
+}
+
+.segment {
+  position: relative;
+  height: auto;
+  min-height: 24px;
+  min-height: 1.5rem;
+  padding: 0 12px;
+  border-radius: 5px;
+  color: var(--text-2);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.segment[aria-checked='true'] {
+  color: var(--text);
+}
+
+.proj-list {
+  margin: 0 -6px;
+}
+
+.proj-list .empty {
+  padding: 28px 8px 20px;
+}
+
+.proj-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 2px 0 8px;
+  border-radius: var(--radius);
+}
+
+.proj-row.is-picking,
+.proj-row:has(.menu-button[aria-expanded='true']) {
+  background: var(--hover);
+}
+
+@media (hover: hover) {
+  .proj-row:hover {
+    background: var(--hover);
+  }
+}
+
+.proj-name {
+  flex: 1;
+  min-width: 48px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proj-repo {
+  flex: 0 1 auto;
+  max-width: 40%;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proj-n {
+  flex: none;
+  min-width: 16px;
+  color: var(--text-3);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.proj-more .menu-button {
+  justify-content: center;
+  width: 26px;
+  padding: 0;
+  color: var(--text-3);
+}
+
+.proj-more .menu-button:focus-visible,
+.proj-more .menu-button[aria-expanded='true'] {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .proj-row:hover .proj-more .menu-button {
+    opacity: 1;
+  }
+}
+
+.proj-more .menu-chevron {
+  display: none;
+}
+
+.proj-more .menu-list {
+  right: 0;
+  left: auto;
+  transform-origin: top right;
+}
+
+/* The header's More menu: an icon button like its neighbours. */
+.head-more .menu-button {
+  justify-content: center;
+  width: 26px;
+  padding: 0;
+  color: var(--text-3);
+}
+
+.head-more .menu-chevron {
+  display: none;
+}
+
+/* The icon sits in a text label's span: as flex it takes no descender space, so the dots centre like the other icons. */
+.head-more .menu-button-label {
+  display: flex;
+}
+
+.head-more .menu-list {
+  right: 0;
+  left: auto;
+  max-height: min(360px, calc(100vh - 56px));
+  transform-origin: top right;
+}
+
+.proj-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 26px;
+  margin: 0 6px 0 calc(-1 * var(--space-1));
+  padding: 2px 6px;
+  border: 1px solid var(--field);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.proj-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+.proj-row.is-confirm {
+  flex-wrap: wrap;
+  gap: var(--space-1) 10px;
+  background: var(--danger-soft);
+}
+
+.proj-row.is-confirm .confirm-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.7813rem;
+  overflow-wrap: anywhere;
+}
+
+/* A connected project's quiet status line; files to convert open into a list with Send and Copy. */
+.proj-status {
+  min-width: 0;
+  margin: -4px 6px 4px 28px;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proj-status.is-open {
+  position: relative;
+  overflow: visible;
+  white-space: normal;
+}
+
+/* A project's prefix: quiet in the row, edited from its menu; new to-dos only. */
+.proj-prefix-tag {
+  flex: 0 0 auto;
+  color: var(--text-3);
+  font: 0.6875rem/1 var(--font-mono);
+  letter-spacing: 0.02em;
+}
+
+.proj-prefix {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  margin: -2px 6px 2px 28px;
+  color: var(--text-3);
+  font-size: 0.75rem;
+}
+
+.proj-prefix-input {
+  flex: 0 1 88px;
+  min-width: 48px;
+  min-height: 24px;
+  padding: 2px 6px;
+  border: 1px solid var(--field);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.proj-prefix-input:focus {
+  border-color: var(--accent);
+}
+
+.proj-prefix-next {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proj-prefix-hint {
+  margin: 0 6px 6px 28px;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 0.7188rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A refusal says what to type instead: all of it, on as many lines as it takes. */
+.proj-prefix-error {
+  margin: 0 6px 6px 28px;
+  color: var(--danger);
+  font-size: 0.7188rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Open or closed, the line still truncates while the Send menu floats over the rows below. */
+.proj-status .proj-problems {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proj-status .send-pick .menu-list {
+  z-index: 20;
+  left: 0;
+  right: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.proj-import {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.import-file {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+}
+
+.import-n,
+.proj-import-btn {
+  flex: none;
+}
+
+.proj-import-btn:disabled {
+  text-decoration: none;
+  cursor: default;
+}
+
+.proj-more .menu-hint,
+.connect-pick .menu-hint {
+  flex: 0 1 auto;
+  max-width: 55%;
+  margin-left: 8px;
+}
+
+.link-btn {
+  padding: 0;
+  color: var(--text-2);
+  font-size: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .link-btn:not(:disabled, [aria-disabled='true']):hover {
+    color: var(--text);
+  }
+}
+
+:is(.text-btn, .icon-btn, .notes-btn, .pick-chip, .link-btn, .setting-link):is(:disabled, [aria-disabled='true']) {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.proj-status .link-btn {
+  min-height: 24px;
+}
+
+/* The status line cuts off what is drawn outside it. */
+.proj-status .link-btn:focus-visible {
+  outline-offset: -2px;
+  animation: none;
+}
+
+.convert-files {
+  display: grid;
+  gap: 2px;
+  margin: 6px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.convert-file {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  padding-block: 3px;
+}
+
+.convert-name {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.convert-error {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.proj-list .palette {
+  margin: 4px 6px 6px 24px;
+}
+
+.proj-new {
+  margin: 2px -6px 0;
+}
+
+.proj-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: auto;
+  min-height: 2.125rem;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  color: var(--text-3);
+}
+
+.proj-add svg {
+  width: 14px;
+  height: 14px;
+  margin-left: -3px;
+}
+
+@media (hover: hover) {
+  .proj-add:hover {
+    background: var(--hover);
+    color: var(--text-2);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .switch {
+    transition: background-color var(--dur-2) var(--ease-out);
+  }
+
+  .switch-knob {
+    transition: transform var(--dur-3) var(--ease-out);
+  }
+
+  .segmented::before {
+    transition: transform var(--dur-3) var(--ease-out);
+  }
+
+  .segment,
+  .setting-link,
+  .proj-row,
+  .proj-add,
+  .proj-more .menu-button {
+    transition:
+      background-color var(--dur-1),
+      color var(--dur-2),
+      opacity var(--dur-1);
+  }
+
+  .proj-row.is-confirm,
+  .proj-row.is-new,
+  .proj-list .palette {
+    animation: rise-in var(--dur-2) var(--ease-out);
+  }
+}
+
+/* The Guide page: a topic list, then short sections of rows; the rest waits in folds. Code and keys wrap, never scroll sideways. */
+.guide {
+  max-width: 640px;
+  color: var(--text-2);
+  font-size: 0.7813rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.guide-toc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 10px;
+  scroll-margin-top: 8px;
+}
+
+.guide-toc button {
+  height: auto;
+  min-height: 1.625rem;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--text);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .guide-toc button:hover {
+    background: var(--hover);
+  }
+}
+
+/* The one thing to do first for an agent, above the reading. */
+.guide-setup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--hover);
+}
+
+.guide-setup p {
+  flex: 1 1 160px;
+  margin: 0;
+}
+
+.guide-setup .guide-copy {
+  height: auto;
+  min-height: 1.75rem;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
+}
+
+.guide-first {
+  margin-bottom: 12px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+}
+
+.guide-first-h {
+  margin: 0;
+  color: var(--text);
+  font-size: 0.8438rem;
+  font-weight: 600;
+}
+
+.guide-first ol {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 10px;
+  padding-left: 18px;
+}
+
+.guide-first strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.guide-sec {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  scroll-margin-top: 8px;
+}
+
+.guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.guide-h {
+  margin: 0;
+  color: var(--text);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+
+.guide-up {
+  flex: none;
+  height: auto;
+  min-height: 1.5rem;
+  padding: 0 6px;
+  border-radius: var(--radius);
+  color: var(--text-3);
+  font-size: 0.6875rem;
+}
+
+@media (hover: hover) {
+  .guide-up:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+
+.guide-sub {
+  margin: 12px 0 2px;
+  color: var(--text-3);
+  font-size: 0.6875rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+
+.guide-lead {
+  margin: 0 0 8px;
+}
+
+.guide-sec > :last-child {
+  margin-bottom: 0;
+}
+
+.guide-statuses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.guide-statuses li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--text);
+  font-size: 0.7188rem;
+  white-space: nowrap;
+}
+
+.guide-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--s);
+}
+
+.guide-list,
+.guide-syntax,
+.guide-keys {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.guide-list li,
+.guide-syntax li,
+.guide-keys li {
+  padding: 6px 0;
+}
+
+.guide-list li + li,
+.guide-syntax li + li,
+.guide-keys li + li {
+  border-top: 1px solid var(--border);
+}
+
+.guide-list .guide-term {
+  display: grid;
+  gap: 1px;
+}
+
+.guide-syntax li {
+  display: grid;
+  grid-template-columns: minmax(0, 7.25rem) minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+}
+
+.guide-token {
+  line-height: 1.8;
+}
+
+.guide strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.guide code,
+.guide kbd {
+  font: 0.7188rem/1.4 var(--font-mono);
+}
+
+.guide :not(pre) > code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* A header icon, drawn as in the header. */
+.guide-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin: 0 1px;
+  border-radius: 5px;
+  background: var(--hover);
+  color: var(--text);
+  vertical-align: -5px;
+}
+
+.guide-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.guide-keys li {
+  display: grid;
+  grid-template-columns: minmax(min-content, auto) minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+}
+
+.guide-kbd {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.guide kbd {
+  min-width: 22px;
+  padding: 1px 6px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  color: var(--text);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.guide-fold {
+  margin-top: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.guide-fold summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  color: var(--text);
+  font-weight: 500;
+  list-style: none;
+  cursor: pointer;
+}
+
+.guide-fold summary::-webkit-details-marker {
+  display: none;
+}
+
+@media (hover: hover) {
+  .guide-fold summary:hover {
+    background: var(--hover);
+  }
+}
+
+/* Inside the fold's edge, so the ring is not cut off. */
+.guide-fold summary:focus-visible {
+  outline-offset: -2px;
+}
+
+.guide-fold summary::before {
+  content: '';
+  display: inline-block;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid var(--text-3);
+  border-bottom: 1.5px solid var(--text-3);
+  transform: rotate(-45deg);
+}
+
+.guide-fold[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .guide-fold summary::before {
+    transition: transform var(--dur-2) var(--ease-out);
+  }
+}
+
+/* Folds open and close rather than snap; with reduced motion they only fade. An engine without ::details-content snaps. */
+:is(.d-prompt, .d-more, .d-activity, .guide-fold)::details-content {
+  opacity: 0;
+  transition:
+    opacity var(--dur-2) var(--ease-out),
+    content-visibility var(--dur-2) allow-discrete;
+}
+
+:is(.d-prompt, .d-more, .d-activity, .guide-fold)[open]::details-content {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(.d-prompt, .d-more, .d-activity, .guide-fold) {
+    interpolate-size: allow-keywords;
+  }
+
+  :is(.d-prompt, .d-more, .d-activity, .guide-fold)::details-content {
+    block-size: 0;
+    overflow: clip;
+    transition:
+      block-size var(--dur-2) var(--ease-out),
+      opacity var(--dur-2) var(--ease-out),
+      content-visibility var(--dur-2) allow-discrete;
+  }
+
+  /* Once open nothing is clipped, so a menu inside can reach past the fold. */
+  :is(.d-prompt, .d-more, .d-activity, .guide-fold)[open]::details-content {
+    block-size: auto;
+    overflow: visible;
+    transition:
+      block-size var(--dur-2) var(--ease-out),
+      opacity var(--dur-2) var(--ease-out),
+      content-visibility var(--dur-2) allow-discrete,
+      overflow 0s var(--dur-2) allow-discrete;
+  }
+}
+
+.guide-fold > :not(summary) {
+  margin-inline: 10px;
+}
+
+.guide-fold > :last-child {
+  margin-bottom: 4px;
+}
+
+.guide-fold > .guide-lead {
+  margin-top: 4px;
+  margin-bottom: 0;
+}
+
+/* Wraps, never scrolls sideways; a wrapped bullet hangs under its text. */
+.guide-code {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--hover);
+  color: var(--text);
+  font: 0.75rem/1.55 var(--font-mono);
+  white-space: pre-wrap;
+}
+
+.guide pre code {
+  font: inherit;
+}
+
+.guide-code .gl {
+  display: block;
+}
+
+.guide-code .gl.is-item {
+  padding-left: 2ch;
+  text-indent: -2ch;
+}
+
+.guide-brief {
+  border-radius: 8px;
+  background: var(--hover);
+}
+
+.guide-brief-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 4px 4px 10px;
+  color: var(--text-3);
+  font: 0.6875rem/1 var(--font-mono);
+}
+
+.guide-brief .guide-fold {
+  margin: 0;
+  border-width: 1px 0 0;
+  border-radius: 0;
+}
+
+@media (hover: hover) {
+  .guide-brief .guide-fold summary:hover {
+    background: var(--active);
+  }
+}
+
+.guide-brief .guide-code {
+  margin: 0;
+  padding: 6px 0 8px;
+  background: none;
+  font-size: 0.7188rem;
+}
+
+@media (hover: hover) {
+  .guide-brief .guide-copy:hover {
+    background: var(--active);
+  }
+}
+
+/* Very narrow panel: free room for the scope picker; Shortcuts remains in More and via ?. */
+@media (max-width: 300px) {
+  .head .help-btn {
+    display: none;
+  }
+}
+
+/* Narrowest panel: keep >=2px spacing between 24px icons while keeping Help (?) accessible at 200% zoom. */
+@media (max-width: 290px) {
+  .head-actions {
+    gap: 2px;
+  }
+
+  .head-actions .icon-btn,
+  .head-more .menu-button {
+    width: 24px;
+  }
+}
+
+/* Connect a folder */
+
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.page-action {
+  flex: none;
+  margin-top: 6px;
+  color: var(--text-2);
+}
+
+.connect-lead {
+  margin: 0 0 10px;
+  color: var(--text-2);
+  font-size: 0.7813rem;
+  line-height: 1.5;
+}
+
+.connect-lead code {
+  font-size: 0.75rem;
+}
+
+.connect-step {
+  gap: 12px;
+}
+
+.connect-control {
+  display: flex;
+  flex: 0 1 auto;
+  justify-content: flex-end;
+  min-width: 0;
+  max-width: 60%;
+}
+
+.connect-control .menu,
+.connect-control .menu-button {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.connect-pick .menu-list {
+  right: 0;
+  left: auto;
+  transform-origin: top right;
+}
+
+.connect-step .setting-hint.is-error {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.connect-control .menu-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.connect-control .proj-input {
+  width: 100%;
+}
+
+.connect-actions {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.connect-agent .menu-list {
+  left: 0;
+  right: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.connect-result {
+  margin: 4px 0 6px;
+  color: var(--text);
+  font-size: 0.8125rem;
+}
+
+.empty-connect .link-btn {
+  font-size: inherit;
+}
+
+/* Repos that declare a to-do folder: a quiet banner at the list’s foot, its actions on their own line. It arrives late, so it takes no room above the rows. */
+.offers {
+  position: sticky;
+  z-index: 2;
+  bottom: 0;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  box-shadow: 0 6px 0 var(--bg); /* no sliver of a row under it */
+  color: var(--text-3);
+  font-size: 0.75rem;
+}
+
+/* A focused row scrolls clear of the sticky offers banner. */
+.mode-panel #list-view > #list:has(> .offers) {
+  scroll-padding-bottom: 56px;
+}
+
+body.has-notes:has(.notes:not(.is-collapsed)) .offers {
+  position: static;
+  box-shadow: none;
+}
+
+.offers-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.offers-actions {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.offers .link-btn:disabled {
+  text-decoration: none;
+  cursor: default;
+}
+
+.offers-dismiss {
+  padding: 0;
+  border-radius: var(--radius);
+  color: var(--text-3);
+  font-size: 0.75rem;
+}
+
+@media (hover: hover) {
+  .offers-dismiss:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+
+/* Lines a connected folder could not read, or read with a warning: neutral card surface so live agent alerts dominate. */
+.problems {
+  min-width: 0;
+  margin: 4px 0 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--column);
+  color: var(--text-2);
+  font-size: 0.75rem;
+}
+
+.problems-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.problems-head > svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--waiting-ink);
+}
+
+.problems-text {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+
+.problems-head .link-btn {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  min-height: 24px;
+  padding: 0 4px;
+}
+
+.problem-list {
+  display: grid;
+  gap: 8px; /* each Open has a 24px hit box */
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.problem-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.problem-where {
+  flex: 0 1 auto;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--danger);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.problem-row.is-warning .problem-where {
+  color: var(--text-2);
+}
+
+.problem-msg {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.problem-open {
+  flex: none;
+}
+
+/* Narrow, as in the panel: the message takes the whole width under its file and Open. */
+@media (max-width: 460px) {
+  .problem-row {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .problem-where {
+    max-width: calc(100% - 52px);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .problem-msg {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .problem-open {
+    margin-left: auto;
+  }
+}
+
+/* A to-do's skipped edit and the problems naming its address, under the title. */
+.d-sync {
+  display: grid;
+  gap: 4px;
+  margin: -4px 0 8px;
+  font-size: 0.75rem;
+}
+
+.d-sync:empty {
+  display: none;
+}
+
+.d-problem {
+  min-width: 0;
+  margin: 0;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.d-problem.is-warning {
+  color: var(--text-3);
+}
+
+.d-conflict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+  color: var(--text-2);
+}
+
+.conflict-body {
+  display: grid;
+  flex: 1 1 200px;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* What the unsaved edit was, muted: all of it, on as many lines as it takes, to read before Use mine or Keep file. */
+.conflict-edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 6px;
+  min-width: 0;
+  color: var(--text-3);
+}
+
+.conflict-lead,
+.conflict-edit .offers-sep {
+  flex: none;
+}
+
+.conflict-part {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A `…` span in a problem message: quiet monospace, as in notes. */
+.msg-code {
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--hover);
+  font: 0.6875rem/1.4 var(--font-mono);
+  white-space: pre;
+}
+
+.conflict-actions {
+  display: flex;
+  flex: none;
+  gap: 12px;
+}
+
+/* Settings: a text field, e.g. the default folder; it moves under its text when narrow, like the wide segmented control. */
+.setting:has(.setting-input),
+.setting:has(.setting-sub) {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.setting:has(.setting-sub) > .setting-text {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.setting-sub {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.setting-status {
+  color: var(--text-3);
+  font-size: 0.75rem;
+}
+
+.setting-status:empty {
+  display: none;
+}
+
+.setting-status.is-warn {
+  color: var(--waiting-ink);
+}
+
+.setting-control {
+  display: inline-flex;
+  flex: 0 1 220px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.setting-control .setting-input {
+  flex: 1 1 auto;
+}
+
+.setting-input {
+  flex: 0 1 220px;
+  min-width: 0;
+  height: auto;
+  min-height: 1.625rem;
+  padding: 0 8px;
+  border: 1px solid var(--field);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.7813rem;
+}
+
+.setting-input::placeholder {
+  color: var(--text-3);
+}
+
+.setting-input:focus {
+  border-color: var(--accent);
+}
+
+/* A to-do's file, cut from the left so its name stays. */
+.file-edit {
+  gap: 6px;
+}
+
+.file-path {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 0.7813rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.file-path bdi {
+  direction: ltr;
+}
+
+.file-open {
+  flex: none;
+}
+
+/* A list item: the path line, then Open and Move to its own file under it; the label stays with the first line. */
+.prop:has(.file-actions) {
+  align-items: start;
+}
+
+.prop:has(.file-actions) .prop-name {
+  line-height: 1.4;
+}
+
+.file-edit:has(.file-actions) {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+
+.file-edit:has(.file-actions) .file-path {
+  line-height: 1.4;
+}
+
+.file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+  padding-bottom: 6px;
+  font-size: 0.7813rem;
+}
+
+.convert-list {
+  flex: none;
+}
+
+/* Sub-issues */
+
+/* A parent's done sub-issues after a branch mark; muted, like checklist progress (which has a tick). */
+.sub-chip {
+  display: inline-block;
+  flex: none;
+  height: auto;
+  min-height: 1.25rem;
+  align-content: center;
+  line-height: 1.3;
+  text-box: trim-both cap alphabetic;
+  color: var(--text-3);
+  font-size: 0.7188rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Sized like the link chips' icons. */
+.sub-chip svg {
+  display: inline-block;
+  margin-right: 3px;
+  vertical-align: calc((1cap - 12px) / 2);
+  width: 12px;
+  height: 12px;
+}
+
+.sub-chip.is-complete {
+  color: var(--success);
+}
+
+.card-foot .sub-chip {
+  height: auto;
+  min-height: 1.25rem;
+}
+
+/* `↳ WEB-12` on a sub-issue: quiet monospace that truncates, aligned like .sub-chip. */
+.parent-label {
+  display: inline-block;
+  height: auto;
+  min-height: 1.25rem;
+  max-width: 9em;
+  align-content: center;
+  overflow: hidden;
+  color: var(--text-3);
+  font: 0.6875rem/1.3 var(--font-mono);
+  text-box: trim-both cap alphabetic;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.parent-label svg {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 2px;
+  vertical-align: calc((1cap - 12px) / 2);
+}
+
+.card-meta .parent-label {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* On a row they sit outside the title, so its chips wrap away and its text truncates before these go; the label is capped at 9em. */
+.row-kin {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-left: 6px;
+  cursor: pointer;
+}
+
+/* Under their parent: indented, with a hairline back to it. */
+.row.is-child {
+  margin-left: 18px;
+}
+
+.row.is-child::after {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: -8px;
+  width: 1px;
+  background: var(--border);
+  content: '';
+}
+
+@container (max-width: 320px) {
+  .row.is-child {
+    margin-left: 10px;
+  }
+}
+
+/* Dropping here makes the dragged to-do a sub-issue. */
+.is-nest-target {
+  background: var(--hover);
+  outline: 1.5px solid var(--accent);
+  outline-offset: -1.5px;
+  transition:
+    outline-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+
+/* Command palette (Mod+K) */
+.cmd-palette {
+  width: min(460px, calc(100vw - 24px));
+  max-height: min(520px, calc(100vh - 48px));
+  padding: 0;
+  overflow: hidden;
+  border-radius: calc(var(--radius) + 4px);
+}
+
+.cmd-palette[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.cmd-shell {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+  min-height: 0;
+}
+
+.cmd-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.cmd-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  border-radius: var(--radius);
+  padding: 2px 4px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.cmd-input::placeholder {
+  color: var(--text-3);
+}
+
+.cmd-badge,
+.cmd-key,
+.cmd-foot kbd {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1.2;
+  padding: 2px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.cmd-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 6px;
+  min-height: 120px;
+}
+
+.cmd-group {
+  padding: 8px 8px 4px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.cmd-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8125rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .cmd-item:hover {
+    background: var(--hover);
+  }
+}
+
+.cmd-item.is-active {
+  background: var(--hover);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.cmd-item.is-done .cmd-label {
+  color: var(--text-2);
+  text-decoration: line-through;
+}
+
+.cmd-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dot, var(--text-3));
+}
+
+.cmd-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cmd-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cmd-ref {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-2);
+}
+
+.cmd-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmd-hi {
+  background: transparent;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.cmd-sub {
+  font-size: 0.75rem;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmd-empty {
+  margin: 24px 12px;
+  text-align: center;
+  font-size: 0.8125rem;
+  color: var(--text-2);
+}
+
+.cmd-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 7px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.6875rem;
+  color: var(--text-3);
+}
+
+.cmd-foot span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

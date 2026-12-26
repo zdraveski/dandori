@@ -1,3 +1,4 @@
+import { readUiApp } from './test-css'
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import type { Todo } from '../model'
@@ -34,7 +35,7 @@ test('a board that shows a card has no hint', () => {
 
 test('the board and the panel have a place for the hint, and draw fills it only on the board', async () => {
   for (const page of ['src/ui/board.html', 'src/ui/panel.html']) assert.match(await readFile(page, 'utf8'), /<p id="board-hint" class="filter-note" hidden><\/p>/)
-  assert.match(await readFile('src/ui/app.ts', 'utf8'), /const hint = asBoard \? boardHintHtml\(inScope, query, narrow\(\), todos\.length\) : ''/)
+  assert.match(await readUiApp(), /const hint = asBoard \? boardHintHtml\(inScope, query, narrow\(\), todos\.length\) : ''/)
 })
 
 test('an empty focus on a list that has to-dos is not called a first run', () => {

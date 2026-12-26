@@ -1,6 +1,7 @@
 // Bulk edit in the panel: the selection rows and bar, what a menu pick means, and the held change Undo drops.
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
+import { readUiApp } from './test-css'
 import type { BulkChange, Todo } from '../model'
 import { bulkItems, bulkPatchOf, bulkText, clearable, leftText, pickBarHtml, rangeOf, sendInParts } from './bulk'
 import { letterKey } from './keys'
@@ -48,13 +49,13 @@ test('clearable: Clear done takes only the done to-dos the search and priority f
 })
 
 test('app: bulk sends and the runner messages go in parts; Clear done counts and deletes what is shown', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   const bridge = app.slice(app.indexOf('const PARTED'), app.indexOf('const SWIPE_IDLE_MS'))
   for (const type of ['todos.bulk', 'runs.deleting', 'runs.kept', 'runs.ticking', 'runs.unticked']) assert.ok(bridge.includes(`'${type}'`), type)
   assert.match(bridge, /PARTED\.has\(type\) \? sendInParts\(args\[1\][^\n]*\(part\) => send\(type, part\)\) : send\(\.\.\.args\)/)
   assert.match(app, /doneRows = filter === 'done' \|\| filter === 'all' \? clearable\(inScope, query, narrow\(\)\) : \[\]/)
   assert.match(app, /footHtml\(\{\s*done: doneRows\.length/)
-  assert.match(app.slice(app.indexOf("case 'clear-confirm':"), app.indexOf("case 'delete-none':")), /clearable\(scoped\(\), query, narrow\(\)\)/)
+  assert.match(app.slice(app.indexOf("case 'clear-confirm':"), app.indexOf("case 'delete-none':")), /clearable\(scoped\(\), getQuery\(\), narrow\(\)\)/)
 })
 
 test('select rows: each is one named checkbox with no other control, ticked when picked', () => {
@@ -286,7 +287,7 @@ test('held bulk change: one at a time with the single delete; the next sends the
 })
 
 test('app: selection acts only on rows that are drawn, and every request goes after a held edit', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.match(app, /const shownPicks = /)
   assert.match(app, /for \(const id of picked\) if \(!shown\.has\(id\)\)/)
   assert.match(app, /deletion\.settle\(\)/)

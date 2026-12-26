@@ -1,3 +1,4 @@
+import { readUiApp, readUiCss } from './test-css'
 // The panel's UI findings: room for the to-dos, one line of tabs, details that start short, messages that wrap, counts that say
 // what they count.
 import { readFile } from 'node:fs/promises'
@@ -10,17 +11,17 @@ const todo = (id: string, patch: Partial<Todo> = {}): Todo => ({
   id, ref: '', parentId: null, title: `T ${id}`, status: 'ready', priority: null, tags: [], project: null,
   description: '', notes: '', links: [], sessions: [], order: 0, createdAt: 1, updatedAt: 1, doneAt: null, ...patch
 }) as Todo
-const source = (name: string): Promise<string> => readFile(`src/ui/${name}`, 'utf8').then((text) => text.replace(/\r/g, ''))
+const source = (name: string): Promise<string> => (name === './app.ts' || name === 'app.ts') ? readUiApp() : readFile(`src/ui/${name}`, 'utf8').then((text) => text.replace(/\r/g, ''))
 
 test('a short panel keeps about three rows: the list has a floor, the sections give way first and the counts line goes', async () => {
-  const css = await source('./app.css')
+  const css = await readUiCss()
   assert.match(css, /\.mode-panel #list-view > #list \{\s*flex: 1 1 0;\s*min-height: 180px;/)
   assert.match(css, /\.mode-panel #list-view > \.sections \{\s*flex: 0 1 auto;\s*min-height: 30px;/)
   assert.match(css, /@media \(max-height: 560px\) \{[^@]*\.summary-line[^@]*display: none;/)
 })
 
 test('a narrow panel keeps the five tabs on one line, and Select beside the menus', async () => {
-  const css = await source('./app.css')
+  const css = await readUiCss()
   assert.match(css, /\.toolbar > \.tabs:not\(\[hidden\]\) \{\s*flex: 1 0 100%;\s*flex-wrap: wrap;/)
 })
 
@@ -37,7 +38,7 @@ test('the disclosure opens for a to-do that has a value, and stays as left acros
 })
 
 test('file messages wrap instead of being cut', async () => {
-  const css = await source('./app.css')
+  const css = await readUiCss()
   for (const sel of ['.convert-error', '.d-problem']) {
     const body = css.match(new RegExp(`\\n\\${sel} \\{([^}]*)\\}`))?.[1] ?? ''
     assert.ok(!body.includes('nowrap') && !body.includes('ellipsis'), sel)
@@ -55,7 +56,7 @@ test('counts of open to-dos say open, and the delete confirm says both', () => {
 
 test('the legend names its statuses at any width, so colour is not the only key', async () => {
   assert.match(summaryHtml([todo('a')]), /1<span class="legend-name"> ready<\/span>/)
-  assert.ok(!/\.legend-name \{[^}]*clip-path/.test(await source('./app.css')), 'no name is hidden')
+  assert.ok(!/\.legend-name \{[^}]*clip-path/.test(await readUiCss()), 'no name is hidden')
 })
 
 test('a sub-issue row names its parent on the meta line; a card leads with its priority', () => {
@@ -85,13 +86,13 @@ test('a note preview keeps its lines apart', () => {
 })
 
 test('Show or hide checks looks like a button, and text fields show where to type', async () => {
-  const css = await source('./app.css')
+  const css = await readUiCss()
   assert.match(css, /\.props \.session-checks \{\s*border: 1px solid var\(--border\);/)
   assert.match(css, /\.proj-path:not\(:focus\)[^{]*\{\s*border-bottom: 1px solid var\(--field\);/)
 })
 
 test('rest-state icons are not dimmed, and every listbox has a name', async () => {
-  const css = await source('./app.css')
+  const css = await readUiCss()
   for (const sel of ['.label-x', '.proj-more .menu-button']) {
     const body = css.match(new RegExp(`\\n${sel.replace(/\./g, '\\.')} \\{([^}]*)\\}`))?.[1] ?? ''
     assert.ok(body && !body.includes('opacity'), sel)
@@ -104,5 +105,5 @@ test('Run steps sends focus back to the Actions menu that asked', async () => {
 })
 
 test('the Reviewer menu, at the row’s right end, opens inwards', async () => {
-  assert.match(await source('./app.css'), /\.props \.agent-reviewer \.menu-list \{\s+right: 0;\s+left: auto;/)
+  assert.match(await readUiCss(), /\.props \.agent-reviewer \.menu-list \{\s+right: 0;\s+left: auto;/)
 })
