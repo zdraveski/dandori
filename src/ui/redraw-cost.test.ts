@@ -8,7 +8,7 @@ test('a drawn list or board is patched, keeping its unchanged rows', async () =>
 })
 
 test('dragover leaves marks that already say the same, so the list is not restyled on every event', async () => {
-  const app = await source('app.ts')
-  const over = app.slice(app.indexOf("document.addEventListener('dragover'"), app.indexOf('function endDrag'))
+  const drag = await source('app/drag-drop.ts')
+  const over = drag.slice(drag.indexOf("document.addEventListener('dragover'"), drag.indexOf('function endDrag'))
   assert.match(over, /classList\.contains\('is-drop-zone'\)[^\n]*return\n\s*clearDropMarks\(\)/)
 })

@@ -1,3 +1,4 @@
+import { readUiApp } from './test-css'
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import { AUTO_REVIEW_MAX } from '../auto-review'
@@ -59,7 +60,7 @@ test('a name and its text, and two keys, do not read as one word', () => {
 })
 
 test('copying the instructions is said aloud', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.match(app, /case 'copy-brief':[\s\S]{0,260}announce\(/)
 })
 
@@ -79,7 +80,7 @@ test('the Guide names every pause of the queue: a usage limit, a failed start, i
 test('the Guide puts the folder offers where the list draws them: after the rows', async () => {
   const files = GUIDE_SECTIONS.find((s) => s.id === 'files')!.items.join(' ')
   assert.match(files, /offered for connecting at the bottom of the list/)
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.match(app, /listHtml\([^\n]*\) \+ offersBarHtml\(/)
 })
 

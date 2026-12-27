@@ -1,0 +1,1892 @@
+/* Agent sessions */
+
+.agent-dot {
+  position: relative;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--text-3);
+}
+
+.agent-dot.is-working {
+  background: var(--doing);
+}
+
+.agent-dot.is-waiting {
+  background: var(--waiting);
+}
+
+.agent-dot.is-blocked {
+  background: var(--danger);
+}
+
+.agent-dot.is-done {
+  background: var(--success);
+}
+
+.agent-dot.is-stopped {
+  background: var(--danger);
+}
+
+.agent-dot.is-idle {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--text-3);
+}
+
+.session-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  border-radius: 4px;
+  color: var(--text-2);
+  font-size: 0.7188rem;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* The chips are 20px high; the pointer reaches 24px (WCAG 2.5.8): 2px more above and below, which take no room and show nothing. */
+.session-chip::before,
+.row-kin::before {
+  content: '';
+  position: absolute;
+  inset: -2px 0;
+}
+
+@media (hover: hover) {
+  .session-chip:hover {
+    background: var(--hover);
+    box-shadow: 0 0 0 4px var(--hover);
+    color: var(--text);
+  }
+}
+
+/* Needs you: darker text next to the orange or red dot. */
+.session-chip:has(.is-waiting, .is-blocked) {
+  color: var(--text);
+}
+
+/* Stuck agent: urgent danger pill with triangle icon matching the fleet alert bar; uses --bg so --danger text holds >= 4.5:1 across all themes and surfaces. */
+.session-chip.is-stuck {
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--danger) 55%, transparent);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.session-chip.is-stuck::before {
+  inset: -3px -1px;
+}
+
+@media (hover: hover) {
+  .session-chip.is-stuck:hover {
+    border-color: var(--danger);
+    background: var(--bg);
+    box-shadow: none;
+    color: var(--danger);
+  }
+}
+
+.session-chip.is-stuck .session-where {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.stuck-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--danger);
+}
+
+.stuck-icon svg {
+  width: 11px;
+  height: 11px;
+  stroke-width: 1.8;
+}
+
+.session-where {
+  min-width: 0;
+  max-width: 120px;
+  overflow: hidden;
+  color: var(--text-3);
+  font-weight: 400;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+}
+
+.is-done .session-chip {
+  color: var(--text-3);
+}
+
+.is-done .session-chip .agent-dot {
+  opacity: 0.5;
+}
+
+.title-chips .session-agent,
+.card-foot .session-agent {
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: 16px;
+  overflow: hidden;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+}
+
+.agent-edit {
+  position: relative;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 4px 0 2px;
+}
+
+/* In a narrow panel Open and × go under the text, which gets the row's width for the agent's name and the branch. */
+.sessions {
+  container-type: inline-size;
+  display: grid;
+  gap: 1px;
+  margin: 0 0 2px -8px;
+  padding: 0;
+  list-style: none;
+}
+
+.session {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  padding: 4px 4px 4px 8px;
+  border-radius: var(--radius);
+}
+
+.session > .agent-dot {
+  align-self: flex-start;
+  margin-top: 6px;
+}
+
+@container (max-width: 280px) {
+  .session {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .session > .session-text {
+    flex-basis: calc(100% - 20px);
+  }
+}
+
+@media (hover: hover) {
+  .session:hover {
+    background: var(--hover);
+  }
+}
+
+.session-text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.session-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.session-head .session-agent {
+  color: var(--text);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.session-state {
+  color: var(--text-2);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+/* Workspace and branch are cut short each on its own, so a long name does not push the branch out of sight. */
+.session-sub {
+  display: flex;
+  min-width: 0;
+  color: var(--text-3);
+  font-size: 0.75rem;
+  white-space: pre;
+}
+
+.session-sub > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Beside a branch, a short workspace name stays whole and a long one takes half the line. */
+.session-sub > span:first-child:has(+ span:not(.session-ago)) {
+  flex-shrink: 0;
+  max-width: 50%;
+}
+
+.session-sub > .session-ago {
+  flex: none;
+}
+
+.session-open {
+  flex: none;
+}
+
+/* Under the sessions, as wide as its text. */
+.session-checks {
+  align-self: flex-start;
+  justify-self: start;
+}
+
+@media (hover: hover) {
+  .session-open:hover {
+    background: var(--active);
+  }
+}
+
+.session .label-x {
+  flex: none;
+  color: var(--text-3);
+  opacity: 1;
+}
+
+.session .label-x:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .session:hover .label-x {
+    opacity: 1;
+  }
+
+  .session .label-x:hover {
+    background: var(--active);
+    color: var(--text);
+  }
+}
+
+.agent-empty {
+  margin: 0;
+  padding: 3px 0;
+  color: var(--text-3);
+  font-size: 0.7813rem;
+}
+
+.agent-start {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.agent-in {
+  color: var(--text-3);
+  font-size: 0.7813rem;
+}
+
+.agent-start .menu-button {
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.agent-start .menu-button[aria-expanded='true'] {
+  border-color: var(--border-strong);
+}
+
+@media (hover: hover) {
+  .agent-start .menu-button:hover {
+    border-color: var(--border-strong);
+  }
+}
+
+.agent-start > :not(.workspace-pick) {
+  flex: none;
+}
+
+/* Start in a new worktree: the project name gives way like the workspace name. */
+.agent-start > .agent-worktree-project {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 0.7813rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-worktree-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  margin-top: 2px;
+}
+
+.agent-worktree-why {
+  min-width: 0;
+  color: var(--text-3);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.agent-worktree[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* The workspace name gives way so Start stays on the line. */
+.workspace-pick {
+  min-width: 0;
+}
+
+.workspace-pick .menu-button {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* The project name gives way long before the branch, which tells two workspaces apart. */
+.workspace-pick .menu-button-label {
+  display: flex;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.workspace-name,
+.workspace-branch {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workspace-name {
+  flex: 0 1 auto;
+  min-width: 4ch;
+}
+
+/* It never shrinks: it is cut only once the name is down to its first letters. */
+.workspace-branch {
+  flex: 0 0 auto;
+  max-width: calc(100% - 4ch - 4px);
+  margin-left: 4px;
+}
+
+/* Long names: these lists span the section. */
+.workspace-pick,
+.link-pick {
+  position: static;
+}
+
+.workspace-pick .menu-list,
+.link-pick .menu-list {
+  right: 0;
+  max-width: none;
+}
+
+/* The project name stays whole up to most of the row, and the branch takes the rest. */
+.workspace-pick .menu-label {
+  flex: 0 1 auto;
+  max-width: 60%;
+  margin-right: 8px;
+  white-space: nowrap;
+}
+
+.workspace-pick .menu-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.start-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 3px 10px 3px var(--space-2);
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 0.7813rem;
+  font-weight: 500;
+}
+
+@media (hover: hover) {
+  .start-btn:hover:not(:disabled) {
+    filter: brightness(0.92);
+  }
+}
+
+html.dark[data-appearance='auto'] .start-btn {
+  background: var(--accent-ink);
+}
+
+@media (hover: hover) {
+  html.dark[data-appearance='auto'] .start-btn:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
+}
+
+.start-btn:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.start-btn svg,
+.split-btn svg {
+  width: 11px;
+  height: 11px;
+  fill: currentColor;
+  stroke: none;
+}
+
+/* The reply's paper plane and the review eye are line drawings, not the filled play mark. */
+.start-btn[data-action='reply-send'] svg,
+.start-btn.reviewer-go svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+}
+
+.split-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: auto;
+  min-height: 1.625rem;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 0.7813rem;
+  font-weight: 500;
+}
+
+@media (hover: hover) {
+  .split-btn:hover:not(:disabled, [aria-disabled='true']) {
+    background: var(--hover);
+  }
+}
+
+.split-btn:disabled,
+.split-btn[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.agent-split-why {
+  color: var(--text-3);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+/* Triage with agent: what it suggested, one row each, applied only on Accept. */
+.agent-suggest {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.7813rem;
+}
+
+.agent-suggest-head {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.suggest-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.suggest-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+}
+
+.suggest-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.props .agent-suggest {
+  padding-left: 8px;
+}
+
+/* Notes with agent: under an open note's dates, above its text. */
+.note-agent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0 10px;
+}
+
+/* A reply on its way, and a checklist line whose sub-issue is being made. */
+#d-reply [data-action='reply-send'][aria-disabled='true'],
+.md-task.is-promoting {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.note-agent [aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* Send sits at the end of the note's button row; its list opens under the row. */
+.note-send-toggle {
+  margin-left: auto;
+}
+
+.note-send {
+  transform-origin: top right;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.note-send-list {
+  margin: 0 -6px;
+  padding: 0;
+  list-style: none;
+}
+
+.note-send-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .note-send-item:hover {
+    background: var(--hover);
+  }
+}
+
+.note-send-name {
+  flex: none;
+}
+
+/* The agents for a new session are names only: they wrap, so nine of them take three lines, not nine. */
+.note-send-list.is-new {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.note-send-list.is-new .note-send-item {
+  width: auto;
+}
+
+.note-send-hint {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 0.7188rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-send-empty {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 0.75rem;
+}
+
+/* Run steps under the agent actions: the confirm, then the step it is on with Stop. */
+.agent-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 0.7813rem;
+}
+
+.agent-run .confirm-text {
+  flex: 1;
+  min-width: min(12em, 100%);
+  overflow-wrap: anywhere;
+}
+
+.link-pick .menu-button-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.link-pick .menu-button-label svg {
+  width: 14px;
+  height: 14px;
+}
+
+.menu-empty {
+  padding: 6px 8px;
+  color: var(--text-3);
+  font-size: 0.7813rem;
+}
+
+/* A to-do's address: small, muted monospace, never louder than its title. */
+.row-ref,
+.card-ref,
+.ref-chip .copy-idle {
+  font: 0.6875rem/1 var(--font-mono);
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.row-ref,
+.card-ref {
+  flex: none;
+  color: var(--text-3);
+}
+
+.row-ref {
+  margin: 0 6px 0 8px;
+}
+
+.card-ref {
+  margin-left: 6px;
+  line-height: 1.35;
+}
+
+/* A done row's ref keeps full opacity: it already reads as --text-3 like the struck title, and any fade drops it under 4.5:1. */
+
+/* Copy buttons: the label and its "Copied" share one cell and crossfade, so the width holds. */
+.copy-btn {
+  display: inline-grid;
+  align-items: center;
+}
+
+.copy-btn > span {
+  display: inline-flex;
+  grid-area: 1 / 1;
+  align-items: center;
+  gap: 6px;
+  transition: opacity var(--dur-2) var(--ease-out);
+}
+
+.copy-done,
+.copy-btn.is-copied .copy-idle,
+.copy-btn.is-failed .copy-idle {
+  opacity: 0;
+}
+
+.copy-btn.is-copied .copy-done,
+.copy-btn.is-failed .copy-done {
+  opacity: 1;
+}
+
+.copy-btn.is-copied {
+  color: var(--success);
+}
+
+.copy-btn.is-failed {
+  color: var(--danger);
+}
+
+.d-ref {
+  display: inline-flex;
+  margin-left: auto;
+}
+
+/* The board's drawer: ref on the left, stepper next, divider, Close at the far top-right. */
+.mode-board .d-ref {
+  margin: 0 auto 0 0;
+}
+
+/* The ref stays put; "Copied" shows beside it. */
+.ref-chip {
+  position: relative;
+  height: auto;
+  min-height: 1.375rem;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text-2);
+}
+
+@media (hover: hover) {
+  .ref-chip:hover {
+    border-color: var(--border-strong);
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+
+.ref-chip.is-copied,
+.ref-chip.is-failed {
+  color: var(--text-2);
+}
+
+.ref-chip.is-copied .copy-idle,
+.ref-chip.is-failed .copy-idle {
+  opacity: 1;
+}
+
+.ref-chip .copy-done {
+  position: absolute;
+  right: calc(100% + 8px);
+  gap: 4px;
+  color: var(--success);
+  font-size: 0.75rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* The board's drawer has the ref on the left, so "Copied" goes to its right. */
+.mode-board .ref-chip .copy-done {
+  right: auto;
+  left: calc(100% + 8px);
+}
+
+.ref-chip.is-failed .copy-done {
+  color: var(--danger);
+}
+
+.ref-chip .copy-done svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* Send to running agent and Copy for agent: quiet, under Start. */
+.agent-handoff {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin-left: -8px;
+}
+
+.send-pick {
+  position: static;
+  margin-right: 6px;
+}
+
+/* Send to running agent reads as a button in green, so it tells apart from Start's indigo at a glance.
+   A tint, not a fill: white on the dark theme's bright green would be hard to read. Copy for agent stays quiet. */
+.agent-handoff:has(> .send-pick) {
+  margin-left: 0;
+}
+
+.send-pick .menu-button {
+  max-width: none;
+  padding: 0 10px 0 8px;
+  border: 1px solid color-mix(in srgb, var(--success) 55%, transparent);
+  background: color-mix(in srgb, var(--success) 14%, transparent);
+  color: color-mix(in srgb, var(--success) 65%, var(--text));
+  font-weight: 500;
+}
+
+@media (hover: hover) {
+  .send-pick .menu-button:hover:not(:disabled) {
+    border-color: var(--success);
+    background: color-mix(in srgb, var(--success) 22%, transparent);
+  }
+}
+
+.send-pick .menu-button[aria-expanded='true'] {
+  border-color: var(--success);
+  background: color-mix(in srgb, var(--success) 26%, transparent);
+}
+
+.send-pick .menu-list {
+  right: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.send-pick .menu-button-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.send-pick .menu-button-label svg {
+  width: 14px;
+  height: 14px;
+}
+
+.agent-handoff .copy-handoff {
+  height: 26px;
+  font-size: 0.7813rem;
+  white-space: nowrap;
+}
+
+.send-pick .menu-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.send-pick .menu-label {
+  flex: none;
+  margin-right: 8px;
+}
+
+/* What the last send said; it fades and folds away. */
+.send-note {
+  interpolate-size: allow-keywords;
+  height: auto;
+  margin: -2px 0 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+  transition: opacity var(--dur-2) var(--ease-out);
+}
+
+.send-note.is-error {
+  color: var(--danger);
+}
+
+.send-note.is-leaving {
+  height: 0;
+  margin-top: -6px;
+  opacity: 0;
+}
+
+/* Reading the folders again: the More button's dots turn. */
+.head-more.is-busy .menu-button {
+  color: var(--text);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .send-note {
+    animation: rise-in var(--dur-2) var(--ease-out);
+    transition:
+      opacity var(--dur-2) var(--ease-out),
+      transform var(--dur-2) var(--ease-out);
+  }
+
+  .send-note.is-leaving {
+    transform: translateY(-4px);
+  }
+
+  /* Whole eased turns; app.ts stops it on a turn's end. */
+  .head-more.is-busy .dots {
+    animation: spin 700ms cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Narrow panel: tighter tabs. */
+@media (max-width: 420px) {
+  .tabs {
+    gap: 0;
+  }
+
+  .tab {
+    gap: 3px;
+    padding: 0 4px;
+    font-size: 0.75rem;
+  }
+
+  /* The five tabs keep a line to themselves; Select and the menus share the next. */
+  .toolbar > .tabs:not([hidden]) {
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+
+  .toolbar {
+    margin-top: 10px;
+  }
+
+  .toolbar .priority-menu {
+    gap: 4px;
+  }
+
+  .toolbar .priority-menu .menu-button,
+  .toolbar .pick-start {
+    padding-inline: 4px;
+  }
+}
+
+/* Narrow list: hide row link buttons (still in Details) and keep agent-only session chips; the ref and priority stay. */
+@container (max-width: 440px) {
+  .row .links,
+  .row .session-where.is-name {
+    display: none;
+  }
+}
+
+/* Swipe navigation: a chevron at the edge a two-finger swipe goes towards; filled once letting go would go there. */
+.swipe {
+  --p: 0;
+  position: fixed;
+  top: 50%;
+  left: 14px;
+  z-index: 30;
+  pointer-events: none;
+  opacity: calc(var(--p) * 1.1);
+  transform: translateY(-50%);
+  transition: opacity var(--dur-2) var(--ease-out);
+}
+
+.swipe[data-side='forward'] {
+  left: auto;
+  right: 14px;
+}
+
+.swipe.is-off {
+  opacity: calc(var(--p) * 0.45);
+}
+
+.swipe-dot {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--card);
+  box-shadow: var(--shadow-dot);
+  color: var(--text-2);
+  transition:
+    color var(--dur-2),
+    background-color var(--dur-2),
+    border-color var(--dur-2);
+}
+
+.swipe-dot svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.swipe[data-side='forward'] .swipe-dot svg {
+  transform: scaleX(-1);
+}
+
+.swipe.is-off .swipe-dot {
+  color: var(--text-3);
+}
+
+.swipe.is-armed .swipe-dot,
+.swipe.is-snap .swipe-dot {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Eases out when let go; follows the fingers with a short ease while tracking. */
+  .swipe {
+    transform: translate(calc((var(--p) - 1) * 48px), -50%);
+    transition:
+      opacity var(--dur-3) var(--ease-out),
+      transform var(--dur-3) var(--ease-out);
+  }
+
+  .swipe[data-side='forward'] {
+    transform: translate(calc((1 - var(--p)) * 48px), -50%);
+  }
+
+  .swipe.is-tracking {
+    transition: none;
+  }
+
+  .swipe-dot {
+    transform: scale(calc(0.6 + var(--p) * 0.4));
+    transition:
+      transform var(--dur-2) var(--ease-out),
+      color var(--dur-2),
+      background-color var(--dur-2),
+      border-color var(--dur-2);
+  }
+
+  /* While the fingers move, the dot's size follows them at once; its colours still ease. */
+  .swipe.is-tracking .swipe-dot {
+    transition-property: color, background-color, border-color;
+  }
+
+  .swipe.is-armed .swipe-dot {
+    transform: scale(1.06);
+  }
+
+  .swipe.is-snap .swipe-dot {
+    animation: swipe-snap var(--dur-2) var(--ease-out);
+  }
+}
+
+@keyframes swipe-snap {
+  50% {
+    transform: scale(1.18);
+  }
+}
+
+/* Panel list: the header, composer and tabs stay put and only the list scrolls; the footer and the sections stay under it.
+   Not while the details or a page show (the whole top scrolls as before), nor in the panel's board or the board tab. */
+.mode-panel:has(#list-view:not([hidden]) > #list:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* Scrolls only when even a list at its least height does not fit; sections.ts folds the sections first. */
+.mode-panel .split-top:has(#list-view:not([hidden]) > #list:not([hidden])) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 120px;
+  overflow: auto;
+}
+
+.split-top:has(#list-view[hidden]) {
+  scrollbar-gutter: stable;
+}
+
+.mode-panel .split-top:has(#list-view:not([hidden]) > #list:not([hidden])) > .app {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  padding-bottom: 12px;
+}
+
+.mode-panel #list-view:has(> #list:not([hidden])) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* The list runs to the panel's edge, its scrollbar in the inset; the gutter is kept, so rows never change width as it comes and goes.
+   A wheel at the list's end passes on (no overscroll-behavior), so a scrolling .split-top still reaches the footer and sections.
+   4px of padding, taken back by the margin (the left one on top of .list's -6px), keeps a row's 2px focus ring + 2px offset from being
+   clipped at the list's edges. */
+.mode-panel #list-view > #list {
+  flex: 1 1 0;
+  min-height: 180px; /* about three rows */
+  margin: -4px calc(-1 * var(--inset)) -4px -10px;
+  padding: 4px 0 4px 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scroll-padding-block: 4px;
+  scrollbar-gutter: stable;
+  container-type: inline-size;
+}
+
+.mode-panel #list-view > .foot,
+.mode-panel #list-view > .sections {
+  flex: none;
+}
+
+.mode-panel #list-view > .foot {
+  margin-top: 6px;
+  padding-top: 6px;
+}
+
+/* Many live agents do not squeeze the to-dos out: past this the sections scroll on their own. */
+.mode-panel #list-view > .sections {
+  flex: 0 1 auto;
+  min-height: 30px; /* its heading stays; the sections give way before the to-dos do */
+  max-height: 25vh;
+  overflow-y: auto;
+}
+
+.mode-panel #list-view > .sections:not(:has(.sum-body:not([hidden]))) {
+  flex: none;
+  min-height: fit-content;
+  overflow-y: visible;
+}
+
+/* A short panel: the counts line goes, so the to-dos keep their room. */
+@media (max-height: 560px) {
+  .mode-panel:has(#list-view:not([hidden])) .summary-line {
+    display: none;
+  }
+
+  .mode-panel .toolbar {
+    margin: 6px 0 4px;
+  }
+
+  .mode-panel #list-view > #list {
+    min-height: 140px;
+  }
+
+  .mode-panel .offers,
+  .mode-board .offers {
+    position: static;
+    box-shadow: none;
+  }
+
+  .notes:not(.is-collapsed, .is-empty) {
+    height: clamp(120px, calc(var(--notes-split, 0.5) * 100%), calc(100% - 240px));
+  }
+
+  .notes > .notes-head {
+    padding: 6px var(--inset) 4px;
+  }
+
+  .note-view:has(.note-editor) .note-agent {
+    display: none;
+  }
+}
+
+/* Subtle, always-discoverable scrollbars using standard scrollbar-color + scrollbar-width with WebKit fallback. */
+html,
+textarea,
+.drawer,
+.mode-panel #list,
+.split-top,
+.board,
+.board-sections .sum-body,
+.notes-body,
+.menu-list,
+.sections,
+.md-code pre,
+.md-table,
+.keys-body {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+@supports not (scrollbar-color: auto) {
+  html,
+  textarea,
+  .drawer,
+  .mode-panel #list,
+  .split-top,
+  .board,
+  .board-sections .sum-body,
+  .notes-body,
+  .menu-list,
+  .sections,
+  .md-code pre,
+  .md-table,
+  .keys-body {
+    scrollbar-width: auto;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background: var(--scrollbar-thumb) padding-box;
+  }
+
+  @media (hover: hover) {
+    ::-webkit-scrollbar-thumb:hover {
+      background-color: var(--scrollbar-thumb-hover);
+    }
+  }
+}
+
+/* Vertical scrollability shadows on the list and details drawer (legible rows all the way to the edge, no text-washing fade). */
+.mode-panel #list-view > #list,
+.mode-panel .split-top {
+  background:
+    linear-gradient(var(--bg) 30%, transparent) top / 100% 24px no-repeat local,
+    linear-gradient(transparent, var(--bg) 70%) bottom / 100% 24px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, var(--scroll-shadow-top), transparent) top / 100% 8px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, var(--scroll-shadow-bottom), transparent) bottom / 100% 8px no-repeat scroll,
+    var(--bg);
+}
+
+html.dark[data-appearance='auto'] .mode-panel #list-view > #list,
+html.dark[data-appearance='auto'] .mode-panel .split-top,
+html.dark[data-appearance='auto'] .drawer {
+  background:
+    linear-gradient(var(--bg) 30%, transparent) top / 100% 24px no-repeat local,
+    linear-gradient(transparent, var(--bg) 70%) bottom / 100% 24px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, var(--scroll-shadow-top), transparent) top / 100% 10px no-repeat scroll,
+    linear-gradient(to top, var(--scroll-shadow-bottom), transparent 14px) bottom / 100% 16px no-repeat scroll,
+    var(--bg);
+}
+
+/* Sections pinned under the list (Agents now, Done today): at most three rows and a "+N more" line each. */
+.sections {
+  margin: 8px calc(-1 * var(--inset)) 0;
+}
+
+.board-sections {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  margin: 14px 0 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: 0 -2px 10px color-mix(in srgb, var(--text) 7%, transparent);
+  overflow: hidden;
+}
+
+.board-sections .sum-bar {
+  border-top: 0;
+  padding: 6px 12px;
+}
+
+.board-sections .sum-body {
+  max-height: 30vh;
+  overflow-y: auto;
+}
+
+.sec {
+  padding: 0 var(--inset) 4px;
+  border-top: 1px solid var(--border);
+}
+
+/* The one bar the sections under the list open from. */
+.sum-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px var(--inset);
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-2);
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-align: left;
+}
+
+.sum-bar.has-alert {
+  border-top-color: color-mix(in srgb, var(--waiting) 32%, var(--border));
+  background: color-mix(in srgb, var(--waiting) 8%, var(--bg));
+}
+
+/* The bar fills the scrolling box it sits in, which would cut off a ring drawn outside it. */
+.sum-bar:focus-visible {
+  outline-offset: -2px;
+  animation: none;
+}
+
+.sum-said {
+  min-width: 0;
+}
+
+.sum-said > span {
+  white-space: nowrap;
+}
+
+.sum-needs {
+  color: var(--waiting-ink);
+  font-weight: 600;
+}
+
+.sum-needs.is-stuck {
+  color: var(--danger);
+}
+
+.sum-needs.is-stuck svg {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 3px;
+  vertical-align: -1.5px;
+  color: currentColor;
+  transform: none;
+}
+
+.sum-cue {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: 0.7188rem;
+  font-weight: 400;
+}
+
+.sum-bar > svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--text-3);
+  transform: rotate(-90deg);
+}
+
+.sum-bar[aria-expanded='true'] > svg {
+  transform: none;
+}
+
+.d-prompt {
+  margin: 4px 0;
+}
+
+.d-prompt summary,
+.d-activity summary,
+.d-more summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  list-style: none;
+  cursor: pointer;
+  border-radius: var(--radius);
+  color: var(--text-2);
+  font-size: 0.75rem;
+}
+
+.d-prompt summary::-webkit-details-marker,
+.d-activity summary::-webkit-details-marker,
+.d-more summary::-webkit-details-marker {
+  display: none;
+}
+
+.d-prompt summary::before,
+.d-activity summary::before,
+.d-more summary::before {
+  content: '';
+  display: inline-block;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: 2px;
+  border-right: 1.5px solid var(--text-3);
+  border-bottom: 1.5px solid var(--text-3);
+  transform: rotate(-45deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sum-bar > svg {
+    transition: transform var(--dur-2) var(--ease-out);
+  }
+
+  .d-prompt summary::before,
+  .d-activity summary::before,
+  .d-more summary::before {
+    transition: transform var(--dur-2) var(--ease-out);
+  }
+}
+
+details[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+@media (hover: hover) {
+  .d-prompt summary:hover,
+  .d-activity summary:hover,
+  .d-more summary:hover {
+    color: var(--text);
+  }
+}
+
+.d-activity {
+  margin: 10px 0 4px;
+}
+
+.activity-list {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.75rem;
+}
+
+.activity-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-2);
+}
+
+.activity-what {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.activity-by,
+.activity-at,
+.activity-empty {
+  color: var(--text-3);
+}
+
+.activity-at {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.d-prompt textarea,
+.d-prompt select,
+.d-prompt input,
+.d-reply textarea {
+  box-sizing: border-box;
+  min-height: 26px;
+  padding: 4px 8px;
+  border: 1px solid var(--field);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.7813rem;
+}
+
+.d-prompt textarea:focus,
+.d-prompt select:focus,
+.d-prompt input:focus,
+.d-reply textarea:focus {
+  border-color: var(--accent);
+}
+
+.d-prompt input::placeholder,
+.d-reply textarea::placeholder {
+  color: var(--text-3);
+}
+
+.d-prompt textarea,
+.d-prompt select {
+  width: 100%;
+  margin: var(--space-1) 0;
+}
+
+.d-prompt textarea {
+  resize: vertical;
+}
+
+.d-prompt input {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.d-prompt p {
+  margin: 0 0 4px;
+  color: var(--text-2);
+  font-size: 0.75rem;
+}
+
+.d-prompt-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.d-reply {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 4px 0;
+}
+
+.d-reply textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+.d-reply[hidden] {
+  display: none;
+}
+
+.d-reply-chips[hidden] {
+  display: none;
+}
+
+.d-reply-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-self: stretch;
+  gap: 4px;
+}
+
+/* Outlined and stretched, so each line of quick replies is full whatever wraps. */
+.d-reply-chips > .reply-chip {
+  flex: 1 1 auto;
+  justify-content: center;
+  border: 1px solid var(--border);
+}
+
+.agent-retry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: var(--space-1) 0;
+}
+
+.agent-reviewer-line {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.queue-head,
+.queue-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 0;
+  font-size: 0.75rem;
+}
+
+.queue-head h2 {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.queue-state,
+.queue-name {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-state,
+.queue-agent,
+.queue-on {
+  color: var(--text-2);
+}
+
+/* Why it paused has no other place to be read. */
+.queue-state.is-paused {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* With a resume planned: the buttons on the first line, what it says on its own. */
+.queue-head.is-resuming {
+  flex-wrap: wrap;
+}
+
+.queue-head.is-resuming .queue-state {
+  order: 1;
+  flex-basis: 100%;
+}
+
+.queue-head.is-resuming .sec-head {
+  margin-right: auto;
+}
+
+/* The fold button shares its line with the state and Start or Pause. */
+.queue-head .sec-head {
+  flex: none;
+  width: auto;
+  min-height: 24px;
+  padding: 0;
+}
+
+.sec-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 0 4px;
+  color: var(--text-2);
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-align: left;
+}
+
+.sec-head svg {
+  width: 14px;
+  height: 14px;
+  margin-left: auto;
+  color: var(--text-3);
+}
+
+.sec.is-shut .sec-head svg {
+  transform: rotate(-90deg);
+}
+
+/* A one-row grid, so folding can ease its height (1fr to 0fr). */
+.sec-body {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+
+.sec.is-shut .sec-body {
+  grid-template-rows: 0fr;
+}
+
+.sec-in {
+  min-height: 0;
+  margin-inline: -4px;
+  padding-inline: 4px;
+  overflow: hidden;
+}
+
+/* The fold cuts off what is drawn outside it, so a ring here is drawn inside; the rows reach 4px past their text to hold it. */
+.sec-in :focus-visible {
+  outline-offset: -2px;
+  animation: none;
+}
+
+.sec-in :is(.dn-row, .ag-row) {
+  width: calc(100% + 8px);
+  margin-inline: -4px;
+  padding-inline: 4px;
+}
+
+/* Both classes, so the `padding` of `.sec-more` below does not take the indent away. */
+.sec-more.group-more {
+  padding-left: 8px;
+}
+
+.sec-more {
+  display: block;
+  margin: 0;
+  min-height: 24px;
+  padding: 2px 0 4px;
+  color: var(--text-3);
+  font-size: 0.75rem;
+}
+
+@media (hover: hover) {
+  button.sec-more:hover {
+    color: var(--accent-ink);
+  }
+}
+
+/* Done today: a quiet check, the ref and title cut to one line, the time done (and who) on the right. */
+.dn-row {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) fit-content(45%);
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  min-height: 24px;
+  padding: 3px 0;
+  color: var(--text-2);
+  font-size: 0.75rem;
+  text-align: left;
+}
+
+@media (hover: hover) {
+  .dn-row:hover .dn-title {
+    color: var(--text);
+  }
+}
+
+.dn-mark svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: var(--success);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dn-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.dn-ref,
+.dn-when {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A title or user text block reads in the direction of its own first letter, so a right-to-left one keeps its word order. */
+.md p,
+.md li,
+.md blockquote,
+.md-line,
+.md-point,
+.md-editor,
+.note-title-input,
+.note-snippet,
+.agent-report-text,
+.queue-name,
+.card-ask span,
+.card-next,
+.wait-part,
+.suggest-text,
+.title-text,
+.card-title,
+.dn-title,
+.d-title,
+.ag-title,
+.parent-title,
+.note-row-title,
+.note-title {
+  unicode-bidi: plaintext;
+}
+/* The address before a title must not decide its direction. */
+.dn-ref,
+.ag-ref {
+  unicode-bidi: isolate;
+}
+/* Who finished it can be a long address: cut here, so the ref and title keep their room. */
+.dn-when {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Agents now: the state chip, the ref and title cut to one line, time on task on the right; the tool it runs below the title. */
+.ag-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 6px;
+  width: 100%;
+  min-height: 24px;
+  padding: 3px 0;
+  color: var(--text-2);
+  font-size: 0.75rem;
+  text-align: left;
+}
+
+@media (hover: hover) {
+  .ag-row:hover .ag-title {
+    color: var(--text);
+  }
+}
+
+.ag-chip {
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.ag-chip.is-working {
+  color: var(--doing-ink);
+  background: color-mix(in srgb, var(--doing) 14%, transparent);
+}
+
+.ag-chip.is-needs {
+  color: var(--waiting-ink);
+  background: color-mix(in srgb, var(--waiting) 16%, transparent);
+}
+
+.ag-title,
+.ag-tool {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ag-ref,
+.ag-time {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-time {
+  white-space: nowrap;
+}
+
+/* Its own line; "too long" is told by its words and weight, not by colour. */
+.ag-work {
+  grid-column: 2 / -1;
+  color: var(--text-3);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-work.is-long {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.ag-tool {
+  grid-column: 2 / -1;
+  color: var(--text-3);
+  font-size: 0.6875rem;
+}
+
+/* Not on a to-do: the agent's row, then its button. */
+.lo-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.lo-make {
+  min-height: 24px;
+  padding: 2px 6px;
+  border: 1px solid var(--text-3);
+  border-radius: 6px;
+  color: var(--text-2);
+  font-size: 0.6875rem;
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .lo-make:hover {
+    color: var(--accent-ink);
+  }
+}
+
+@media (forced-colors: active) {
+  .lo-make {
+    border-color: ButtonText;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sec-body {
+    transition: grid-template-rows var(--dur-3) var(--ease-in-out);
+  }
+
+  .sec-head svg {
+    transition: transform var(--dur-2) var(--ease-out);
+  }
+}
+

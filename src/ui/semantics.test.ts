@@ -1,3 +1,4 @@
+import { readUiApp, readUiCss, readUiView } from './test-css'
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import type { Todo } from '../model'
@@ -79,7 +80,7 @@ test('a waiting card says it waits; the meta and foot lines are described, and o
   assert.match(foot, /<div class="card-foot" id="card-foot-f">/)
 })
 
-const css = (): Promise<string> => readFile('src/ui/app.css', 'utf8')
+const css = (): Promise<string> => readUiCss()
 
 /** The body of the first at-rule whose head is exactly `head`, braces balanced. */
 function block(source: string, head: string): string {
@@ -104,8 +105,8 @@ test('a very narrow list gives a row title the whole line: it wraps, the chips a
   // The pill sits mid-row here, so its menu hangs from the row and cannot leave the page.
   assert.ok(/\.row > \.prio \{[^}]*position: static/.test(rows), 'the menu is placed against the row')
   assert.ok(/\.prio \.menu-list \{[^}]*right: auto[^}]*left: 30px/.test(rows), 'from the title’s edge')
-  const app = await readFile('src/ui/app.ts', 'utf8')
-  assert.match(app, /const list = menu \? shownAll\('\.menu-list:not\(\.is-closing\)'\)\[0\] \?\? null : null[\s\S]{0,60}list\.scrollIntoView\(\{ block: 'nearest' \}\)/, 'a menu under the last row scrolls into sight')
+  const app = await readUiApp()
+  assert.match(app, /const list = getMenu\(\) \? shownAll\('\.menu-list:not\(\.is-closing\)'\)\[0\] \?\? null : null[\s\S]{0,60}list\.scrollIntoView\(\{ block: 'nearest' \}\)/, 'a menu under the last row scrolls into sight')
 })
 
 test('at any width a row’s chips wrap under the title when they do not fit beside it: nothing is clipped', async () => {
@@ -142,7 +143,7 @@ test("a row's session and parent chips are real buttons beside the title button,
   const title = /<button class="title"[^]*?<\/button>/.exec(list)?.[0] ?? ''
   assert.ok(title.length > 0 && !/aria-label|data-action="session-open"|session-chip|<button[^]*<button/.test(title), 'nothing interactive inside the title button')
   assert.ok(/<\/button><span class="title-chips"><button class="session-chip"/.test(list), 'the chip is a sibling of the title button')
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.ok(!/span\.session-chip/.test(app), 'no key handler for a span chip any more: a button answers Enter and Space itself')
 })
 
@@ -158,7 +159,7 @@ test("a row's hover chips (project, labels, checklist count) rise above the stre
   const source = await css()
   assert.ok(/\.title-chips \.project,\s*\.title-chips \.progress,\s*\.title-chips \.label \{[^}]*position: relative[^}]*z-index: 1/.test(source), 'chips are positioned above the ::after')
   assert.ok(/\.title-chips \.title-meta \{[^}]*display: contents/.test(source), 'the description group takes no box')
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   // No DOM harness for app.ts: the click rule is checked in its source; Edge was driven with real mouse events (see the commit).
   assert.ok(/\.title-chips \.label \{[^}]*cursor: pointer/.test(source), 'the chips show the pointer, as the rest of the row does')
   assert.ok(/button\.title\[data-action="open"\]'\)\s*target\?\.focus\(/.test(app), 'the click gives the title button focus, as a click on it would')
@@ -166,10 +167,10 @@ test("a row's hover chips (project, labels, checklist count) rise above the stre
 })
 
 test('a board card opens via its native .card-open button and keeps no interactive role on <article>', async () => {
-  const view = await readFile('src/ui/view.ts', 'utf8')
+  const view = await readUiView()
   const tag = /<article class="card[^>]*>/.exec(view)?.[0] ?? ''
   assert.ok(tag.length > 0 && !/role=|tabindex=/.test(tag), 'the card is not given a role or tabindex (it holds buttons)')
   assert.match(view, /<button class="card-open" type="button" data-action="open"/)
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.ok(!app.includes("event.target.matches('.card')"), 'no dead key handler on non-focusable <article class="card">')
 })

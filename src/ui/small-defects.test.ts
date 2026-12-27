@@ -1,19 +1,25 @@
 // Small defects found by driving the panel: what each one needs of the styles, the markup and the controller.
-import { readFile } from 'node:fs/promises'
+import { readUiApp, readUiCss, readUiView } from './test-css'
 import { assert, test } from 'orca/testing'
 import { setPrefix, type RefState } from '../refs'
 import { projectRowsHtml, type ProjectsView } from './view'
 
 const rule = (css: string, selector: string): string => css.match(new RegExp(`\\n${selector.replaceAll('.', '\\.')} \\{([^}]*)\\}`))?.[1] ?? ''
-const css = (): Promise<string> => readFile('src/ui/app.css', 'utf8')
-const app = (): Promise<string> => readFile('src/ui/app.ts', 'utf8')
+const css = (): Promise<string> => readUiCss()
+const app = (): Promise<string> => readUiApp()
 /** The click's own branch, to the next one. */
 const branch = (source: string, name: string): string => {
   const from = source.indexOf(`case '${name}':`)
   return source.slice(from, source.indexOf('break', from))
 }
 /** `app.ts` from `from` to the next `to`. */
-const between = (source: string, from: string, to: string): string => source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from) + from.length))
+const between = (source: string, from: string, to: string): string => {
+  const start = source.indexOf(from)
+  assert.ok(start >= 0, `missing start marker: ${from}`)
+  const end = source.indexOf(to, start + from.length)
+  assert.ok(end > start, `missing end marker: ${to}`)
+  return source.slice(start, end)
+}
 
 test('app: a right-click menu goes to the drawn copy of its row, and focus to a shown trigger', async () => {
   const source = await app()
@@ -30,13 +36,13 @@ test('app: closing an editor by keyboard, Enter in the title and a project picke
   assert.match(between(source, 'function closeEditorByKey(', 'function saveTitle('), /closeEditor\(\)\s+(\/\/[^\n]*\s+)?detailsView\.querySelector<HTMLElement>\(`#d-\$\{field\} \.md-edit, #d-\$\{field\} \.md-empty`\)\?\.focus\(\)/)
   assert.equal(between(source, "detailsView.addEventListener('keydown'", "detailsView.addEventListener('paste'").match(/closeEditorByKey\(\)/g)?.length, 2)
   assert.match(between(source, "field.id === 'd-title') {\n      if (event.key === 'Enter'", "event.key === 'Escape'"), /field\.blur\(\)\s+field\.focus\(\)/)
-  assert.match(between(source, "if (name === 'project') {", "} else if (name === 'scope'"), /if \(!byKey\) field\.blur\(\)/)
+  assert.match(between(source, "if (name === 'project') {\n      const field = projectInput()", "} else if (name === 'scope'"), /if \(!byKey\) field\.blur\(\)/)
 })
 
 test('app: Escape in the label palette closes the palette alone, back to its label', async () => {
   const source = await app()
   assert.match(between(source, 'function closePalette(', '\n  }'), /data-action="tag-palette"\]\[data-tag=[\s\S]*?\.focus\(\)/)
-  const chain = between(source, "if (event.key === 'Escape' && !typing", 'A board card stays an article')
+  const chain = between(source, "if (event.key === 'Escape' && !typing", '// Alt+Up and Alt+Down on an open to-do:')
   assert.ok(chain.indexOf('closePalette()') > 0 && chain.indexOf('closePalette()') < chain.indexOf('leaveDetails()'))
 })
 
@@ -45,11 +51,11 @@ test('app: the Clear done question takes focus, and Esc and Cancel give it back 
   assert.match(between(source, "case 'clear':", "case 'clear-cancel':"), /shownAll\('\[data-action="clear-cancel"\]'\)\[0\]\?\.focus\(\)/)
   assert.match(between(source, "case 'clear-cancel':", "case 'clear-confirm':"), /cancelClear\(\)/)
   assert.match(between(source, 'function cancelClear(', '\n  }'), /confirmingClear = false\s+render\(\)\s+shownAll\('\[data-action="clear"\]'\)\[0\]\?\.focus\(\)/)
-  assert.match(source, /else if \(confirmingClear\) cancelClear\(\)/)
+  assert.match(source, /else if \(isConfirmingClear\(\)\) cancelClear\(\)/)
 })
 
 test('app: Esc in a to-do’s Code folder puts the saved folder back before leaving it', async () => {
-  assert.match(between(await app(), "detailsView.addEventListener('keydown'", "detailsView.addEventListener('paste'"), /field\.id === 'd-code-folder'\) \{\s+if \(event\.key === 'Escape'\) \{\s+badFolders\.delete\(`todo:\$\{todo\.id\}`\)\s+field\.value = todo\.codeFolder \?\? ''\s+field\.blur\(\)/)
+  assert.match(between(await app(), "detailsView.addEventListener('keydown'", "detailsView.addEventListener('paste'"), /field\.id === 'd-code-folder'\) \{\s+if \(event\.key === 'Escape'\) \{\s+projSettings\.deleteBadFolder\(`todo:\$\{todo\.id\}`\)\s+field\.value = todo\.codeFolder \?\? ''\s+field\.blur\(\)/)
 })
 
 test('app: nothing starts in the focused workspace while the to-do’s folder is still being looked up', async () => {
@@ -128,7 +134,7 @@ test('app: Delete all is held with Undo like the other deletes, and Esc closes i
   const source = await app()
   assert.ok(!source.includes('todos.removeAll'), 'nothing deletes without saying what it saw')
   assert.match(branch(source, 'delete-none-confirm'), /holdMany\(ids, \{ delete: true \}, event\.detail === 0\)/)
-  assert.match(source, /else if \(confirmingDeleteAll\) \{\s+confirmingDeleteAll = false\s+render\(\)/)
+  assert.match(source, /else if \(isConfirmingDeleteAll\(\)\) \{\s+clearDeleteAll\(\)\s+render\(\)/)
 })
 
 test('app: focus is put somewhere after a conflict is settled and after the offers are dismissed', async () => {
@@ -143,7 +149,7 @@ test('app: the Connect folder field and the status region go through their modul
   const source = await app()
   for (const call of ['openFolderField(', 'typeFolder(', 'escapeField(', 'commitFolder(', 'folderToConnect(', 'createAnnouncer(', "announcer.unsay('Undo is available.')"]) assert.ok(source.includes(call), call)
   for (const name of ['function connectGo(', 'function setup(']) assert.match(source.slice(source.indexOf(name), source.indexOf(name) + 700), /typedFolder\(/, name)
-  assert.match(await readFile('src/ui/view.ts', 'utf8'), /connectReady\(/)
+  assert.match(await readUiView(), /connectReady\(/)
 })
 
 test('the CLI command keeps its double spaces when selected and copied', async () => {

@@ -765,7 +765,7 @@ test('the header keeps a More menu for the rest, lit while a page of its own is 
   assert.ok(!/data-action="(theme|connect)"/.test(html), 'they are menu items now')
   assert.ok(!/data-action="(guide|settings)"/.test(html), 'menu items too')
   const open = headerHtml([], 'light', false, '<h1>x</h1>', null, 'off', null, false, { name: 'more', active: 0 })
-  assert.deepEqual([...open.matchAll(/data-action="menu-pick" data-menu="more" data-value="(\w+)"/g)].map((m) => m[1]), ['report', 'calendar', 'connect', 'theme', 'shortcuts', 'guide', 'settings'])
+  assert.deepEqual([...open.matchAll(/data-action="menu-pick" data-menu="more" data-value="(\w+)"/g)].map((m) => m[1]), ['palette', 'report', 'calendar', 'connect', 'theme', 'shortcuts', 'guide', 'settings'])
   assert.match(open, /class="menu-foot"[^]*Star us on GitHub/)
   assert.match(open, /Connect a folder[^]*Match Orca theme[^]*Guide[^]*Settings/)
   assert.match(open, /<div class="menu-sep" role="presentation"><\/div><button[^>]*data-value="connect"[^]*<div class="menu-sep" role="presentation"><\/div><button[^>]*data-value="shortcuts"/)

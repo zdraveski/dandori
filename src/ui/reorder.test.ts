@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
+import { readUiApp } from './test-css'
 import { moveTodo, type Status, type Todo } from '../model'
 import { GUIDE_SECTIONS } from './guide'
 import { dragMove, endText, grabbed, keyMove, movedText, stepMove, type Slot, type Step } from './reorder'
@@ -294,7 +295,7 @@ test('dragMove: a sub-issue card dropped in a board column changes status, thoug
 })
 
 test('app: dragstart records whether the item is nested, and the drop reads it back instead of searching the page', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.match(app, /grabbed\(item\)/, 'dragstart reads the item it was given')
   const drop = app.slice(app.indexOf('function dropped('), app.indexOf("document.addEventListener('drop'"))
   assert.ok(drop.length > 100, 'found the drop handler')
@@ -305,7 +306,7 @@ test('app: dragstart records whether the item is nested, and the drop reads it b
 })
 
 test('app: the drag ends in the drop itself and on dragend; a redraw that replaced the dragged item keeps it going, and the first mouse or key event ends it', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   const listener = app.slice(app.indexOf("document.addEventListener('drop'"), app.indexOf("document.addEventListener('dragend'"))
   assert.match(listener, /finally \{\s*endDrag\(\)/, 'the drop ends the drag even when it redraws or throws')
   assert.match(app, /document\.addEventListener\('dragend', endDrag\)/, 'dragend still ends it')

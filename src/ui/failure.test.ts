@@ -1,3 +1,4 @@
+import { readUiApp } from './test-css'
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import { errorBannerHtml, failureHtml } from './failure'
@@ -38,7 +39,7 @@ test('permission-denied errors surface recovery instructions inline instead of c
 })
 
 test('app: failures offer Retry only where sending twice does no harm', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.match(app, /case 'retry':/)
   assert.match(app, /retriable\(\(\) => own\(orca\.plugin\.request\('todos\.update'/)
   assert.match(app, /retriable\(\(\) => own\(orca\.plugin\.request\('todos\.move'/)

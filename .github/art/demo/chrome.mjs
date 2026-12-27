@@ -1,8 +1,9 @@
 // Headless Chrome over the DevTools protocol, and the plugin page it opens: shared by shoot.mjs and check.mjs.
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 // `CHROME` in the environment names another Chrome.
@@ -252,11 +253,52 @@ async function drive(chrome, profile) {
 export function writePage(bundles, page) {
   const ui = pathToFileURL(join(root, 'src/ui')).href
   const html = readFileSync(join(root, `src/ui/${page}.html`), 'utf8')
-    .replace('href="./app.css"', `href="${ui}/app.css"`)
+    .replace('href="./app.bundle.css"', `href="${ui}/app.bundle.css"`)
     .replace(`<script type="module" src="./${page}.bundle.js"></script>`, `<script src="./${page}.js"></script>`)
   if (!html.includes(`${page}.js`)) throw new Error(`src/ui/${page}.html: its script tag changed; update writePage`)
   writeFileSync(join(bundles, `${page}.html`), html)
   return pathToFileURL(join(bundles, `${page}.html`)).href
+}
+
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' }
+
+/** Serves the real plugin HTML, app.bundle.css, and split ESM bundles/chunks over local 127.0.0.1 HTTP for Chrome E2E. */
+export async function serveBundles(bundles) {
+  const uiDir = join(root, 'src/ui')
+  const bundleRoot = resolve(bundles)
+  const server = createServer((req, res) => {
+    const pathname = new URL(req.url || '/', 'http://127.0.0.1').pathname
+    if (pathname === '/favicon.ico') {
+      res.writeHead(204)
+      res.end()
+      return
+    }
+    let file = null
+    if (pathname === '/panel.html' || pathname === '/board.html' || pathname === '/app.bundle.css') {
+      file = join(uiDir, pathname.slice(1))
+    } else {
+      const candidate = resolve(bundleRoot, `.${pathname}`)
+      const rel = relative(bundleRoot, candidate)
+      if (rel && !rel.startsWith('..') && !isAbsolute(rel) && existsSync(candidate) && statSync(candidate).isFile()) file = candidate
+    }
+    if (!file || !existsSync(file) || !statSync(file).isFile()) {
+      res.writeHead(404)
+      res.end('Not found')
+      return
+    }
+    res.writeHead(200, { 'Content-Type': MIME[extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' })
+    res.end(readFileSync(file))
+  })
+  await new Promise((resolveListen, rejectListen) => {
+    server.once('error', rejectListen)
+    server.listen(0, '127.0.0.1', () => resolveListen())
+  })
+  const addr = server.address()
+  const base = `http://127.0.0.1:${addr.port}`
+  return {
+    pages: { panel: `${base}/panel.html`, board: `${base}/board.html` },
+    close: () => new Promise((r) => server.close(() => r()))
+  }
 }
 
 /** `only`: scene names to capture; all when empty. */

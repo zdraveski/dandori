@@ -257,6 +257,57 @@ test('Use mine leaves no second conflict when its read finds a newer one for the
   assert.deepEqual(conflicts(), {})
 })
 
+test('consecutive auto-reloads clashing on different fields preserve earlier status, doneAt, and priority', async () => {
+  const { file, id } = await connected('file')
+  // Clash 1: file changes status to doing while Dandori marks it done (with a real doneAt timestamp).
+  await change(file, 'status: ready', 'status: doing')
+  await update(id, { status: 'done' })
+  const savedDoneAt = (await get(id)).doneAt
+  assert.equal(typeof savedDoneAt, 'number', 'doneAt recorded on local done')
+  await refresh()
+  await writePass()
+  const c1 = conflicts()[id]
+  assert.equal(c1?.mine.status, 'done')
+  assert.equal(c1?.mine.doneAt, savedDoneAt)
+  assert.deepEqual(c1?.fields, ['status'])
+
+  // Clash 2: file and Dandori now clash on priority before conflict 1 is resolved.
+  await change(file, 'priority:', 'priority: high')
+  await update(id, { priority: 'low' })
+  await refresh()
+  await writePass()
+  const c2 = conflicts()[id]
+  assert.equal(c2?.mine.status, 'done', 'earlier status conflict kept')
+  assert.equal(c2?.mine.doneAt, savedDoneAt, 'earlier doneAt preserved alongside status')
+  assert.equal(c2?.mine.priority, 'low', 'new priority conflict recorded')
+  assert.deepEqual([...(c2?.fields ?? [])].sort(), ['priority', 'status'])
+
+  // Resolving with Use mine restores both status (with original doneAt) and priority.
+  await useMine(id)
+  await writePass()
+  const resolved = await get(id)
+  assert.equal(resolved.status, 'done')
+  assert.equal(resolved.doneAt, savedDoneAt)
+  assert.equal(resolved.priority, 'low')
+  assert.deepEqual(conflicts(), {})
+
+  // Also check Use file clears a merged multi-field conflict cleanly.
+  await change(file, 'status: done', 'status: ready')
+  await update(id, { status: 'backlog' })
+  await refresh()
+  await writePass()
+  await change(file, 'priority: low', 'priority: high')
+  await update(id, { priority: 'med' })
+  await refresh()
+  await writePass()
+  assert.deepEqual([...(conflicts()[id]?.fields ?? [])].sort(), ['priority', 'status'])
+  await worker!.request('todos.resolveConflict', { id, use: 'file' })
+  const keptFile = await get(id)
+  assert.equal(keptFile.status, 'ready')
+  assert.equal(keptFile.priority, 'high')
+  assert.deepEqual(conflicts(), {})
+})
+
 for (const kind of ['file', 'list'] as const) {
   test(`a ${kind} that cannot be written keeps the Dandori edit through Refresh and auto-reload, and is written after`, async () => {
     if (isRoot) return

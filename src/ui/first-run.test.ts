@@ -1,3 +1,4 @@
+import { readUiApp } from './test-css'
 // What someone new to Dandori meets: help that shows while there is nothing yet and goes away.
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
@@ -109,7 +110,7 @@ test('the Guide keeps every section at the same place when the first steps go aw
 })
 
 test('Add your first to-do leaves the Guide for the add field', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.match(app, /case 'first-add':\s+closeDetails\(\)\s+addInput\.focus\(\)/)
 })
 
@@ -123,8 +124,8 @@ test('Guide and Settings are items of the More menu, which is lit while either p
 })
 
 test('a second click on the Guide button goes back', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
-  assert.match(app, /case 'guide':\s+if \(page\(\) !== 'guide'\) openPage\('guide'\)\s+else \{[^}]*?if \(previous\(history\)\) go\('back'\)\s+else leavePage\(\)/)
+  const app = await readUiApp()
+  assert.match(app, /case 'guide':\s+if \(page\(\) !== 'guide'\) openPage\('guide'\)\s+else \{[^}]*?if \(previous\(getHistory\(\)\)\) go\('back'\)\s+else leavePage\(\)/)
   // The Guide that opened by itself has nothing to go back to: the focus goes to the More button, not lost to the page.
   assert.match(app, /leavePage\(\)\s+if \(document\.activeElement === document\.body\) focusTrigger\(HEAD_MENU\)/)
 })

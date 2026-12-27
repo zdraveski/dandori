@@ -10,6 +10,7 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| [1.8.0](#180---2026-12-26) | 2026-12-26 | ⌨️ `Mod+K` Command Palette (`>` actions, `@` focus, fuzzy highlights, quick-create), ⚡ minified ESM code-splitting & render memoization, 🧱 modular worker/UI architecture |
 | [1.7.1](#171---2026-12-25) | 2026-12-25 | 🛡️ Hardened git evidence & redaction, 🐛 E2E sync/worker/CLI/queue reliability fixes, 🎨 5-pass UI craft, contrast, responsive & a11y polish |
 | [1.7.0](#170---2026-12-25) | 2026-12-25 | 🔍 Review evidence (diff & Check PR), 🪙 Token estimates & Standup recap totals, 🛡️ Secret redaction, 🔔 Test notification, 🏷️ CLI provenance |
 | [1.6.0](#160---2026-12-23) | 2026-12-23 | ✨ Mission-control UX overhaul: Board parity, native confirm/shortcut modals, Scratchpad collapse, ARIA & contrast polish |
@@ -42,6 +43,26 @@ What changed in Dandori, newest first. Versions follow [Semantic Versioning](htt
 | [0.2.1](#021---2026-12-03) | 2026-12-03 | ↗️ Open large |
 | [0.2.0](#020---2026-12-03) | 2026-12-03 | 🗂️ Manage projects, Settings |
 | [0.1.0](#010---2026-12-03) | 2026-12-03 | 🎉 First version |
+
+## [1.8.0] - 2026-12-26
+
+Keyboard-first `Mod+K` Command Palette, minified ESM code-splitting with lazy cold pages, render-path memoization, and complete modular decomposition of the worker, stylesheet, view layer, and UI controller.
+
+### ✨ New
+
+- ⌨️ **Command Palette (`Cmd+K` / `Ctrl+K`, also in More menu)**: jump to any to-do, saved view, focus scope, or action with compact word-boundary fuzzy matching and XSS-safe `<mark>` match highlighting.
+- ⌨️ **Prefix modes & power commands**: type `>` for actions and open-to-do commands only (move status, set priority, switch tabs/filters/sort, clear active filters), `@` to switch Focus/projects only, or type freely to quick-create a new to-do (`#tag !high +project due:today`) with session MRU **Recent** jumps in the empty state.
+
+### 💅 Improved
+
+- ⚡ **Minified ESM bundles & lazy cold pages**: `build.sh` now emits minified ESM bundles with shared chunks, lazy-loading the Guide (`27 KB`) and Standup report + Calendar (`8.3 KB`) on demand, shrinking shipped payload size while staying within Orca's 0-warning validator budget (91 shipped files in slim releases).
+- ⚡ **Render & list memoization**: added WeakMap row/card HTML caching in `src/ui/views/list-board.ts` and reference-cached `scoped`, `visible`, `scopes`, `colors`, `countsOf`, and $O(1)$ `find` lookups in `src/ui/app/memo.ts`.
+- 🧱 **Modular architecture**: split `src/worker.ts` (5,740 -> 60 LOC) into `src/worker/ctx.ts` plus 5 domain service modules, replaced monolithic `src/ui/app.css` (11,195 LOC) with 10 ordered stylesheets compiled to `146 KB` minified `app.bundle.css`, split `src/ui/view.ts` (3,235 -> 8 LOC) into 6 view modules, and split `src/ui/app.ts` (7,915 -> 2,370 LOC) into 20 domain controllers under `src/ui/app/`.
+
+### 🐛 Fixed
+
+- 📁 **Multi-field sync conflict preservation**: fixed a race in `src/worker/sync-service.ts` (`mergeConflict()`) where a new conflicting field during auto-reload could overwrite an earlier unresolved conflicting field.
+- ⌨️ **Command Palette Chromium Escape handling**: switched `#cmd-input` from `type="search"` to `type="text"` so the first `Escape` always closes the palette and restores focus cleanly instead of being swallowed to clear text.
 
 ## [1.7.1] - 2026-12-25
 

@@ -1,0 +1,1677 @@
+/* Details: the Sub-issues section. */
+.d-subs {
+  margin: 4px 0 14px;
+}
+
+.subs-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.subs-head .n {
+  color: var(--text-3);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.subs-done {
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--success);
+  font-weight: 400;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sub-list {
+  margin: 0 -6px;
+}
+
+.sub-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 0 0 0 6px;
+  border-radius: var(--radius);
+}
+
+@media (hover: hover) {
+  .sub-row:hover {
+    background: var(--hover);
+  }
+}
+
+.sub-title {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+}
+
+.sub-title .title-text {
+  min-width: 0;
+}
+
+.sub-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: auto;
+  min-height: 1.75rem;
+  color: var(--text-3);
+  cursor: text;
+}
+
+.sub-add svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+.sub-add .tag-add {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Details: the Parent property. */
+.parent-edit {
+  position: relative;
+  gap: 4px;
+}
+
+.blocks-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.parent-value {
+  display: contents;
+}
+
+.parent-link {
+  min-height: 24px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border-radius: var(--radius);
+  text-align: left;
+}
+
+@media (hover: hover) {
+  .parent-link:hover {
+    background: var(--hover);
+  }
+}
+
+.parent-ref {
+  flex: none;
+  color: var(--text-3);
+  font: 0.6875rem/1 var(--font-mono);
+}
+
+.parent-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.parent-input {
+  width: 100%;
+  height: auto;
+  min-height: 1.625rem;
+}
+
+/* Details: Waiting on. Its parts sit one under another, the last two after a short name. */
+.wait-edit {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: 3px 0;
+}
+
+.wait-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wait-field .folder-input,
+.wait-field .parent-input {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+}
+
+.wait-field .folder-input {
+  margin-left: 0;
+}
+
+.wait-name {
+  flex: none;
+  width: 34px;
+  color: var(--text-3);
+  font-size: 0.75rem;
+}
+
+.wait-edit .error {
+  margin: 2px 0;
+}
+
+.wait-edit .wait-note {
+  margin: 2px 0;
+  padding: 0 8px; /* its text level with the fields' text */
+  color: var(--text-2);
+  font-size: 0.75rem;
+}
+
+.wait-clear {
+  align-self: flex-start;
+  margin-left: -8px;
+}
+
+/* Turn a checklist item into a sub-issue: shows on hover. */
+.promote {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: -2px 0 -2px auto; /* 24px to the pointer, the line no taller */
+  border-radius: 5px;
+  color: var(--text-3);
+  opacity: 1;
+  transition: opacity 0.12s ease;
+}
+
+.promote svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.promote:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .md-task:hover .promote {
+    opacity: 1;
+  }
+
+  .promote:hover {
+    color: var(--text);
+    background: var(--hover);
+  }
+}
+
+/* The same dip under a press as the other buttons. It comes after their own rules, so these transitions are the ones used. */
+@media (prefers-reduced-motion: no-preference) {
+  .segment:active,
+  .setting-link:active,
+  .md-copy:active,
+  .promote:active {
+    transform: scale(0.97);
+  }
+
+  /* A full-width row: the same share of its size would move it much further. */
+  .setting-link:active,
+  .note-row:active,
+  .note-send-item:active,
+  .proj-add:active {
+    transform: scale(0.99);
+  }
+
+  .segment,
+  .setting-link {
+    transition:
+      background-color var(--dur-1),
+      color var(--dur-2),
+      opacity var(--dur-1),
+      transform 140ms var(--ease-out);
+  }
+
+  .promote {
+    transition:
+      opacity 0.12s ease,
+      transform 140ms var(--ease-out);
+  }
+}
+
+:is(.text-btn, .icon-btn, .notes-btn, .pick-chip, .link-btn, .setting-link):is(:disabled, [aria-disabled='true']):active {
+  transform: none;
+  opacity: 0.45;
+}
+
+/* Settings: a two-choice control with longer labels; it moves under its text when narrow. */
+.setting:has(.segmented.is-wide) {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.segmented[data-value='parent']::before,
+.segmented[data-value='light']::before {
+  transform: translateX(100%);
+}
+
+.segmented.is-wide .segment {
+  padding: 0 10px;
+  white-space: nowrap;
+}
+
+/* The done state's convert block lines up with the result line. */
+.connect-status .proj-status {
+  margin-right: 0;
+  margin-left: 0;
+}
+
+/* Code folder: where a to-do's or a project's code is; Start's agent works there. */
+.folder-input {
+  width: 100%;
+  height: auto;
+  min-height: 1.625rem;
+  margin-left: -4px;
+  padding: 0 4px;
+  border-radius: var(--radius);
+  font-size: 0.7813rem;
+  text-overflow: ellipsis;
+}
+
+.folder-input:focus {
+  background: var(--hover);
+}
+
+@media (hover: hover) {
+  .folder-input:hover {
+    background: var(--hover);
+  }
+}
+
+.agent-folder {
+  display: flex;
+  gap: 4px;
+  margin: -2px 0 0;
+  color: var(--text-3);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.agent-folder-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* One line; too wide, it loses its start (dir="rtl" puts the ellipsis there) and keeps its last folder. */
+.agent-folder-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.proj-code {
+  margin: -4px 0 4px 28px;
+}
+
+.proj-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* The field's own -4px margin gives a flex item 4px more room: it would end past the Code folder field. */
+  padding-right: 4px;
+}
+
+.proj-check-label {
+  flex: none;
+  color: var(--text-2);
+  font-size: 0.75rem;
+}
+
+.proj-path {
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: 1.5rem;
+  margin-left: -4px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+}
+
+.proj-path:focus {
+  background: var(--hover);
+}
+
+@media (hover: hover) {
+  .proj-path:hover {
+    background: var(--hover);
+  }
+}
+
+.proj-path::placeholder {
+  color: var(--text-3);
+}
+
+.proj-warn {
+  margin: -4px 0 6px 28px;
+  color: var(--danger, var(--text-2));
+  font-size: 0.75rem;
+}
+
+.page-hint {
+  margin: 12px 8px 0;
+  color: var(--text-3);
+  font-size: 0.75rem;
+}
+
+/*
+ * Reflow (WCAG 1.4.4, 1.4.10): at 200% zoom a panel is only 150-250 CSS px wide. The wide layouts above stay as they are;
+ * below these widths the title takes a whole line and the chips, ref and priority wrap under it, so nothing collapses or clips.
+ */
+/*
+ * A narrow panel: each row is two lines in one order, the title then ref, agent, project and due; the rest is cut at the
+ * line's end. The ref moves from its column into that line (the column's copy stays for screen readers).
+ */
+.meta-ref {
+  display: none;
+  flex: none;
+  color: var(--text-3);
+  font: 0.6875rem/1 var(--font-mono);
+}
+
+.title-chips.is-ref-only {
+  display: none;
+}
+
+@container (min-width: 251px) and (max-width: 440px) {
+  .row > .title-box > .title {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .row .title-text {
+    display: block;
+    overflow: hidden;
+    max-height: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .row .title-chips,
+  .row .title-chips.is-ref-only {
+    display: flex;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    row-gap: 3px;
+    overflow: visible;
+  }
+
+  .row > .row-ref {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .row .meta-ref {
+    display: inline;
+    order: -4;
+  }
+
+  /* Every part keeps its width and the line is cut at its end: shrunk together they were all unreadable. The order is the
+     order of what must stay: the ref, the due date, then the agent and its state. */
+  .row .title-chips > *,
+  .row .title-chips .title-meta > * {
+    flex: none;
+  }
+
+  .row .title-chips .due {
+    order: -3;
+  }
+
+  .row .title-chips .session-chip {
+    order: -2;
+  }
+
+  .row .title-chips .session-where {
+    max-width: none;
+  }
+
+  .row .title-chips .project {
+    order: -1;
+  }
+
+  .row .title-chips .progress {
+    order: -1;
+  }
+
+  .row .title-chips .label {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: min(9.5em, 100%);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .row .title-chips .label:nth-of-type(n + 2) {
+    display: none;
+  }
+}
+
+/* Subpixel band strictly between 250px and 251px (e.g. 250.5px at 90%/110%/125% zoom): apply the same narrow-row rules so there is no dead zone. */
+@container (width > 250px) and (width < 251px) {
+  .row > .title-box > .title {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .row .title-text {
+    display: block;
+    overflow: hidden;
+    max-height: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .row .title-chips,
+  .row .title-chips.is-ref-only {
+    display: flex;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    row-gap: 3px;
+    overflow: visible;
+  }
+
+  .row > .row-ref {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .row .meta-ref {
+    display: inline;
+    order: -4;
+  }
+
+  .row .title-chips > *,
+  .row .title-chips .title-meta > * {
+    flex: none;
+  }
+
+  .row .title-chips .due {
+    order: -3;
+  }
+
+  .row .title-chips .session-chip {
+    order: -2;
+  }
+
+  .row .title-chips .session-where {
+    max-width: none;
+  }
+
+  .row .title-chips .project {
+    order: -1;
+  }
+
+  .row .title-chips .progress {
+    order: -1;
+  }
+
+  .row .title-chips .label {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: min(9.5em, 100%);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .row .title-chips .label:nth-of-type(n + 2) {
+    display: none;
+  }
+}
+
+/* Narrower still, the panel at 200% zoom: everything wraps instead. */
+@container (max-width: 250px) {
+  .row .meta-ref {
+    display: none;
+  }
+
+  .row {
+    position: relative;
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  /* The icon and the title share the first line; whatever follows wraps under it, the first of it lined up with the title (icon 22px + gap 4px). */
+  .row > .title-box,
+  .row.is-waiting > .title-box {
+    flex: 1 1 calc(100% - 30px);
+    max-height: none;
+  }
+
+  .row > .title-box + * {
+    margin-left: 26px;
+  }
+
+  /* The link chips are hidden at this width (above), so when they follow the title directly the indent goes to what follows them. */
+  .row > .title-box + .links {
+    margin-left: 0;
+  }
+
+  .row > .title-box + .links + * {
+    margin-left: 26px;
+  }
+
+  .row > .row-kin,
+  .row > .links,
+  .row > .row-ref {
+    margin-top: 3px;
+    margin-bottom: 6px;
+  }
+
+  .row > .prio {
+    margin-top: 0;
+    margin-bottom: 6px;
+  }
+
+  .row > .row-actions {
+    margin-top: 0;
+    margin-bottom: 6px;
+    margin-left: auto;
+  }
+
+  /* Fold secondary metadata into Details at 200% zoom so dense rows stay compact (2 lines). */
+  .row .title-chips .project,
+  .row .title-chips .progress,
+  .row .title-chips .label {
+    display: none;
+  }
+
+  /* The pill sits mid-row here: its menu hangs from the row, under the title, so it stays on the page. */
+  .row > .prio {
+    position: static;
+  }
+
+  .prio .menu-list {
+    top: calc(100% - 4px);
+    right: auto;
+    left: 30px;
+    transform-origin: top left;
+  }
+
+  .row > .prio .menu-list {
+    left: 4px;
+    min-width: min(180px, calc(100% - 8px));
+    max-width: calc(100% - 8px);
+  }
+
+  .title-box {
+    flex-wrap: wrap;
+    padding-bottom: 6px;
+    overflow: visible;
+  }
+
+  .title-box > .title {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .title-text {
+    display: block;
+    max-height: none;
+  }
+
+  .title-chips {
+    flex: 1 1 100%;
+    height: auto;
+    overflow: visible;
+  }
+
+  /* A done title keeps its strike-through as a text decoration, so it crosses every line. */
+  .is-done .title-text {
+    background: none;
+    text-decoration: line-through;
+    text-decoration-color: var(--text-3);
+  }
+}
+
+@container (max-width: 220px) {
+  .row {
+    gap: 2px;
+  }
+
+  .row > .title-box + * {
+    margin-left: 22px;
+  }
+
+  .row > .row-kin:has(~ .row-ref) {
+    padding-inline-end: 5px;
+  }
+}
+
+@container (width > 250px) and (max-width: 315px) {
+  .row .title-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+
+  .row .title-chips .label,
+  .row .title-chips .progress {
+    display: none;
+  }
+}
+
+@media (max-width: 440px) {
+  /* The syntax hint no longer fits beside the input: while the composer has focus it lies over the line above. Focus must
+     not move anything: a click that blurred the input would miss its target. */
+  .composer {
+    position: relative;
+  }
+
+  /* The icon and the label stay on one line down to a 160px window (a 320px one at 200% zoom): the input shrinks and its placeholder ends in an ellipsis. */
+  .composer input {
+    flex: 1 1 3em;
+    text-overflow: ellipsis;
+  }
+
+  .composer .hint {
+    position: absolute;
+    z-index: 15;
+    right: 0;
+    top: calc(100% + 4px);
+    bottom: auto;
+    max-width: 100%;
+    overflow: hidden;
+    padding: 4px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    background: var(--bg);
+    box-shadow: var(--shadow-menu);
+    pointer-events: none;
+    white-space: nowrap;
+  }
+
+  .composer:not(:focus-within) .hint {
+    display: none;
+  }
+}
+
+@media (max-width: 360px) {
+  .setting:has(.segmented) {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .segmented {
+    max-width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .segment,
+  .segmented.is-wide .segment {
+    height: auto;
+    min-height: 24px;
+    padding: 3px 8px;
+    line-height: 1.25;
+    white-space: normal;
+  }
+}
+
+@media (max-width: 280px) {
+  /* A card's title takes the whole width beside its status ring, whatever its length; the ref wraps under it. */
+  .card-head {
+    flex-wrap: wrap;
+  }
+
+  .card-title {
+    display: block;
+    flex: 1 1 calc(100% - 30px);
+  }
+
+  .card-head .card-ref {
+    margin-left: 20px;
+  }
+
+  .prop {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+    padding: 4px 0;
+  }
+
+  .guide-keys li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+
+  .prop-top .prop-name {
+    padding-top: 0;
+  }
+
+  .menu,
+  .menu-button,
+  .scope .menu-button,
+  .send-pick .menu-button {
+    max-width: 100%;
+  }
+
+  /* The wide green button's words wrap inside it. */
+  .send-pick .menu-button {
+    height: auto;
+    min-height: 26px;
+    padding-block: 3px;
+    text-align: left;
+    white-space: normal;
+  }
+
+  .mode-panel .head {
+    gap: 4px;
+  }
+
+  .mode-panel .head-text {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .mode-panel .scope {
+    max-width: calc(100% + 4px);
+    margin-left: -4px;
+  }
+
+  .mode-panel .scope .menu-button {
+    gap: 2px;
+    padding: 3px 4px;
+    font-size: 0.875rem;
+  }
+
+  .proj-row {
+    flex-wrap: wrap;
+  }
+
+  .proj-repo {
+    order: 5;
+    flex: 1 0 100%;
+    max-width: none;
+    padding-left: 16px;
+    margin-top: -2px;
+  }
+
+  .d-nav .d-step {
+    margin-left: auto;
+  }
+
+  .report .dn-row {
+    grid-template-columns: 12px minmax(0, 1fr);
+  }
+
+  .report .dn-when {
+    grid-column: 2;
+    justify-self: start;
+    font-size: 0.6875rem;
+  }
+}
+
+@media (max-width: 260px) {
+  .mode-panel {
+    --inset: 10px;
+  }
+
+  .mode-panel #list-view > #list .row {
+    padding-right: 0;
+  }
+}
+
+/* The board tab stacks its columns when two of them no longer fit side by side, as the panel's board does under 720px. */
+@media (max-width: 480px) {
+  .mode-board .board {
+    grid-auto-flow: row;
+    grid-template-columns: minmax(0, 1fr);
+    overflow-x: visible;
+    scroll-snap-type: none;
+    padding-bottom: 0;
+  }
+}
+
+/* The to-do's details: one label column, one left edge for every value (a box starts on it, its text 8px in), one row height,
+   and a rule between the groups. The groups are the to-do's state, its schedule, where it belongs, its links, its agent and its
+   dates. These come last and are scoped to .props, over the looser rules above. */
+.props {
+  --label-col: clamp(4.375rem, 6.2em, 42%);
+  --row: 1.875rem;
+  display: grid;
+  gap: 2px;
+  container-type: inline-size;
+  /* The container makes its own stacking context: keep its menus over what follows. */
+  position: relative;
+  z-index: 1;
+}
+
+.props .prop {
+  grid-template-columns: var(--label-col) minmax(0, 1fr);
+  align-items: start;
+  min-height: var(--row);
+}
+
+.props .prop[hidden] {
+  display: none;
+}
+
+/* The label sits on the first line of its value, however many lines the value takes. */
+.props .prop-name,
+.props .prop-top .prop-name {
+  padding: 0;
+  line-height: var(--row);
+}
+
+.props .prop:has(> .links-edit .links:not(:empty)) .prop-name {
+  line-height: 1.375rem;
+}
+
+.props .prop-value {
+  min-height: var(--row);
+  padding-block: 0;
+}
+
+/* Chips fill their line, so a wrapped line has no blank end. */
+.props .chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  gap: 4px;
+  padding-block: 3px;
+}
+
+.props .chips .chip {
+  flex: 0 1 auto;
+  max-width: 100%;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+}
+
+.props .chips .chip.is-off {
+  border-color: transparent;
+}
+
+.props .chips .chip.is-off:focus-visible {
+  border-color: var(--border-strong);
+}
+
+@media (hover: hover) {
+  .props .chips .chip.is-off:hover {
+    border-color: var(--border-strong);
+  }
+}
+
+.toolbar .pick-start,
+.board-bar .pick-start {
+  border-color: transparent;
+  background: transparent;
+}
+
+@media (hover: hover) {
+  .toolbar .pick-start:hover,
+  .board-bar .pick-start:hover {
+    background: var(--hover);
+  }
+}
+
+.props .due-edit {
+  gap: 2px 6px;
+}
+
+.props .due-edit .chips {
+  flex: 1 0 100%;
+}
+
+.props #d-repeat-custom {
+  width: 100%;
+  max-width: 160px;
+}
+
+/* Every details field shares one consistent outlined affordance with >= 3:1 edge contrast (WCAG 1.4.11). */
+.props .tag-add,
+.props .folder-input,
+.props .parent-input,
+.props .link-add {
+  height: auto;
+  min-height: 1.625rem;
+  margin: 2px 0;
+  padding: 0 8px;
+  border: 1px solid var(--field);
+  border-radius: var(--radius);
+  background: transparent;
+}
+
+@media (hover: hover) {
+  .props .tag-add:hover,
+  .props .folder-input:hover,
+  .props .parent-input:hover,
+  .props .link-add:hover {
+    border-color: var(--border-strong);
+    background: var(--hover);
+  }
+}
+
+.props .tag-add:focus,
+.props .folder-input:focus,
+.props .parent-input:focus,
+.props .link-add:focus {
+  border-color: var(--accent);
+  background: var(--bg);
+}
+
+/* The due date is only as wide as a date, so its calendar button sits beside it. */
+.props .due-edit .folder-input {
+  flex: none;
+  width: auto;
+  max-width: 100%;
+}
+
+/* Today and the rest keep their own line under the date. */
+.props .due-edit .due-picks {
+  flex: 1 0 100%;
+}
+
+/* Until too. Chromium's own width for a date and time leaves a gap before the button; this holds "12/28/2026 10:58 PM". */
+.props .wait-field .folder-input {
+  flex: 0 1 auto;
+  width: 13.3em;
+  min-width: 0;
+}
+
+/* An empty one is narrower than a date and time. */
+.props .wait-field .folder-input[data-empty] {
+  width: 12.5em;
+}
+
+.props .link-item {
+  padding-left: 8px;
+}
+
+.props .text-btn,
+.props .wait-clear,
+.props .agent-handoff {
+  margin-left: 0;
+}
+
+.props .agent-empty,
+.props .muted,
+.props .agent-worktree-why,
+.props .agent-split-why,
+.props .agent-folder,
+.props .prop > .prop-value > .error {
+  padding-left: 8px;
+}
+
+.props .muted,
+.props .agent-empty {
+  line-height: var(--row);
+  padding-block: 0;
+}
+
+.props .prop-value.muted {
+  flex-wrap: wrap;
+  line-height: 1.5;
+  padding-block: 5px;
+}
+
+/* Until and After are labels of the label column too, so their fields keep the value edge. */
+.props .wait-edit {
+  padding: 0;
+  gap: 0;
+}
+
+.props .wait-field {
+  position: relative;
+  gap: 0;
+  min-height: var(--row);
+}
+
+.props .wait-name {
+  position: absolute;
+  right: 100%;
+  box-sizing: border-box;
+  width: var(--label-col);
+  padding-left: 12px;
+  line-height: var(--row);
+}
+
+/* Unified bordered project field housing the optional colour dot inside the input's left edge. */
+.props #d-project-dot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding-left: 8px;
+}
+
+.props .project-edit {
+  align-items: center;
+  gap: 0;
+  height: 26px;
+  min-height: 26px;
+  margin: 2px 0;
+  border: 1px solid var(--field);
+  border-radius: var(--radius);
+  background: transparent;
+}
+
+.props .project-edit {
+  height: auto;
+  min-height: 1.625rem;
+}
+
+@media (hover: hover) {
+  .props .project-edit:hover {
+    border-color: var(--border-strong);
+    background: var(--hover);
+  }
+}
+
+.props .project-edit:focus-within {
+  border-color: var(--accent);
+  background: var(--bg);
+}
+
+.props .project-input {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  min-height: 1.5rem;
+  margin: 0;
+  border: 0;
+  padding: 0 8px;
+  background: transparent;
+}
+
+.props .project-input:focus {
+  border: 0;
+  background: transparent;
+}
+
+@media (hover: hover) {
+  .props .project-input:hover {
+    border: 0;
+    background: transparent;
+  }
+}
+
+.props #d-project-dot:empty {
+  display: none;
+}
+
+.props #d-project-dot:not(:empty) + .project-input {
+  padding-left: 6px;
+}
+
+.props .parent-link {
+  min-height: 26px;
+  align-items: center;
+  margin-left: 0;
+  padding: 0 8px;
+}
+
+/* A Blocks link is as tall as its row’s name line, so the two read level; several stack under it. */
+.props .blocks-list .parent-link {
+  max-width: 100%;
+  min-height: 30px;
+}
+
+.props .parent-edit .label-x {
+  margin-left: auto;
+}
+
+/* An empty list takes no gap before its field. */
+.props .labels:empty,
+.props .links:empty {
+  display: none;
+}
+
+.props .labels-edit,
+.props .links-edit {
+  align-content: center;
+  gap: 4px 6px;
+}
+
+.props .link-add {
+  flex: 1 1 100%;
+  width: 100%;
+}
+
+.props .agent-edit {
+  padding: 2px 0;
+  gap: 8px;
+}
+
+.props .agent-empty {
+  line-height: 1.4;
+}
+
+.props .agent-worktree-row {
+  margin-top: -4px;
+}
+
+
+.props .agent-folder {
+  margin: 0;
+}
+
+.props #d-palette:not(:empty) {
+  margin-left: var(--label-col);
+}
+
+.props .d-prompt summary {
+  line-height: var(--row);
+}
+
+/* A rule above each group. */
+.props #d-due-row,
+.props .prop:has(> .project-edit),
+.props .prop:has(> .links-edit),
+.props .prop:has(> .agent-edit),
+.props #d-dates {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+/* Wide enough for five chips in one line: the statuses, and the repeat rules unless a counted one adds a sixth. */
+/*
+ * The Agent section takes the full width, in the order you use it: what ran, the answer to it, starting another, handing
+ * the to-do over.
+ */
+.props .prop:has(> .agent-edit) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#d-sessions,
+.agent-next {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#d-sessions:empty {
+  display: none;
+}
+
+.props .agent-edit .d-reply {
+  margin: 0;
+}
+
+.props .d-reply > [data-action='reply-send'] {
+  align-self: stretch;
+  justify-content: center;
+  border: 1px solid var(--border);
+}
+
+/* A line between what ran and what to start next. */
+#d-sessions:has(.sessions) ~ .agent-next {
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+/* Start, and beside it the menu with everything else an agent can do. */
+.props .agent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 6px;
+}
+
+/* A long label in a narrow panel takes two lines rather than running out of its box. */
+.props .agent-actions > :is(.start-btn, .split-btn) {
+  flex: 1 1 140px;
+  justify-content: center;
+  height: auto;
+  min-height: 30px;
+  padding-block: 3px;
+}
+
+.agent-more .menu-button {
+  height: 100%;
+  min-height: 30px;
+  padding-inline: 10px;
+  border: 1px solid var(--border);
+}
+
+/* These menu buttons sit at their row's right end: the list opens inwards, or showing it scrolls the panel sideways. */
+.props .agent-more .menu-list,
+.props .agent-reviewer .menu-list {
+  right: 0;
+  left: auto;
+  transform-origin: top right;
+}
+
+/* Full width: plain lines start on the section's edge, and a borderless checkbox's text with them. */
+.props .agent-edit :is(.agent-empty, .agent-split-why, .agent-folder) {
+  padding-left: 0;
+}
+
+.props .agent-worktree {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
+.props .agent-reviewer-line {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The ways to hand the to-do over, one under another; the borderless ones start their text on the same edge. */
+.props .agent-handoff {
+  flex-direction: column;
+  align-items: flex-start;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.props .agent-handoff > .link-pick,
+.props .agent-handoff > .copy-handoff {
+  margin: 0 0 0 -8px;
+}
+
+.props .session-checks {
+  border: 1px solid var(--border);
+}
+
+@container (min-width: 430px) {
+  .props #d-status,
+  .props #d-repeat:not(:has(> :nth-child(6))) {
+    display: flex;
+    flex-wrap: nowrap;
+  }
+}
+
+/* Too narrow for a label column: each label sits over its value, and the values take the whole width. */
+@container (max-width: 309px) {
+  .props .prop {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 0;
+  }
+
+  .props .prop-name,
+  .props .prop-top .prop-name,
+  .props .prop:has(.file-actions) .prop-name {
+    line-height: 1.4;
+  }
+
+  .props .wait-name {
+    position: static;
+    width: auto;
+    min-width: 2.75rem;
+    padding-left: 8px;
+  }
+
+  .props #d-palette:not(:empty) {
+    margin-left: 0;
+  }
+
+  /* Its boxes stay on the labels' edge. */
+  .props .prop-value {
+    margin-left: 0;
+  }
+}
+
+/* Details values stay flush with the left column edge. */
+.agent-filter-empty {
+  margin: 6px 0 0;
+  color: var(--text-3);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.ag-work svg {
+  width: 11px;
+  height: 11px;
+  margin-right: 4px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  vertical-align: -1px;
+}
+
+/* A project path field shows where to type before it is pointed at; details fields use the unified .props border above. */
+.proj-path:not(:focus) {
+  border-bottom: 1px solid var(--field);
+  border-radius: 0;
+}
+
+/* 24px to the pointer (WCAG 2.5.8) without taking room. */
+.link-btn,
+.offers-dismiss,
+.sub-title {
+  position: relative;
+}
+
+.link-btn::after,
+.offers-dismiss::after,
+.sub-title::after,
+.link-chip::after,
+.ref-chip::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, 24px);
+  height: 24px;
+  transform: translate(-50%, -50%);
+}
+
+.notes-divider::before {
+  content: '';
+  position: absolute;
+  inset: -7px 0 -8px; /* 24px over the 9px line, without reaching the buttons below */
+}
+
+/* An agent whose terminal is gone: muted words, kept on one line. */
+.session-where.is-gone {
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+/* An agent that has worked too long, in words on its row. */
+.session-where.is-long {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* The Agent section, under the description: its name over its controls, and its menus over the fields below. */
+.d-agent-sec {
+  position: relative;
+  z-index: 2;
+}
+
+.d-agent-sec .prop {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Needs you tab: its count takes the waiting ink, so the tab reads as a call without a colour of its own. */
+.tab-needs .n {
+  color: var(--waiting-ink);
+  font-weight: 600;
+}
+
+/* The newest agent report, at the top of the Agent section. */
+.agent-report {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 8px;
+  --report: var(--success);
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--report) 7%, transparent);
+  font-size: 0.7813rem;
+}
+
+.agent-report.is-needs,
+.agent-report.is-held {
+  --report: var(--waiting);
+}
+
+.agent-report.is-review {
+  --report: var(--review);
+}
+
+/* The kind as a dot before the head, not a stripe down the side. */
+.agent-report-head::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 6px 1px 0;
+  border-radius: 50%;
+  background: var(--report);
+  vertical-align: middle;
+}
+
+.agent-report-head {
+  color: var(--text-2);
+  font-size: 0.7188rem;
+  font-weight: 600;
+}
+
+.agent-report-text {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+
+/* Completed: who ticked it, when an agent did. */
+.done-by {
+  min-width: 0;
+  /* The row is a flex box, which drops the space written before this. */
+  margin-left: 0.3em;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+/* Checklist progress under the description. */
+.d-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 8px;
+  color: var(--text-3);
+  font-size: 0.7188rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.d-progress-bar {
+  flex: 0 1 120px;
+  height: 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 2px;
+  background: var(--active);
+  appearance: none;
+}
+
+.d-progress-bar::-webkit-progress-bar {
+  border-radius: 2px;
+  background: var(--active);
+}
+
+.d-progress-bar::-webkit-progress-value {
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.d-progress.is-complete {
+  color: var(--success);
+}
+
+.d-progress.is-complete .d-progress-bar::-webkit-progress-value {
+  background: var(--success);
+}
+
+.row-more {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--radius);
+  color: var(--text-3);
+}
+
+.row-more .dots {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+}
+
+.row-more .menu-chevron {
+  display: none;
+}
+
+.row-more[aria-expanded='true'] {
+  background: var(--hover);
+  color: var(--text);
+}
+
+@media (hover: hover) {
+  .row-more:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+
+.row-actions .menu-list {
+  right: 0;
+  left: auto;
+  max-height: min(520px, calc(100vh - 24px));
+  transform-origin: top right;
+}
+
+.row-actions .menu-group {
+  padding: 4px 8px 2px;
+}
+
+.row-actions .menu-item {
+  min-height: 26px;
+  padding-block: 3px;
+}
+
+/* Details: where the to-do sits in the list, and the steps to the one above and below. */
+.d-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+}
+
+.d-step:empty {
+  display: none;
+}
+
+.d-step-at {
+  margin-right: 2px;
+  color: var(--text-3);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.d-step-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* Due: Today, Tomorrow, Next week, after the date field. */
+.due-picks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.due-pick {
+  height: auto;
+  min-height: 1.5rem;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  color: var(--text-2);
+  font-size: 0.75rem;
+}
+
+.due-pick:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+
+@media (hover: hover) {
+  .due-pick:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+
+.due-pick:active {
+  background: var(--active);
+}
+
+.due-pick[aria-pressed='true'] {
+  border-color: var(--border-strong);
+  background: var(--active);
+  color: var(--text);
+  font-weight: 500;
+}
+
+/* A press shows without movement too: the controls that only scale under a press also fade for those who ask for less motion. */
+.sec-head:active,
+.switch:not([aria-disabled='true']):active {
+  opacity: 0.7;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .brand-star:active,
+  .tab:active,
+  .chip:active,
+  .icon-btn:not(:disabled, [aria-disabled='true']):active,
+  .text-btn:not(:disabled, [aria-disabled='true']):active,
+  .back:active,
+  .label-x:active,
+  .session-chip:active,
+  .menu-button:active,
+  .link-btn:not(:disabled, [aria-disabled='true']):active,
+  .status-icon:active,
+  .card:active:not(.is-dragging, :has(.row-actions:active, .prio:active, .row-actions.is-open, .prio.is-open)),
+  .segment:active,
+  .setting-link:not(:disabled, [aria-disabled='true']):active,
+  .md-copy:active,
+  .promote:active,
+  .start-btn:not([aria-disabled='true']):active,
+  .split-btn:not([aria-disabled='true']):active,
+  .pick-chip:not(:disabled, [aria-disabled='true']):active,
+  .ref-chip:active,
+  .link-chip:active,
+  .parent-link:active,
+  .notes-toggle:active,
+  .notes-btn:not(:disabled, [aria-disabled='true']):active,
+  .offers-dismiss:active,
+  .sec-more:active,
+  .lo-make:active,
+  .swatch:active,
+  .note-row:active,
+  .note-send-item:active,
+  .proj-add:active,
+  .starter-pill:active,
+  .cal-day:active,
+  .guide-toc button:active,
+  .guide-up:active,
+  .notes-undo .undo-dismiss:active {
+    opacity: 0.7;
+  }
+}
+

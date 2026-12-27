@@ -1,3 +1,4 @@
+import { readUiCss } from './test-css'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { assert, test } from 'orca/testing'
@@ -26,7 +27,7 @@ test('the brand strip and About footer name the plugin, its version and link to 
 test('the sidebar header carries the name, and panel Details hides the global header too', async () => {
   const manifest = JSON.parse(await file('orca-plugin.json')) as { contributes: { panels: { title: string }[] } }
   assert.equal(manifest.contributes.panels[0]!.title, 'Dandori - Mission Control')
-  const css = await file('src/ui/app.css')
+  const css = await readUiCss()
   assert.match(css, /\n\.mode-panel #head:has\(~ #list-view\[hidden\]\) \{\n {2}display: none;\n\}/)
 })
 

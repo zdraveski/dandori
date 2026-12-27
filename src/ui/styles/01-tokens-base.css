@@ -1,0 +1,377 @@
+/* Light by default; "auto" follows the light/dark class Orca sets on <html>. */
+
+:root {
+  --bg: #ffffff;
+  --hover: #f4f4f6;
+  --active: #ececf0;
+  --text: #1b1c21;
+  --text-2: #5d616c;
+  /* Muted text (refs, counts, times, done titles): 4.5:1 or more on the page, a card and a hovered row (WCAG 1.4.3). */
+  --text-3: #656974;
+  --border: #ececef;
+  --border-strong: #dcdde2;
+  --box: #878a94; /* 3:1 on the page: a checkbox or a field edge is seen */
+  --field: var(--box);
+  --accent: #5e6ad2;
+  /* Text in the accent colour (links, today's number): a shade darker, so it holds 4.5:1 on the notes and on a hovered row too. */
+  --accent-ink: #5560c8;
+  --on-accent: #ffffff;
+  --ring: rgba(94, 106, 210, 0.22);
+  /* A search match in the notes: its tint and the text on it. */
+  --mark: color-mix(in srgb, var(--accent) 28%, transparent);
+  --mark-ink: var(--text);
+  --danger: #c13a30;
+  --danger-soft: #fdf0ef;
+  /* In progress: the glyph holds 3:1 on every surface (WCAG 1.4.11); --doing-ink is its text colour, 4.5:1 on its own tint. */
+  --doing: #a87a00;
+  --doing-ink: #7d5800;
+  --waiting: #e0762f;
+  --waiting-ink: #9a4a0f;
+  --review: #7c5cd6;
+  --ready: #5b8bea;
+  --success: #2c7244;
+  --column: #f6f6f8;
+  --card: #ffffff;
+  --card-shadow: 0 1px 2px rgba(16, 17, 20, 0.03);
+  --card-hover: #ffffff;
+  --scrim: rgba(15, 16, 20, 0.12);
+  --shadow-menu: 0 1px 3px rgba(16, 17, 20, 0.06), 0 8px 24px rgba(16, 17, 20, 0.12);
+  --shadow-drawer: -16px 0 40px rgba(16, 17, 20, 0.1);
+  --shadow-float: 0 8px 24px rgba(16, 17, 20, 0.16);
+  --shadow-toast: 0 4px 14px rgba(16, 17, 20, 0.16);
+  --shadow-dot: 0 2px 8px rgba(16, 17, 20, 0.1);
+  --shadow-knob: 0 1px 2px rgba(16, 17, 20, 0.2);
+  --shadow-seg: 0 1px 2px rgba(16, 17, 20, 0.1);
+  --toast-hover: rgba(127, 127, 127, 0.25);
+  --seg-bg: var(--active);
+  --seg-thumb: var(--bg);
+  /* The Notes pane's own surface (a shade off --bg, near --column), with fills that still read on it. */
+  --notes-bg: #f7f7f9;
+  --notes-hover: #eeeef2;
+  --notes-active: #e7e7ec;
+  --notes-edge: 0 -6px 14px -10px rgba(16, 17, 20, 0.16);
+  --scroll-shadow-top: rgba(16, 17, 20, 0.12);
+  --scroll-shadow-bottom: rgba(16, 17, 20, 0.15);
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 8px;
+  --radius-pill: 999px;
+  /* The panel's side inset, shared by the to-dos and the Notes pane. */
+  --inset: 14px;
+  --done: #3d8a57;
+  --gold: #8f6400;
+  /* Motion: one set of times and curves for every animation, here and in app.ts (flip.ts reads them). Exits take the shorter
+     times, so what is going is out of the way before what is coming has settled. */
+  --dur-1: 110ms;
+  --dur-2: 180ms;
+  --dur-3: 260ms;
+  --dur-4: 380ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* For exits. An ease-out on purpose: an ease-in starts slowly, which reads as lag. */
+  --ease-in: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
+  /* Smooth exponential ease-out for arrivals (a tick, a dropped card): no bounce or elastic overshoot. */
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  /* A lifted item's shadow: a dragged card, a row on its way to Done. */
+  --lift-shadow: 0 12px 28px -8px rgba(16, 17, 20, 0.28), 0 2px 6px rgba(16, 17, 20, 0.08);
+  --scrollbar-thumb: color-mix(in srgb, var(--text-3) 36%, transparent);
+  --scrollbar-thumb-hover: var(--box);
+  --font-mono: var(--orca-font-mono, ui-monospace, 'SF Mono', Menlo, monospace);
+  color-scheme: light;
+}
+
+/* Dark follows Orca's theme. A frame gets 22 --orca-* variables (16 colours: background, card, popover, primary, secondary, muted,
+   accent and destructive, each with its -foreground pair; then border, input, ring, radius and two fonts); every theme sets
+   background and foreground, and Orca fills the rest in from those two. So the page, text, muted text, borders and the error red
+   come straight from Orca, and every other surface is built from background and foreground with color-mix, in the steps GitHub
+   Dark Default uses (a hover is 4% of the text colour on the page, and so on). That stays right in any theme: Orca's own card
+   equals the background in most themes, and its accent (a 12% to 25% step) is too loud for a hover. Each var() falls back to
+   GitHub Dark Default, so with no --orca-* variables it looks as before. The status colours stay fixed hues (Orca has none of
+   its own); the blue focus ring, the Working text and the error red lean 20%, 25% and 12% toward the foreground, which keeps
+   the ring at 3:1 on a lighter theme such as Dracula (mixing a colour with itself, the fallback, changes nothing). What is read
+   as text (--accent-ink, --danger, --doing-ink, --waiting-ink) is then lifted to a lightness that holds 4.5:1 in a dim theme such
+   as One Dark or Solarized Dark, where a lean toward the foreground is not enough. */
+html.dark[data-appearance='auto'] {
+  --bg: var(--orca-background, #0d1117);
+  --text: var(--orca-foreground, #e6edf3);
+  /* A dim theme's muted colour (One Dark, Solarized Dark) is lifted to a lightness that reads; a brighter one is kept as it is.
+     OKLab (a, b) avoids Chromium's powerless-hue oklch none->0deg rose drift on near-achromatic neutrals. */
+  --text-2: oklab(from var(--orca-muted-foreground, #9198a1) max(l, 0.69) a b);
+  /* Muted text is Orca's muted colour less 2% toward the page (it was 6%): Orca derives that colour as 70% of the foreground, and
+     6% off it left One Dark and Tokyo Night under 4.5:1 on a raised row. Floor 0.685 holds 4.5:1 in dim themes while staying under --text-2. */
+  --text-3: oklab(from color-mix(in srgb, var(--orca-muted-foreground, #8c949e) 98%, var(--bg)) max(l, 0.685) a b);
+  --hover: color-mix(in srgb, var(--text) 4%, var(--bg));
+  --active: color-mix(in srgb, var(--text) 10%, var(--bg));
+  --border: color-mix(in srgb, var(--text) 10%, var(--bg));
+  --border-strong: var(--orca-border, #30363d);
+  --box: oklab(from color-mix(in srgb, var(--orca-foreground, #a2a7ad) 58%, var(--bg)) max(l, 0.58) a b);
+  --accent: color-mix(in srgb, #2f81f7 80%, var(--orca-foreground, #2f81f7));
+  --accent-ink: oklch(from var(--accent) max(l, 0.72) c h);
+  --on-accent: var(--bg);
+  --ring: color-mix(in srgb, var(--accent) 40%, transparent);
+  /* A dim theme's text is too faint on the light theme's tint: half the tint, under lifted text. */
+  --mark: color-mix(in srgb, var(--accent) 14%, transparent);
+  --mark-ink: oklab(from var(--text) max(l, 0.82) a b);
+  --danger: oklch(from color-mix(in srgb, var(--orca-destructive, #f85149) 88%, var(--orca-foreground, #f85149)) max(l, 0.74) c h);
+  --danger-soft: color-mix(in srgb, var(--danger) 10%, transparent);
+  --doing: #d29922;
+  --doing-ink: oklch(from color-mix(in srgb, #d29922 75%, var(--orca-foreground, #d29922)) max(l, 0.77) c h);
+  --waiting: #db6d28;
+  --waiting-ink: oklch(from color-mix(in srgb, #db6d28 40%, var(--text)) max(l, 0.77) c h);
+  --review: #a371f7;
+  --ready: #58a6ff;
+  --success: #3fb950;
+  --column: color-mix(in srgb, var(--card) 60%, transparent);
+  --card: color-mix(in srgb, var(--text) 4%, var(--bg));
+  --card-shadow: none;
+  --card-hover: color-mix(in srgb, var(--text) 7%, var(--bg));
+  --scrim: rgba(1, 4, 9, 0.45);
+  --shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-drawer: -16px 0 40px rgba(1, 4, 9, 0.55);
+  --shadow-float: 0 8px 24px rgba(1, 4, 9, 0.55);
+  --shadow-toast: 0 4px 14px rgba(1, 4, 9, 0.5);
+  --shadow-dot: 0 2px 8px rgba(1, 4, 9, 0.4);
+  --shadow-seg: none;
+  --seg-bg: color-mix(in srgb, var(--text) 5%, transparent);
+  --seg-thumb: color-mix(in srgb, var(--text) 10%, transparent);
+  --notes-bg: color-mix(in srgb, var(--text) 4%, var(--bg));
+  --notes-hover: color-mix(in srgb, var(--text) 10%, var(--bg));
+  --notes-active: color-mix(in srgb, var(--text) 16%, var(--bg));
+  --notes-edge: 0 -6px 14px -10px rgba(1, 4, 9, 0.6);
+  --scroll-shadow-top: rgba(0, 0, 0, 0.55);
+  --scroll-shadow-bottom: color-mix(in srgb, var(--text) 10%, var(--bg));
+  --done: #3fb950;
+  --gold: #e3b341;
+  --lift-shadow: 0 14px 32px -8px rgba(1, 4, 9, 0.7), 0 2px 6px rgba(1, 4, 9, 0.4);
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html {
+  height: 100%;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+}
+
+body {
+  color: var(--text);
+  font: 0.8125rem/1.45 var(--orca-font-sans, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif);
+  letter-spacing: -0.003em;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--text);
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+
+input,
+textarea {
+  caret-color: var(--accent);
+}
+
+button {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+/* Keyboard focus: one ring for every control, the accent at 3:1 or more on every surface in both themes (WCAG 2.4.7, 1.4.11). */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Where a view or page title takes focus when it opens: it is not a control, so no ring. */
+.details:focus,
+.page-title:focus,
+.guide-h:focus {
+  outline: none;
+}
+
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+  }
+
+  .composer:focus-within,
+  .search:focus-within {
+    outline: 2px solid Highlight;
+  }
+}
+
+svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.app {
+  padding: 12px var(--inset) 16px;
+}
+
+.muted {
+  color: var(--text-3);
+}
+
+/* Global list header hides in panel mode while details or a sub-page is open. */
+.mode-panel #head:has(~ #list-view[hidden]) {
+  display: none;
+}
+
+/* About strip rendered inside More menu footer, Settings and Guide (replaces the permanent top bar). */
+.brand-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--text-3);
+}
+
+.settings + .brand-footer,
+.guide > .brand-footer {
+  margin-top: 20px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.brand-footer .brand-star {
+  margin: 0 -6px;
+}
+
+.menu-foot {
+  margin: 4px 6px 0;
+  padding: 4px 2px 0;
+  border-top: 1px solid var(--border);
+}
+
+.menu-foot .brand-footer {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+
+.menu-foot .brand-version {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.menu-foot .brand-release {
+  padding: 4px 0;
+}
+
+.menu-foot .brand-star {
+  gap: 8px;
+  min-height: 24px;
+  margin: 0 -8px;
+  padding: 0 8px;
+}
+
+.menu-foot .brand-star svg {
+  width: 14px;
+  height: 14px;
+  margin: 0 1px;
+  flex: none;
+}
+
+/* The version opens its release, so it is underlined, faintly until pointed at, and padded to a 24px target. */
+.brand-release {
+  display: inline-block;
+  padding: 5px 0;
+  border-radius: 3px;
+  color: var(--text-3);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 2px;
+}
+
+.brand-release b {
+  font-weight: 500;
+}
+
+@media (hover: hover) {
+  .brand-release:hover {
+    color: var(--text);
+    text-decoration-color: currentColor;
+  }
+}
+
+/* The repository link: quiet text with a gold star, so it never outweighs the to-dos. Its hover box hangs past the edge,
+   so the words line up with the counts below. */
+.brand-star {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  margin: 0 -6px 0 auto;
+  padding: 0 6px;
+  border-radius: 6px;
+  color: var(--text-3);
+  text-decoration: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .brand-star {
+    transition:
+      color 120ms ease-out,
+      background-color 120ms ease-out,
+      transform 120ms ease-out;
+  }
+
+  .brand-star:active {
+    transform: scale(0.97);
+  }
+}
+
+.brand-star svg {
+  width: 12px;
+  height: 12px;
+  color: var(--gold);
+  fill: currentColor;
+}
+
+@media (hover: hover) {
+  .brand-star:hover {
+    background: color-mix(in srgb, var(--gold) 11%, transparent);
+    color: var(--text);
+  }
+}
+

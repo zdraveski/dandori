@@ -16,7 +16,11 @@ async function walkGraph(entry: string): Promise<Graph> {
     seen.add(file.href)
     const rel = file.pathname.split('/src/')[1] ?? file.pathname
     files.set(rel, text)
-    for (const [, spec] of text.matchAll(/^(?:import|export)\s+(?!type\b)(?:\{[^}]*\}|[^'"\n]*?)\s*(?:from\s*)?['"]([^'"]+)['"]/gm)) {
+    const specs = [
+      ...[...text.matchAll(/^(?:import|export)\s+(?!type\b)(?:\{[^}]*\}|[^'"\n]*?)\s*(?:from\s*)?['"]([^'"]+)['"]/gm)].map((m) => m[1]!),
+      ...[...text.matchAll(/\bimport\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1]!)
+    ]
+    for (const spec of specs) {
       if (spec.startsWith('node:')) nodeImports.push(`${spec} in ${rel}`)
       if (!spec.startsWith('.')) continue
       for (const end of ['.ts', '', '/index.ts']) if (await walk(new URL(spec + end, file))) break

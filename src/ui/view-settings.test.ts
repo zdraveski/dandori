@@ -1,3 +1,4 @@
+import { readUiApp } from './test-css'
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import { removedScope, renamedScope, viewSettings } from './view-settings'
@@ -27,12 +28,12 @@ test('removedScope: a focus on a project removed elsewhere is given up', () => {
 })
 
 test('app: a reload gives up the focus on a removed project', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.match(app.slice(app.indexOf('async function readTodos('), app.indexOf('const reloadTodos')), /removedScope\(ui\.scope, projectsRead \? before : null, projects, todos\)/)
 })
 
 test('app: a reload follows a rename, and a rename here moves the stored focus too', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.match(app.slice(app.indexOf('async function readTodos('), app.indexOf('const reloadTodos')), /renamedScope\(ui\.scope, before, projects\)/)
   const change = app.slice(app.indexOf('function followRename('), app.indexOf('function commitRename('))
   assert.match(change, /settings\s*\.read\(\)[\s\S]*?settings\.save\(\{ scope: `project:\$\{to\}` \}\)/)
@@ -97,7 +98,7 @@ test('a failed save does not stop the next one', async () => {
 })
 
 test('app: settings are saved through it, and theme and grouping follow the other view', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.ok(!app.includes('storage.set(UI_KEY'), 'nothing writes the whole object')
   assert.match(app, /settings\.save\(next\)/)
   assert.match(app, /if \(key === UI_KEY\) void followSettings\(\)/)
@@ -105,7 +106,7 @@ test('app: settings are saved through it, and theme and grouping follow the othe
 })
 
 test('no panel save is left as an uncaught rejection when the host refuses it', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.match(app, /settings\.save\(next\)\.catch\(/)
   assert.ok(!/void settings\.save\(/.test(app))
   assert.match(await readFile('src/ui/notes.ts', 'utf8'), /orca\.storage\.set\(NOTES_UI_KEY, ui\)\.catch\(/)

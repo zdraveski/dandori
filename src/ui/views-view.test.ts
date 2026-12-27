@@ -1,3 +1,4 @@
+import { readUiApp, readUiCss } from './test-css'
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import { TODAY_VIEW, VIEW_NAME_MAX, type SavedView, type ViewFilters } from '../views'
@@ -39,7 +40,7 @@ test('the note asks for a name, offers Undo, or says what is gone', () => {
 })
 
 // No harness starts the app (it needs a whole page), so how it uses these is checked in its source.
-const source = (): Promise<string> => readFile('src/ui/app.ts', 'utf8')
+const source = (): Promise<string> => readUiApp()
 const between = (text: string, from: string, to: string): string => text.slice(text.indexOf(from), text.indexOf(to))
 
 test('what is typed in the name box stays in the field: the note is not rewritten, so no redraw swaps the input', async () => {
@@ -52,16 +53,17 @@ test('what is typed in the name box stays in the field: the note is not rewritte
 test('a view applied before the followed workspace is listed keeps its filters, and is counted once it is', async () => {
   const app = await source()
   const apply = between(app, 'function applyView(', 'function saveViewName(')
-  assert.match(apply, /const say = \(\): void => \{\s*const count = visibleTodos\(scoped\(\), listFilter\(\), query, narrow\(\)\)\.length/)
-  assert.match(apply, /followSay = ui\.follow && \(focusKey === undefined \|\| followed\?\.key !== focusKey\) \? say : null\s*loadFollow\(\)/)
+  assert.match(apply, /const say = \(\): void => \{\s*const count = visibleTodos\(scoped\(\), getFilter\(\), getQuery\(\), narrow\(\)\)\.length/)
+  assert.match(apply, /followSay = getUi\(\)\.follow && \(focusKey === undefined \|\| getFollowedKey\(\) !== focusKey\) \? say : null\s*loadFollow\(\)/)
   assert.match(apply, /if \(!followSay\) say\(\)/)
   const follow = between(app, 'function loadFollow(', 'function watchAgents(')
-  assert.match(follow, /const say = followSay\s*followSay = null/)
+  assert.match(follow, /const say = viewsCtrl\.takeFollowSay\(\)/)
+  assert.match(app, /takeFollowSay: \(\) => \{\s*const say = followSay\s*followSay = null\s*return say/)
   assert.match(follow, /if \(!say && scopeNow\(\) !== before\) \{\s*priority = 'any'\s*due = 'any'/)
   assert.match(follow, /render\(\)\s*say\?\.\(\)/)
   // A focus picked meanwhile, here or in the other view, gives the wait up.
-  assert.match(app, /followSay = null\s*saveUi\(pickScope\(value\)\)/)
-  assert.match(app, /if \(moved\) \{\s*followSay = null\s*loadFollow\(\)/)
+  assert.match(app, /clearFollowSay\(\)\s*saveUi\(pickScope\(value\)\)/)
+  assert.match(app, /if \(moved\) \{\s*viewsCtrl\.clearFollowSay\(\)\s*loadFollow\(\)/)
 })
 
 test('Update from the board keeps the view’s own status tab', async () => {
@@ -69,7 +71,7 @@ test('Update from the board keeps the view’s own status tab', async () => {
   const waiting: SavedView = { ...mine, filter: 'waiting' }
   assert.deepEqual(updatedFilters(waiting, board, true), { ...board, filter: 'waiting' })
   assert.deepEqual(updatedFilters(waiting, board, false), board)
-  assert.match(await source(), /request\('views\.save', \{ id: mine\.id, \.\.\.updatedFilters\(mine, viewNow\(\), layoutNow\(\) === 'board'\) \}\)/)
+  assert.match(await source(), /request\('views\.save', \{ id: mine\.id, \.\.\.updatedFilters\(mine, viewNow\(\), isBoard\(\)\) \}\)/)
 })
 
 test('a second save while one is on its way is dropped; after it, done or refused, the next is sent', async () => {
@@ -93,7 +95,7 @@ test('a second save while one is on its way is dropped; after it, done or refuse
 })
 
 test('the filter line wraps its menus rather than clipping them, and the Guide names saved views', async () => {
-  const css = await readFile('src/ui/app.css', 'utf8')
+  const css = await readUiCss()
   const rule = between(css, '.toolbar .priority-menu {', '.toolbar:has(')
   assert.match(rule, /flex-wrap: wrap;/)
   assert.match(rule, /justify-content: flex-end;/)
@@ -106,11 +108,12 @@ test('the filter line wraps its menus rather than clipping them, and the Guide n
 
 test('both surfaces hold the note, the app wires the menu and the storage change, and forced colours mark the button', async () => {
   for (const page of ['panel', 'board']) assert.ok((await readFile(`src/ui/${page}.html`, 'utf8')).includes('<div id="view-note" class="filter-note view-note" hidden></div>'), page)
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   const of = app.slice(app.indexOf('function menuOf('), app.indexOf('// Project suggestions, narrowed by what is typed.'))
-  assert.ok(of.includes("name === 'views') return { items: viewItems("))
+  assert.ok(of.includes("name === 'views') return viewsCtrl.menuItems()"))
+  assert.ok(app.includes("menuItems: () => ({ items: viewItems("))
   assert.match(app, /if \(key === VIEWS_KEY\) void loadViews\(\)/)
   assert.match(app, /event\.key === 'Escape' && !event\.isComposing\) closeViewNote\(\)/)
-  const css = await readFile('src/ui/app.css', 'utf8')
+  const css = await readUiCss()
   assert.match(css, /@media \(forced-colors: active\) \{[^@]*\.views-menu\.is-on \.menu-button/)
 })

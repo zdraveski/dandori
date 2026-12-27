@@ -17,6 +17,7 @@ export GIT_INDEX_FILE="$index/index"
 git read-tree "$src"
 git ls-files -z -- \
   ':(glob)**/*.test.ts' ':(glob)**/*.test.mjs' \
+  ':(glob)src/ui/**/*.ts' ':(glob)src/ui/styles/**' \
   .github scripts tsconfig.json .gitignore CODE_OF_CONDUCT.md CONTRIBUTING.md \
   bin/fake-orca.mjs bin/next.d.mts src/node.d.ts |
   git update-index --force-remove -z --stdin

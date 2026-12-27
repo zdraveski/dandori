@@ -1,3 +1,4 @@
+import { readUiApp } from './test-css'
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import type { Todo } from '../model'
@@ -43,13 +44,13 @@ test('a row’s priority pill opens a menu of the levels; nothing cycles', async
   assert.match(open, /aria-selected="true" data-action="menu-pick" data-menu="prio:a1" data-value="med"/)
   const done = listHtml([todo({ status: 'done', doneAt: 1 })], 'done', '', 'any', {})
   assert.match(done, /data-value="prio:a1" data-id="a1"[^>]* disabled>/)
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.match(app, /name\.startsWith\('prio:'\)/)
   assert.ok(!app.includes('cyclePriority'))
 })
 
 test('app: an add that lands out of view says so, on the panel and the board', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.match(app, /case 'show-added'/)
   assert.match(app, /announce\(`Added /)
   for (const page of ['src/ui/panel.html', 'src/ui/board.html']) assert.match(await readFile(page, 'utf8'), /<p id="add-note" class="filter-note" hidden><\/p>/)

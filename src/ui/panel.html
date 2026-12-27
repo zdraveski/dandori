@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Dandori — Mission Control</title>
-    <link rel="stylesheet" href="./app.css" />
+    <link rel="stylesheet" href="./app.bundle.css" />
   </head>
   <body class="mode-panel">
     <div id="top" class="split-top">
@@ -55,6 +55,7 @@
     <div id="todo-undo" class="notes-undo todo-undo" hidden><span class="notes-undo-text">To-do deleted</span><button type="button" data-undo-delete>Undo</button><button type="button" class="undo-dismiss" data-action="undo-dismiss" aria-label="Dismiss" title="Dismiss"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>
     <dialog id="confirm-dialog" class="modal-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-body"></dialog>
     <dialog id="keys-dialog" class="modal-dialog keys-dialog" closedby="any" aria-labelledby="keys-dialog-title"></dialog>
+    <dialog id="palette-dialog" class="modal-dialog cmd-palette" closedby="any" aria-label="Command palette"></dialog>
     <div id="notes-divider" class="notes-divider" role="separator" aria-orientation="horizontal" aria-label="Resize scratchpad" tabindex="0" hidden></div>
     <section id="notes" class="notes" aria-label="Scratchpad" hidden>
       <header id="notes-head" class="notes-head"></header>

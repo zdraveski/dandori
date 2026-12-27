@@ -1,12 +1,19 @@
 import { readFile } from 'node:fs/promises'
+import { readUiApp, readUiCss } from './test-css'
 import { assert, test } from 'orca/testing'
 import { FIRST_TODO, FOCUS_FALLBACKS, focusClass, focusSelector, holdFocus, inMenu, leaveField, refocus, refocusOr, showView, VIEW_FALLBACKS, viewFocus, viewName, type FocusMark, type FocusPage } from './focus'
 import { guideHtml } from './guide'
 import { projectsPageHtml, settingsHtml } from './view'
 
-const appSource = (): Promise<string> => readFile('src/ui/app.ts', 'utf8')
+const appSource = (): Promise<string> => readUiApp()
 /** `app.ts` from `from` to the next `to`. */
-const between = (app: string, from: string, to: string): string => app.slice(app.indexOf(from), app.indexOf(to, app.indexOf(from) + from.length))
+const between = (app: string, from: string, to: string): string => {
+  const start = app.indexOf(from)
+  assert.ok(start >= 0, `missing start marker: ${from}`)
+  const end = app.indexOf(to, start + from.length)
+  assert.ok(end > start, `missing end marker: ${to}`)
+  return app.slice(start, end)
+}
 
 test('leaveField: a field typed in, in the view about to change, is left first; nothing else is', () => {
   const left: string[] = []
@@ -37,7 +44,7 @@ test('inMenu: only the open menu’s own trigger or list, not another menu’s t
   assert.equal(inMenu(target('pick:status'), 'pick:status'), true)
   assert.equal(inMenu(target('pick:priority'), 'pick:status'), false)
   assert.equal(inMenu(target(null), 'pick:status'), false)
-  assert.match(between(await appSource(), '// Focus leaving a header menu closes it.', 'function openField('), /if \(event\.target instanceof Element && inMenu\(event\.target, menu\.name\)\) return/)
+  assert.match(between(await appSource(), '// Focus leaving a header menu closes it.', '// A right-click on a row opens its actions menu'), /if \(event\.target instanceof Element && inMenu\(event\.target, menu\.name\)\) return/)
 })
 
 test('focusSelector: a row title finds its button again, not the wait line with the same id', () => {
@@ -327,7 +334,7 @@ test('board: the error banner sits outside main.app, beside the announcer, so th
 })
 
 test('board: the error banner floats above the drawer and its scrim, on a solid ground', async () => {
-  const css = await readFile('src/ui/app.css', 'utf8')
+  const css = await readUiCss()
   const rule = (selector: string): string => {
     const at = css.indexOf(`\n${selector} {`)
     assert.ok(at >= 0, `no ${selector} rule`)
@@ -345,7 +352,7 @@ test('panel: the error banner stays in main.app, which the panel never makes ine
   const html = await readFile('src/ui/panel.html', 'utf8')
   const main = html.slice(html.indexOf('<main'), html.indexOf('</main>'))
   assert.match(main, /<div id="error" class="error" role="alert" hidden><\/div>/)
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.match(app, /showView\(\{ view: detailsView, scrim, under: app \}, [^,]+, mode === 'board'\)/, 'only the board drawer is modal')
 })
 
@@ -383,7 +390,7 @@ test('refocusOr: the control at its place, else the caller’s own fallback, els
 
 // The page's wiring of holdFocus and refocusOr (app.ts): nothing else tells that the clicks really use them.
 test('app: keepFocus holds the focused control, runs the click’s work, and focuses the one that took its place, else a fallback', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   const keep = app.slice(app.indexOf('function keepFocus('), app.indexOf('/** Focus across view changes'))
   assert.ok(keep.length > 300, 'found keepFocus')
   assert.match(keep, /document\.activeElement === target \? holdFocus\(markOf\(target\), target, shownAll\) : null/, 'only a control that has focus is held')
@@ -393,7 +400,7 @@ test('app: keepFocus holds the focused control, runs the click’s work, and foc
 })
 
 test('app: the clicks that redraw the control they came from keep focus on the redrawn one', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   const click = app.slice(app.indexOf("document.addEventListener('click'"), app.indexOf("case 'delete':"))
   const caseOf = (name: string): string => {
     const at = click.indexOf(`case '${name}':`)

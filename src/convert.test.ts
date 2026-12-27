@@ -1,3 +1,4 @@
+import { readUiApp } from './ui/test-css'
 import { assert, test } from 'orca/testing'
 import { briefFiles, CONVERT_LIMIT, convertBrief, setupBrief } from './convert'
 import { isListFile, parseList } from './listfile'
@@ -14,9 +15,9 @@ test('briefFiles: only the files that fail, each with its line; Copy brief and S
     ]),
     [{ file: 'broken.md', error: 'line 3: bad' }, { file: 'worse.md', error: 'worse' }]
   )
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   assert.match(app.slice(app.indexOf('function copyConvert('), app.indexOf('function loadRepos(')), /files = briefFiles\(/)
-  const worker = await readFile('src/worker.ts', 'utf8')
+  const worker = await readFile('src/worker/todos-service.ts', 'utf8')
   assert.match(worker.slice(worker.indexOf("handle('projects.convert'"), worker.indexOf("handle('projects.setup'")), /briefFiles\(/)
 })
 

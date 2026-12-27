@@ -1,3 +1,4 @@
+import { readUiApp } from './test-css'
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import { enterInList, formatEdit, formatKey, removeItemWithText, type Format } from './md-format'
@@ -11,7 +12,7 @@ test('removeItemWithText: the line is found by its text when lines above it have
 })
 
 test('app: a line made a sub-issue is removed by its text', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   const promote = app.slice(app.indexOf("case 'promote-item':"), app.indexOf("case 'agents-fold':"))
   assert.match(promote, /removeItemWithText\(now\[field\], index, text\)/)
 })

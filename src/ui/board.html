@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Dandori — To-dos Board</title>
-    <link rel="stylesheet" href="./app.css" />
+    <link rel="stylesheet" href="./app.bundle.css" />
   </head>
   <body class="mode-board">
     <main class="app">
@@ -51,6 +51,7 @@
     <div id="todo-undo" class="notes-undo todo-undo" hidden><span class="notes-undo-text">To-do deleted</span><button type="button" data-undo-delete>Undo</button><button type="button" class="undo-dismiss" data-action="undo-dismiss" aria-label="Dismiss" title="Dismiss"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>
     <dialog id="confirm-dialog" class="modal-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-body"></dialog>
     <dialog id="keys-dialog" class="modal-dialog keys-dialog" closedby="any" aria-labelledby="keys-dialog-title"></dialog>
+    <dialog id="palette-dialog" class="modal-dialog cmd-palette" closedby="any" aria-label="Command palette"></dialog>
     <!-- Outside main.app, which the open drawer makes inert: an error from the drawer is still said and seen. -->
     <div id="error" class="error" role="alert" hidden></div>
     <p id="announce" class="sr-only" role="status" aria-live="polite"></p>

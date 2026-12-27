@@ -1,3 +1,4 @@
+import { readUiApp } from './test-css'
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import { makeNote, setPinned } from '../notes'
@@ -170,6 +171,6 @@ test('the pane uses them; Esc that cancels an input-method composition keeps the
 })
 
 test('Turn into sub-issue keeps the checklist line as written', async () => {
-  const app = (await readFile('src/ui/app.ts', 'utf8')).replace(/\r/g, '')
+  const app = (await readUiApp()).replace(/\r/g, '')
   assert.match(app, /\.request\('todos\.add', \{ text, parent: id, literal: true \}\)/)
 })

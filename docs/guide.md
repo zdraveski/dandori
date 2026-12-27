@@ -105,6 +105,7 @@ Ticking one to-do **Done** in the panel or on the board (its status button, the 
 | --- | --- |
 | `↑` `↓` `j` `k` | Move between visible to-dos. |
 | `←` `→` | Move between columns on the board. |
+| `Cmd+K` | Open the Command Palette (`>` actions, `@` focus, fuzzy search, or quick-create); Ctrl on Windows and Linux. |
 | `/` | Search the to-dos, or the notes while you are in them. |
 | `n` | Add a new to-do. |
 | `?` | Show or hide the keyboard shortcuts reference. |

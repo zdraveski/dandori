@@ -1,3 +1,4 @@
+import { readUiApp } from './test-css'
 import { readFile } from 'node:fs/promises'
 import { assert, test } from 'orca/testing'
 import type { Todo } from '../model'
@@ -54,7 +55,7 @@ test('moves in a capped column keep the hidden cards in place', () => {
 })
 
 test('app: board moves read the whole column, and the board reveals and extends like the list', async () => {
-  const app = await readFile('src/ui/app.ts', 'utf8')
+  const app = await readUiApp()
   const part = (from: string, size = 1600): string => {
     const at = app.indexOf(from)
     assert.ok(at >= 0, from)

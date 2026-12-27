@@ -1,0 +1,888 @@
+/* Notes */
+
+/* The panel splits: the to-dos scroll on top, the notes take --notes-split of the height below. */
+body.has-notes {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+body.has-notes .split-top {
+  flex: 1 1 auto;
+  min-height: 120px;
+  overflow: auto;
+}
+
+/* The pane sits on its own surface, so the split reads at a glance; --hover and --active follow it for everything inside. */
+.notes {
+  --hover: var(--notes-hover);
+  --active: var(--notes-active);
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  height: clamp(140px, calc(var(--notes-split, 0.5) * 100%), calc(100% - 120px));
+  border-top: 1px solid var(--border-strong);
+  background: var(--notes-bg);
+  box-shadow: var(--notes-edge);
+}
+
+.notes.is-collapsed {
+  height: auto;
+}
+
+/* No notes: the pane takes its natural height (the header and one line of prompt) and leaves the rest to the to-dos. */
+.notes.is-empty {
+  height: auto;
+}
+
+.notes.is-empty .notes-body {
+  padding-bottom: 12px;
+}
+
+/* A wide grab area centred on the pane's edge; its line lights up only on hover or drag. */
+.notes-divider {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+  height: 9px;
+  margin: -4px 0 -5px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.notes-divider::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 3px;
+  height: 2px;
+  background: transparent;
+}
+
+.notes-divider:focus-visible::after,
+.notes-divider.is-dragging::after {
+  background: var(--accent);
+  opacity: 0.5;
+}
+
+@media (hover: hover) {
+  .notes-divider:hover::after {
+    background: var(--accent);
+    opacity: 0.5;
+  }
+}
+
+/* The pane shares the panel's side inset (--inset) and spaces on a 4/8/12/16 scale. */
+.notes-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px var(--inset) 8px;
+}
+
+.notes-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: auto;
+  min-height: 1.5rem;
+  margin-left: -4px;
+  padding: 0 8px 0 2px;
+  border-radius: var(--radius);
+  color: var(--text-2);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+@media (hover: hover) {
+  .notes-toggle:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+
+.notes-toggle svg {
+  width: 14px;
+  height: 14px;
+}
+
+.notes.is-collapsed .notes-toggle svg {
+  transform: rotate(-90deg);
+}
+
+.notes-count {
+  margin-left: 2px;
+  color: var(--text-3);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.notes-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.notes-btn {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius);
+  color: var(--text-3);
+}
+
+@media (hover: hover) {
+  .notes-btn:not(:disabled, [aria-disabled='true']):hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+
+.notes-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* Over a note's text while it is edited; it stays in reach down a long note. */
+.format-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 0 -4px 4px;
+  padding: 2px 0;
+  background: var(--bg);
+}
+
+.format-bar .notes-btn {
+  font-size: 0.8125rem;
+}
+
+.format-bar svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Settings, Agents to show: every agent as a chip that is ticked or not. */
+.setting-link[aria-expanded='true'] .setting-value svg {
+  transform: rotate(90deg);
+}
+
+.agent-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.agent-picks .setting-hint {
+  width: 100%;
+  margin: 0;
+}
+
+.pick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 24px;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  color: var(--text-2);
+  font-size: 0.75rem;
+}
+
+.pick-chip svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+@media (hover: hover) {
+  .pick-chip:not(:disabled, [aria-disabled='true']):hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+
+.pick-chip[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--hover);
+  color: var(--text);
+}
+
+.pick-chip[aria-pressed='true']:not(:has(svg))::before {
+  content: '✓ ';
+  content: '✓ ' / '';
+}
+
+@media (forced-colors: active) {
+  .pick-chip[aria-pressed='true'] {
+    border-width: 2px;
+  }
+}
+
+.notes-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 4px var(--inset) 24px;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  scroll-padding-top: 4px;
+  outline: none;
+}
+
+/* The bars: a title and quiet dates; text lines up with the inset, the fill reaches past it. */
+.notes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 -8px;
+}
+
+/* A row: its open button (title, snippet, dates) with the pin button beside it. Skip offscreen paint/layout on long note lists. */
+.note-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
+}
+
+.note-row {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px;
+  border-radius: var(--radius);
+  text-align: left;
+}
+
+@media (hover: hover) {
+  .note-row:hover {
+    background: var(--hover);
+  }
+}
+
+.note-row.is-on {
+  background: var(--active);
+}
+
+.note-row-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* Pinned is said in words, in a box: colour is not the only cue. */
+.note-pinned {
+  flex: none;
+  height: auto;
+  min-height: 1.125rem;
+  padding: 0.125rem 5px;
+  border: 1px solid currentcolor;
+  border-radius: 4px;
+  color: var(--text-2);
+  font-size: 0.6875rem;
+  line-height: 1.2;
+  align-content: center;
+  text-box: trim-both cap alphabetic;
+}
+
+/* At most two lines of the text; the ellipsis is the snippet's own. */
+.note-snippet {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.note-pin {
+  flex: none;
+}
+
+/* Only beside a list row: in the open note Pin lines up with Copy and Delete. */
+.note-line > .note-pin {
+  margin-top: 6px;
+}
+
+.note-pin[aria-pressed='true'] {
+  color: var(--text);
+}
+
+.note-pin[aria-pressed='true'] svg {
+  fill: currentcolor;
+}
+
+/* Search matches: marked by a tint and also by weight and an underline, so they show without colour. */
+.note-row-title mark,
+.note-snippet mark {
+  border-radius: 2px;
+  background: var(--mark);
+  color: var(--mark-ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.notes-search {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-2);
+  min-height: 28px;
+  margin: 0 var(--inset) var(--space-2);
+  padding: 0 10px;
+  border: 1px solid var(--field);
+  border-radius: var(--radius-lg);
+  background: var(--notes-bg);
+  color: var(--text-3);
+  transition:
+    border-color var(--dur-1),
+    box-shadow var(--dur-1);
+}
+
+.notes-search:focus-within {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 1px var(--accent),
+    0 0 0 4px var(--ring);
+  background: var(--bg);
+}
+
+.notes-search svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.notes-search input {
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+.note-row-title,
+.note-meta {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-row-title {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.note-meta {
+  color: var(--text-3);
+  font-size: 0.7188rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+/* An open note: back, Copy and Delete (the details' back-button style), its dates, then the text. */
+.note-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.note-tools {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  max-width: 100%;
+  margin-left: auto;
+}
+
+.note-action {
+  padding: 3px 10px 3px var(--space-2);
+}
+
+.note-tools .text-btn {
+  min-height: 28px;
+  padding: 3px 10px 3px var(--space-2);
+  font-size: 0.7813rem;
+  font-weight: 500;
+}
+
+@media (max-width: 420px) {
+  .note-nav {
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+
+  .note-tools .text-btn {
+    min-height: 24px;
+    padding: 2px 6px;
+    font-size: 0.75rem;
+  }
+}
+
+@media (hover: hover) {
+  .note-action.is-danger:hover,
+  .note-tools .text-btn.danger:not(:disabled, [aria-disabled='true']):hover {
+    border-color: transparent;
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+}
+
+.note-action.is-copied {
+  color: var(--success);
+}
+
+.note-action.is-failed {
+  color: var(--danger);
+}
+
+.note-dates {
+  margin: 0 0 var(--space-2);
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 0.7188rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-view:has(.note-editor) .note-dates {
+  display: none;
+}
+
+.note-title {
+  margin: 0 0 4px;
+  font-size: 1rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+/* The title field sits above the text, with the editor's look. */
+.note-title-input {
+  display: block;
+  width: calc(100% + 12px);
+  min-width: 0;
+  margin: 0 -6px 6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--hover);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.note-title-input::placeholder {
+  color: var(--text-3);
+}
+
+/* Words and characters, under the text. */
+.note-stats {
+  margin: var(--space-2) 0 0;
+  color: var(--text-3);
+  font-size: 0.7188rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+@media (forced-colors: active) {
+  .note-title-input,
+  .notes .note-editor {
+    border: 1px solid CanvasText;
+  }
+}
+
+/* Rendered text and its editor sit at the same place: the 6px padding is pulled back into the inset. */
+.notes .note-md,
+.notes .note-editor {
+  width: calc(100% + 12px);
+  max-width: calc(68ch + 12px);
+  margin: 0 -6px;
+  padding: 4px 6px;
+  font-size: 0.8438rem;
+  line-height: 1.6;
+}
+
+/* An edited note takes the rest of the pane: fit() (notes.ts) raises the least height to the text's own, so a long note scrolls. */
+.notes-body:has(.note-editor) {
+  display: flex;
+  flex-direction: column;
+}
+
+.notes .note-view:has(.note-editor) {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+
+.notes .note-editor {
+  flex: 1 0 0px;
+  min-height: 96px;
+}
+
+@media (hover: hover) {
+  .notes .md:hover {
+    background: none;
+  }
+}
+
+.note-md p,
+.note-md blockquote,
+.note-md .md-list {
+  margin: 0 0 8px;
+}
+
+.note-md .md-code,
+.note-md .md-table {
+  margin: 4px 0 12px;
+}
+
+.note-md .md-h1 {
+  margin: 4px 0 8px;
+  font-size: 1.1875rem;
+  line-height: 1.3;
+  letter-spacing: -0.012em;
+}
+
+.note-md .md-h2 {
+  margin: 16px 0 4px;
+  font-size: 0.9375rem;
+  line-height: 1.35;
+}
+
+.note-md .md-h3 {
+  margin: 12px 0 4px;
+  color: var(--text-2);
+  font-size: 0.8438rem;
+}
+
+.note-md > .md-h:first-child {
+  margin-top: 0;
+}
+
+/* Top and bottom only: the left margin is a nested line's step (.md-list .d1). */
+.note-md .md-list li {
+  margin-top: 2px;
+  margin-bottom: 2px;
+}
+
+.note-md hr {
+  margin: 16px 0;
+}
+
+/* Notes' code blocks: a header strip holds the language and the copy button, so neither covers the code. */
+.md-code {
+  border-radius: 4px;
+  background: var(--hover);
+}
+
+.md-code pre {
+  margin: 0;
+  padding: 0 12px 10px;
+  overflow-x: auto;
+  background: none;
+}
+
+.md-code-bar {
+  display: flex;
+  align-items: center;
+  height: auto;
+  min-height: 1.5rem;
+  padding: 2px 3px 0 12px;
+}
+
+.md-lang {
+  color: var(--text-3);
+  font-size: 0.6875rem;
+}
+
+.md-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-3);
+  opacity: 1;
+  cursor: pointer;
+}
+
+.md-copy svg {
+  width: 13px;
+  height: 13px;
+}
+
+.md-copy:focus-visible,
+.md-copy.is-copied {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .md-code:hover .md-copy {
+    opacity: 1;
+  }
+
+  .md-copy:hover {
+    color: var(--text);
+  }
+}
+
+.md-copy.is-copied {
+  color: var(--success);
+}
+
+.md-copy.is-failed {
+  color: var(--danger);
+  opacity: 1;
+}
+
+.md-table {
+  overflow-x: auto;
+}
+
+.md-table table {
+  border-collapse: collapse;
+  font-size: 0.7813rem;
+}
+
+.md-table th,
+.md-table td {
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
+  text-align: left;
+  vertical-align: top;
+}
+
+.md-table th {
+  background: var(--hover);
+  font-weight: 600;
+}
+
+.md-table .center {
+  text-align: center;
+}
+
+.md-table .right {
+  text-align: right;
+}
+
+.notes-empty {
+  margin: 4px 0;
+  color: var(--text-3);
+  font-size: 0.7813rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.notes-empty button {
+  color: var(--accent-ink);
+}
+
+@media (hover: hover) {
+  .notes-empty button:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+}
+
+/* Files over the pane: a quiet dashed outline. */
+.notes.is-drop::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border: 1.5px dashed var(--accent);
+  border-radius: 8px;
+  background: var(--ring);
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.notes-undo {
+  position: absolute;
+  left: var(--inset);
+  right: var(--inset);
+  bottom: 12px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 12px;
+  border-radius: 8px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 0.75rem;
+  box-shadow: var(--shadow-toast);
+}
+
+.notes-undo-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notes-undo button {
+  flex: 0 0 auto;
+  min-height: 24px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .notes-undo button:hover {
+    background: var(--toast-hover);
+  }
+}
+
+/* A note that could not be saved: stays until a save works, with the draft kept in the editor above it. */
+.notes-alert {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 var(--inset) 8px;
+  padding: 8px 8px 8px 12px;
+  border-radius: 8px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 0.75rem;
+}
+
+.notes-alert[hidden] {
+  display: none;
+}
+
+.notes-alert .notes-undo-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.notes-alert button {
+  flex: 0 0 auto;
+  min-height: 24px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .notes-alert button:hover {
+    background: var(--toast-hover);
+  }
+}
+
+.notes-undo :focus-visible,
+.notes-alert :focus-visible {
+  outline-color: var(--bg);
+}
+
+/* Retry or Save as new note while one runs: it does nothing until it answers. */
+.notes-alert button[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* The size line under the editor near the limit. */
+.notes-limit {
+  margin-top: 4px;
+  color: var(--text-2);
+  font-size: 0.75rem;
+}
+
+.notes-limit:empty {
+  display: none;
+}
+
+/* A deleted to-do's Undo: the notes toast, over the window, above the notes' own when both show. */
+.todo-undo {
+  position: fixed;
+  z-index: 40;
+}
+
+.mode-board > .todo-undo {
+  left: 0;
+  right: 0;
+  bottom: 16px;
+  width: fit-content;
+  min-width: min(280px, calc(100% - 40px));
+  max-width: min(460px, calc(100% - 40px));
+  margin: 0 auto;
+}
+
+body:has(#notes-undo:not([hidden])) .todo-undo {
+  bottom: 56px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .notes-toggle svg {
+    transition: transform var(--dur-3) var(--ease-out);
+  }
+
+  .md-copy {
+    transition:
+      opacity var(--dur-1) var(--ease-out),
+      transform 140ms var(--ease-out);
+  }
+
+  /* The toast rises without a bounce, since no gesture threw it; notes.ts and app.ts fade a copy down and out when it goes. */
+  .notes-undo:not([hidden]) {
+    animation: toast-in var(--dur-3) var(--ease-out);
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+}
+
