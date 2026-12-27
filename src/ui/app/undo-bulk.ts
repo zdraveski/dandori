@@ -342,7 +342,7 @@ export function createUndoBulkController(deps: UndoBulkDeps) {
     }
     const mod = cachedGuide()
     if (mod) show(mod)
-    else void loadGuide().then(show, () => announcer.say('Could not load shortcuts.'))
+    else void loadGuide(true).then(show, () => announcer.say('Could not load shortcuts.'))
   }
 
   function commitDeleteTodo(todo: Todo, byKey: boolean): void {

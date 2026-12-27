@@ -41,11 +41,22 @@ export function createRenderMemo(): RenderMemo {
   let scopeCache = new Map<Scope, Todo[]>()
 
   let visList: readonly Todo[] | null = null
-  let visMinute = -1
+  let visValidUntil = 0
   let visCache = new Map<string, Todo[]>()
 
-  let countMinute = -1
-  let countCache = new WeakMap<readonly Todo[], Counts>()
+  const countCache = new WeakMap<readonly Todo[], { counts: Counts; validUntil: number }>()
+
+  /** Earliest timestamp after `now` when snooze expiry or local midnight can change visibleTodos() or counts(). */
+  function nextBoundary(list: readonly Todo[], now: number): number {
+    const d = new Date(now)
+    let next = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime()
+    for (const t of list) {
+      if (!t.wait?.until) continue
+      const at = Date.parse(t.wait.until)
+      if (at > now && at < next) next = at
+    }
+    return next
+  }
 
   const repos = (projects: readonly Project[]): Map<string, string> => {
     if (projects === lastProjects) return lastRepos
@@ -94,10 +105,10 @@ export function createRenderMemo(): RenderMemo {
   }
 
   const visible = (list: readonly Todo[], filter: Filter, query: string, narrow: Narrow): Todo[] => {
-    const minute = Math.floor(Date.now() / 60_000)
-    if (list !== visList || minute !== visMinute) {
+    const now = Date.now()
+    if (list !== visList || now >= visValidUntil) {
       visList = list
-      visMinute = minute
+      visValidUntil = nextBoundary(list, now)
       visCache = new Map()
     }
     const key = `${filter}\0${query}\0${narrowKey(narrow)}`
@@ -109,15 +120,11 @@ export function createRenderMemo(): RenderMemo {
   }
 
   const countsOf = (list: readonly Todo[]): Counts => {
-    const minute = Math.floor(Date.now() / 60_000)
-    if (minute !== countMinute) {
-      countMinute = minute
-      countCache = new WeakMap()
-    }
+    const now = Date.now()
     const hit = countCache.get(list)
-    if (hit) return hit
+    if (hit && now < hit.validUntil) return hit.counts
     const out = counts(list)
-    countCache.set(list, out)
+    countCache.set(list, { counts: out, validUntil: nextBoundary(list, now) })
     return out
   }
 

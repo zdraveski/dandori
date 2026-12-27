@@ -344,39 +344,48 @@ export function buildPaletteItems(s: PaletteSources): PaletteItem[] {
 
 /** Subsequence fuzzy match on folded text; returns matched char indices or null. Prefers compact runs and word boundaries. */
 function fuzzyMatch(text: string, needle: string): { score: number; indices: number[] } | null {
-  if (!needle || needle.length > text.length) return null
+  const n = needle.length
+  if (!n || n > text.length) return null
   // First check exact contiguous substring (best match for highlighting).
   const sub = text.indexOf(needle)
   if (sub >= 0) {
-    const indices = Array.from({ length: needle.length }, (_, k) => sub + k)
+    const indices = Array.from({ length: n }, (_, k) => sub + k)
     const boundary = sub === 0 || /[\s\-_/:.]/.test(text[sub - 1]!)
     return { score: boundary ? 52 : 38, indices }
   }
-  // Linear O(|text|) subsequence pre-check rejects non-matches immediately without scanning every start position.
-  let scan = 0
-  for (let i = 0; i < needle.length; i++) {
-    const hit = text.indexOf(needle[i]!, scan)
+  // Backward O(|text|) pass rejects non-matches and records the latest valid index for every query char so jumps never overshoot.
+  const lastPos = new Int32Array(n)
+  let tail = text.length - 1
+  for (let i = n - 1; i >= 0; i--) {
+    const hit = text.lastIndexOf(needle[i]!, tail)
     if (hit < 0) return null
-    scan = hit + 1
+    lastPos[i] = hit
+    tail = hit - 1
   }
   const isBoundary = (idx: number): boolean => idx === 0 || /[\s\-_/:.]/.test(text[idx - 1]!)
+  // Collect bounded candidate start positions <= lastPos[0]: first hit, up to 10 word-boundary hits, and lastPos[0].
+  const starts: number[] = []
+  const maxStart = lastPos[0]!
+  const firstStart = text.indexOf(needle[0]!)
+  if (firstStart >= 0 && firstStart <= maxStart) starts.push(firstStart)
+  for (let s = text.indexOf(needle[0]!, firstStart + 1); s >= 0 && s <= maxStart && starts.length < 11; s = text.indexOf(needle[0]!, s + 1)) {
+    if (isBoundary(s)) starts.push(s)
+  }
+  if (starts[starts.length - 1] !== maxStart) starts.push(maxStart)
+
   let best: { score: number; indices: number[] } | null = null
-  // Try each start position of needle[0] so "flk" prefers "flaky" over "Fix ... l ... k".
-  for (let start = text.indexOf(needle[0]!); start >= 0 && start + needle.length <= text.length; start = text.indexOf(needle[0]!, start + 1)) {
+  for (const start of starts) {
     const indices = [start]
     let pos = start + 1
     let bonus = isBoundary(start) ? 5 : 0
-    let ok = true
-    for (let i = 1; i < needle.length; i++) {
+    for (let i = 1; i < n; i++) {
       const ch = needle[i]!
+      const limit = lastPos[i]!
       const found = text.indexOf(ch, pos)
-      if (found < 0) {
-        ok = false
-        break
-      }
+      if (found < 0 || found > limit) break
       let pick = found
       if (found !== pos && !isBoundary(found)) {
-        for (let j = text.indexOf(ch, found + 1); j >= 0; j = text.indexOf(ch, j + 1)) {
+        for (let hops = 0, j = text.indexOf(ch, found + 1); j >= 0 && j <= limit && hops < 8; j = text.indexOf(ch, j + 1), hops++) {
           if (isBoundary(j)) {
             pick = j
             break
@@ -388,11 +397,10 @@ function fuzzyMatch(text: string, needle: string): { score: number; indices: num
       indices.push(pick)
       pos = pick + 1
     }
-    // If no subsequence exists from `start`, none can exist from any later start position.
-    if (!ok) break
-    const span = indices[indices.length - 1]! - indices[0]! + 1
-    if (needle.length >= 2 && span > needle.length * 6 && bonus < needle.length * 2) continue
-    const compactness = Math.max(0, 8 - Math.floor((span - needle.length) / 2))
+    if (indices.length !== n) continue
+    const span = indices[n - 1]! - indices[0]! + 1
+    if (n >= 2 && span > n * 6 && bonus < n * 2) continue
+    const compactness = Math.max(0, 8 - Math.floor((span - n) / 2))
     const score = 16 + Math.min(18, bonus) + compactness
     if (!best || score > best.score) best = { score, indices }
   }

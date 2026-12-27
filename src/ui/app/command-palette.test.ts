@@ -237,22 +237,47 @@ test('command palette v3: > actions mode, @ focus mode, open-todo status/priorit
   assert.match(highlightText('Sort: Due date', '>sort'), /<mark class="cmd-hi">Sort<\/mark>/)
 })
 
-test('command palette: worst-case non-matching long query across 500 long titles stays fast (<100ms)', () => {
+test('command palette: fuzzyMatch handles boundary overshoot without false negatives and stays fast on long matching and non-matching queries', () => {
+  // Boundary-jump overshoot regression: trailing word-boundary 'b' after last 'd' must not discard valid matches.
+  const tricky = buildPaletteItems(
+    sources({
+      todos: [
+        todo('b1', 'B-1', 'update authbox ab d -b'),
+        todo('b2', 'B-2', 'axb ab d b')
+      ]
+    })
+  )
+  const hitsTricky = rankPaletteItems(tricky, 'abd')
+  assert.ok(hitsTricky.some((i) => i.id === 'todo:b1'), 'matches update authbox ab d -b')
+  assert.ok(hitsTricky.some((i) => i.id === 'todo:b2'), 'matches axb ab d b')
+  assert.match(highlightText('update authbox ab d -b', 'abd'), /<mark class="cmd-hi">ab<\/mark> <mark class="cmd-hi">d<\/mark>/)
+
+  // Non-matching long query across 500 long titles.
   const longTodos = Array.from({ length: 500 }, (_, i) => todo(`l-${i}`, `L-${i}`, `${'a'.repeat(260)} task ${i}`))
   const items = buildPaletteItems(sources({ todos: longTodos }))
   const t0 = performance.now()
   const hits = rankPaletteItems(items, `${'a'.repeat(40)}z`)
-  const elapsed = performance.now() - t0
+  const elapsedNonMatch = performance.now() - t0
   assert.equal(hits.length, 0)
-  assert.ok(elapsed < 100, `long non-matching query took ${elapsed.toFixed(1)}ms`)
+  assert.ok(elapsedNonMatch < 100, `long non-matching query took ${elapsedNonMatch.toFixed(1)}ms`)
+
+  // Matching long subsequence query across 500 repeating-letter titles.
+  const repeatTodos = Array.from({ length: 500 }, (_, i) => todo(`r-${i}`, `R-${i}`, `${'ax'.repeat(130)}z`))
+  const repeatItems = buildPaletteItems(sources({ todos: repeatTodos }))
+  const t1 = performance.now()
+  const repeatHits = rankPaletteItems(repeatItems, `${'a'.repeat(40)}z`)
+  const elapsedMatch = performance.now() - t1
+  assert.ok(repeatHits.length > 0)
+  assert.ok(elapsedMatch < 200, `long matching subsequence query took ${elapsedMatch.toFixed(1)}ms`)
 })
 
-test('command palette DOM: IME composition, Home/End, drag-out safety, in-place focus restore, and open-todo Recent exclusion', () => {
+test('command palette DOM: IME composition, Home/End, fallback pointer light-dismiss, focus preserve/restore, and open-todo Recent exclusion', async () => {
   type Listener = (ev: Record<string, unknown>) => void
   const listeners = new Map<string, Listener[]>()
   const emit = (type: string, ev: Record<string, unknown> = {}) => {
     for (const fn of listeners.get(type) ?? []) fn(ev)
   }
+  const flush = () => new Promise<void>((r) => queueMicrotask(r))
 
   let focusCount = 0
   let navFocusCount = 0
@@ -283,7 +308,8 @@ test('command palette DOM: IME composition, Home/End, drag-out safety, in-place 
       this.open = false
       closedCount++
       doc.activeElement = body
-      emit('close')
+      // Real browsers dispatch dialog 'close' asynchronously after picked.run() completes.
+      queueMicrotask(() => emit('close'))
     },
     addEventListener(type: string, fn: Listener) {
       listeners.set(type, [...(listeners.get(type) ?? []), fn])
@@ -316,7 +342,6 @@ test('command palette DOM: IME composition, Home/End, drag-out safety, in-place 
     })
 
     let themeRuns = 0
-    let searchRuns = 0
     let openedId: string | null = null
     const ctrl = createCommandPalette(
       fakeDialog as unknown as HTMLDialogElement,
@@ -325,9 +350,8 @@ test('command palette DOM: IME composition, Home/End, drag-out safety, in-place 
           selectedTodo: openedId ? todo(openedId, 'WEB-12', 'Fix login redirect') : null,
           actions: {
             ...sources().actions,
-            newTodo: () => { themeRuns++ }, // in-place stub (does not move focus)
+            newTodo: () => { themeRuns++ }, // in-place stub (leaves document.body focused)
             toggleTheme: () => { themeRuns++ },
-            search: () => { searchRuns++; navTarget.focus() },
             openTodo: (id) => { openedId = id; navTarget.focus() }
           }
         }),
@@ -351,30 +375,47 @@ test('command palette DOM: IME composition, Home/End, drag-out safety, in-place 
       assert.equal(prevented, false, `${key} stays with text input`)
     }
 
-    // 3. Dragging text out of #cmd-input (click on dialog without pointerdown outside) must NOT close the dialog.
+    // 3. Dragging text out of #cmd-input (pointerdown inside -> pointerup outside + backdrop click) must NOT close.
+    emit('pointerdown', { button: 0, isPrimary: true, pointerId: 1, clientX: 200, clientY: 150 })
+    emit('pointerup', { button: 0, isPrimary: true, pointerId: 1, clientX: 20, clientY: 20 })
     emit('click', { target: fakeDialog })
-    assert.equal(ctrl.isOpen(), true, 'plain backdrop click does not dismiss mid-drag selection')
+    assert.equal(ctrl.isOpen(), true, 'drag-out selection does not dismiss dialog')
+
+    // 3b. Genuine outside backdrop press + release dismisses dialog in fallback light-dismiss mode.
+    emit('pointerdown', { button: 0, isPrimary: true, pointerId: 2, clientX: 20, clientY: 20 })
+    emit('pointerup', { button: 0, isPrimary: true, pointerId: 2, clientX: 20, clientY: 20 })
+    assert.equal(ctrl.isOpen(), false, 'outside pointerdown+pointerup closes dialog')
+    await flush()
+    assert.equal(focusCount, 1, 'backdrop close restores focus to opener')
 
     // 4. In-place command restores focus to opener instead of leaving document.body focused.
+    ctrl.open()
     focusCount = 0
     emit('keydown', { key: 'Enter', isComposing: false, preventDefault: () => {} })
+    await flush()
     assert.equal(ctrl.isOpen(), false)
     assert.equal(themeRuns, 1)
     assert.equal(focusCount, 1, 'in-place action restores focus to opener')
 
-    // 5. Navigating to todo t1 records it in Recent, and reopening while t1 is open excludes todo:t1 from Recent.
+    // 5. Navigating to todo t1 preserves focus on navTarget (does NOT bounce back to opener) and excludes todo:t1 from Recent.
     ctrl.open()
+    focusCount = 0
     fakeInput.value = 'WEB-12'
     emit('input', { target: fakeInput })
     emit('keydown', { key: 'Enter', isComposing: false, preventDefault: () => {} })
+    await flush()
     assert.equal(openedId, 't1')
     assert.equal(navFocusCount, 1)
+    assert.equal(focusCount, 0, 'navigation command keeps focus on navTarget instead of bouncing to opener')
+    assert.equal(doc.activeElement, navTarget)
+
     ctrl.open()
     const recentStart = fakeList.innerHTML.indexOf('>Recent<')
     const recentBlock = recentStart >= 0 ? fakeList.innerHTML.slice(recentStart, fakeList.innerHTML.indexOf('<div class="cmd-group"', recentStart)) : ''
     assert.ok(!recentBlock.includes('WEB-12'), 'currently open todo is excluded from Recent')
     ctrl.close()
-    assert.ok(closedCount >= 3)
+    await flush()
+    assert.ok(closedCount >= 4)
   } finally {
     Object.assign(globalThis, {
       document: prevDoc,

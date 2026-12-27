@@ -1133,7 +1133,7 @@ export function createClickRouter(deps: ClickRouterDeps) {
         break
       case 'guide-jump':
         if (value)
-          void loadGuide().then(
+          void loadGuide(true).then(
             (g) => g.guideJump((selector) => detailsView.querySelector<HTMLElement>(selector), value, reducedMotion.matches),
             () => announce('Could not load the guide.')
           )
@@ -1344,7 +1344,7 @@ export function createClickRouter(deps: ClickRouterDeps) {
       }
       case 'report-copy': {
         const v = reportView(getReportDrawn())
-        void loadReport()
+        void loadReport(true)
           .then((r) => copyText(r.reportMarkdown(v.todos, v.span, v.offset, v.now, v.scope, loaders.getReportEffort())))
           .then(
             (ok) => {
@@ -1366,7 +1366,7 @@ export function createClickRouter(deps: ClickRouterDeps) {
           })
         break
       case 'copy-brief':
-        void loadGuide()
+        void loadGuide(true)
           .then((g) => copyText(g.agentBrief(projSettings.isCliEnabled() ? projSettings.getCliCommand() : null)))
           .then(
             (ok) => {

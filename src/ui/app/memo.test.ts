@@ -86,6 +86,15 @@ test('render memo: visible and countsOf invalidate when Date.now() crosses snooz
     Date.now = () => start + 3 * 60_000
     assert.equal(memo.countsOf(list).snoozed, 0, 'snooze expired -> countsOf must invalidate')
 
+    // Advance mid-minute past exact snooze wake-up (same minute bucket!) on the SAME array reference.
+    const midStart = new Date(2026, 11, 25, 23, 55, 10).getTime()
+    Date.now = () => midStart
+    const midSnoozed: Todo = { ...makeTodo(2), status: 'ready', wait: { until: new Date(midStart + 20_000).toISOString() } }
+    const midList: readonly Todo[] = [midSnoozed]
+    assert.equal(memo.countsOf(midList).snoozed, 1, 'snoozed at :10')
+    Date.now = () => midStart + 25_000
+    assert.equal(memo.countsOf(midList).snoozed, 0, 'snooze expired at :35 inside the same minute -> immediate invalidation')
+
     // Advance past local midnight on the SAME array reference.
     Date.now = () => start + 10 * 60_000
     assert.equal(memo.visible(list, 'active', '', { priority: 'any', due: 'overdue', sort: 'manual' }).length, 1, 'past midnight -> overdue visible must invalidate')

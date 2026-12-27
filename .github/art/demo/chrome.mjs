@@ -1,9 +1,9 @@
 // Headless Chrome over the DevTools protocol, and the plugin page it opens: shared by shoot.mjs and check.mjs.
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { dirname, extname, join, relative, resolve } from 'node:path'
+import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 // `CHROME` in the environment names another Chrome.
@@ -278,9 +278,10 @@ export async function serveBundles(bundles) {
       file = join(uiDir, pathname.slice(1))
     } else {
       const candidate = resolve(bundleRoot, `.${pathname}`)
-      if (candidate.startsWith(bundleRoot) && existsSync(candidate)) file = candidate
+      const rel = relative(bundleRoot, candidate)
+      if (rel && !rel.startsWith('..') && !isAbsolute(rel) && existsSync(candidate) && statSync(candidate).isFile()) file = candidate
     }
-    if (!file || !existsSync(file)) {
+    if (!file || !existsSync(file) || !statSync(file).isFile()) {
       res.writeHead(404)
       res.end('Not found')
       return
