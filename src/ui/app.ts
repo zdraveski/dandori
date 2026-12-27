@@ -44,7 +44,7 @@ import { VIEWS_KEY } from '../views'
 import { emptyQueue, parseQueue, QUEUE_KEY, QUEUE_RESUME_KEY, QUEUE_RESUME_SETTING, type Queue } from '../queue-state'
 import { CLI_SETTING } from '../cli-setting'
 import { DEFAULT_FOLDER_KEY } from '../offers'
-import { isConnected, parseProjects, projectRepos, PROJECTS_KEY, type Project } from '../projects'
+import { isConnected, parseProjects, PROJECTS_KEY, type Project } from '../projects'
 import { parseRefState, REFS_KEY } from '../refs'
 import { CONFLICTS_KEY, FOLDER_STATUS_KEY, parseConflicts, parseFolderStatuses, type Conflict, type FolderStatuses } from '../todofile'
 import { coalesceReload, readChunked } from '../store'
@@ -402,7 +402,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   const projectInput = (): HTMLInputElement | null => detailsView.querySelector<HTMLInputElement>('#d-project')
 
   /** What to change so `todo` shows in the list or board; null when it shows. */
-  const hiddenBy = (todo: Todo): Partial<Viewing> | null => reveal(todo, { scope: scopeNow(), filter: listFilter(), query, priority, due }, projectRepos(projects))
+  const hiddenBy = (todo: Todo): Partial<Viewing> | null => reveal(todo, { scope: scopeNow(), filter: listFilter(), query, priority, due }, memo.repos(projects))
 
   /** A to-do just added that this view does not show gets the note above the list. */
   function noteLanded(result: unknown): void {
@@ -1566,6 +1566,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   const runPanelOf = (todo: Todo) => agentRetry.runPanelOf(todo)
   const makeFromAgent = (terminalId: string, byKey: boolean): Promise<void> => agentRetry.makeFromAgent(terminalId, byKey)
 
+  const closeOverlay = (): void => {
+    if (page() || !detailsView.hidden) closeDetails()
+  }
+
   const commandPalette = createCommandPalette(
     paletteDialog,
     () => ({
@@ -1577,7 +1581,6 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       hasConnected: projects.some(isConnected),
       queueOn: queue.on,
       queueHasItems: queue.items.length > 0 || queue.active.length > 0,
-      doneCount: scoped().filter(isDone).length,
       hasActiveFilters: priority !== 'any' || due !== 'any' || query.trim() !== '',
       currentSort: ui.sort,
       selectedTodo: page() === null && !detailsView.hidden ? selected() ?? null : null,
@@ -1586,22 +1589,22 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       views: viewsCtrl.getViews(),
       actions: {
         newTodo: () => {
-          if (page() || searchCovered()) closeDetails()
+          closeOverlay()
           addInput.focus()
         },
         createTodo: (text) => {
-          if (page() || searchCovered()) closeDetails()
+          closeOverlay()
           const scope = scopeNow()
           const project = scope.startsWith('project:') ? scope.slice('project:'.length) : null
           const status = layoutNow() === 'list' && ui.filter === 'backlog' ? 'backlog' : 'ready'
           run(orca.plugin.request('todos.add', { text, project, status }).then(noteLanded))
         },
         search: () => {
-          if (page() || (mode === 'board' && !detailsView.hidden)) closeDetails()
+          closeOverlay()
           showSearch()
         },
         toggleLayout: () => {
-          if (page()) closeDetails()
+          closeOverlay()
           const next: Layout = layoutNow() === 'board' ? 'list' : 'board'
           saveUi(mode === 'panel' ? { layout: next } : { tabLayout: next })
         },
@@ -1614,30 +1617,40 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
           if (findTodo(id)) openDetails(id)
         },
         applyView: (view) => {
-          if (page()) closeDetails()
+          closeOverlay()
           applyView(view)
         },
         pickScope: (scope) => {
-          if (page()) closeDetails()
-          if (scope === 'follow') saveUi(pickScope(FOLLOW_WORKSPACE))
-          else saveUi(pickScope(scope))
+          closeOverlay()
+          const next = scope === 'follow' ? FOLLOW_WORKSPACE : scope
+          if (next === FOLLOW_WORKSPACE ? !ui.follow : ui.follow || next !== ui.scope) {
+            confirmingClear = false
+            confirmingDeleteAll = false
+            priority = 'any'
+            due = 'any'
+            viewsCtrl.clearFollowSay()
+            saveUi(pickScope(next))
+            loadFollow()
+            loadOffers()
+          }
         },
         setFilter: (filter) => {
-          if (page() || searchCovered()) closeDetails()
+          closeOverlay()
           if (layoutNow() === 'board') saveUi(mode === 'panel' ? { layout: 'list', filter } : { tabLayout: 'list', filter })
           else saveUi({ filter })
         },
         setPriorityFilter: (next) => {
-          if (page() || searchCovered()) closeDetails()
+          closeOverlay()
           priority = next
           render()
         },
         setDueFilter: (next) => {
-          if (page() || searchCovered()) closeDetails()
+          closeOverlay()
           due = next
           render()
         },
         clearFilters: () => {
+          closeOverlay()
           priority = 'any'
           due = 'any'
           if (nav.getSearching()) openSearch(false)
@@ -1647,39 +1660,54 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
           }
         },
         setSort: (sort) => {
-          if (page()) closeDetails()
+          closeOverlay()
           saveUi({ sort })
         },
         toggleScratchpad: () => {
           document.querySelector<HTMLButtonElement>('[data-note-action="collapse"]')?.click()
         },
         toggleTodo: (todo) => {
-          if (deletion.ticked(todo.id)) return void undoDelete(false, true)
-          if (todo.status === 'done') update(todo.id, { status: 'ready' })
-          else tickDone(todo.id)
+          const live = findTodo(todo.id)
+          if (!live) return
+          if (deletion.ticked(live.id)) return void undoDelete(false, true)
+          if (live.status === 'done') update(live.id, { status: 'ready' })
+          else tickDone(live.id)
         },
         setTodoStatus: (todo, status) => {
-          if (status === 'done') tickDone(todo.id)
-          else update(todo.id, { status })
+          const live = findTodo(todo.id)
+          if (!live) return
+          if (status === 'done') tickDone(live.id)
+          else update(live.id, { status })
         },
-        setTodoPriority: (todo, next) => update(todo.id, { priority: next }),
+        setTodoPriority: (todo, next) => {
+          const live = findTodo(todo.id)
+          if (live) update(live.id, { priority: next })
+        },
         copyTodoRef: (todo) => {
-          if (!todo.ref) return
-          void copyText(todo.ref).then((ok) => {
+          const live = findTodo(todo.id)
+          if (!live?.ref) return
+          void copyText(live.ref).then((ok) => {
             flashCopied('ref', ok)
             announce(ok ? 'Address copied.' : 'Could not copy the address.')
           })
         },
         copyTodoHandoff: (todo) => {
-          void fileFor(todo)
-            .then((file) => copyText(handoffText(todo, file?.path ?? null, todos, continuationText(todo, { workspaceId: null }, Date.now()))))
+          const live = findTodo(todo.id)
+          if (!live) return
+          void fileFor(live)
+            .then((file) => copyText(handoffText(live, file?.path ?? null, todos, continuationText(live, { workspaceId: null }, Date.now()))))
             .then((ok) => {
               flashCopied('handoff', ok)
               announce(ok ? 'Copied for agent.' : 'Could not copy for the agent.')
             })
         },
-        duplicateTodo: (todo) => duplicate(todo.id, true),
-        deleteTodo: (todo) => deleteTodo(todo, true)
+        duplicateTodo: (todo) => {
+          if (findTodo(todo.id)) duplicate(todo.id, true)
+        },
+        deleteTodo: (todo) => {
+          const live = findTodo(todo.id)
+          if (live) deleteTodo(live, true)
+        }
       }
     }),
     (name) => focusTrigger(name)

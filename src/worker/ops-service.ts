@@ -333,7 +333,7 @@ export function registerOpsService(ctx: WorkerCtx): OpsService {
   }
 
   // The command for Settings and the Guide: this plugin's own folder holds the CLI.
-  orca.panels.handle('cli.info', () => ({ command: `node "${fileURLToPath(new URL('../bin/dandori.mjs', import.meta.url)).replace(/\\/g, '/')}"` }))
+  orca.panels.handle('cli.info', () => ({ command: `node "${fileURLToPath(new URL('../../bin/dandori.mjs', import.meta.url)).replace(/\\/g, '/')}"` }))
 
   track(
     orca.settings.onDidChange(({ key }) => {
@@ -476,7 +476,7 @@ export function registerOpsService(ctx: WorkerCtx): OpsService {
         day = localDay(Date.now())
         refreshStatus()
       }
-    
+      armDue()
     }, dueTiming.ms)
   }
   ctx.onStop(() => {

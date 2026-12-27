@@ -304,6 +304,22 @@ test('a to-do due today notifies when its time comes, with no change to the list
   }
 })
 
+test('the due clock keeps re-arming past the first tick before the due hour arrives', async () => {
+  const hour = workerModule.dueTiming.hour
+  const ms = workerModule.dueTiming.ms
+  Object.assign(workerModule.dueTiming, { hour: 24, ms: 20 })
+  try {
+    worker = await mountWorker(workerModule, { host: mockHost({ storage: { todos: [stored({ due: localDay(Date.now()) })], notifiedDue: [] } }) })
+    await new Promise((r) => setTimeout(r, 90))
+    assert.deepEqual(shown(), [], 'multiple ticks fired before the hour')
+    workerModule.dueTiming.hour = 0
+    for (let turn = 0; turn < 100 && !shown().length; turn++) await new Promise((r) => setTimeout(r, 20))
+    assert.deepEqual(shown(), [{ title: 'Dandori', body: 'K-1 is due today: Fix login' }])
+  } finally {
+    Object.assign(workerModule.dueTiming, { hour, ms })
+  }
+})
+
 test('a snooze that ends notifies once, with no change to the list', async () => {
   const ms = workerModule.dueTiming.ms
   workerModule.dueTiming.ms = 20

@@ -662,7 +662,8 @@ export function createWorkerCtx(orca: OrcaWorkerApi): WorkerCtx {
       const now = fileView(todos, todo)
       const stale = changed.filter((f) => (conflict.fields?.includes(f) ?? true) && JSON.stringify(conflict.mine[f]) !== JSON.stringify(now[f]))
       if (!stale.length) return
-      const mine = { ...conflict.mine, ...Object.fromEntries(stale.map((f) => [f, now[f]])) }
+      const mine: FileTodo = { ...conflict.mine, ...Object.fromEntries(stale.map((f) => [f, now[f]])) }
+      if (stale.includes('status')) mine.doneAt = now.doneAt
       await orca.storage.set(CONFLICTS_KEY, { ...conflicts, [todo.id]: { ...conflict, mine } })
     }).catch((error: unknown) => orca.log(`Could not update the conflict of ${todo.ref}: ${message(error)}`))
   }

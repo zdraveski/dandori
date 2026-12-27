@@ -1237,8 +1237,6 @@ export function createProjectsSettingsController(deps: ProjectsSettingsDeps) {
   }
 
   return {
-    reasonOf,
-    connectPicks,
     connectHtml,
     renderProjectsRows,
     openConnect: (arg: string | null) => { connectPage = freshConnect(arg) },
@@ -1279,7 +1277,6 @@ export function createProjectsSettingsController(deps: ProjectsSettingsDeps) {
     isDefaultFolderSaved: () => defaultFolderSaved,
     savePrefix,
     setRefState: (next: RefState) => { refState = next },
-    getRefState: () => refState,
     setPrefixEntered: (v: boolean) => { prefixEntered = v },
     cancelPrefix: (name: string | undefined) => {
       prefixing = null
@@ -1349,7 +1346,6 @@ export function createProjectsSettingsController(deps: ProjectsSettingsDeps) {
       agentsOpen = !agentsOpen
       if (!agentsOpen) agentFilter = ''
     },
-    getAgentFilter: () => agentFilter,
     setAgentFilter: (v: string) => { agentFilter = v },
     settingsProps: () => ({
       notes: notesEnabled,

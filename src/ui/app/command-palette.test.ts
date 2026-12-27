@@ -2,7 +2,7 @@ import { assert, test } from 'orca/testing'
 import type { Todo } from '../../model'
 import type { Project } from '../../projects'
 import type { SavedView } from '../../views'
-import { buildPaletteItems, highlightText, paletteResultsHtml, parsePaletteQuery, rankPaletteItems, type PaletteSources } from './command-palette'
+import { buildPaletteItems, createCommandPalette, highlightText, paletteResultsHtml, parsePaletteQuery, rankPaletteItems, type PaletteSources } from './command-palette'
 
 const todo = (id: string, ref: string, title: string, extra: Partial<Todo> = {}): Todo => ({
   id,
@@ -35,7 +35,6 @@ const sources = (overrides: Partial<PaletteSources> = {}): PaletteSources => ({
   hasConnected: true,
   queueOn: false,
   queueHasItems: true,
-  doneCount: 2,
   todos: [
     todo('t1', 'WEB-12', 'Fix login redirect', { project: 'Web', tags: ['auth'], status: 'doing', updatedAt: 300 }),
     todo('t2', 'API-4', 'Ship rate limiter', { project: 'API', status: 'done', doneAt: 200, updatedAt: 200 }),
@@ -236,4 +235,154 @@ test('command palette v3: > actions mode, @ focus mode, open-todo status/priorit
 
   // Highlight strips leading prefix cleanly.
   assert.match(highlightText('Sort: Due date', '>sort'), /<mark class="cmd-hi">Sort<\/mark>/)
+})
+
+test('command palette: worst-case non-matching long query across 500 long titles stays fast (<100ms)', () => {
+  const longTodos = Array.from({ length: 500 }, (_, i) => todo(`l-${i}`, `L-${i}`, `${'a'.repeat(260)} task ${i}`))
+  const items = buildPaletteItems(sources({ todos: longTodos }))
+  const t0 = performance.now()
+  const hits = rankPaletteItems(items, `${'a'.repeat(40)}z`)
+  const elapsed = performance.now() - t0
+  assert.equal(hits.length, 0)
+  assert.ok(elapsed < 100, `long non-matching query took ${elapsed.toFixed(1)}ms`)
+})
+
+test('command palette DOM: IME composition, Home/End, drag-out safety, in-place focus restore, and open-todo Recent exclusion', () => {
+  type Listener = (ev: Record<string, unknown>) => void
+  const listeners = new Map<string, Listener[]>()
+  const emit = (type: string, ev: Record<string, unknown> = {}) => {
+    for (const fn of listeners.get(type) ?? []) fn(ev)
+  }
+
+  let focusCount = 0
+  let navFocusCount = 0
+  const opener = { isConnected: true, focus: () => { focusCount++; doc.activeElement = opener }, closest: () => null }
+  const navTarget = { isConnected: true, focus: () => { navFocusCount++; doc.activeElement = navTarget } }
+  const body = { tagName: 'BODY' }
+  const doc = { activeElement: opener as unknown, body, documentElement: { tagName: 'HTML' } }
+  const inputAttrs = new Map<string, string>()
+  const fakeInput = {
+    id: 'cmd-input',
+    value: '',
+    focus: () => { doc.activeElement = fakeInput },
+    setAttribute: (k: string, v: string) => inputAttrs.set(k, v),
+    removeAttribute: (k: string) => inputAttrs.delete(k)
+  }
+  const fakeList = {
+    innerHTML: '',
+    querySelector: () => null
+  }
+  let closedCount = 0
+  const fakeDialog = {
+    open: false,
+    returnValue: '',
+    innerHTML: '',
+    showModal() { this.open = true },
+    close() {
+      if (!this.open) return
+      this.open = false
+      closedCount++
+      doc.activeElement = body
+      emit('close')
+    },
+    addEventListener(type: string, fn: Listener) {
+      listeners.set(type, [...(listeners.get(type) ?? []), fn])
+    },
+    querySelector(sel: string) {
+      if (sel === '#cmd-input') return fakeInput
+      if (sel === '#cmd-list') return fakeList
+      return null
+    },
+    getBoundingClientRect: () => ({ left: 100, top: 100, right: 500, bottom: 400 })
+  }
+
+  const prevDoc = (globalThis as Record<string, unknown>).document
+  const prevWin = (globalThis as Record<string, unknown>).window
+  const prevHtmlEl = (globalThis as Record<string, unknown>).HTMLElement
+  const prevInputEl = (globalThis as Record<string, unknown>).HTMLInputElement
+  const prevEl = (globalThis as Record<string, unknown>).Element
+  const prevDialogEl = (globalThis as Record<string, unknown>).HTMLDialogElement
+  class FakeBase {}
+  Object.setPrototypeOf(opener, FakeBase.prototype)
+  Object.setPrototypeOf(fakeInput, FakeBase.prototype)
+  try {
+    Object.assign(globalThis, {
+      document: doc,
+      window: { addEventListener: () => {} },
+      HTMLElement: FakeBase,
+      HTMLInputElement: FakeBase,
+      Element: FakeBase,
+      HTMLDialogElement: class FakeDialog {}
+    })
+
+    let themeRuns = 0
+    let searchRuns = 0
+    let openedId: string | null = null
+    const ctrl = createCommandPalette(
+      fakeDialog as unknown as HTMLDialogElement,
+      () =>
+        sources({
+          selectedTodo: openedId ? todo(openedId, 'WEB-12', 'Fix login redirect') : null,
+          actions: {
+            ...sources().actions,
+            newTodo: () => { themeRuns++ }, // in-place stub (does not move focus)
+            toggleTheme: () => { themeRuns++ },
+            search: () => { searchRuns++; navTarget.focus() },
+            openTodo: (id) => { openedId = id; navTarget.focus() }
+          }
+        }),
+      () => {}
+    )
+
+    ctrl.open()
+    assert.equal(ctrl.isOpen(), true)
+
+    // 1. IME composing Enter must NOT run the active item or close the palette.
+    let prevented = false
+    emit('keydown', { key: 'Enter', isComposing: true, preventDefault: () => { prevented = true } })
+    assert.equal(prevented, false)
+    assert.equal(ctrl.isOpen(), true)
+    assert.equal(themeRuns, 0)
+
+    // 2. Home / End must NOT be hijacked (stay with #cmd-input cursor movement).
+    for (const key of ['Home', 'End']) {
+      prevented = false
+      emit('keydown', { key, isComposing: false, preventDefault: () => { prevented = true } })
+      assert.equal(prevented, false, `${key} stays with text input`)
+    }
+
+    // 3. Dragging text out of #cmd-input (click on dialog without pointerdown outside) must NOT close the dialog.
+    emit('click', { target: fakeDialog })
+    assert.equal(ctrl.isOpen(), true, 'plain backdrop click does not dismiss mid-drag selection')
+
+    // 4. In-place command restores focus to opener instead of leaving document.body focused.
+    focusCount = 0
+    emit('keydown', { key: 'Enter', isComposing: false, preventDefault: () => {} })
+    assert.equal(ctrl.isOpen(), false)
+    assert.equal(themeRuns, 1)
+    assert.equal(focusCount, 1, 'in-place action restores focus to opener')
+
+    // 5. Navigating to todo t1 records it in Recent, and reopening while t1 is open excludes todo:t1 from Recent.
+    ctrl.open()
+    fakeInput.value = 'WEB-12'
+    emit('input', { target: fakeInput })
+    emit('keydown', { key: 'Enter', isComposing: false, preventDefault: () => {} })
+    assert.equal(openedId, 't1')
+    assert.equal(navFocusCount, 1)
+    ctrl.open()
+    const recentStart = fakeList.innerHTML.indexOf('>Recent<')
+    const recentBlock = recentStart >= 0 ? fakeList.innerHTML.slice(recentStart, fakeList.innerHTML.indexOf('<div class="cmd-group"', recentStart)) : ''
+    assert.ok(!recentBlock.includes('WEB-12'), 'currently open todo is excluded from Recent')
+    ctrl.close()
+    assert.ok(closedCount >= 3)
+  } finally {
+    Object.assign(globalThis, {
+      document: prevDoc,
+      window: prevWin,
+      HTMLElement: prevHtmlEl,
+      HTMLInputElement: prevInputEl,
+      Element: prevEl,
+      HTMLDialogElement: prevDialogEl
+    })
+  }
 })

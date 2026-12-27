@@ -31,7 +31,6 @@ export type PaletteSources = {
   hasConnected: boolean
   queueOn: boolean
   queueHasItems: boolean
-  doneCount: number
   hasActiveFilters?: boolean
   currentSort?: Sort
   selectedTodo?: Todo | null
@@ -353,37 +352,44 @@ function fuzzyMatch(text: string, needle: string): { score: number; indices: num
     const boundary = sub === 0 || /[\s\-_/:.]/.test(text[sub - 1]!)
     return { score: boundary ? 52 : 38, indices }
   }
+  // Linear O(|text|) subsequence pre-check rejects non-matches immediately without scanning every start position.
+  let scan = 0
+  for (let i = 0; i < needle.length; i++) {
+    const hit = text.indexOf(needle[i]!, scan)
+    if (hit < 0) return null
+    scan = hit + 1
+  }
   const isBoundary = (idx: number): boolean => idx === 0 || /[\s\-_/:.]/.test(text[idx - 1]!)
   let best: { score: number; indices: number[] } | null = null
   // Try each start position of needle[0] so "flk" prefers "flaky" over "Fix ... l ... k".
-  for (let start = text.indexOf(needle[0]!); start >= 0; start = text.indexOf(needle[0]!, start + 1)) {
+  for (let start = text.indexOf(needle[0]!); start >= 0 && start + needle.length <= text.length; start = text.indexOf(needle[0]!, start + 1)) {
     const indices = [start]
     let pos = start + 1
     let bonus = isBoundary(start) ? 5 : 0
     let ok = true
     for (let i = 1; i < needle.length; i++) {
       const ch = needle[i]!
-      let found = -1
-      let boundaryHit = -1
-      for (let j = pos; j < text.length; j++) {
-        if (text[j] !== ch) continue
-        if (found < 0) found = j
-        if (isBoundary(j)) {
-          boundaryHit = j
-          break
-        }
-      }
-      const pick = found === pos ? found : boundaryHit >= 0 ? boundaryHit : found
-      if (pick < 0) {
+      const found = text.indexOf(ch, pos)
+      if (found < 0) {
         ok = false
         break
+      }
+      let pick = found
+      if (found !== pos && !isBoundary(found)) {
+        for (let j = text.indexOf(ch, found + 1); j >= 0; j = text.indexOf(ch, j + 1)) {
+          if (isBoundary(j)) {
+            pick = j
+            break
+          }
+        }
       }
       if (pick === indices[indices.length - 1]! + 1) bonus += 5
       if (isBoundary(pick)) bonus += 4
       indices.push(pick)
       pos = pick + 1
     }
-    if (!ok) continue
+    // If no subsequence exists from `start`, none can exist from any later start position.
+    if (!ok) break
     const span = indices[indices.length - 1]! - indices[0]! + 1
     if (needle.length >= 2 && span > needle.length * 6 && bonus < needle.length * 2) continue
     const compactness = Math.max(0, 8 - Math.floor((span - needle.length) / 2))
@@ -585,6 +591,7 @@ export function createCommandPalette(
   let allItems: PaletteItem[] = []
   let shown: PaletteItem[] = []
   let recentIds: string[] = []
+  let openTodoId: string | null = null
   let createTodoFn: ((text: string) => void) | undefined
   let active = 0
   let query = ''
@@ -597,7 +604,8 @@ export function createCommandPalette(
     const list = dialog.querySelector<HTMLElement>('#cmd-list')
     const input = dialog.querySelector<HTMLInputElement>('#cmd-input')
     if (!list || !input) return
-    shown = rankPaletteItems(allItems, query, 40, recentIds, createTodoFn)
+    const recents = openTodoId ? recentIds.filter((id) => id !== `todo:${openTodoId}`) : recentIds
+    shown = rankPaletteItems(allItems, query, 40, recents, createTodoFn)
     active = shown.length ? Math.min(Math.max(active, 0), shown.length - 1) : -1
     list.innerHTML = paletteResultsHtml(shown, active, query)
     if (active >= 0) input.setAttribute('aria-activedescendant', `cmd-opt-${active}`)
@@ -651,6 +659,7 @@ export function createCommandPalette(
       renderList()
     })
     dialog.addEventListener('keydown', (event) => {
+      if (event.isComposing) return
       if (event.key === 'ArrowDown' || (event.ctrlKey && event.key === 'n')) {
         if (!shown.length) return
         event.preventDefault()
@@ -659,14 +668,6 @@ export function createCommandPalette(
         if (!shown.length) return
         event.preventDefault()
         setActive((active - 1 + shown.length) % shown.length)
-      } else if (event.key === 'Home') {
-        if (!shown.length) return
-        event.preventDefault()
-        setActive(0)
-      } else if (event.key === 'End') {
-        if (!shown.length) return
-        event.preventDefault()
-        setActive(shown.length - 1)
       } else if (event.key === 'Enter') {
         if (active < 0 || !shown[active]) return
         event.preventDefault()
@@ -684,15 +685,39 @@ export function createCommandPalette(
       if (btn) {
         const idx = Number(btn.dataset.cmdIdx)
         if (Number.isInteger(idx)) runAt(idx)
-        return
       }
-      // Clicking the backdrop outside the dialog closes it.
-      if (event.target === dialog) dialog.close()
     })
+    // Light-dismiss fallback for browsers without native <dialog closedby="any">; avoids closing when drag-selecting text out of #cmd-input.
+    if (typeof HTMLDialogElement === 'undefined' || !('closedBy' in HTMLDialogElement.prototype)) {
+      const outside = (e: PointerEvent): boolean => {
+        const r = dialog.getBoundingClientRect()
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom
+      }
+      let pressedPointer: number | null = null
+      dialog.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || e.isPrimary === false) return
+        pressedPointer = outside(e) ? e.pointerId : null
+      })
+      dialog.addEventListener('pointerup', (e) => {
+        const matched = pressedPointer !== null && e.pointerId === pressedPointer
+        if (matched) pressedPointer = null
+        if (matched && outside(e)) dialog.close()
+      })
+      dialog.addEventListener('pointercancel', (e) => {
+        if (e.pointerId === pressedPointer) pressedPointer = null
+      })
+      dialog.addEventListener('close', () => {
+        pressedPointer = null
+      })
+      window.addEventListener('blur', () => {
+        pressedPointer = null
+      })
+    }
     dialog.addEventListener('close', () => {
       const ran = dialog.returnValue === 'ran'
       dialog.returnValue = ''
-      if (ran) return
+      const activeEl = document.activeElement
+      if (ran && activeEl && activeEl !== document.body && activeEl !== document.documentElement) return
       if (opener?.isConnected) opener.focus()
       else if (openerMenu) focusTrigger(openerMenu)
     })
@@ -712,6 +737,7 @@ export function createCommandPalette(
       openerMenu = fromMenu ?? opener?.closest<HTMLElement>('.menu[data-menu]')?.dataset.menu ?? null
       const sources = getSources()
       allItems = buildPaletteItems(sources)
+      openTodoId = sources.selectedTodo?.id ?? null
       createTodoFn = sources.actions.createTodo
       query = ''
       active = 0

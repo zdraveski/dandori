@@ -96,7 +96,7 @@ test('L7-ui-controller-3: prune(history) runs at top of render() before measure/
 test('L7-ui-controller-4: cancelClear, clear, placeMenu, revealMenu, and menuKey use shownAll instead of unscoped document.querySelector', async () => {
   const source = await appSource()
 
-  const cancelClearFn = between(source, 'function cancelClear(', 'function closeEditorByKey(')
+  const cancelClearFn = between(source, 'function cancelClear(', 'const clickRouter = createClickRouter(')
   assert.match(cancelClearFn, /shownAll\('\[data-action="clear"\]'\)\[0\]\?\.focus\(\)/)
   assert.ok(!cancelClearFn.includes('document.querySelector('))
 
@@ -231,7 +231,7 @@ test('D1-a11y-5: openKeysDialog captures opener/openerMenu and restores focus on
   assert.match(openFn, /addEventListener\(\s*'close'/)
   assert.match(openFn, /\{ once: true \}/)
   assert.match(openFn, /if \(opener\?\.isConnected\) opener\.focus\(\)\s+else if \(openerMenu\) focusTrigger\(openerMenu\)/)
-  const pickFn = between(source, 'function pickMenu(', 'function pickView(')
+  const pickFn = between(source, 'function pickMenu(', 'function menuKey(')
   assert.match(pickFn, /if \(name === HEAD_MENU && value === 'shortcuts'\) \{\s+render\(\)\s+return openKeysDialog\(HEAD_MENU\)/)
 })
 
@@ -409,7 +409,7 @@ test('CTRL-03: run()/retriable() accept action-specific fallbacks, refresh() off
   assert.match(runBlock, /fallback = 'The change could not be saved\.'/)
   assert.match(runBlock, /showFailure\(error, fallback\)/)
 
-  const refreshFn = between(source, 'function refresh(): void {', 'function showError(')
+  const refreshFn = between(source, 'function refresh(): void {', 'return {\n    connectHtml,')
   assert.match(refreshFn, /if \(failed\) showFailure\(failed\.error, failed\.fallback, \(\) => refresh\(\)\)/)
   assert.match(refreshFn, /'Could not refresh the folders\.'/)
 
@@ -488,7 +488,7 @@ test('CTRL-05: worker save rejections preserve typed title/links/labels/codeFold
   assert.match(sayProjFolderFn, /setFieldError\(field, errId, false\)/)
   assert.match(sayProjFolderFn, /setFieldError\(field, errId, true\)/)
 
-  const saveProjFolderFn = between(source, 'function saveProjectFolder(', 'function pickAgentAction(')
+  const saveProjFolderFn = between(source, 'function saveProjectFolder(', 'function menuFor(')
   assert.match(saveProjFolderFn, /badFolders\.set\(`project:\$\{p\.name\}`, \{ typed: raw, why \}\)/)
 })
 
@@ -683,7 +683,7 @@ test('polish pass 5 (CTRL-01): moveToFile guards re-entry, syncs disabled/Moving
   assert.match(fileSync, /moveBtn\.removeAttribute\('aria-disabled'\)/)
   assert.match(fileSync, /moving \? 'Moving…' : 'Move to its own file'/)
 
-  const moveFn = between(source, 'function moveToFile(', 'function loadOffers(')
+  const moveFn = between(source, 'function moveToFile(', 'return {\n    folderPending,')
   assert.match(moveFn, /if \(movingFileIds\.has\(todo\.id\)\) return\s*movingFileIds\.add\(todo\.id\)\s*render\(\)/)
   assert.match(moveFn, /orca\.plugin\s*\.request\('todos\.moveToFile', \{ id: todo\.id \}\)/)
   assert.match(moveFn, /announce\('Moved to its own file\.'\)/)

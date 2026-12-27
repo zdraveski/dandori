@@ -2,45 +2,34 @@
 import {
   agentNeedsYou,
   checklistItems,
-  childrenOf,
   counts,
   isDone,
-  isSnoozed,
   isWaiting,
-  matchesDue,
   narrowed,
-  NEEDS_YOU_LINE,
-  parentOf,
-  sessionKey,
   STATUS_NAME,
   STATUSES,
   tagColor,
-  todoChecklist,
   visibleTodos,
   type DueFilter,
   type Filter,
   type Narrow,
   type PriorityFilter,
-  type Status,
   type Todo,
   type Wait
 } from '../../model'
 import { icon16, MARK } from '../icons'
 import { esc } from '../markdown'
 import {
-  Colors,
-  Family,
-  Leaving,
-  LiveChips,
   NO_CHIPS,
-  OpenMenu,
   PICK_TICK,
   PRIORITY_NAME,
   STATE_NAME,
   STATUS_COLOR,
   agentName,
+  chipWord,
   dueHtml,
   familyOf,
+  isGone,
   labelsHtml,
   leaveClass,
   linksHtml,
@@ -58,9 +47,15 @@ import {
   rowPriorityHtml,
   rowPriorityMenu,
   sessionChip,
+  sessionStateName,
   shortDate,
   statusIcon,
-  subChipHtml
+  subChipHtml,
+  type Colors,
+  type Family,
+  type Leaving,
+  type LiveChips,
+  type OpenMenu
 } from './primitives'
 import { toolLabel, WARN_ICON, withoutStale } from './header-sections'
 import { latestReport } from './agent-panel'
@@ -334,30 +329,29 @@ function todoLiveSig(todo: Todo, live: LiveChips | undefined, now: number): stri
     const d = new Date(now)
     parts.push(`d:${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`)
   }
-  if (todo.status === 'doing') {
-    parts.push(`q:${Math.floor((now - todo.updatedAt) / 86_400_000)}`)
+  if (todo.status === 'doing' && !todo.wait) {
+    const lastAt = Math.max(todo.updatedAt, ...todo.sessions.map((s) => s.at))
+    parts.push(`q:${Math.floor((now - lastAt) / 86_400_000)}`)
   }
   if (todo.sessions.length) {
-    const stale = live?.stale
-    const tools = live?.tools
-    const working = live?.working
+    const chips = live ?? NO_CHIPS
+    const first = todo.sessions[0]!
+    const firstGone = isGone(first, chips.stale)
+    const firstState = firstGone ? '' : sessionStateName(first, now)
+    const firstWord = first.stopped ? '' : (chipWord(first, chips, now) ?? '')
     const sParts = todo.sessions.map((s) => {
       const tid = s.terminalId ?? ''
-      const isStale = tid && stale?.has(tid) ? '1' : '0'
-      const tool = tid ? (tools?.[tid] ?? '') : ''
-      const since = tid && working ? `${working.asked}:${working.since?.[tid] ?? ''}` : ''
-      return `${tid}:${isStale}:${tool}:${since}`
+      const isStale = tid && chips.stale.has(tid) ? '1' : '0'
+      const tool = tid ? (chips.tools?.[tid] ?? '') : ''
+      return `${tid}:${isStale}:${tool}`
     })
-    parts.push(`${sParts.join(';')}|${Math.floor(now / 15_000)}`)
+    parts.push(`${firstGone ? 1 : 0}:${firstState}:${firstWord}|${sParts.join(';')}`)
   }
   return parts.join('|')
 }
 
-function menuSigFor(id: string, menu: OpenMenu, move?: { up?: boolean; down?: boolean }): string {
-  if (!menu) return ''
-  if (menu.name === rowActionsMenu(id)) return `a:${menu.active}:${move?.up ? 1 : 0}${move?.down ? 1 : 0}`
-  if (menu.name === rowPriorityMenu(id)) return `p:${menu.active}`
-  return ''
+function hasOwnMenuOpen(id: string, menu: OpenMenu): boolean {
+  return menu !== null && (menu.name === rowActionsMenu(id) || menu.name === rowPriorityMenu(id))
 }
 
 function familySig(f: Family): string {
@@ -434,7 +428,8 @@ export function listHtml(
     const leaveCls = leaveClass(leaving, t.id, real !== t)
     const fam = familyOf(all, real)
     const wait = waitLineHtml(real, all, now)
-    const key = `${child ? 1 : 0}|${chip ? 1 : 0}|${leaveCls}|${familySig(fam)}|${wait}|${menuSigFor(real.id, menu, move)}|${todoLiveSig(real, live, now)}|${cSig}|${pSig}`
+    if (hasOwnMenuOpen(real.id, menu)) return rowHtml(real, colors, chip, leaveCls, projectColors, fam, child, wait, menu, now, live, move)
+    const key = `${child ? 1 : 0}|${chip ? 1 : 0}|${leaveCls}|${familySig(fam)}|${wait}|${todoLiveSig(real, live, now)}|${cSig}|${pSig}`
     const cached = rowMemo.get(real)
     if (cached && cached.key === key) return cached.html
     const html = rowHtml(real, colors, chip, leaveCls, projectColors, fam, child, wait, menu, now, live, move)
@@ -529,9 +524,12 @@ function cardHtml(todo: Todo, colors: Colors, showProject: boolean, leaving: str
     ].join('')
     return `<article class="card is-picking${isPicked ? ' is-picked' : ''}${isDone(todo) ? ' is-done' : ''}" data-drag-id="${id}"><button class="pick-row pick-card" type="button" role="checkbox" aria-checked="${isPicked}" data-action="pick" data-id="${id}" aria-labelledby="pick-card-title-${id}" aria-describedby="pick-card-meta-${id}"><span class="pick-box" aria-hidden="true">${PICK_TICK}</span><span class="pick-body"><span class="card-title" id="pick-card-title-${id}">${esc(todo.title)}</span><span class="card-meta" id="pick-card-meta-${id}"><span class="sr-only">${esc(STATUS_NAME[todo.status])}</span>${meta}</span></span></button></article>`
   }
-  const cacheKey = `${showProject ? 1 : 0}|${leaving}|${familySig(family)}|${wait}|${menuSigFor(todo.id, menu, move)}|${todoLiveSig(todo, live, now)}|${colorSig(colors)}|${colorSig(projectColors)}`
-  const cached = cardMemo.get(todo)
-  if (cached && cached.key === cacheKey) return cached.html
+  const ownMenuOpen = hasOwnMenuOpen(todo.id, menu)
+  const cacheKey = ownMenuOpen ? '' : `${showProject ? 1 : 0}|${leaving}|${familySig(family)}|${wait}|${todoLiveSig(todo, live, now)}|${colorSig(colors)}|${colorSig(projectColors)}`
+  if (!ownMenuOpen) {
+    const cached = cardMemo.get(todo)
+    if (cached && cached.key === cacheKey) return cached.html
+  }
   const ask = askText(todo, live)
   const next = nextStep(todo)
   const lines =
@@ -550,9 +548,9 @@ function cardHtml(todo: Todo, colors: Colors, showProject: boolean, leaving: str
   const described = [wait ? `card-wait-${id}` : '', ask ? `card-ask-${id}` : '', next ? `card-next-${id}` : '', meta ? `card-meta-${id}` : '', foot ? `card-foot-${id}` : ''].filter(Boolean).join(' ')
   const status = `${isWaiting(todo) ? 'Waiting, ' : ''}${STATUS_NAME[todo.status]}`
   const html = `<article class="card${isDone(todo) ? ' is-done' : ''}${leaving}" draggable="true" data-drag-id="${id}">
-  <div class="card-head">${statusIcon(todo)}<button class="card-open" type="button" data-action="open" data-id="${id}" aria-labelledby="card-title-${id} card-status-${id}"${described ? ` aria-describedby="${described}"` : ''}><span class="card-title" id="card-title-${id}"><span>${esc(todo.title)}</span></span></button>${rowActionsHtml(todo, menu, move)}</div>${wait.replace('class="row-wait"', () => `class="row-wait" id="card-wait-${id}"`)}${lines}${meta ? `<div class="card-meta" id="card-meta-${id}">${meta}</div>` : ''}${foot ? `<div class="card-foot" id="card-foot-${id}">${foot}</div>` : ''}<span class="sr-only" id="card-status-${id}">, ${esc(status)}</span>
+  <div class="card-head">${statusIcon(todo)}<button class="card-open" type="button" data-action="open" data-id="${id}" aria-labelledby="card-title-${id} card-status-${id}"${described ? ` aria-describedby="${described}"` : ''}><span class="card-title" id="card-title-${id}"><span>${esc(todo.title)}</span></span></button>${rowActionsHtml(todo, menu, move, now)}</div>${wait.replace('class="row-wait"', () => `class="row-wait" id="card-wait-${id}"`)}${lines}${meta ? `<div class="card-meta" id="card-meta-${id}">${meta}</div>` : ''}${foot ? `<div class="card-foot" id="card-foot-${id}">${foot}</div>` : ''}<span class="sr-only" id="card-status-${id}">, ${esc(status)}</span>
 </article>`
-  cardMemo.set(todo, { key: cacheKey, html })
+  if (!ownMenuOpen) cardMemo.set(todo, { key: cacheKey, html })
   return html
 }
 

@@ -574,7 +574,6 @@ export function createMenusController(deps: MenusDeps) {
     revealMenu,
     pickMenu,
     menuKey,
-    openRowActions,
-    clearMenuAt: () => { menuAt = null }
+    openRowActions
   }
 }

@@ -1,10 +1,10 @@
 // Sub-pages: Settings, Manage projects, and Connect a folder.
-import { AGENT_NAMES, AGENTS, ALL_AGENTS, shownAgents, type Agent } from '../../agent-choice'
+import { AGENT_NAMES, AGENTS, ALL_AGENTS, type Agent } from '../../agent-choice'
 import type { FolderSuggestion } from '../../folders'
 import { isConfigFile } from '../../offers'
 import { folderOwner, isConnected, type Project, type ProjectInfo } from '../../projects'
 import { TODO_DIR, type RefreshSummary } from '../../todofile'
-import { repoLabel, TAG_COLORS, type TagColor } from '../../model'
+import { repoLabel, type TagColor } from '../../model'
 import { brandFooterHtml } from '../brand'
 import { connectReady } from '../connect-folder'
 import { icon16, MARK } from '../icons'

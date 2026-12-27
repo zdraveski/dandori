@@ -58,4 +58,38 @@ test('render memo: caches scoped/visible/counts by reference and invalidates cle
   const sc2 = memo.scopes(todos, projects)
   assert.equal(sc1, sc2, 'same todos+projects reference returns cached scopesOf')
   assert.notEqual(memo.scopes(nextTodos, projects), sc1, 'new todos reference invalidates scopes cache')
+
+  // Default 'any' string narrow normalizes to the same cache key as { priority: 'any', due: 'any', sort: 'manual' }.
+  const va = memo.visible(s1, 'active', '', 'any')
+  const vb = memo.visible(s1, 'active', '', { priority: 'any', due: 'any', sort: 'manual' })
+  assert.equal(va, vb, "narrowKey('any') shares cache slot with default object narrow")
+})
+
+test('render memo: visible and countsOf invalidate when Date.now() crosses snooze wake-up or local midnight', () => {
+  const realNow = Date.now
+  try {
+    const start = new Date(2026, 11, 25, 23, 55, 0).getTime()
+    Date.now = () => start
+    const memo = createRenderMemo()
+    const snoozed: Todo = {
+      ...makeTodo(1),
+      status: 'ready',
+      due: '2026-12-25',
+      wait: { until: new Date(start + 2 * 60_000).toISOString() }
+    }
+    const list: readonly Todo[] = [snoozed]
+
+    assert.equal(memo.countsOf(list).snoozed, 1, 'snoozed before wake-up')
+    assert.equal(memo.visible(list, 'active', '', { priority: 'any', due: 'overdue', sort: 'manual' }).length, 0, 'not overdue before midnight')
+
+    // Advance 3 minutes past snooze wake-up on the SAME array reference.
+    Date.now = () => start + 3 * 60_000
+    assert.equal(memo.countsOf(list).snoozed, 0, 'snooze expired -> countsOf must invalidate')
+
+    // Advance past local midnight on the SAME array reference.
+    Date.now = () => start + 10 * 60_000
+    assert.equal(memo.visible(list, 'active', '', { priority: 'any', due: 'overdue', sort: 'manual' }).length, 1, 'past midnight -> overdue visible must invalidate')
+  } finally {
+    Date.now = realNow
+  }
 })

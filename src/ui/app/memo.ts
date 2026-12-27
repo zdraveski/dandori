@@ -18,7 +18,7 @@ export type RenderMemo = {
 }
 
 function narrowKey(n: Narrow): string {
-  if (typeof n === 'string') return n
+  if (typeof n === 'string') return `${n}|any|manual`
   return `${n.priority ?? 'any'}|${n.due ?? 'any'}|${n.sort ?? 'manual'}`
 }
 
@@ -41,9 +41,11 @@ export function createRenderMemo(): RenderMemo {
   let scopeCache = new Map<Scope, Todo[]>()
 
   let visList: readonly Todo[] | null = null
+  let visMinute = -1
   let visCache = new Map<string, Todo[]>()
 
-  const countCache = new WeakMap<readonly Todo[], Counts>()
+  let countMinute = -1
+  let countCache = new WeakMap<readonly Todo[], Counts>()
 
   const repos = (projects: readonly Project[]): Map<string, string> => {
     if (projects === lastProjects) return lastRepos
@@ -92,8 +94,10 @@ export function createRenderMemo(): RenderMemo {
   }
 
   const visible = (list: readonly Todo[], filter: Filter, query: string, narrow: Narrow): Todo[] => {
-    if (list !== visList) {
+    const minute = Math.floor(Date.now() / 60_000)
+    if (list !== visList || minute !== visMinute) {
       visList = list
+      visMinute = minute
       visCache = new Map()
     }
     const key = `${filter}\0${query}\0${narrowKey(narrow)}`
@@ -105,6 +109,11 @@ export function createRenderMemo(): RenderMemo {
   }
 
   const countsOf = (list: readonly Todo[]): Counts => {
+    const minute = Math.floor(Date.now() / 60_000)
+    if (minute !== countMinute) {
+      countMinute = minute
+      countCache = new WeakMap()
+    }
     const hit = countCache.get(list)
     if (hit) return hit
     const out = counts(list)

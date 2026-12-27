@@ -1,9 +1,6 @@
 // Shared UI view primitives: marks, chips, dates, menus, rows, and scope pickers.
 import {
-  agentNeedsYou,
   agentRunning,
-  checklistItems,
-  counts,
   FILTERS,
   isDone,
   isSnoozed,
@@ -18,7 +15,6 @@ import {
   STATUS_NAME,
   STATUSES,
   subProgress,
-  TAG_COLORS,
   repoLabel,
   repoKey,
   scopesOf,
@@ -26,7 +22,6 @@ import {
   todoById,
   todoChecklist,
   visibleTodos,
-  NEEDS_YOU_LINE,
   SORTS,
   type Sort,
   type AgentState,
@@ -34,7 +29,6 @@ import {
   type Priority,
   type PriorityFilter,
   type DueFilter,
-  type Narrow,
   type Scope,
   type Session,
   type Status,
@@ -42,13 +36,13 @@ import {
   type Todo,
   cleanTag
 } from '../../model'
-import { dueInput, dueText, dueTone, snoozeTimes } from '../../due'
+import { dueText, dueTone, snoozeTimes } from '../../due'
 import { AGENT_NAMES, AGENTS, ALL_AGENTS, canonicalAgent, shownAgents, startAgent, type Agent } from '../../agent-choice'
 import { projectColors, type Project } from '../../projects'
-import { describeLink, linkIcon, linkChip } from '../links'
+import { linkIcon, linkChip } from '../links'
 import { chevronDownIcon, icon16, MARK } from '../icons'
 import { esc } from '../markdown'
-import { NO_READING, WORKING_LONG_MS, workingFor, workingLine, type WorkingReading } from '../working'
+import { NO_READING, WORKING_LONG_MS, workingFor, type WorkingReading } from '../working'
 import { onTask, WARN_ICON, type Layout } from './header-sections'
 import type { Group } from './list-board'
 import { TRASH_ICON, type SubsMode } from './pages'
@@ -299,7 +293,7 @@ export type LiveChips = { working: WorkingReading; stale: ReadonlySet<string>; t
 export const NO_CHIPS: LiveChips = { working: NO_READING, stale: new Set() }
 
 /** The agent's state in a word, for a chip: the workspace stands in its place once there is nothing to watch. */
-function chipWord(s: Session, live: LiveChips, now: number): string | null {
+export function chipWord(s: Session, live: LiveChips, now: number): string | null {
   if (s.terminalId && live.stale.has(s.terminalId)) return 'agent gone'
   if (s.state === 'blocked' || s.state === 'waiting') return 'needs you'
   if (s.state !== 'working') return null
@@ -315,7 +309,7 @@ export function sessionChip(todo: Todo, live: LiveChips = NO_CHIPS, now: number 
   if (!s) return ''
   // A terminal that is gone says nothing: neither the state it had nor its dot.
   const gone = isGone(s, live.stale)
-  const state = gone ? '' : sessionStateName(s)
+  const state = gone ? '' : sessionStateName(s, now)
   const word = s.stopped ? null : chipWord(s, live, now)
   const stuck = word?.startsWith('stuck') ?? false
   const title = gone
@@ -354,7 +348,7 @@ export function rowHtml(todo: Todo, colors: Colors, showProject: boolean, leavin
   return `<div class="row${wait ? ' is-waiting' : ''}${isDone(todo) ? ' is-done' : ''}${leaving}${child ? ' is-child' : ''}" draggable="true" data-drag-id="${id}">
   ${statusIcon(todo)}
   <div class="title-box"><button class="title" type="button" data-action="open" data-id="${id}" title="Open details"${line ? ` aria-describedby="${metaId}"` : ''}><span class="title-text">${esc(todo.title)}</span></button>${chips ? `<span class="title-chips${inChips ? '' : ' is-ref-only'}">${chips}</span>` : ''}</div>${kin ? `<button class="row-kin" type="button" data-action="open" data-id="${id}" aria-label="${esc(kinName(todo, { ...family, parent: null }))}">${kin}</button>` : ''}${linksHtml(todo, 1)}${refHtml(todo, 'row-ref')}
-  ${rowPriorityHtml(todo, menu)}${rowActionsHtml(todo, menu, move)}${wait}
+  ${rowPriorityHtml(todo, menu)}${rowActionsHtml(todo, menu, move, now)}${wait}
 </div>`
 }
 
@@ -440,12 +434,12 @@ export function rowActionItems(todo: Todo | undefined, now: number = Date.now(),
 }
 
 /** A row's ⋯ button and, when open, its actions menu; shown on hover and focus (app.css). */
-export function rowActionsHtml(todo: Todo, menu: OpenMenu, move?: { up?: boolean; down?: boolean }): string {
+export function rowActionsHtml(todo: Todo, menu: OpenMenu, move?: { up?: boolean; down?: boolean }, now: number = Date.now()): string {
   const name = rowActionsMenu(todo.id)
   const open = menu?.name === name
   const active = open && menu ? menu.active : -1
   const n = esc(name)
-  const items = open ? rowActionItems(todo, undefined, move) : []
+  const items = open ? rowActionItems(todo, now, move) : []
   return `<span class="menu row-actions${open ? ' is-open' : ''}" data-menu="${n}"><button class="menu-button row-more" type="button" aria-haspopup="menu" aria-expanded="${open}" data-action="menu" data-value="${n}" data-id="${esc(todo.id)}"${open ? ` aria-controls="${menuId(name)}-list"` : ''} aria-label="${esc(`Actions for ${todo.title}`)}" title="Actions (right-click, Shift+F10)">${DOTS_ICON}</button>${open ? menuListHtml(name, items, '', active, '', 'To-do actions', '', 'menu') : ''}</span>`
 }
 

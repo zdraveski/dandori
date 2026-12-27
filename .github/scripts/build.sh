@@ -8,8 +8,7 @@ out=${1:-src/ui}
 watch=()
 if [ "$out" = watch ]; then out=src/ui watch=(--watch); fi
 rm -rf "$out/chunks"
-css_entry="src/ui/app.css"
-if [ -f "src/ui/styles/index.css" ]; then css_entry="src/ui/styles/index.css"; fi
+css_entry="src/ui/styles/index.css"
 if [ "${#watch[@]}" -gt 0 ]; then
   npx -y esbuild@0.25.10 "$css_entry" --bundle --minify "--outfile=$out/app.bundle.css" --log-level=warning --watch &
   css_pid=$!

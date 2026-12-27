@@ -624,3 +624,15 @@ test('header: at 290px and narrower the buttons keep >=2px gap and 24px targets 
   const block = source.slice(source.indexOf('@media (max-width: 290px)'))
   assert.match(block, /^@media \(max-width: 290px\) \{\s*\.head-actions \{\s*gap: 2px;\s*\}\s*\.head-actions \.icon-btn,\s*\.head-more \.menu-button \{\s*width: 24px;\s*\}\s*\}/)
 })
+
+test('command palette: dialog.modal-dialog.cmd-palette overrides dialog.modal-dialog with padding: 0, gap: 0, and forced-colors border', async () => {
+  const source = await css()
+  const baseIdx = source.indexOf('dialog.modal-dialog {')
+  const palIdx = source.indexOf('dialog.modal-dialog.cmd-palette {')
+  assert.ok(baseIdx >= 0 && palIdx > baseIdx, 'dialog.modal-dialog.cmd-palette must appear after dialog.modal-dialog')
+  assert.match(declared(source, 'dialog.modal-dialog.cmd-palette'), /padding:\s*0\b/)
+  assert.match(declared(source, 'dialog.modal-dialog.cmd-palette'), /width:\s*min\(460px/)
+  assert.match(declared(source, 'dialog.modal-dialog.cmd-palette[open]'), /gap:\s*0\b/)
+  const forced = source.slice(source.lastIndexOf('@media (forced-colors: active)'))
+  assert.match(declared(forced, 'dialog.modal-dialog.cmd-palette'), /border:\s*1px solid CanvasText/)
+})

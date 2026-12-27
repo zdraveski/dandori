@@ -317,6 +317,8 @@ test('cli.info says the command that runs this install’s CLI', async () => {
   await mount()
   const { command } = (await worker!.request('cli.info' as 'todos.list')) as unknown as { command: string }
   assert.match(command, /^node "[^"\\]+\/bin\/dandori\.mjs"$/)
+  const cliPath = command.slice('node "'.length, -1)
+  assert.match(await readFile(cliPath, 'utf8'), /dandori/, 'cli.info path must exist on disk')
 })
 
 test('the CLI’s commands run against the worker over the files, without orca', async () => {

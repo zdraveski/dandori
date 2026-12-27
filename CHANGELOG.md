@@ -55,9 +55,9 @@ Keyboard-first `Mod+K` Command Palette, minified ESM code-splitting with lazy co
 
 ### 💅 Improved
 
-- ⚡ **Minified ESM bundles & lazy cold pages**: `build.sh` now emits minified ESM bundles with shared chunks, lazy-loading the Guide (`27 KB`) and Standup report + Calendar (`8.3 KB`) on demand, shrinking shipped payload size while staying within Orca's 0-warning validator budget (92 shipped files in slim releases).
+- ⚡ **Minified ESM bundles & lazy cold pages**: `build.sh` now emits minified ESM bundles with shared chunks, lazy-loading the Guide (`27 KB`) and Standup report + Calendar (`8.3 KB`) on demand, shrinking shipped payload size while staying within Orca's 0-warning validator budget (91 shipped files in slim releases).
 - ⚡ **Render & list memoization**: added WeakMap row/card HTML caching in `src/ui/views/list-board.ts` and reference-cached `scoped`, `visible`, `scopes`, `colors`, `countsOf`, and $O(1)$ `find` lookups in `src/ui/app/memo.ts`.
-- 🧱 **Modular architecture**: split `src/worker.ts` (5,740 -> 61 LOC) into 6 typed domain services + `src/protocol.ts`, replaced monolithic `src/ui/app.css` (11,195 LOC) with 10 ordered stylesheets compiled to `146 KB` minified `app.bundle.css`, split `src/ui/view.ts` (3,235 -> 8 LOC) into 6 view modules, and split `src/ui/app.ts` (7,915 -> 2,370 LOC) into 20 domain controllers under `src/ui/app/`.
+- 🧱 **Modular architecture**: split `src/worker.ts` (5,740 -> 60 LOC) into `src/worker/ctx.ts` plus 5 domain service modules, replaced monolithic `src/ui/app.css` (11,195 LOC) with 10 ordered stylesheets compiled to `146 KB` minified `app.bundle.css`, split `src/ui/view.ts` (3,235 -> 8 LOC) into 6 view modules, and split `src/ui/app.ts` (7,915 -> 2,370 LOC) into 20 domain controllers under `src/ui/app/`.
 
 ### 🐛 Fixed
 

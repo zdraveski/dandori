@@ -70,7 +70,18 @@ import type { createAgentRetryController } from './agent-retry'
 import type { createClickRouter } from './click-router'
 import type { createDetailsFieldsController } from './details-fields'
 import type { createDetailsLoadersController } from './details-loaders'
-import { cachedCalendar, cachedGuide, cachedReport, loadCalendar, loadGuide, loadReport } from './lazy-pages'
+import {
+  cachedCalendar,
+  cachedGuide,
+  cachedReport,
+  clearColdError,
+  clearGuideError,
+  coldError,
+  guideError,
+  loadCalendar,
+  loadGuide,
+  loadReport
+} from './lazy-pages'
 import type { RenderMemo } from './memo'
 import { element, isMac, isTextField, setFieldError, type FileRef, type Mode } from './parsers'
 import type { createProjectsSettingsController } from './projects-settings'
@@ -119,7 +130,6 @@ export type DetailsViewDeps = {
   renderPrompt: (todo: Todo) => void
   retryPanelOf: (todo: Todo) => RetryPanel | undefined
   runPanelOf: (todo: Todo) => RunPanel | undefined
-  narrow?: () => Narrow
 }
 
 export function createDetailsViewController(deps: DetailsViewDeps) {
@@ -218,11 +228,19 @@ export function createDetailsViewController(deps: DetailsViewDeps) {
     const view = reportView()
     const mod = cachedReport()
     const tell = (r: typeof import('../report')): void => {
+      if (!detailsView.dataset.id?.startsWith('page:report:')) return
       const { start, end } = r.periodOf(span, offset, view.now)
       announce(`${r.periodLabel(span, offset, view.now)}: ${doneBetween(view.todos, start, end).length} done.`)
     }
     if (mod) tell(mod)
-    else void loadReport().then((r) => { render(); tell(r) })
+    else
+      void loadReport().then(
+        (r) => {
+          render()
+          tell(r)
+        },
+        () => render()
+      )
   }
 
   /** Settings, the Guide, Connect and the report change in place, so a switch slides and Copy crossfades; Manage projects and Connect keep a name being typed. */
@@ -239,20 +257,28 @@ export function createDetailsViewController(deps: DetailsViewDeps) {
     if (kind === 'settings' || kind === 'guide' || kind === 'connect' || kind === 'report' || kind === 'calendar') {
       const typing = detailsView.querySelector('#c-new, #c-folder, #s-folder, #s-restore')
       if (!fresh && typing && document.activeElement === typing) return
+      if (fresh) {
+        if (kind === 'guide') clearGuideError()
+        if (kind === 'calendar' || kind === 'report') clearColdError()
+      }
       const copied = loaders.getCopied()
+      const loadFailed = (title: string): string =>
+        `${nav}\n<h1 class="page-title" tabindex="-1">${title}</h1><p class="empty-hint">Could not load this page. <button class="link-btn" type="button" data-action="lazy-retry" data-value="${kind}">Retry</button></p>`
       const html =
         kind === 'guide'
           ? (() => {
               const mod = cachedGuide()
               if (mod) return mod.guideHtml(nav, copied?.what === 'brief' ? copied.result : null, projSettings.isCliEnabled() ? projSettings.getCliCommand() : null, todos.length === 0, isMac)
-              void loadGuide().then(() => render())
+              if (guideError()) return loadFailed('Guide')
+              void loadGuide().then(() => render(), () => render())
               return `${nav}\n<h1 class="page-title" tabindex="-1">Guide</h1><p class="empty-hint">Loading…</p>`
             })()
           : kind === 'calendar'
             ? (() => {
                 const mod = cachedCalendar()
                 if (mod) return mod.calendarHtml({ ...getCalendar(), todos: scoped(scopeNow()), now: Date.now(), scope: scopeLabel(todos, scopeNow(), projects) }, nav)
-                void loadCalendar().then(() => render())
+                if (coldError()) return loadFailed('Calendar')
+                void loadCalendar().then(() => render(), () => render())
                 return `${nav}\n<h1 class="page-title" tabindex="-1">Calendar</h1><p class="empty-hint">Loading…</p>`
               })()
           : kind === 'report'
@@ -261,7 +287,8 @@ export function createDetailsViewController(deps: DetailsViewDeps) {
                 if (stamp !== loaders.getReportEffortFor()) loadReportEffort(stamp)
                 const mod = cachedReport()
                 if (mod) return mod.reportHtml({ ...reportView((reportDrawn = Date.now())), copied: copied?.what === 'report' ? copied.result : null, effort: loaders.getReportEffort() }, nav)
-                void loadReport().then(() => render())
+                if (coldError()) return loadFailed('Standup report')
+                void loadReport().then(() => render(), () => render())
                 return `${nav}\n<h1 class="page-title" tabindex="-1">Standup report</h1><p class="empty-hint">Loading…</p>`
               })()
             : kind === 'connect'
@@ -281,8 +308,14 @@ export function createDetailsViewController(deps: DetailsViewDeps) {
         if (row) (detailsView.querySelector<HTMLElement>(`.report [data-id="${CSS.escape(row)}"]`) ?? detailsView.querySelector<HTMLElement>('.page-title'))?.focus({ preventScroll: true })
       }
       drawn.set(detailsView, html)
-      if (kind === 'guide' && guideSection) {
-        detailsView.querySelector(`#g-${CSS.escape(guideSection)}`)?.scrollIntoView({ block: 'start', behavior: fresh || reducedMotion.matches ? 'auto' : 'smooth' })
+      if (kind === 'guide' && guideSection && cachedGuide()) {
+        const target = detailsView.querySelector(`#g-${CSS.escape(guideSection)}`)
+        target?.scrollIntoView({ block: 'start', behavior: fresh || reducedMotion.matches ? 'auto' : 'smooth' })
+        const heading = detailsView.querySelector<HTMLElement>(`#g-${CSS.escape(guideSection)}-h`)
+        const active = document.activeElement
+        if (heading && (!active || active === document.body || active === detailsView || active.classList.contains('page-title'))) {
+          heading.focus({ preventScroll: true })
+        }
         guideSection = null
       }
       return

@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { here, openChrome, root, sleep, writePage } from './chrome.mjs'
+import { here, openChrome, root, serveBundles, sleep } from './chrome.mjs'
 
 const PANEL = [420, 800]
 const BOARD = [1280, 800]
@@ -2386,10 +2386,15 @@ CHECKS['cmd-palette'] = {
       await sleep(250)
     }
 
-    // 1. Focus a row, press Mod+K, verify dialog + combobox + focus, then Esc restores focus.
+    // 1. Focus a row, press Mod+K, verify dialog + combobox + focus + CSS cascade (padding/gap 0), then Esc restores focus.
     await t.focus('#list button.title[data-action="open"][data-id="web-2"]')
     await modK()
     ok(await t.call(() => document.querySelector('#palette-dialog')?.open === true), 'Mod+K did not open palette dialog')
+    const palCss = await t.call(() => {
+      const s = getComputedStyle(document.querySelector('#palette-dialog'))
+      return { padding: s.padding, gap: s.rowGap }
+    })
+    ok(palCss.padding === '0px' && palCss.gap === '0px', `expected palette padding/gap 0px, got ${JSON.stringify(palCss)}`)
     ok(await t.call(() => document.activeElement?.id === 'cmd-input'), `palette focus landed on ${await t.focused()}`)
     ok(await t.call(() => document.querySelector('#cmd-input')?.getAttribute('aria-activedescendant') === 'cmd-opt-0'), 'first option not active')
     await t.key('Escape')
@@ -2471,6 +2476,13 @@ CHECKS['cmd-palette'] = {
     await sleep(150)
     await t.key('Enter')
     await t.waitFor(() => /Guide/i.test(document.querySelector('.page-title')?.textContent ?? ''))
+    const chunks = await t.call(() =>
+      performance
+        .getEntriesByType('resource')
+        .map((e) => e.name)
+        .filter((n) => n.includes('/chunks/'))
+    )
+    ok(chunks.some((n) => /\/chunks\/guide-/.test(n)) && chunks.some((n) => /\/chunks\/cold-pages-/.test(n)), `expected lazy ESM chunks fetched over HTTP, got ${JSON.stringify(chunks)}`)
 
     await modK()
     await t.type('Board view')
@@ -2486,10 +2498,15 @@ if (unknown.length) throw new Error(`no check ${unknown.join()}; there are ${Obj
 
 const bundles = mkdtempSync(join(tmpdir(), 'dandori-check-'))
 let failed = 0
+let server = null
 try {
-  const built = spawnSync(`npx -y esbuild@0.25.10 "${join(here, 'panel.ts')}" "${join(here, 'board.ts')}" --bundle --format=iife "--outdir=${bundles}" --log-level=error`, { shell: true, stdio: 'inherit', cwd: root })
+  const built = spawnSync(
+    `npx -y esbuild@0.25.10 "${join(here, 'panel.ts')}" "${join(here, 'board.ts')}" --bundle --minify --splitting --format=esm "--outdir=${bundles}" "--entry-names=[name].bundle" "--chunk-names=chunks/[name]-[hash]" --log-level=error`,
+    { shell: true, stdio: 'inherit', cwd: root }
+  )
   if (built.status !== 0) throw new Error('esbuild failed')
-  const pages = { panel: writePage(bundles, 'panel'), board: writePage(bundles, 'board') }
+  server = await serveBundles(bundles)
+  const pages = server.pages
   const tab = await openChrome()
   try {
     await tab.send('Emulation.setFocusEmulationEnabled', { enabled: true })
@@ -2520,6 +2537,7 @@ try {
     await tab.close()
   }
 } finally {
+  if (server) await server.close()
   rmSync(bundles, { recursive: true, force: true, maxRetries: 5 })
 }
 console.log(failed ? `${failed} failed` : 'All checks passed')

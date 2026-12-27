@@ -1,38 +1,29 @@
 // Header, progress bar, filter/sort menus, footer, and fleet sections (Queue, Agents now, Done today).
 import {
   agentNeedsYou,
-  agentRunning,
   counts,
-  FILTERS,
   isDone,
-  isSnoozed,
   matchesDue,
   matchesStatus,
-  NEEDS_YOU_LINE,
   priorityCounts,
   sessionKey,
   SORTS,
   STATUS_NAME,
-  STATUSES,
-  todoById,
   type AgentState,
   type DueFilter,
   type Filter,
-  type Priority,
   type PriorityFilter,
   type Session,
   type Sort,
-  type Status,
   type Todo
 } from '../../model'
 import type { Agent } from '../../agent-choice'
 import type { CodeFolder } from '../../codefolder'
 import { foldText } from '../../fold'
-import { dueInput } from '../../due'
 import { LIMIT_WHY, QUEUE_PARALLEL, QUEUE_STARTS_MAX, RESUME_LATE_MS, type Queue } from '../../queue-state'
 import { isConnected, type Project } from '../../projects'
 import { brandFooterHtml } from '../brand'
-import { chevronDownIcon, icon16, MARK } from '../icons'
+import { icon16, MARK } from '../icons'
 import { esc } from '../markdown'
 import type { LooseAgent } from '../loose'
 import { NO_READING, WORKING_LONG_MS, workingFor, workingLine, type WorkingReading } from '../working'
@@ -43,7 +34,6 @@ import {
   PRIORITY_COLOR,
   PRIORITY_NAME,
   agentName,
-  ago,
   hasCaps,
   menuHtml,
   refHtml,

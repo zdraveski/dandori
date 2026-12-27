@@ -16,7 +16,7 @@ import type { History, Page } from '../history'
 import { esc } from '../markdown'
 import { pendingDelete } from '../pending-delete'
 import type { Direction } from '../swipe'
-import { HEAD_MENU, type Layout } from '../view'
+import type { Layout } from '../view'
 import { cachedGuide, loadGuide } from './lazy-pages'
 import { filterDeleteTargets, isMac } from './parsers'
 
@@ -315,14 +315,16 @@ export function createUndoBulkController(deps: UndoBulkDeps) {
     return { title, body: `${detail}You can still undo for 8 seconds after confirming.`, label: listItems.length === 1 ? 'Delete to-do' : `Delete ${listItems.length}` }
   }
 
+  let keysReq = 0
   function openKeysDialog(fromMenu: string | null = null): void {
     if (!keysDialog || typeof keysDialog.showModal !== 'function') return openPage('guide', 'keys')
     if (keysDialog.open) return keysDialog.close()
+    const req = ++keysReq
     const active = document.activeElement
     const opener = active instanceof HTMLElement && active !== document.body && active !== document.documentElement ? active : null
     const openerMenu = fromMenu ?? opener?.closest<HTMLElement>('.menu[data-menu]')?.dataset.menu ?? null
     const show = (g: typeof import('../guide')): void => {
-      if (keysDialog.open) return
+      if (req !== keysReq || keysDialog.open || confirmDialog?.open || document.querySelector<HTMLDialogElement>('#palette-dialog')?.open) return
       keysDialog.innerHTML = g.shortcutsDialogHtml(isMac)
       keysDialog.returnValue = ''
       keysDialog.addEventListener(
@@ -340,7 +342,7 @@ export function createUndoBulkController(deps: UndoBulkDeps) {
     }
     const mod = cachedGuide()
     if (mod) show(mod)
-    else void loadGuide().then(show)
+    else void loadGuide().then(show, () => announcer.say('Could not load shortcuts.'))
   }
 
   function commitDeleteTodo(todo: Todo, byKey: boolean): void {
@@ -626,7 +628,6 @@ export function createUndoBulkController(deps: UndoBulkDeps) {
     confirmDeleteModal,
     riskyDeleteCopy,
     openKeysDialog,
-    commitDeleteTodo,
     deleteTodo,
     tickDone,
     dropTick,
@@ -634,7 +635,6 @@ export function createUndoBulkController(deps: UndoBulkDeps) {
     actOnPicked,
     holdMany,
     pickBulk,
-    setPickedDate,
-    HEAD_MENU
+    setPickedDate
   }
 }

@@ -2,17 +2,14 @@
 import type { CodeFolder } from '../../codefolder'
 import { evidenceSummary, prLabel, type Evidence } from '../../evidence'
 import {
-  agentNeedsYou,
   agentRunning,
   isDone,
   NEEDS_YOU_LINE,
   sessionKey,
   type AgentState,
-  type Session,
   type Todo
 } from '../../model'
 import { AGENTS, canonicalAgent, type Agent } from '../../agent-choice'
-import { REPLY_CHIPS } from '../../reply-chips'
 import type { RunView } from '../../run-state'
 import type { Suggestion } from '../../triage'
 import { icon16, MARK } from '../icons'

@@ -500,6 +500,7 @@ export function registerSyncService(ctx: WorkerCtx): SyncService {
       if (clash.includes(f as EditField)) continue
       if ((editedAt.get(mine.id)?.get(f as EditField) ?? 0) > prev.mine.updatedAt) continue
       ;(nextMine as Record<string, unknown>)[f] = (prev.mine as Record<string, unknown>)[f]
+      if (f === 'status') nextMine.doneAt = prev.mine.doneAt
       kept.push(f)
     }
     const fields = !prev.fields ? undefined : [...new Set([...kept, ...clash])]

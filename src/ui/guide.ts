@@ -182,6 +182,7 @@ const CONTENT: readonly Content[] = [
     keys: [
       { group: 'Navigate', keys: ['↑ / ↓', 'j / k'], text: 'Move between visible to-dos.' },
       { group: 'Navigate', keys: ['← / →'], text: 'Move between columns on the board.' },
+      { group: 'Find and add', keys: ['⌘K'], text: 'Open the command palette to jump to any to-do, view, focus, or action, or type to create a to-do.' },
       { group: 'Find and add', keys: ['/'], text: 'Search the to-dos, or the scratchpad while you are in it.' },
       { group: 'Find and add', keys: ['n'], text: 'Add a new to-do.' },
       { group: 'Find and add', keys: ['?'], text: 'Show or hide the keyboard shortcuts reference.' },

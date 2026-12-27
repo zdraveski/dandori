@@ -3,16 +3,12 @@ import type { Entry } from '../../activity'
 import { minutesText, tokensText } from '../../effort'
 import type { CodeFolder } from '../../codefolder'
 import {
-  childrenOf,
   isDone,
-  parentOf,
   repoLabel,
   STATUS_NAME,
   STATUSES,
   TAG_COLORS,
   tagColor,
-  type Priority,
-  type Status,
   type TagColor,
   type TextField,
   type Todo,
@@ -23,11 +19,10 @@ import { nextDue, repeatText } from '../../repeat'
 import { REPLY_CHIPS } from '../../reply-chips'
 import { isConnected, type Project } from '../../projects'
 import type { FileTodo, FolderStatus } from '../../todofile'
-import { icon16, MARK } from '../icons'
+import { MARK } from '../icons'
 import { describeLink, linkChip } from '../links'
 import { esc, renderMarkdown } from '../markdown'
 import {
-  Colors,
   MONTHS,
   PRIORITY_COLOR,
   PRIORITY_NAME,
@@ -39,11 +34,11 @@ import {
   hasCaps,
   refHtml,
   statusIcon,
+  type Colors,
   type MenuItem
 } from './primitives'
 import { FOLDER_FROM, isNonWindowsBrowser, WARN_ICON } from './header-sections'
-import { empty } from './list-board'
-import { counted, PENCIL_ICON, PLUS_ICON, plural, type Offer } from './pages'
+import { PENCIL_ICON, PLUS_ICON, plural, type Offer } from './pages'
 import { SEND_ICON } from './agent-panel'
 
 /** An example absolute code folder path valid under cleanCodeFolder on the current platform. */

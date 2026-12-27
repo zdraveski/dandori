@@ -40,10 +40,7 @@ export type ViewsDeps = {
 
 export type ViewsController = {
   getViews: () => SavedView[]
-  getAppliedView: () => string
-  getViewNote: () => ViewNote | null
   viewNow: () => ViewFilters
-  viewInEffectNow: () => string
   menuItems: () => { items: MenuItem[]; current: string }
   menuHtml: (asBoard: boolean, open: boolean, active: number) => string
   noteHtml: () => string
@@ -238,10 +235,7 @@ export function createViewsController(deps: ViewsDeps): ViewsController {
 
   return {
     getViews: () => views,
-    getAppliedView: () => appliedView,
-    getViewNote: () => viewNote,
     viewNow,
-    viewInEffectNow,
     menuItems: () => ({ items: viewItems(views, viewNow(), appliedView, isBoard()), current: viewInEffectNow() }),
     menuHtml: (asBoard, open, active) => viewsMenuHtml(views, viewNow(), appliedView, asBoard, open, active),
     noteHtml: () => viewNoteHtml(viewNote),

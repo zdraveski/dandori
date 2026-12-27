@@ -382,17 +382,6 @@ export function createNavigationController(deps: NavigationDeps) {
     })
   }
 
-  function pruneDeleted(): void {
-    const pruned = prune(history, (id) => Boolean(findTodo(id)))
-    if (pruned === history) return
-    // The open to-do was deleted (or undone): navigate to what `prune` kept, so the view closes.
-    if (currentId(pruned) !== selectedId) {
-      navigate(pruned)
-      return
-    }
-    history = pruned
-  }
-
   return {
     page,
     openSearch,
@@ -413,7 +402,6 @@ export function createNavigationController(deps: NavigationDeps) {
     go,
     closePalette,
     scheduleSearchRender,
-    pruneDeleted,
     duplicatingIds,
     getHistory: () => history,
     getSelectedId: () => selectedId,

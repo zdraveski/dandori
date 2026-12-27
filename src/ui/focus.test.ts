@@ -1,6 +1,5 @@
-import { readUiCss } from './test-css'
-import { readUiApp } from './test-css'
 import { readFile } from 'node:fs/promises'
+import { readUiApp, readUiCss } from './test-css'
 import { assert, test } from 'orca/testing'
 import { FIRST_TODO, FOCUS_FALLBACKS, focusClass, focusSelector, holdFocus, inMenu, leaveField, refocus, refocusOr, showView, VIEW_FALLBACKS, viewFocus, viewName, type FocusMark, type FocusPage } from './focus'
 import { guideHtml } from './guide'
@@ -8,7 +7,13 @@ import { projectsPageHtml, settingsHtml } from './view'
 
 const appSource = (): Promise<string> => readUiApp()
 /** `app.ts` from `from` to the next `to`. */
-const between = (app: string, from: string, to: string): string => app.slice(app.indexOf(from), app.indexOf(to, app.indexOf(from) + from.length))
+const between = (app: string, from: string, to: string): string => {
+  const start = app.indexOf(from)
+  assert.ok(start >= 0, `missing start marker: ${from}`)
+  const end = app.indexOf(to, start + from.length)
+  assert.ok(end > start, `missing end marker: ${to}`)
+  return app.slice(start, end)
+}
 
 test('leaveField: a field typed in, in the view about to change, is left first; nothing else is', () => {
   const left: string[] = []
@@ -39,7 +44,7 @@ test('inMenu: only the open menu’s own trigger or list, not another menu’s t
   assert.equal(inMenu(target('pick:status'), 'pick:status'), true)
   assert.equal(inMenu(target('pick:priority'), 'pick:status'), false)
   assert.equal(inMenu(target(null), 'pick:status'), false)
-  assert.match(between(await appSource(), '// Focus leaving a header menu closes it.', 'function openField('), /if \(event\.target instanceof Element && inMenu\(event\.target, menu\.name\)\) return/)
+  assert.match(between(await appSource(), '// Focus leaving a header menu closes it.', '// A right-click on a row opens its actions menu'), /if \(event\.target instanceof Element && inMenu\(event\.target, menu\.name\)\) return/)
 })
 
 test('focusSelector: a row title finds its button again, not the wait line with the same id', () => {

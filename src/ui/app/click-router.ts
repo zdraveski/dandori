@@ -1132,7 +1132,17 @@ export function createClickRouter(deps: ClickRouterDeps) {
         openPage('connect', target.dataset.tag)
         break
       case 'guide-jump':
-        if (value) void loadGuide().then((g) => g.guideJump((selector) => detailsView.querySelector<HTMLElement>(selector), value, reducedMotion.matches))
+        if (value)
+          void loadGuide().then(
+            (g) => g.guideJump((selector) => detailsView.querySelector<HTMLElement>(selector), value, reducedMotion.matches),
+            () => announce('Could not load the guide.')
+          )
+        break
+      case 'lazy-retry':
+        if (value === 'guide') void loadGuide(true).then(() => render(), () => render())
+        else if (value === 'calendar') void loadCalendar(true).then(() => render(), () => render())
+        else if (value === 'report') void loadReport(true).then(() => render(), () => render())
+        render()
         break
       case 'guide-files':
         openPage('guide', 'files')
@@ -1281,12 +1291,15 @@ export function createClickRouter(deps: ClickRouterDeps) {
         break
       case 'calendar-step': {
         const step = Number(value) < 0 ? -1 : 1
-        void loadCalendar().then((c) => {
-          const month = c.shiftMonth(getCalendar().month, step)
-          setCalendar({ month, day: null })
-          render()
-          announce(`${c.monthName(month)}.`)
-        })
+        void loadCalendar().then(
+          (c) => {
+            const month = c.shiftMonth(getCalendar().month, step)
+            setCalendar({ month, day: null })
+            render()
+            announce(`${c.monthName(month)}.`)
+          },
+          () => announce('Could not load the calendar.')
+        )
         break
       }
       case 'calendar-day': {
@@ -1301,7 +1314,10 @@ export function createClickRouter(deps: ClickRouterDeps) {
           // The button pressed keeps its place in the grid and now stands for another date: focus goes with the day picked.
           detailsView.querySelector<HTMLElement>(`[data-action="calendar-day"][data-value="${day}"]`)?.focus({ preventScroll: true })
           const m = nextCal.month
-          void loadCalendar().then((c) => announce(`${c.monthName(m)}.`))
+          void loadCalendar().then(
+            (c) => announce(`${c.monthName(m)}.`),
+            () => undefined
+          )
         }
         break
       }
@@ -1311,7 +1327,10 @@ export function createClickRouter(deps: ClickRouterDeps) {
         setCalendar(nextCal)
         render()
         const m = nextCal.month
-        void loadCalendar().then((c) => announce(`${c.monthName(m)}, ${c.dayName(today)}.`))
+        void loadCalendar().then(
+          (c) => announce(`${c.monthName(m)}, ${c.dayName(today)}.`),
+          () => undefined
+        )
         break
       }
       case 'report-span':
@@ -1327,10 +1346,16 @@ export function createClickRouter(deps: ClickRouterDeps) {
         const v = reportView(getReportDrawn())
         void loadReport()
           .then((r) => copyText(r.reportMarkdown(v.todos, v.span, v.offset, v.now, v.scope, loaders.getReportEffort())))
-          .then((ok) => {
-            flashCopied('report', ok)
-            announce(ok ? 'Report copied.' : 'Could not copy the report.')
-          })
+          .then(
+            (ok) => {
+              flashCopied('report', ok)
+              announce(ok ? 'Report copied.' : 'Could not copy the report.')
+            },
+            () => {
+              flashCopied('report', false)
+              announce('Could not copy the report.')
+            }
+          )
         break
       }
       case 'copy-ref':
@@ -1343,10 +1368,16 @@ export function createClickRouter(deps: ClickRouterDeps) {
       case 'copy-brief':
         void loadGuide()
           .then((g) => copyText(g.agentBrief(projSettings.isCliEnabled() ? projSettings.getCliCommand() : null)))
-          .then((ok) => {
-            flashCopied('brief', ok)
-            announce(ok ? 'Instructions copied.' : 'Could not copy the instructions.')
-          })
+          .then(
+            (ok) => {
+              flashCopied('brief', ok)
+              announce(ok ? 'Instructions copied.' : 'Could not copy the instructions.')
+            },
+            () => {
+              flashCopied('brief', false)
+              announce('Could not copy the instructions.')
+            }
+          )
         break
       case 'copy-markdown':
         if (current) void copyText(todoMarkdown(current, getTodos())).then((ok) => say(ok ? 'Copied as Markdown' : 'Could not copy the to-do.', !ok))

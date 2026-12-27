@@ -1,7 +1,5 @@
-import { readUiCss, readUiView } from './test-css'
 // Small defects found by driving the panel: what each one needs of the styles, the markup and the controller.
-import { readUiApp } from './test-css'
-import { readFile } from 'node:fs/promises'
+import { readUiApp, readUiCss, readUiView } from './test-css'
 import { assert, test } from 'orca/testing'
 import { setPrefix, type RefState } from '../refs'
 import { projectRowsHtml, type ProjectsView } from './view'
@@ -15,7 +13,13 @@ const branch = (source: string, name: string): string => {
   return source.slice(from, source.indexOf('break', from))
 }
 /** `app.ts` from `from` to the next `to`. */
-const between = (source: string, from: string, to: string): string => source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from) + from.length))
+const between = (source: string, from: string, to: string): string => {
+  const start = source.indexOf(from)
+  assert.ok(start >= 0, `missing start marker: ${from}`)
+  const end = source.indexOf(to, start + from.length)
+  assert.ok(end > start, `missing end marker: ${to}`)
+  return source.slice(start, end)
+}
 
 test('app: a right-click menu goes to the drawn copy of its row, and focus to a shown trigger', async () => {
   const source = await app()
@@ -32,13 +36,13 @@ test('app: closing an editor by keyboard, Enter in the title and a project picke
   assert.match(between(source, 'function closeEditorByKey(', 'function saveTitle('), /closeEditor\(\)\s+(\/\/[^\n]*\s+)?detailsView\.querySelector<HTMLElement>\(`#d-\$\{field\} \.md-edit, #d-\$\{field\} \.md-empty`\)\?\.focus\(\)/)
   assert.equal(between(source, "detailsView.addEventListener('keydown'", "detailsView.addEventListener('paste'").match(/closeEditorByKey\(\)/g)?.length, 2)
   assert.match(between(source, "field.id === 'd-title') {\n      if (event.key === 'Enter'", "event.key === 'Escape'"), /field\.blur\(\)\s+field\.focus\(\)/)
-  assert.match(between(source, "if (name === 'project') {", "} else if (name === 'scope'"), /if \(!byKey\) field\.blur\(\)/)
+  assert.match(between(source, "if (name === 'project') {\n      const field = projectInput()", "} else if (name === 'scope'"), /if \(!byKey\) field\.blur\(\)/)
 })
 
 test('app: Escape in the label palette closes the palette alone, back to its label', async () => {
   const source = await app()
   assert.match(between(source, 'function closePalette(', '\n  }'), /data-action="tag-palette"\]\[data-tag=[\s\S]*?\.focus\(\)/)
-  const chain = between(source, "if (event.key === 'Escape' && !typing", 'A board card stays an article')
+  const chain = between(source, "if (event.key === 'Escape' && !typing", '// Alt+Up and Alt+Down on an open to-do:')
   assert.ok(chain.indexOf('closePalette()') > 0 && chain.indexOf('closePalette()') < chain.indexOf('leaveDetails()'))
 })
 
